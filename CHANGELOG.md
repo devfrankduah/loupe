@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The README, `docs/mcp.md`, `docs/python.md` and the install hints loupe prints install `loupe-scan` from PyPI, where they used to install it from a clone of this repository. The test that kept PyPI out of install instructions until the first release is gone, and the one against installing `loupe`, an unrelated package, stays.
+
 ## 0.2.0 (27 November 2026)
 
 The first release on PyPI, as `loupe-scan`.

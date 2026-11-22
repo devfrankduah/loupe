@@ -272,7 +272,7 @@ def _scan_html_file(html: str, url: str, arguments: argparse.Namespace) -> PageR
         return scan_supplied_html(html, url, backend=Backend.LOCAL, markdown=markdown, renderer=renderer)
 
 
-MCP_INSTALL_HINT = "from the loupe folder, run pip install -e '.[mcp]'"
+MCP_INSTALL_HINT = "run pip install 'loupe-scan[mcp]'"
 
 
 def mcp_main(argv: Sequence[str]) -> int:

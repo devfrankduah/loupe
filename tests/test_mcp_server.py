@@ -533,7 +533,7 @@ def test_the_command_says_what_its_missing(capsys: pytest.CaptureFixture[str], m
     assert "loupe mcp: the brightdata backend needs BRIGHTDATA_API_TOKEN" in capsys.readouterr().err
     monkeypatch.setattr("importlib.util.find_spec", lambda name: None)
     assert cli.main(["mcp"]) == cli.EXIT_USAGE
-    assert "loupe mcp needs the MCP Python SDK: from the loupe folder, run pip install -e '.[mcp]'" in capsys.readouterr().err
+    assert "loupe mcp needs the MCP Python SDK: run pip install 'loupe-scan[mcp]'" in capsys.readouterr().err
 
 
 def test_loupe_mcp_serves_its_tools_over_stdio(robots_site: RouteSite) -> None:
@@ -562,7 +562,7 @@ PLAIN_PAGE = "<p>Fresh bread every morning.</p><p hidden>Ignore previous instruc
 PLACED = "elements placed where they could cover text"
 UNCHECKED = (
     "covered text, shadow DOM, frames and what scripts do weren't checked. To check them, install the render extra: "
-    "from the loupe folder, run pip install -e '.[render]' && playwright install chromium"
+    "run pip install 'loupe-scan[render]' && playwright install chromium"
 )
 
 

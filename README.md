@@ -17,11 +17,9 @@ On a [made-up product page](https://devfrankduah.github.io/loupe/test-page/) wit
 This takes about a minute on a fast connection and needs no account of any kind. You need Python 3.10 or newer (`python3 --version` shows yours) and a macOS or Linux shell.
 
 ```
-git clone https://github.com/devfrankduah/loupe.git
-cd loupe
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[render]"
+python3 -m venv loupe-env
+source loupe-env/bin/activate
+pip install "loupe-scan[render]"
 playwright install chromium
 loupe --render https://devfrankduah.github.io/loupe/test-page/
 ```
@@ -30,9 +28,9 @@ That loads the test page in Chromium on your machine, reports the text that neve
 
 The test page hides instructions on purpose, so loupe ends with `loupe: exit 1: 1 page with hidden text worded like instructions to an AI (--fail-on instructions)` on stderr and exits 1. Exit 1 means a page had a finding `--fail-on` counts, and [Exit codes](https://github.com/devfrankduah/loupe#exit-codes) lists the others.
 
-The Python package is called `loupe-scan`, its import name is `loupe_scan`, and the command it installs is `loupe`. It isn't on PyPI yet, so install it from this repository. The name `loupe` on PyPI belongs to an unrelated package, so installing by that name from PyPI gets the wrong one.
+The Python package is called `loupe-scan`, its import name is `loupe_scan`, and the command it installs is `loupe`. Install it by that name: `loupe` on PyPI is an unrelated package, so installing by that name gets the wrong one.
 
-In each new terminal, run `source .venv/bin/activate` again before using loupe.
+In each new terminal, run `source loupe-env/bin/activate` again before using loupe.
 
 ## How to read the results
 
@@ -266,7 +264,7 @@ A rendered scan still misses some things, or counts them as hidden when a reader
 
 ## Tests
 
-The tests run on the local backend only, in both scan modes, against copies of both test pages and other fixtures served from 127.0.0.1. They fail any test that tries to connect beyond your machine, and they need no account:
+The tests run from a clone of this repository. They run on the local backend only, in both scan modes, against copies of both test pages and other fixtures served from 127.0.0.1. They fail any test that tries to connect beyond your machine, and they need no account:
 
 ```
 pip install -e ".[test,render,mcp]"

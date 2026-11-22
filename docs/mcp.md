@@ -2,13 +2,13 @@
 
 `loupe mcp` runs loupe as an MCP server, so an agent can read web pages through it. Its `fetch_page` tool fetches a page, checks it for text hidden from people, and returns the page as markdown with that text dealt with first. It runs on your machine over stdio and needs no account.
 
-It needs the `mcp` extra, which installs the official MCP Python SDK. From the loupe folder, in the virtual environment the README's quickstart makes:
+It needs the `mcp` extra, which installs the official MCP Python SDK. In the virtual environment the README's quickstart makes:
 
 ```
-pip install -e ".[mcp]"
+pip install "loupe-scan[mcp]"
 ```
 
-Add the `render` extra and `playwright install chromium` too, so the server can load pages in Chromium when it needs to: `pip install -e ".[mcp,render]"`, then `playwright install chromium`. Without them, the server reads pages from their markup alone and says in each header what that left unchecked.
+Add the `render` extra and `playwright install chromium` too, so the server can load pages in Chromium when it needs to: `pip install "loupe-scan[mcp,render]"`, then `playwright install chromium`. Without them, the server reads pages from their markup alone and says in each header what that left unchecked.
 
 ## The tools
 
@@ -90,10 +90,10 @@ The local backend fetches from your machine with loupe's own user agent. `--back
 Add the server with the full path to `loupe` in loupe's virtual environment. Options for Claude Code go before `--`, and everything after it starts the server:
 
 ```
-claude mcp add --transport stdio loupe -- /path/to/loupe/.venv/bin/loupe mcp
+claude mcp add --transport stdio loupe -- /path/to/loupe-env/bin/loupe mcp
 ```
 
-Put the server's own options at the end, such as `-- /path/to/loupe/.venv/bin/loupe mcp --mode block`. By default the server is added for you in the current project only. `--scope user` adds it for all your projects, and `--scope project` writes it to `.mcp.json` in the project root to share with everyone working there.
+Put the server's own options at the end, such as `-- /path/to/loupe-env/bin/loupe mcp --mode block`. By default the server is added for you in the current project only. `--scope user` adds it for all your projects, and `--scope project` writes it to `.mcp.json` in the project root to share with everyone working there.
 
 `claude mcp list` shows whether it connected, and `/mcp` inside Claude Code shows its tools.
 
@@ -107,7 +107,7 @@ In Claude Desktop, open Settings, then the Developer tab, and choose Edit Config
 {
   "mcpServers": {
     "loupe": {
-      "command": "/path/to/loupe/.venv/bin/loupe",
+      "command": "/path/to/loupe-env/bin/loupe",
       "args": ["mcp"]
     }
   }

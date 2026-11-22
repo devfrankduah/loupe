@@ -1,6 +1,6 @@
 # Use loupe from Python
 
-`scan()` runs loupe's checks on a page from Python and returns what the page hides from people. Install loupe from this repository as the README's quickstart does. The package is `loupe-scan`, imported as `loupe_scan`. It's typed, and it ships a `py.typed` marker, so mypy and other type checkers read its annotations.
+`scan()` runs loupe's checks on a page from Python and returns what the page hides from people. Install it with `pip install loupe-scan`, as the README's quickstart does. The package is `loupe-scan`, imported as `loupe_scan`. It's typed, and it ships a `py.typed` marker, so mypy and other type checkers read its annotations.
 
 ```
 from loupe_scan import scan

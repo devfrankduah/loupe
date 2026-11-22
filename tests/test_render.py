@@ -441,5 +441,5 @@ def test_a_page_that_never_painted_says_the_trace_saw_two_moments_only() -> None
 
 
 def test_the_install_hints_install_from_the_repository() -> None:
-    assert PLAYWRIGHT_INSTALL_HINT == "from the loupe folder, run pip install -e '.[render]' && playwright install chromium"
+    assert PLAYWRIGHT_INSTALL_HINT == "run pip install 'loupe-scan[render]' && playwright install chromium"
     assert CHROMIUM_INSTALL_HINT == "playwright install chromium"

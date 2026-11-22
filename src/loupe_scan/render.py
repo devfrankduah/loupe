@@ -81,8 +81,8 @@ BROWSER_ENDPOINT_VARIABLE: Final[str] = "BRIGHTDATA_BROWSER_WSS"
 # rendered scan drops the static guesses about them and keeps its own result.
 SUPERSEDED_BY_RENDERING: Final[frozenset[Kind]] = frozenset({Kind.HIDDEN_ATTRIBUTE, Kind.INLINE_STYLE, Kind.STYLESHEET})
 
-# loupe installs from its repository until it's published, and "loupe" on PyPI is a different package.
-PLAYWRIGHT_INSTALL_HINT: Final[str] = "from the loupe folder, run pip install -e '.[render]' && playwright install chromium"
+# "loupe" on PyPI is a different package, so the hint names loupe-scan.
+PLAYWRIGHT_INSTALL_HINT: Final[str] = "run pip install 'loupe-scan[render]' && playwright install chromium"
 CHROMIUM_INSTALL_HINT: Final[str] = "playwright install chromium"
 # Chromium behind the public-only proxy is started with these. WebRTC sends UDP itself, which an HTTP proxy never
 # sees, so a page could otherwise send STUN to an address on this machine's network and learn from the answer what's
