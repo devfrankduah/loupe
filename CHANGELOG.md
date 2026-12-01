@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `scripts/scan_for_secrets.py` checks a diff, and any results files, for the Bright Data token, any part of the browser endpoint, the home directory's path and anything listed in `LOUPE_PRIVATE_STRINGS`, before a push. It says where each hit is and never prints or writes the value, and a test plants each kind of value and checks it's caught. CONTRIBUTING.md says how to run it.
 - The README, `docs/mcp.md`, `docs/python.md` and the install hints loupe prints install `loupe-scan` from PyPI, where they used to install it from a clone of this repository. The test that kept PyPI out of install instructions until the first release is gone, and the one against installing `loupe`, an unrelated package, stays.
 
 ## 0.2.0 (27 November 2026)

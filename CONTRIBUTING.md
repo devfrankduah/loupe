@@ -21,7 +21,7 @@ The `render` extra and Chromium are only needed for the rendered tests, and the 
 
 ```
 pytest
-mypy --strict src tests harness scripts/build_harness_pages.py
+mypy --strict src tests harness scripts/build_harness_pages.py scripts/scan_for_secrets.py
 ```
 
 The tests run on the local backend against fixtures served from 127.0.0.1 and never need a Bright Data token. `tests/conftest.py` removes `BRIGHTDATA_API_TOKEN` and `BRIGHTDATA_BROWSER_WSS` from every test's environment, so a token in your shell can't reach a test run, and it fails any test that tries to connect beyond this machine.
@@ -67,6 +67,14 @@ Pages change, so the smallest HTML that reproduces it helps a lot.
 ## Secrets
 
 Never commit `.env`, and never put a Bright Data token or Browser API endpoint in code, tests, results, screenshots, issues or pull requests. The endpoint carries a password. `.gitignore` excludes `.env` and GitHub's push protection is on for this repo, but neither catches a value pasted into a test or a comment. If you commit one by mistake, revoke it in the Bright Data control panel first, then say so in a [private report](https://github.com/devfrankduah/loupe/security/advisories/new).
+
+`scripts/scan_for_secrets.py` checks what you're about to push. It looks for the token, the whole endpoint and each of its parts, your home directory's path, and anything you list in `LOUPE_PRIVATE_STRINGS`, one value per line, such as a personal email address. It reads the token and the endpoint from the environment, so load `.env` first. Give it the diff, then any results files you changed. It prints the file and line of each hit, never the value, and exits 1 on any:
+
+```
+set -a; source .env; set +a
+git diff origin/main..HEAD > /tmp/outgoing.diff
+python scripts/scan_for_secrets.py /tmp/outgoing.diff
+```
 
 ## Re-record the demo GIF
 
