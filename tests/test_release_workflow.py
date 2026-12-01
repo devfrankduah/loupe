@@ -70,7 +70,9 @@ def test_no_script_has_an_expression_pasted_into_it() -> None:
     assert all("${{" not in block for block in blocks)
 
 
-@pytest.mark.parametrize(("tag", "passes"), [("v0.2.0", True), ("0.2.0", False), ("v0.2.1", False), ("v0.2.0; true", False)])
+@pytest.mark.parametrize(
+    ("tag", "passes"), [("v{version}", True), ("{version}", False), ("v{version}.1", False), ("v{version}; true", False)]
+)
 def test_the_tag_check_passes_only_the_packages_own_version(tag: str, passes: bool) -> None:
     bash = shutil.which("bash")
     if bash is None:
@@ -81,7 +83,7 @@ def test_the_tag_check_passes_only_the_packages_own_version(tag: str, passes: bo
     result = subprocess.run(
         [bash, "-e", "-c", script.replace("python -I", "python3 -I")],
         cwd=ROOT,
-        env={"TAG": tag.replace("0.2.0", __version__), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"},
+        env={"TAG": tag.format(version=__version__), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"},
         capture_output=True,
         text=True,
     )

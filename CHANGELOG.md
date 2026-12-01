@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (30 November 2026)
 
-- `docs/ci.md`'s workflows use the action at `v0.2.1`, where they followed `main`, with a line on moving to a newer release.
-- The package's PyPI page links to the project's site, docs, source, issues and changelog, and its classifiers give the development status (beta), macOS and Linux, Python 3.10 to 3.13, and its topics. It has no licence classifier, since setuptools refuses one alongside the SPDX `license = "MIT"`, which PyPI shows already.
-- `scripts/scan_for_secrets.py` checks a diff, and any results files, for the Bright Data token, any part of the browser endpoint, the home directory's path and anything listed in `LOUPE_PRIVATE_STRINGS`, before a push. It says where each hit is and never prints or writes the value, and a test plants each kind of value and checks it's caught. CONTRIBUTING.md says how to run it.
+Install instructions, package metadata and docs. What loupe finds, and how, is unchanged.
+
 - The README, `docs/mcp.md`, `docs/python.md` and the install hints loupe prints install `loupe-scan` from PyPI, where they used to install it from a clone of this repository. The test that kept PyPI out of install instructions until the first release is gone, and the one against installing `loupe`, an unrelated package, stays.
+- The package's PyPI page links to the project's site, docs, source, issues and changelog, and its classifiers give the development status (beta), macOS and Linux, Python 3.10 to 3.13, and its topics. It has no licence classifier, since setuptools refuses one alongside the SPDX `license = "MIT"`, which PyPI shows already.
+- `docs/ci.md`'s workflows use the action at `v0.2.1`, where they followed `main`, with a line on moving to a newer release.
+- `scripts/scan_for_secrets.py` checks a diff, and any results files, for the Bright Data token, any part of the browser endpoint, the home directory's path and anything listed in `LOUPE_PRIVATE_STRINGS`, before a push. It says where each hit is and never prints or writes the value, and a test plants each kind of value and checks it's caught. CONTRIBUTING.md says how to run it.
 
 ## 0.2.0 (27 November 2026)
 
