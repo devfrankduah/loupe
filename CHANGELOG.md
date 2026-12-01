@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A public-only fetch, as `loupe mcp` makes, tries the next address that passed its check when one times out, where it used to give up at the first. On a network where some of a site's IPv6 addresses never answer, as three of github.io's four didn't from one network on 30 November, `loupe mcp` failed to fetch pages the command fetched. The connect timeout covers all the addresses together: each attempt but the last gets half the time left, as curl does, so a page's time limit still holds. It still connects only to addresses that passed the check.
+
 ## 0.2.1 (30 November 2026)
 
 Install instructions, package metadata and docs. What loupe finds, and how, is unchanged.

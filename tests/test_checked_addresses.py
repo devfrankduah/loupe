@@ -10,20 +10,24 @@ check.
 from __future__ import annotations
 
 import shutil
+import socket
 import ssl
 import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import io
 
 import pytest
 import requests
+import urllib3.util.connection
 
-from loupe_scan.local_fetch import CheckedAddresses, FetchError, LocalFetcher, checked_session
+from loupe_scan.local_fetch import CheckedAddresses, FetchError, FetchLimits, LocalFetcher, checked_session
 
 from .conftest import NetworkAccessError
 from .fakes import make_response
@@ -57,6 +61,106 @@ def test_each_checked_address_is_tried_in_turn() -> None:
         # Nothing listens on ::1 at this port, so the second address is the one that answers.
         checked.remember("rebind.test", port, ["::1", "127.0.0.1"])
         assert checked_session(checked).get(f"http://rebind.test:{port}/page", timeout=5).status_code == 200
+
+
+# Public addresses that never answer: the fake below times out every attempt on them, so nothing is sent anywhere.
+SILENT = ("93.184.216.34", "2606:2800:21f:cb07:6820:80da:af6b:8b2c", "93.184.216.35")
+
+
+def _silent_addresses(monkeypatch: pytest.MonkeyPatch, *, wait: float = 0) -> list[tuple[str, float]]:
+    """Make each attempt on a SILENT address time out, after wait times its timeout, and record every attempt's
+    address and the time it was given."""
+    attempts: list[tuple[str, float]] = []
+    real = urllib3.util.connection.create_connection
+
+    def create_connection(address: tuple[str, int], timeout: Any = None, *args: Any, **kwargs: Any) -> socket.socket:
+        attempts.append((address[0], timeout))
+        if address[0] in SILENT:
+            time.sleep(timeout * wait)
+            raise TimeoutError("timed out")
+        return real(address, timeout, *args, **kwargs)
+
+    monkeypatch.setattr(urllib3.util.connection, "create_connection", create_connection)
+    return attempts
+
+
+def test_an_address_that_times_out_is_followed_by_the_next_checked_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = _silent_addresses(monkeypatch)
+    with serve_routes({"/page": html_route("<p>ok</p>")}) as site:
+        port = int(site.base_url.rsplit(":", 1)[1])
+        checked = CheckedAddresses()
+        checked.remember("rebind.test", port, [SILENT[0], "127.0.0.1"])
+        assert checked_session(checked).get(f"http://rebind.test:{port}/page", timeout=4).status_code == 200
+    assert [address for address, _ in attempts] == [SILENT[0], "127.0.0.1"]
+    # The first gets half the connect time, and the last whatever remains.
+    assert attempts[0][1] == pytest.approx(2, abs=0.1)
+    assert attempts[1][1] == pytest.approx(4, abs=0.1)
+
+
+def test_when_every_address_fails_the_request_gets_one_error_and_no_other_address_is_tried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attempts = _silent_addresses(monkeypatch)
+    checked = CheckedAddresses()
+    checked.remember("rebind.test", 80, list(SILENT))
+    with pytest.raises(requests.ConnectTimeout, match=r"Connection to rebind\.test timed out"):
+        checked_session(checked).get("http://rebind.test/page", timeout=3)
+    assert [address for address, _ in attempts] == list(SILENT)
+
+
+def test_when_every_address_refuses_the_error_says_it_couldnt_connect() -> None:
+    with serve_routes({"/page": html_route("<p>ok</p>")}) as site:
+        port = int(site.base_url.rsplit(":", 1)[1])
+    # The server has stopped, so nothing listens on either address.
+    checked = CheckedAddresses()
+    checked.remember("rebind.test", port, ["::1", "127.0.0.1"])
+    with pytest.raises(requests.ConnectionError, match="Failed to establish a new connection") as caught:
+        checked_session(checked).get(f"http://rebind.test:{port}/page", timeout=3)
+    assert not isinstance(caught.value, requests.ConnectTimeout)
+
+
+def test_every_attempt_together_stays_within_the_connect_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = _silent_addresses(monkeypatch, wait=1)
+    checked = CheckedAddresses()
+    checked.remember("rebind.test", 80, list(SILENT))
+    started = time.monotonic()
+    with pytest.raises(requests.ConnectTimeout):
+        checked_session(checked).get("http://rebind.test/page", timeout=0.6)
+    assert time.monotonic() - started < 0.9
+    assert [address for address, _ in attempts] == list(SILENT)
+    assert sum(given for _, given in attempts) <= 0.61
+
+
+def test_an_attempt_that_overruns_its_time_leaves_none_for_the_rest(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A system slow to give up on a connection can take longer than it was given.
+    attempts = _silent_addresses(monkeypatch, wait=2.5)
+    checked = CheckedAddresses()
+    checked.remember("rebind.test", 80, list(SILENT))
+    with pytest.raises(requests.ConnectTimeout):
+        checked_session(checked).get("http://rebind.test/page", timeout=0.4)
+    assert [address for address, _ in attempts] == [SILENT[0]]
+
+
+def test_a_page_whose_addresses_never_answer_fails_within_its_own_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    attempts = _silent_addresses(monkeypatch, wait=1)
+    fetcher = LocalFetcher(
+        respect_robots=False,
+        public_only=True,
+        resolve=lambda host, port: list(SILENT),
+        limits=FetchLimits(connect_timeout_seconds=10, total_seconds=0.6),
+    )
+    started = time.monotonic()
+    with pytest.raises(FetchError, match=r"^Fetching https://bakery\.example/ failed: it took more than 0\.6 s$"):
+        fetcher.fetch_html("https://bakery.example/")
+    assert time.monotonic() - started < 0.9
+    assert [address for address, _ in attempts] == list(SILENT)
+
+
+def test_a_page_whose_addresses_all_time_out_says_it_couldnt_connect(monkeypatch: pytest.MonkeyPatch) -> None:
+    _silent_addresses(monkeypatch)
+    fetcher = LocalFetcher(respect_robots=False, public_only=True, resolve=lambda host, port: list(SILENT))
+    with pytest.raises(FetchError, match=r"^Fetching https://bakery\.example/ failed: couldn't connect within 10 s$"):
+        fetcher.fetch_html("https://bakery.example/")
 
 
 def test_proxy_settings_in_the_environment_are_ignored(monkeypatch: pytest.MonkeyPatch) -> None:

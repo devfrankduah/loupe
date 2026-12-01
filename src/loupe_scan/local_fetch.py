@@ -182,24 +182,40 @@ def _connect_to_checked(connection: urllib3.connection.HTTPConnection, checked: 
         raise urllib3.exceptions.NewConnectionError(
             connection, f"Failed to establish a new connection: {connection.host} wasn't checked"
         )
+    # The connect timeout covers every address together, and _get has already cut it to the page's time left. As curl
+    # does, each attempt but the last gets half of what remains, so one address that never answers, such as an IPv6
+    # address on a network whose IPv6 is broken, leaves time for the next.
+    budget = connection.timeout if isinstance(connection.timeout, (int, float)) else None
+    started = time.monotonic()
     problem: OSError | None = None
-    for address in addresses:
+    timed_out = False
+    for index, address in enumerate(addresses):
+        timeout = connection.timeout
+        if budget is not None:
+            left = budget - (time.monotonic() - started)
+            if left <= 0:
+                timed_out = True
+                break
+            timeout = left if index == len(addresses) - 1 else left / 2
         try:
             sock = urllib3.util.connection.create_connection(
                 (address, connection.port),
-                connection.timeout,
+                timeout,
                 source_address=connection.source_address,
                 socket_options=connection.socket_options,
             )
         except TimeoutError as error:
-            raise urllib3.exceptions.ConnectTimeoutError(
-                connection, f"Connection to {connection.host} timed out. (connect timeout={connection.timeout})"
-            ) from error
+            timed_out, problem = True, error
+            continue
         except OSError as error:
             problem = error
             continue
         sys.audit("http.client.connect", connection, connection.host, connection.port)
         return sock
+    if timed_out:
+        raise urllib3.exceptions.ConnectTimeoutError(
+            connection, f"Connection to {connection.host} timed out. (connect timeout={connection.timeout})"
+        ) from problem
     raise urllib3.exceptions.NewConnectionError(connection, f"Failed to establish a new connection: {problem}")
 
 
