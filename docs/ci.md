@@ -21,8 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      # To update, change v0.2.1 to a newer tag from https://github.com/devfrankduah/loupe/releases, or to a commit's full SHA, which can't be moved.
-      - uses: devfrankduah/loupe@v0.2.1
+      # To update, change v0.2.2 to a newer tag from https://github.com/devfrankduah/loupe/releases, or to a commit's full SHA, which can't be moved.
+      - uses: devfrankduah/loupe@v0.2.2
         with:
           urls: |
             https://example.com/
@@ -72,7 +72,7 @@ To keep the job going when loupe fails the step, so a later step can read the re
 Sites behind bot protection turn the runner away, and those pages exit 2 as blocked. The Bright Data backend can reach them. Store the token as a repository secret and set it in the step's `env`, where loupe reads it:
 
 ```yaml
-      - uses: devfrankduah/loupe@v0.2.1
+      - uses: devfrankduah/loupe@v0.2.2
         env:
           BRIGHTDATA_API_TOKEN: ${{ secrets.BRIGHTDATA_API_TOKEN }}
         with:

@@ -6,7 +6,7 @@ abstract: Finds text on web pages that people can't see but AI agents read, and 
 authors:
   - given-names: Frank
     family-names: Duah
-version: 0.2.1
+version: 0.2.2
 license: MIT
 repository-code: https://github.com/devfrankduah/loupe
 url: https://devfrankduah.github.io/loupe/
