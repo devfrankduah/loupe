@@ -117,8 +117,10 @@ def scan_page(
     *,
     backend: Backend,
     stylesheets: StylesheetSource | None = None,
+    keep_markdown: bool = False,
 ) -> PageReport:
-    """Fetch url's HTML from source and scan the markup. Markdown is compared only when a maker is given.
+    """Fetch url's HTML from source and scan the markup. Markdown is compared only when a maker is given, and kept on
+    the report with keep_markdown.
 
     The stylesheet check reads linked stylesheets only when stylesheets is given to fetch them.
     """
@@ -132,7 +134,7 @@ def scan_page(
     scanned = scan_markup(html, page_url=address, stylesheets=stylesheets)
     page.stylesheet_check = scanned.stylesheets
     page.needs_browser = scanned.needs_browser
-    page.findings = check_findings(scanned.findings, _markdown_for(markdown, url, html, page))
+    page.findings = check_findings(scanned.findings, _markdown_for(markdown, url, html, page, keep=keep_markdown))
     return page
 
 
@@ -185,8 +187,10 @@ def scan_rendered_page(
     *,
     backend: Backend,
     fetcher: LocalFetcher | None = None,
+    keep_markdown: bool = False,
 ) -> PageReport:
-    """Render url, then check what never showed. Markdown is compared only when a maker is given.
+    """Render url, then check what never showed. Markdown is compared only when a maker is given, and kept on the
+    report with keep_markdown.
 
     The local backend's markdown is made from the HTML the site served, the same HTML the markup checks read.
 
@@ -200,7 +204,7 @@ def scan_rendered_page(
     except (PageFetchError, RenderError) as error:
         record_failure(page, error, otherwise=FailureKind.RENDER)
         return page
-    return _check_rendered(page, rendered, markdown)
+    return _check_rendered(page, rendered, markdown, keep_markdown=keep_markdown)
 
 
 def scan_html_once(
@@ -253,10 +257,18 @@ def scan_html_once(
 
 
 def scan_supplied_html(
-    html: str, url: str, *, backend: Backend, markdown: bool, renderer: PageRenderer | None = None
+    html: str,
+    url: str,
+    *,
+    backend: Backend,
+    markdown: bool,
+    renderer: PageRenderer | None = None,
+    keep_markdown: bool = False,
 ) -> PageReport:
     """Scan HTML the caller already has, as the page at url, without fetching url. See scan_html_once."""
-    return scan_html_once(html, url, backend=backend, markdown=markdown, renderer=renderer, supplied=True)
+    return scan_html_once(
+        html, url, backend=backend, markdown=markdown, renderer=renderer, supplied=True, keep_markdown=keep_markdown
+    )
 
 
 def scrub_strings(value: object, scrub: Callable[[str], str]) -> object:
@@ -301,6 +313,9 @@ class ScanSettings:
     # Only the local backend reads robots.txt.
     respect_robots: bool = True
     zone: str = DEFAULT_UNLOCKER_ZONE
+    # Keep each page's markdown on its report, as the Python API does for markdown_without_hidden_text. The command
+    # line leaves it, since a run of many pages would hold every one.
+    keep_markdown: bool = False
 
 
 def _ignore(message: str) -> None:
@@ -368,8 +383,22 @@ class ScanSession:
         if self.settings.render:
             if self._renderer is None:
                 raise RuntimeError("a rendering session scans pages only inside its with block")
-            return scan_rendered_page(self._renderer, self._markdown, url, backend=self.backend, fetcher=self._fetcher)
+            return scan_rendered_page(
+                self._renderer,
+                self._markdown,
+                url,
+                backend=self.backend,
+                fetcher=self._fetcher,
+                keep_markdown=self.settings.keep_markdown,
+            )
         source: HtmlSource | None = self._fetcher if self._fetcher is not None else self._client
         if source is None:
             raise RuntimeError("a session needs a local fetcher or a Bright Data client")
-        return scan_page(source, self._markdown, url, backend=self.backend, stylesheets=self._fetcher)
+        return scan_page(
+            source,
+            self._markdown,
+            url,
+            backend=self.backend,
+            stylesheets=self._fetcher,
+            keep_markdown=self.settings.keep_markdown,
+        )

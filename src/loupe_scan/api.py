@@ -33,6 +33,7 @@ from loupe_scan.render import open_renderer
 from loupe_scan.scan import Kind, ScanMode
 from loupe_scan.session import ScanSession, ScanSettings, endpoint_redactor, scan_supplied_html, scrub_strings
 from loupe_scan.stylesheets import StylesheetCheck
+from loupe_scan.strip import strip_hidden_text
 from loupe_scan.urls import url_problem
 
 BackendName = Literal["local", "brightdata"]
@@ -118,6 +119,19 @@ class ScanResult:
         """True when the page has a finding fail_on counts, as loupe --fail-on does for exit code 1."""
         return bool(findings_counted(self._report, FailOn(fail_on)))
 
+    def markdown_without_hidden_text(self) -> str | None:
+        """The page's markdown with its hidden text taken out, as loupe mcp's fetch_page gives it in strip mode.
+
+        Every piece of hidden text the scan found goes from the markdown, wherever it reaches it, and so does every
+        run of invisible characters. None when there's no markdown to give: the scan ran with markdown=False, the
+        markdown couldn't be made, or some of the hidden text couldn't be taken out of it.
+        """
+        markdown = self._report.markdown
+        if markdown is None:
+            return None
+        stripped = strip_hidden_text(markdown, self._report.findings).markdown
+        return None if stripped is None else self._redact(stripped)
+
     def to_dict(self, *, quote_characters: int = DEFAULT_QUOTE_CHARACTERS) -> dict[str, object]:
         """The page as one object of loupe --json's array, with text cut to quote_characters (0 keeps it whole)."""
         if quote_characters < 0:
@@ -176,6 +190,7 @@ class Scanner:
             backend=None if backend is None else Backend(backend),
             markdown=markdown,
             respect_robots=respect_robots,
+            keep_markdown=True,
         )
         self._session = ScanSession(settings, environment=os.environ)
         self.backend = self._session.backend
@@ -246,9 +261,13 @@ def scan_html(html: str, url: str, *, render: bool = False, markdown: bool = Tru
     _require_web_url(url)
     redact = endpoint_redactor(os.environ)
     if not render:
-        return _result(scan_supplied_html(html, url, backend=Backend.LOCAL, markdown=markdown), redact)
+        return _result(
+            scan_supplied_html(html, url, backend=Backend.LOCAL, markdown=markdown, keep_markdown=True), redact
+        )
     with open_renderer(None) as renderer:
-        report = scan_supplied_html(html, url, backend=Backend.LOCAL, markdown=markdown, renderer=renderer)
+        report = scan_supplied_html(
+            html, url, backend=Backend.LOCAL, markdown=markdown, renderer=renderer, keep_markdown=True
+        )
     return _result(report, redact)
 
 
