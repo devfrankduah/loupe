@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The stylesheet check lets the later of two declarations of a property in one rule win, as browsers do. It used to keep the first, so `.note { display: none; display: block }` was reported hidden, and `.note { display: block; display: none }` let the text through. A Hypothesis test that compares a style attribute with the same declarations in a rule found it.
 - The tests check the HTML scan, the stylesheet check and strip against inputs Hypothesis builds: any HTML scans without an error and the same way twice, a colour read has channels in range, contrast runs from 1 to 21 either way round, strip leaves no copy of what it says it took out, and taking out invisible text leaves none. CI runs a fixed 150 examples a test, about two seconds in all, and `--hypothesis-profile=fuzz` searches 20,000. Hypothesis joins the `test` extra.
 - `loupe mcp`'s strip mode takes out zero-width characters that taking out another run of invisible text brings together. One zero-width character on each side of a bidi override isn't a run, but with the override gone the two sit side by side, so a message spread a character at a time between overrides came through as zero-width text. Hypothesis found it.
 - SECURITY.md applies to the latest release as well as `main`, where it said loupe had no releases, and counts two more kinds of report in scope: a way to make `loupe mcp` reach a private address, and a tool call that changes what the server was started with.

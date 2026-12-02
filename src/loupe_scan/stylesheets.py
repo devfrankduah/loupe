@@ -151,8 +151,9 @@ _NO_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
 )
 
 Specificity = tuple[int, int, int]
-# (important, from the style attribute, specificity, order): the higher key wins, as in the cascade.
-_CascadeKey = tuple[bool, bool, Specificity, int]
+# (important, from the style attribute, specificity, the rule's order, the declaration's place in it): the higher
+# key wins, as in the cascade, so of two declarations of a property in one rule the later wins.
+_CascadeKey = tuple[bool, bool, Specificity, int, int]
 _MOST_SPECIFIC: Final[Specificity] = (1_000_000, 0, 0)
 
 
@@ -1161,12 +1162,13 @@ class StyleCascade:
             return cached
         resolved = _Resolved({}, {})
         for rule in self._matching(element):
-            for declaration in rule.declarations:
+            for position, declaration in enumerate(rule.declarations):
                 key: _CascadeKey = (
                     declaration.important,
                     False,
                     rule.specificity if rule.specificity is not None else _MOST_SPECIFIC,
                     rule.order,
+                    position,
                 )
                 if rule.certain:
                     _keep_highest(resolved.winners, declaration.name, key, declaration.value, True)
@@ -1366,7 +1368,7 @@ class _Resolved:
 
 def _add_style_attribute(winners: dict[str, tuple[_CascadeKey, str, bool]], style: str) -> None:
     for position, declaration in enumerate(parse_declarations(style)):
-        key: _CascadeKey = (declaration.important, True, (0, 0, 0), position)
+        key: _CascadeKey = (declaration.important, True, (0, 0, 0), 0, position)
         _keep_highest(winners, declaration.name, key, declaration.value, False)
 
 

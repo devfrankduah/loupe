@@ -100,9 +100,13 @@ def test_rules_that_dont_hide_the_element_itself_find_nothing(css: str) -> None:
 @pytest.mark.parametrize(
     ("css", "style", "hidden"),
     [
-        # Later wins among equals.
+        # Later wins among equals, within a rule as between rules.
         (".note { display: none } .note { display: block }", "", False),
         (".note { display: block } .note { display: none }", "", True),
+        (".note { display: none; display: block }", "", False),
+        (".note { display: block; display: none }", "", True),
+        (".note { font-size: 0; font: 16px serif }", "", False),
+        ("", "display: none; display: block", False),
         # More specific wins whatever the order.
         ("p.note { display: block } .note { display: none }", "", False),
         (".note { display: none } p { display: block }", "", True),
