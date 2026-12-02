@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from loupe_scan import FailureKind, ScanError, cli, scan, scan_html
-from loupe_scan.urls import url_problem
+from loupe_scan.urls import MAX_URL_CHARACTERS, url_problem
 
 from .route_site import Route, RouteSite, html_route, serve_routes
 
@@ -63,6 +63,19 @@ def test_a_space_or_a_control_character_makes_a_url_invalid(url: str) -> None:
 )
 def test_other_urls_it_cant_fetch_say_why(url: str, problem: str) -> None:
     assert url_problem(url) == f"{url!r} {problem}"
+
+
+def test_a_url_longer_than_loupe_takes_is_refused_without_being_repeated() -> None:
+    longest = "https://example.com/?q=" + "a" * (MAX_URL_CHARACTERS - len("https://example.com/?q="))
+    assert url_problem(longest) is None
+    # A space as well, which would otherwise be the reason given, with the URL quoted.
+    too_long = longest + " b"
+    problem = url_problem(too_long)
+    assert problem == (
+        f"That URL isn't one loupe fetches: it's {MAX_URL_CHARACTERS + 2} characters long, and loupe takes "
+        f"{MAX_URL_CHARACTERS} at most"
+    )
+    assert "aaaa" not in problem
 
 
 @pytest.fixture

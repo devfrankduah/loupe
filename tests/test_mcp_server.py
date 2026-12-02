@@ -41,7 +41,7 @@ from loupe_scan.mcp_server import (  # noqa: E402
 )
 from loupe_scan.session import scan_html_once  # noqa: E402
 from loupe_scan.survival import MarkdownIndex, normalize_words  # noqa: E402
-from loupe_scan.urls import url_problem  # noqa: E402
+from loupe_scan.urls import MAX_URL_CHARACTERS, url_problem  # noqa: E402
 
 from .conftest import FIXTURES  # noqa: E402
 from .fakes import FakeSession, make_response  # noqa: E402
@@ -380,7 +380,16 @@ def test_pages_on_private_addresses_are_refused_unless_the_server_allows_them(ro
 
 
 @pytest.mark.parametrize(
-    "url", ["file:///etc/passwd", "ftp://example.com/", "bakery", "http://[::1", "https://bakery.example https://cafe.example/"]
+    "url",
+    [
+        "file:///etc/passwd",
+        "ftp://example.com/",
+        "bakery",
+        "http://[::1",
+        "https://bakery.example https://cafe.example/",
+        "https://example.com/" + "a" * MAX_URL_CHARACTERS,
+    ],
+    ids=["file", "ftp", "no-scheme", "bad-host", "two-urls", "too-long"],
 )
 def test_only_web_addresses_are_fetched(url: str) -> None:
     for tool in ("fetch_page", "scan_page"):
