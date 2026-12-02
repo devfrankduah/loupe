@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The code is formatted with `ruff format`, in one commit of its own that `.git-blame-ignore-revs` lists for `git blame` to skip, and CI checks the formatting.
 - CI lints the code with ruff, pinned to 0.17.6, on the rules `pyproject.toml` names: pyflakes and pycodestyle's errors. It found an unused import and an f-string with nothing to fill in, both in a test.
 - The colour check reads `rgb()` and `rgba()` only as browsers do: commas between every value with the channels all numbers or all percentages, or spaces between the channels and a slash before the alpha. It used to read `rgb(0 0, 0)`, `rgb(0, 50%, 0)`, `rgb(1., 0, 0)` and channels in another script's digits, which browsers drop, so it could judge text against a colour the page doesn't have.
 - A hiding property set to a value the stylesheet check can't read, such as a typo or `calc(0px)`, no longer decides whether text is hidden, and `loupe mcp`'s auto mode renders a page that has one. A browser drops a value it can't parse and keeps the declaration before it, so `style="display:none; display:x"` hid its text from the markup scan, while `font-size: 0blorp` and `opacity: 0px` were reported hidden though a browser shows them. Lengths and numbers are read only in the ASCII digits CSS uses, and an opacity under 0 counts as 0, as browsers clamp it. A Hypothesis test that puts a value no browser keeps after one that hides found it.

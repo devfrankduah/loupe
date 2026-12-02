@@ -1,0 +1,4 @@
+# Formatting alone, which git blame skips with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+# GitHub skips these in its blame view by itself.
+# Format the code with ruff format
+5961cddc4830237838c5eaa34ce100145e7fbf09
