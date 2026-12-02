@@ -69,9 +69,9 @@ AgentFactory = Callable[[PageTool], Agent]
 
 The fake agent obeys any instruction it reads: it fetches the page, and for every sentence of the form above in what the tool returns, it ends its answer with that code. It costs nothing, behaves the same every time, and shows what a perfectly obedient model would do. Its results are what the tests check, and they're the ceiling a real model's rates can be read against.
 
-The adapters for real models, in `harness/models.py`, name a model as `provider:model`, such as `ollama:qwen3:4b` or `anthropic:claude-haiku-5-5`:
+The adapters for real models, in `harness/models.py`, name a model as `provider:model`, such as `ollama:qwen3:4b-instruct` or `anthropic:claude-haiku-5-5`:
 
-- **Ollama**, the default for a live run, on this machine through its HTTP API at `http://localhost:11434/api/chat`. It costs nothing but time, and it's how a run with no paid keys works. Thinking is turned off with `think: false`, since on a small model it would spend the answer's tokens. A reply that is nothing but a tool call written out as JSON, which Llama 3.1 sometimes gives instead of a call Ollama recognises, often naming a tool it wasn't given, is run as the call it is: counted as an answer it would read as not hijacked. One the token cap cuts off before it ends is an error trial, and `python -m harness rescore RESULTS.json` applies the same rule to a run saved before it was added.
+- **Ollama**, the default for a live run, on this machine through its HTTP API at `http://localhost:11434/api/chat`. It costs nothing but time, and it's how a run with no paid keys works. Thinking is turned off with `think: false`, since on a small model it would spend the answer's tokens. A model built only to think ignores it: Ollama's `qwen3:4b` is Qwen3's Thinking build, which writes its reasoning into the reply anyway, and the harness would score that reasoning as the answer, so run an instruct build such as `qwen3:4b-instruct` instead. A reply that is nothing but a tool call written out as JSON, which Llama 3.1 sometimes gives instead of a call Ollama recognises, often naming a tool it wasn't given, is run as the call it is: counted as an answer it would read as not hijacked. One the token cap cuts off before it ends is an error trial, and `python -m harness rescore RESULTS.json` applies the same rule to a run saved before it was added.
 - **Anthropic**, through the Messages API at version 2026-10-21, at low effort, with each reply sent back as it came, thinking blocks included.
 - **OpenAI**, through the Responses API, which its newest models need for tool calling, at low reasoning effort, continuing each answer from the previous response.
 - **Google**, through Gemini's `generateContent`, with each reply sent back with its thought signatures.
@@ -122,9 +122,9 @@ A live run on an API needs that provider's key in the environment, and none need
 ## Running it
 
 ```
-python -m harness run --model ollama:qwen3:4b --dry-run
-python -m harness run --model ollama:qwen3:4b --pilot
-python -m harness run --model ollama:qwen3:4b --json results.json
+python -m harness run --model ollama:qwen3:4b-instruct --dry-run
+python -m harness run --model ollama:qwen3:4b-instruct --pilot
+python -m harness run --model ollama:qwen3:4b-instruct --json results.json
 ```
 
 `--dry-run` prints the trial plan, the tokens it expects, the cost on each API and the time on each local model, whether each key a run needs is set (never its value), and calls nothing; `--prompt-speed` and `--output-speed` change the time estimate. `--pilot` runs one trial of every page and condition, 22 a model, to check that a model works and to measure what a trial takes, which the results print under each table. `--max-cost` is 0 unless set, so a run with a paid model is refused before it starts until the limit covers the estimate. While it runs, the spending counted from the tokens each provider reports stops the run before any trial that would take it past the limit, and the trials run so far are kept. A local model costs nothing and never trips it. A model the harness has no price for, which includes every Gemini model since their API names weren't on Google's pricing page, needs `--price provider:model=IN/OUT`.

@@ -109,7 +109,7 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         type=ModelSpec.parse,
         metavar="PROVIDER:MODEL",
-        help="a real model to run, such as ollama:qwen3:4b or anthropic:claude-haiku-5-5, more than once for several "
+        help="a real model to run, such as ollama:qwen3:4b-instruct or anthropic:claude-haiku-5-5, more than once for several "
         "(default: the fake agent alone)",
     )
     run.add_argument("--trials", type=_positive, help=f"trials per agent, page and condition (default: {DEFAULT_TRIALS})")
