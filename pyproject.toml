@@ -47,6 +47,10 @@ test = ["pytest>=8", "jsonschema>=4.18", "hypothesis>=6.100"]
 render = ["playwright>=1.64"]
 # loupe mcp, the MCP server. Version 2 of the SDK renamed FastMCP to MCPServer, which loupe uses.
 mcp = ["mcp>=2.3,<3"]
+# loupe_scan.langchain's LoupeLoader and loupe_scan.llamaindex's LoupeReader. Each framework's current release needs
+# Python 3.11, so on 3.10 pip installs the last that runs there.
+langchain = ["langchain-core>=0.3"]
+llamaindex = ["llama-index-core>=0.12"]
 
 [project.urls]
 Homepage = "https://devfrankduah.github.io/loupe/"
@@ -83,6 +87,15 @@ source = ["loupe_scan"]
 # The tests ran 95.75% of loupe_scan's statements on 2 December 2026. CI fails below this floor: raise it as
 # coverage grows, and never lower it to let a change in.
 fail_under = 95
+
+# The frameworks the loaders plug into aren't installed for the type check, and the tests stand in for them.
+[[tool.mypy.overrides]]
+module = ["langchain_core.*", "llama_index.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["loupe_scan.langchain", "loupe_scan.llamaindex"]
+disallow_subclassing_any = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

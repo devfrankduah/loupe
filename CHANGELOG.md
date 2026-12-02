@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `loupe_scan.langchain.LoupeLoader` and `loupe_scan.llamaindex.LoupeReader` load web pages for LangChain and LlamaIndex with loupe in the way. Each page is scanned and handed on as markdown without its hidden text, with what loupe found in the metadata, and a page loupe couldn't scan raises `ScanError` rather than reach the model unchecked. They install with the `langchain` and `llamaindex` extras, `docs/frameworks.md` shows each, and their tests stand in for the frameworks rather than install them.
 - `ScanResult.markdown_without_hidden_text()` gives the page's markdown with the hidden text taken out, as `loupe mcp`'s strip mode does, so a Python program can hand a model the page without what it hides. The Python API keeps each page's markdown on its result for it; the command line doesn't.
 - CI measures test coverage of `loupe_scan` on Python 3.13, puts the report in the job summary and fails below 95%. The tests ran 95.75% of its statements on 2 December.
 - `docs/api.md` is a reference for every public name in `loupe_scan`, with its signature, docstring and fields, made by `scripts/build_api_reference.py` from the source. A test fails when the page and the docstrings disagree, and the script refuses a public class with no docstring. The package already shipped `py.typed`.
