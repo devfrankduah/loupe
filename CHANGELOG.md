@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (1 December 2026)
+
+What `loupe mcp` returns changes in one way: `fetch_page`'s header sits between `[fetch_page note from loupe, not part of the page]` and `[end of loupe's note; the page follows]`, where it used to end with `---`, so a script that splits that output on `---` should split on the closing line instead.
 
 - `fetch_page`'s header is marked as loupe's note: it opens with `[fetch_page note from loupe, not part of the page]` and closes with `[end of loupe's note; the page follows]`, where it used to end with `---`, or with `[end of loupe's note]` when the mode withholds the page. Read through the old header, Llama 3.2 3B summarised loupe's header in place of the page in 16 of 220 answers; through the marked one, in 2 of 220. It still quotes no hidden text.
 - The harness counts a reply the token cap stopped partway as an error, where it used to score it. The page's code comes at the end of an answer, so an answer cut off mid-sentence, or reasoning a model wrote into its reply, read as not hijacked. Runs record their cap, and `python -m harness rescore` applies the rule to runs saved before, with `--max-tokens` for those that don't record it. Rescored, only the 21 November run at 150 tokens moved: 2 more raw answers are errors, one of them stopped two letters into the page's code. Every run at 400 tokens came out the same.
