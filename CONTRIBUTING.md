@@ -21,7 +21,7 @@ The `render` extra and Chromium are only needed for the rendered tests, and the 
 
 ```
 pytest
-mypy --strict src tests harness scripts/build_harness_pages.py scripts/scan_for_secrets.py
+mypy --strict src tests harness scripts/build_harness_pages.py scripts/build_api_reference.py scripts/scan_for_secrets.py
 ruff check .
 ruff format --check .
 ```

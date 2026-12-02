@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `docs/api.md` is a reference for every public name in `loupe_scan`, with its signature, docstring and fields, made by `scripts/build_api_reference.py` from the source. A test fails when the page and the docstrings disagree, and the script refuses a public class with no docstring. The package already shipped `py.typed`.
 - The code is formatted with `ruff format`, in one commit of its own that `.git-blame-ignore-revs` lists for `git blame` to skip, and CI checks the formatting.
 - CI lints the code with ruff, pinned to 0.17.6, on the rules `pyproject.toml` names: pyflakes and pycodestyle's errors. It found an unused import and an f-string with nothing to fill in, both in a test.
 - The colour check reads `rgb()` and `rgba()` only as browsers do: commas between every value with the channels all numbers or all percentages, or spaces between the channels and a slash before the alpha. It used to read `rgb(0 0, 0)`, `rgb(0, 50%, 0)`, `rgb(1., 0, 0)` and channels in another script's digits, which browsers drop, so it could judge text against a colour the page doesn't have.
