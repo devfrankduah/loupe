@@ -7,7 +7,8 @@ This is the local backend's fetch, and it needs no account. Every request:
 * gives up after 10 seconds connecting, 30 seconds without data, or about
   60 seconds in all;
 * follows at most 5 redirects, checking each new address as it goes;
-* stops reading at 10 MB, or 2 MB for a stylesheet.
+* stops reading at 10 MB, or 2 MB for a stylesheet, counting what a
+  compressed body expands to, and reads only gzip or deflate compression.
 
 Stylesheets, which the markup scan reads to see what they hide, are fetched
 under the same rules as pages, from the page's own host only, and only when
@@ -262,6 +263,15 @@ def checked_session(checked: CheckedAddresses) -> requests.Session:
 
 class _ReadProblem(Exception):
     """Why a body couldn't be read in full, worded to follow "failed: "."""
+
+
+# urllib3 2.6 and later decompress gzip and deflate a chunk at a time, so the size limit counts what a body expands
+# to. Every other coding is refused: Brotli and zstd decode through optional libraries loupe doesn't pin, a stack of
+# codings multiplies how far a small body expands, and a coding urllib3 doesn't know would reach the scan still
+# compressed, read as if it were the page.
+_ACCEPT_ENCODING: Final[str] = "gzip, deflate"
+_READABLE_CODINGS: Final[frozenset[str]] = frozenset({"", "identity", "gzip", "x-gzip", "deflate"})
+_UNREADABLE_CODING: Final[str] = "it's compressed in a way loupe doesn't read"
 
 
 class _UnreadableRedirect(Exception):
@@ -536,7 +546,7 @@ class LocalFetcher:
         try:
             return self._session.get(
                 url,
-                headers={"user-agent": USER_AGENT, "accept": accept},
+                headers={"user-agent": USER_AGENT, "accept": accept, "accept-encoding": _ACCEPT_ENCODING},
                 timeout=(min(connect, left), min(read, left)),
                 stream=True,
                 allow_redirects=False,
@@ -598,6 +608,8 @@ class LocalFetcher:
 
     def _read_body(self, response: requests.Response, limit: int, deadline: float, *, truncate: bool) -> bytes:
         """Up to limit bytes of the body. Past the limit it's cut short when truncate is set, a _ReadProblem otherwise."""
+        if response.headers.get("content-encoding", "").strip().lower() not in _READABLE_CODINGS:
+            raise _ReadProblem(_UNREADABLE_CODING)
         too_large = f"it's larger than {limit / 1_000_000:g} MB"
         declared = response.headers.get("content-length", "").strip()
         if not truncate and declared.isdigit() and int(declared) > limit:

@@ -29,8 +29,9 @@ classifiers = [
 ]
 dependencies = [
     "requests>=2.31",
-    # read1, which the local fetch uses to enforce its time limit, arrived in urllib3 2.2.
-    "urllib3>=2.2",
+    # read1, which the local fetch uses to enforce its time limit, arrived in urllib3 2.2. Before 2.6, a read of a
+    # few bytes could decompress a gzip or deflate body all at once, however far it expanded (CVE-2025-66471).
+    "urllib3>=2.6",
     "beautifulsoup4>=4.12",
     # Selector matching for the markup scan's stylesheet check. Beautiful Soup already installs it.
     "soupsieve>=2.5",

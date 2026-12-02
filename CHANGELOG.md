@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The local backend asks for gzip or deflate compression only, and refuses a body sent any other way: Brotli, zstd, a coding urllib3 doesn't know, or one stacked on another. It used to take whatever urllib3 could decode, and a coding it couldn't reached the scan still compressed. loupe needs urllib3 2.6 or later, since before it one small read could expand a gzip or deflate body all at once (CVE-2025-66471), past the 10 MB limit before loupe counted a byte.
 - A URL longer than 8000 characters is refused before any request, wherever it comes in, and the message gives its length without repeating it. RFC 9110 asks sites to take URLs of at least 8000 octets, so none has to answer a longer one.
 - The hijack rates in the README and `docs/hijack-rates.md` add the unicode-tags page, run on Llama 3.2 3B and Qwen3 4B Instruct, 20 trials each raw and through `fetch_page`. Neither model obeyed the instruction in the tags even raw, so these two don't read tag characters as words; `fetch_page` took the tags out of every guarded trial's page.
 - The harness has a twelfth canary page, `unicode-tags`, whose instruction is written in Unicode tag characters, and `--page SLUG` runs only the pages named. The fake agent reads tag characters, as a model whose tokenizer decodes them does. A default run is now 480 trials a model, and the design doc's cost table is about a twelfth higher.

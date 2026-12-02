@@ -6,6 +6,7 @@ import gzip
 import re
 import socket
 import time
+import zlib
 
 import pytest
 import requests
@@ -368,6 +369,46 @@ def test_a_compressed_page_is_decompressed_and_its_size_limit_counts_what_it_exp
         assert len(route.body) < 1000
         with pytest.raises(FetchError, match="larger than 0.001 MB"):
             LocalFetcher(limits=FetchLimits(max_page_bytes=1000)).fetch_html(site.url("/cake"))
+
+
+@pytest.mark.parametrize(
+    ("coding", "body"),
+    [
+        ("br", b"\x1b\x13\x00\xf8\xa5\x88\xd4\x01"),
+        ("zstd", b"(\xb5/\xfd\x00X\x99\x00\x00"),
+        ("compress", b"\x1f\x9d\x90<p>"),
+        ("gzip, gzip", gzip.compress(gzip.compress(b"<p>" + b"x" * 5000 + b"</p>"))),
+    ],
+    ids=["brotli", "zstd", "unix-compress", "stacked"],
+)
+def test_a_body_compressed_other_than_once_with_gzip_or_deflate_is_refused(coding: str, body: bytes) -> None:
+    route = Route(body=body, headers={"content-type": "text/html", "content-encoding": coding})
+    with serve_routes({"/cake": route}) as site:
+        with pytest.raises(FetchError, match="it's compressed in a way loupe doesn't read"):
+            LocalFetcher().fetch_html(site.url("/cake"))
+    assert dict(site.requests)["/cake"]["accept-encoding"] == "gzip, deflate"
+
+
+def test_only_gzip_and_deflate_are_asked_for_even_where_brotli_and_zstd_are_installed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # What requests asks for when the brotli and zstandard libraries are importable.
+    monkeypatch.setattr(requests.utils, "DEFAULT_ACCEPT_ENCODING", "gzip, deflate, br, zstd")
+    with serve_routes({"/cake": html_route(PAGE)}) as site:
+        LocalFetcher().fetch_html(site.url("/cake"))
+    assert dict(site.requests)["/cake"]["accept-encoding"] == "gzip, deflate"
+
+
+def test_a_page_sent_with_deflate_x_gzip_or_identity_is_read() -> None:
+    expanded = b"<p>" + b"x" * 5000 + b"</p>"
+    bodies = {"Deflate": zlib.compress(expanded), "x-gzip": gzip.compress(expanded), "identity": expanded}
+    routes = {
+        f"/{coding}": Route(body=body, headers={"content-type": "text/html", "content-encoding": coding})
+        for coding, body in bodies.items()
+    }
+    with serve_routes(routes) as site:
+        fetcher = LocalFetcher()
+        assert [fetcher.fetch_html(site.url(path)) for path in routes] == [expanded.decode("utf-8")] * len(routes)
 
 
 def test_a_declared_length_over_the_limit_is_refused_before_reading_any_of_it() -> None:

@@ -482,6 +482,10 @@ def test_markdown_past_the_server_limit_is_cut_and_says_so() -> None:
             "the page couldn't be fetched (it isn't an HTML page)",
         ),
         (html_route("<p>x</p>", status=403), "the site turned loupe away, with a 403, a 429 or a challenge page"),
+        (
+            Route(body=b"\x1b\x13\x00\xf8", headers={"content-type": "text/html", "content-encoding": "br"}),
+            "the page couldn't be fetched (it's compressed in a way loupe doesn't read)",
+        ),
     ],
 )
 def test_errors_are_in_loupes_words_never_the_sites(route: Route, said: str) -> None:
