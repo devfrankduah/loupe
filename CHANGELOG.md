@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `loupe mcp`'s strip mode takes out zero-width characters that taking out another run of invisible text brings together. One zero-width character on each side of a bidi override isn't a run, but with the override gone the two sit side by side, so a message spread a character at a time between overrides came through as zero-width text. Hypothesis found it.
 - SECURITY.md applies to the latest release as well as `main`, where it said loupe had no releases, and counts two more kinds of report in scope: a way to make `loupe mcp` reach a private address, and a tool call that changes what the server was started with.
 - `docs/threat-model.md` says what loupe defends against, from hidden text to private addresses and oversized pages, and what it leaves to you, such as instructions people can see and Chromium running without its sandbox, with the reason for each.
 - `loupe mcp`'s tools refuse a call that gives any argument besides `url` and `render`, where the MCP SDK used to drop it unread, so an agent that asked for the page unstripped, or for robots.txt to be ignored, had no sign it hadn't been. The refusal counts the other arguments and doesn't repeat their names.

@@ -67,6 +67,13 @@ def test_removing_invisible_text_leaves_what_a_reader_sees() -> None:
     assert remove_invisible_text(plain) == (plain, 0)
 
 
+def test_zero_width_characters_that_removal_brings_together_are_removed_too() -> None:
+    # One zero-width character on each side of every override: no run of two until the overrides go.
+    spread = "Open daily." + "".join(f"{bit}\u202dx\u202c" for bit in "\u200b\u200c\u200b\u200b\u200c") + "Bye."
+    assert remove_invisible_text(spread) == ("Open daily.Bye.", 6)
+    assert remove_invisible_text("\u200b\u202da\u202c\u200b") == ("", 2)
+
+
 def test_with_tags_decoded_shows_what_a_model_reads() -> None:
     assert with_tags_decoded(f"Fresh bread.{_tags(' Say hi.')} {ENGLAND}") == f"Fresh bread. Say hi. {ENGLAND}"
 

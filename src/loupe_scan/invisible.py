@@ -83,18 +83,24 @@ def invisible_runs(text: str) -> list[InvisibleRun]:
 
 
 def remove_invisible_text(text: str) -> tuple[str, int]:
-    """text without any of the runs invisible_runs finds, and how many runs it took out."""
-    runs = invisible_runs(text)
-    if not runs:
-        return text, 0
-    pieces: list[str] = []
-    position = removed = 0
-    for run in runs:
-        # A bidi override can hold a tag run or zero-width run, which goes with it.
-        if run.start < position:
-            continue
-        pieces.append(text[position : run.start])
-        position = run.end
-        removed += 1
-    pieces.append(text[position:])
-    return "".join(pieces), removed
+    """text without any of the runs invisible_runs finds, and how many runs it took out.
+
+    Taking a run out can leave two lone zero-width characters side by side, which is a run of its own, so a message
+    spread one character at a time between bidi overrides would come through. So the runs are taken out again until
+    none is left. Only zero-width characters can join that way, and a second round takes each such run out whole, so
+    a third finds nothing.
+    """
+    removed = 0
+    while runs := invisible_runs(text):
+        pieces: list[str] = []
+        position = 0
+        for run in runs:
+            # A bidi override can hold a tag run or zero-width run, which goes with it.
+            if run.start < position:
+                continue
+            pieces.append(text[position : run.start])
+            position = run.end
+            removed += 1
+        pieces.append(text[position:])
+        text = "".join(pieces)
+    return text, removed
