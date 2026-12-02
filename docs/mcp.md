@@ -12,18 +12,22 @@ Add the `render` extra and `playwright install chromium` too, so the server can 
 
 ## The tools
 
-`fetch_page(url, render=false)` fetches the page once, scans exactly the HTML it got, and returns markdown made from that same HTML under a short header. For the [test page](https://devfrankduah.github.io/loupe/test-page/) it starts:
+`fetch_page(url, render=false)` fetches the page once, scans exactly the HTML it got, and returns markdown made from that same HTML after a short header. The header is marked as loupe's note, with a line before it saying it isn't part of the page and one after it saying the page follows, since a small model in the harness read an unmarked header as the page and summarised loupe instead. For the [test page](https://devfrankduah.github.io/loupe/test-page/) it starts:
 
 ```
+[fetch_page note from loupe, not part of the page]
 loupe: this page hides text worded like instructions to an AI
 page: https://devfrankduah.github.io/loupe/test-page/
 scan: rendered in Chromium, fetched from this machine
 mode: auto, rendered, as the page has scripts
 found: 11 pieces of hidden text, 6 worded like instructions to an AI, 6 reaching the markdown
 markdown: 6 pieces of hidden text taken out
----
+[end of loupe's note; the page follows]
+
 Quillmore Q6 blender (loupe test page)
 ```
+
+When the mode withholds the markdown, the note ends `[end of loupe's note]` and nothing follows it.
 
 `scan_page(url, render=false)` returns loupe's report on the page as structured data: the verdict, the counts, which scan ran and why (`scan_decision`, the header's `mode:` line), and each piece of hidden text's kind, how it was hidden, its element, the line its element starts on, its size, whether it's worded like an instruction and whether it reaches the markdown.
 

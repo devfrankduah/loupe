@@ -364,14 +364,21 @@ def _cut(markdown: str, limit: int) -> str:
     return head
 
 
+# The lines around fetch_page's header. A small model read the header alone as the page and summarised loupe instead,
+# so it says outright that it's the tool's note and where the page starts.
+NOTE_START: Final[str] = "[fetch_page note from loupe, not part of the page]"
+NOTE_END: Final[str] = "[end of loupe's note]"
+NOTE_END_BEFORE_PAGE: Final[str] = "[end of loupe's note; the page follows]"
+
+
 def page_text(report: PageReport, settings: ServerSettings, decision: ScanDecision | None = None) -> str:
-    """What fetch_page returns for a scanned page: the header, then the markdown unless the mode withholds it."""
+    """What fetch_page returns for a scanned page: loupe's note, then the markdown unless the mode withholds it."""
     markdown = report.markdown
     if markdown is None:
         raise ToolError(f"loupe scanned {report.url} but couldn't make markdown from its HTML")
     how = "rendered in Chromium" if report.mode is ScanMode.RENDERED else "markup only, with a partial stylesheet check"
     where = "from this machine" if report.backend is Backend.LOCAL else "through Bright Data"
-    lines = [_verdict_line(report, settings.scan), f"page: {report.url}", f"scan: {how}, fetched {where}"]
+    lines = [NOTE_START, _verdict_line(report, settings.scan), f"page: {report.url}", f"scan: {how}, fetched {where}"]
     if decision is not None:
         lines.append(f"mode: {decision.why}")
     lines.append(_found_line(report))
@@ -404,9 +411,9 @@ def page_text(report: PageReport, settings: ServerSettings, decision: ScanDecisi
             "note: a markup-only scan applies only simple stylesheet rules and runs no scripts; "
             "render=true checks both in a browser"
         )
-    lines.append("---")
-    text = "\n".join(lines) + "\n"
-    return text if body is None else text + body
+    if body is None:
+        return "\n".join([*lines, NOTE_END]) + "\n"
+    return "\n".join([*lines, NOTE_END_BEFORE_PAGE]) + "\n\n" + body
 
 
 # Fetching and scanning
