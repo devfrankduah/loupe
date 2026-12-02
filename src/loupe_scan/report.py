@@ -12,6 +12,7 @@ from typing import Final
 from loupe_scan._version import __version__
 from loupe_scan.backend import Backend
 from loupe_scan.convert import MarkdownSource
+from loupe_scan.invisible import invisible_runs
 from loupe_scan.render import BrowserSource, Landing, RenderedPage, RenderedText, StaticComparison
 from loupe_scan.scan import Finding, Kind, ScanMode
 from loupe_scan.signals import Signal
@@ -130,9 +131,18 @@ def check_findings(findings: list[Finding], markdown: str | None) -> list[Checke
     if markdown is None:
         return [CheckedFinding(finding, None) for finding in findings]
     index = MarkdownIndex(markdown)
+    # Invisible characters aren't words, so the markdown is searched for the same runs instead.
+    invisible = {run.text for run in invisible_runs(markdown)}
     # A removed value can't be compared: only the placeholder is left.
     return [
-        CheckedFinding(finding, None if finding.value_removed else index.contains(finding.text))
+        CheckedFinding(
+            finding,
+            None
+            if finding.value_removed
+            else finding.text in invisible
+            if finding.kind is Kind.INVISIBLE_UNICODE
+            else index.contains(finding.text),
+        )
         for finding in findings
     ]
 

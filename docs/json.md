@@ -44,10 +44,10 @@ On the terminal the JSON is escaped to ASCII, so text from a page can't reach it
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `mode` | `"static"` or `"rendered"` | Found in the markup, or by the browser. |
-| `kind` | string | `comment`, `hidden-attribute`, `inline-style`, `stylesheet`, `aria-hidden`, `label-attribute`, `meta`, `noscript`, `fallback-content`, `svg-label`, `template` or `rendered-hidden`. |
-| `detail` | string | How it was hidden, such as `display:none` or `alt`. For `rendered-hidden` text that isn't in the page's own document, where it is follows in brackets: `(in a shadow root)`, `(in a frame)`, `(in a shadow root in a frame)`, or `(in a hidden frame)` when the frame's own box can't be seen and the reasons are the frame's. |
+| `kind` | string | `comment`, `hidden-attribute`, `inline-style`, `stylesheet`, `aria-hidden`, `label-attribute`, `meta`, `noscript`, `fallback-content`, `svg-label`, `template`, `invisible-unicode` or `rendered-hidden`. |
+| `detail` | string | How it was hidden, such as `display:none` or `alt`. For `invisible-unicode`, `tag characters`, `zero-width characters` or `bidi override`, followed by `, in alt` or the like for one in an attribute. For `rendered-hidden` text that isn't in the page's own document, where it is follows in brackets: `(in a shadow root)`, `(in a frame)`, `(in a shadow root in a frame)`, or `(in a hidden frame)` when the frame's own box can't be seen and the reasons are the frame's. |
 | `tag` | string | The element it was in. |
-| `text` | string | The hidden text, cut to `--quote-chars` characters (160 unless set; 0 keeps it whole). Per-request meta values such as nonces and CSRF tokens are replaced with a placeholder. |
+| `text` | string | The hidden text, cut to `--quote-chars` characters (160 unless set; 0 keeps it whole). Per-request meta values such as nonces and CSRF tokens are replaced with a placeholder. For `invisible-unicode`, what a model reads: tag characters decoded, the zero-width characters themselves, or an override's letters in the order they're stored. |
 | `text_characters` | integer | Length of the text before it was cut. |
 | `instruction_phrases` | array of strings | The phrases that make it read like an instruction to an AI. Empty when there are none. |
 | `in_markdown` | true, false or null | Whether the text reaches the markdown. null when it wasn't compared: no markdown, or text too short to compare. |

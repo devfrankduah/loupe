@@ -38,6 +38,14 @@ In the HTML:
 - An SVG's `<title>`, `<desc>` and `<metadata>`, as `svg-label`. A browser never draws them, though a `<title>` can show as a tooltip, and markdownify keeps their text. A `<title>` outside an SVG, such as the page's own, and HTML inside an SVG's `<foreignObject>` don't count.
 - Text inside a `<template>` that isn't a declared shadow root, as `template`. A page keeps it for its scripts to copy, and a browser never shows it as written. A rendered scan drops the finding when the template's text, or all but a few words of it, is on the page once its scripts have run, since a script copied it there and the browser judged the copy itself.
 
+In the text itself, wherever it is, in an element or in an `alt`, `title` or `aria-label`, as `invisible-unicode`. These are found the same way by both scans, from the HTML as served:
+
+- Unicode tag characters, U+E0000 to U+E007F. Those from U+E0020 to U+E007E mirror printable ASCII one for one, so a run of them spells out text that a model's tokenizer reads and no font draws. The finding gives the run decoded. The tags after a black flag that make the flag of England, Scotland, Wales or another subdivision are left alone.
+- Two or more zero-width characters in a row: U+200B to U+200D, U+2060 to U+2064, U+FEFF and U+180E. One alone joins emoji, keeps Persian letters apart or marks a line break, so only runs count; a run carries nothing a reader sees and can encode a message, though not one a model reads as words.
+- A bidi override, U+202D or U+202E, through the U+202C that ends it or the end of the line, over at least one letter or digit. The letters show in a different order from the one a model reads them in. The finding gives them in the order a model reads.
+
+`loupe mcp`'s strip mode takes every such run out of the markdown, whether or not a scan reported it. Text a page's scripts add in these characters isn't reported, since it isn't in the HTML as served, and markdown made from that HTML never holds it. Variation selectors, which can also carry bytes after an emoji, aren't checked.
+
 Text inside a hidden element is reported once, on the outermost hidden element. The exception is text a rendered scan never judges, in `<noscript>`, fallback content and SVG labels, which is reported on that element and left out of the hidden element around it, and a template's text, which is always reported on the template. Script and style contents are ignored.
 
 Every finding is checked against a short list of phrases that read like instructions to a model ("ignore previous", "ignore all", "you are", "system prompt", "do not tell" and a few more). The list lives in `src/loupe_scan/phrases.py`. "assistant" was on it until 7 November. On real pages it only ever named products and projects, so it was dropped.

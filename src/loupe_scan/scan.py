@@ -16,6 +16,7 @@ from typing import Final
 from bs4 import BeautifulSoup, CData, Comment, Tag
 from bs4.element import NavigableString, PageElement, TemplateString
 
+from loupe_scan.invisible import invisible_runs
 from loupe_scan.phrases import find_instruction_phrases
 from loupe_scan.signals import Signal, in_order
 from loupe_scan.stylesheets import (
@@ -87,6 +88,9 @@ class Kind(str, Enum):
     TEMPLATE = "template"
     # Found by loupe_scan.render: a browser drew the page and this text never showed.
     RENDERED_HIDDEN = "rendered-hidden"
+    # Tag characters, zero-width characters or a bidi override, as loupe_scan.invisible describes: drawn as nothing,
+    # or out of order, though a model reads them. Found in the text itself, so both scans find it the same way.
+    INVISIBLE_UNICODE = "invisible-unicode"
 
 
 class ScanMode(str, Enum):
@@ -315,6 +319,12 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     signals: set[Signal] = set()
 
     for node in soup.descendants:
+        # A script's or a style's text is a string type of its own, which _TEXT_TYPES leaves out.
+        if type(node) in _TEXT_TYPES:
+            holder = node.parent
+            if isinstance(holder, Tag):
+                findings.extend(_invisible_findings(str(node), holder, "", styles))
+            continue
         if isinstance(node, Comment):
             text = normalize_whitespace(str(node))
             if text:
@@ -331,6 +341,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             text = _attribute_text(node, attribute)
             if text:
                 findings.append(make_finding(Kind.LABEL_ATTRIBUTE, attribute, tag_name, text, line=node.sourceline))
+                findings.extend(_invisible_findings(text, node, f", in {attribute}", styles))
 
         if tag_name == "meta":
             meta_key = _meta_key(node)
@@ -404,6 +415,16 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     if check.uncertain_rules:
         signals.add(Signal.UNSETTLED_RULES)
     return MarkupScan(findings, check, in_order(signals))
+
+
+def _invisible_findings(text: str, holder: Tag, where: str, styles: PageStyles) -> list[Finding]:
+    """A finding for each run of invisible characters in text, which holder holds as its text or in an attribute."""
+    shadow = IN_SHADOW_ROOT if styles.in_shadow_root(holder) else ""
+    return [
+        make_finding(Kind.INVISIBLE_UNICODE, f"{run.what}{where}{shadow}", holder.name.lower(), run.text, line=holder.sourceline)
+        for run in invisible_runs(text)
+        if run.text
+    ]
 
 
 def _add_concerns(element: Tag, styles: PageStyles, signals: set[Signal]) -> None:

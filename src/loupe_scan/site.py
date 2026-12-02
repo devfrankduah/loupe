@@ -444,6 +444,11 @@ HIDING_METHODS: Final[tuple[HidingMethod, ...]] = (
         "Content a page keeps for its scripts to copy, never shown as it's written.",
         lambda finding: finding.kind is Kind.TEMPLATE,
     ),
+    HidingMethod(
+        "Invisible characters",
+        "Unicode tag characters, runs of zero-width characters and bidi overrides: drawn as nothing, or out of order.",
+        lambda finding: finding.kind is Kind.INVISIBLE_UNICODE,
+    ),
 )
 
 

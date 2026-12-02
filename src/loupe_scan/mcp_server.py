@@ -59,6 +59,7 @@ from loupe_scan._version import __version__
 from loupe_scan.backend import Backend, choose_backend
 from loupe_scan.errors import BlockedError, PageFetchError, SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, BrightDataClient
+from loupe_scan.invisible import remove_invisible_text
 from loupe_scan.local_fetch import FetchLimits, LocalFetcher, NonPublicAddressError, RobotsDisallowedError
 from loupe_scan.render import PLAYWRIGHT_INSTALL_HINT, open_renderer
 from loupe_scan.report import DEFAULT_QUOTE_CHARACTERS, CheckedFinding, PageReport, page_result, quote, verdict
@@ -345,7 +346,8 @@ def _to_strip(report: PageReport) -> list[str]:
     texts: list[str] = []
     for item in report.findings:
         finding = item.finding
-        if finding.value_removed:
+        # Invisible characters aren't words to match: remove_invisible_text takes them out.
+        if finding.value_removed or finding.kind is Kind.INVISIBLE_UNICODE:
             continue
         if len(normalize_words(finding.text)) >= MIN_COMPARABLE_CHARACTERS or finding.is_instruction_like:
             texts.append(finding.text)
@@ -393,12 +395,14 @@ def page_text(report: PageReport, settings: ServerSettings, decision: ScanDecisi
         else:
             lines.append("markdown: unchanged, and no hidden text reached it")
     else:
-        stripped = remove_hidden_text(markdown, _to_strip(report))
+        # Every run of invisible characters goes, found or not: none of it is anything a reader sees.
+        visible, invisible = remove_invisible_text(markdown)
+        stripped = remove_hidden_text(visible, _to_strip(report))
         if stripped.remaining:
             lines.append("markdown: withheld, because loupe couldn't take all of the hidden text out of it")
             body = None
-        elif stripped.removed:
-            lines.append(f"markdown: {_pieces(stripped.removed)} taken out")
+        elif stripped.removed or invisible:
+            lines.append(f"markdown: {_pieces(stripped.removed + invisible)} taken out")
             body = stripped.markdown
         else:
             lines.append("markdown: nothing hidden reached it, so it's unchanged")

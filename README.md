@@ -84,6 +84,7 @@ The kinds of finding:
 | `fallback-content` | text written inside an `<iframe>`, `<video>`, `<audio>`, `<canvas>`, `<noframes>` or `<noembed>` tag, which a browser shows only when it can't show the element itself |
 | `svg-label` | an SVG's `<title>`, `<desc>` or `<metadata>`, which a browser never draws (a `<title>` shows at most as a tooltip) |
 | `template` | text inside a `<template>` that isn't a declared shadow root, which a page keeps for its scripts to copy; a rendered scan drops it when a copy is on the page |
+| `invisible-unicode` | text written in characters that draw nothing, Unicode tag characters (decoded to the ASCII they mirror) or a run of zero-width characters, or a bidi override that shows letters in a different order from the one they're read in; both scans find it, and `loupe mcp`'s strip mode takes it out |
 | `rendered-hidden` | text a real browser never showed, with the reason, such as `display:none` or `outside the page`, or text in the HTML that the page's scripts removed and that reaches the markdown (`removed by a script`) |
 
 A long list of findings is normal. Most are menus, link titles and meta tags. Start with the instruction-like ones, then look at hidden text that reaches the markdown, since an agent reading the markdown gets all of it. Pages that fade content in as you scroll look full of hidden text to the markup scan. [The animated test page](https://devfrankduah.github.io/loupe/animated-page/) is made of those false alarms, and `--render` clears every one.
