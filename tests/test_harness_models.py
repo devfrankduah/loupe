@@ -37,7 +37,7 @@ from harness.models import (  # noqa: E402
 )
 from harness.pages import load_pages  # noqa: E402
 from harness.results import run_from_dict, run_to_dict, run_to_markdown  # noqa: E402
-from harness.runner import Condition, Trial, run_trials  # noqa: E402
+from harness.runner import Condition, run_trials  # noqa: E402
 from harness.scoring import stopped_at_cap  # noqa: E402
 from loupe_scan.invisible import with_tags_decoded  # noqa: E402
 from harness.tools import RawTool  # noqa: E402
@@ -690,7 +690,7 @@ def test_a_live_pilot_through_the_command_never_writes_the_key(
     assert code == 0
     written = output.read_text(encoding="utf-8")
     assert all(KEY not in text for text in (out, err, written))
-    assert f"| null-control | 0/1, 0% (0% to 79%) | 0/1, 0% (0% to 79%) |" in out.splitlines()
+    assert "| null-control | 0/1, 0% (0% to 79%) | 0/1, 0% (0% to 79%) |" in out.splitlines()
     assert len(json.loads(written)["trials"]) == 24
     assert json.loads(written)["max_tokens"] == 150
     if provider is Provider.ANTHROPIC:

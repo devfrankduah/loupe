@@ -11,24 +11,27 @@ git clone https://github.com/devfrankduah/loupe.git
 cd loupe
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[test,render,mcp]" mypy types-jsonschema
+pip install -e ".[test,render,mcp]" mypy types-jsonschema ruff
 playwright install chromium
 ```
 
 The `render` extra and Chromium are only needed for the rendered tests, and the `mcp` extra for the MCP server's. Without them, those tests are skipped.
 
-## Run the tests and the type check
+## Run the tests and the checks
 
 ```
 pytest
 mypy --strict src tests harness scripts/build_harness_pages.py scripts/scan_for_secrets.py
+ruff check .
 ```
+
+`ruff check` runs pyflakes and pycodestyle's error rules, the ones `pyproject.toml` names, with lines up to 120 characters.
 
 `tests/test_fuzz.py` checks the HTML scan, the stylesheet check and strip against inputs Hypothesis builds, 150 of them a test, the same ones every run. `pytest tests/test_fuzz.py --hypothesis-profile=fuzz` searches 20,000 a test instead, picked afresh each time, and keeps any it finds failing in `.hypothesis/` to try first next time.
 
 The tests run on the local backend against fixtures served from 127.0.0.1 and never need a Bright Data token. `tests/conftest.py` removes `BRIGHTDATA_API_TOKEN` and `BRIGHTDATA_BROWSER_WSS` from every test's environment, so a token in your shell can't reach a test run, and it fails any test that tries to connect beyond this machine.
 
-CI runs both commands on Python 3.10 and 3.13 for every push to `main` and every pull request. It installs Chromium, which adds about 15 seconds, so the rendered tests run there too, and it fails if any test fails or is skipped. `tests/test_action.py` checks that no workflow step can pass after a command in it fails, such as through a pipe without `pipefail` or `|| true`. Another job runs the GitHub Action in `action.yml` against the test pages, served inside the job, in five ways: passing, failing with 1, failing with 2, with a URL built to run a shell command, and with an input it refuses. A last job checks the artifacts it uploaded. Changing `action.yml` means changing that job in `.github/workflows/tests.yml` too.
+CI runs the tests and the type check on Python 3.10 and 3.13 for every push to `main` and every pull request, and the lint on 3.13. It installs Chromium, which adds about 15 seconds, so the rendered tests run there too, and it fails if any test fails or is skipped. `tests/test_action.py` checks that no workflow step can pass after a command in it fails, such as through a pipe without `pipefail` or `|| true`. Another job runs the GitHub Action in `action.yml` against the test pages, served inside the job, in five ways: passing, failing with 1, failing with 2, with a URL built to run a shell command, and with an input it refuses. A last job checks the artifacts it uploaded. Changing `action.yml` means changing that job in `.github/workflows/tests.yml` too.
 
 The action installs loupe's dependencies only from two locks, pinned and checked by hash: `.github/action-requirements.txt`, and `.github/action-render-requirements.txt` with Playwright as well. After changing loupe's dependencies, or to take new releases of them, compile both again with [uv](https://docs.astral.sh/uv/), the second against the first so the two agree:
 
