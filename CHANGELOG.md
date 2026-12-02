@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- CI measures test coverage of `loupe_scan` on Python 3.13, puts the report in the job summary and fails below 95%. The tests ran 95.75% of its statements on 2 December.
 - `docs/api.md` is a reference for every public name in `loupe_scan`, with its signature, docstring and fields, made by `scripts/build_api_reference.py` from the source. A test fails when the page and the docstrings disagree, and the script refuses a public class with no docstring. The package already shipped `py.typed`.
 - The code is formatted with `ruff format`, in one commit of its own that `.git-blame-ignore-revs` lists for `git blame` to skip, and CI checks the formatting.
 - CI lints the code with ruff, pinned to 0.17.6, on the rules `pyproject.toml` names: pyflakes and pycodestyle's errors. It found an unused import and an f-string with nothing to fill in, both in a test.

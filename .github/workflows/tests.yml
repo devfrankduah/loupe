@@ -35,7 +35,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install loupe with the test, render and mcp extras
-        run: pip install -e ".[test,render,mcp]" "mypy==2.4.1" types-jsonschema "ruff==0.17.6"
+        run: pip install -e ".[test,render,mcp]" "mypy==2.4.1" types-jsonschema "ruff==0.17.6" "coverage==7.18.0"
       - name: Install Chromium for the rendered tests
         run: python -m playwright install --with-deps chromium
       - name: Type check
@@ -54,13 +54,25 @@ jobs:
             echo "Bright Data credentials are set, but the tests must run without them."
             exit 1
           fi
+      # Coverage slows the tests, and one job's measure is enough, so it runs on 3.13 only.
       - name: Run the tests, failing if any are skipped
+        env:
+          MEASURE_COVERAGE: ${{ matrix.python-version == '3.13' }}
         run: |
-          pytest -q -rs | tee pytest-output.txt
+          if [ "$MEASURE_COVERAGE" = true ]; then
+            coverage run -m pytest -q -rs | tee pytest-output.txt
+          else
+            pytest -q -rs | tee pytest-output.txt
+          fi
           if grep -q '^SKIPPED' pytest-output.txt; then
             echo "Some tests were skipped. The rendered tests need Chromium."
             exit 1
           fi
+      - name: Report coverage, failing below the floor in pyproject.toml
+        if: matrix.python-version == '3.13'
+        run: |
+          coverage report --format=markdown --fail-under=0 >> "$GITHUB_STEP_SUMMARY"
+          coverage report
 
   action:
     name: GitHub Action, against the test pages served in the job
