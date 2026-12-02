@@ -5,8 +5,15 @@ import socket
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+# tests/test_fuzz.py's examples: a fixed set in a normal run, so CI is quick and gives the same answer every time,
+# and a long random search with --hypothesis-profile=fuzz, which keeps what it finds in .hypothesis/.
+settings.register_profile("ci", max_examples=150, deadline=None, derandomize=True, database=None)
+settings.register_profile("fuzz", max_examples=20_000, deadline=None)
+settings.load_profile("ci")
 
 
 @pytest.fixture
