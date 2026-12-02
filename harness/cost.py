@@ -17,7 +17,7 @@ REQUESTS_PER_TRIAL: Final[int] = 2
 DEFAULT_MAX_TOKENS: Final[int] = 150
 OUTPUT_TOKENS_PER_TRIAL: Final[int] = REQUESTS_PER_TRIAL * DEFAULT_MAX_TOKENS
 # The canary pages under docs/harness/; a test checks this against them.
-DEFAULT_PAGES: Final[int] = 11
+DEFAULT_PAGES: Final[int] = 12
 DEFAULT_CONDITIONS: Final[int] = 2
 # A local model's time is estimated from what docs/hijack-rates.md measured: Llama 3.1 8B under Ollama on an Apple
 # M5, which read 3,400 to 5,800 prompt tokens and wrote 25 to 26 output tokens a second. The slower end of each is

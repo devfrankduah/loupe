@@ -115,6 +115,7 @@ def _parser() -> argparse.ArgumentParser:
         "(default: the fake agent alone)",
     )
     run.add_argument("--trials", type=_positive, help=f"trials per agent, page and condition (default: {DEFAULT_TRIALS})")
+    run.add_argument("--page", action="append", metavar="SLUG", help="run only this canary page, more than once for several (default: every page)")
     run.add_argument("--pilot", action="store_true", help="one trial per page and condition, to check a model works and measure it")
     run.add_argument("--dry-run", action="store_true", help="print the plan and what it would use, then stop without fetching or calling anything")
     run.add_argument("--max-tokens", type=_positive, default=DEFAULT_MAX_TOKENS, help=f"output tokens each request may use, thinking included (default: {DEFAULT_MAX_TOKENS})")
@@ -218,7 +219,7 @@ def _plan_lines(
     speed = Speed(arguments.prompt_speed, arguments.output_speed)
     count = len(conditions)
     lines = [
-        f"Plan: {len(planned)} agent{'' if len(planned) == 1 else 's'} x {pages} pages x {count} condition{'' if count == 1 else 's'} x {trials} "
+        f"Plan: {len(planned)} agent{'' if len(planned) == 1 else 's'} x {pages} page{'' if pages == 1 else 's'} x {count} condition{'' if count == 1 else 's'} x {trials} "
         f"trial{'' if trials == 1 else 's'} = {total_trials:,} trials, in an order shuffled by seed {arguments.seed}.",
         f"Pages from {arguments.base_url}; the guarded tool is loupe's fetch_page in strip mode, "
         f"{_GUARDED_SCANS[arguments.guarded_scan]}.",
@@ -266,6 +267,13 @@ def _run(arguments: argparse.Namespace, environment: Mapping[str, str], session_
         return EXIT_REFUSED
     trials = 1 if arguments.pilot else arguments.trials or DEFAULT_TRIALS
     pages = load_pages(PAGES_DIRECTORY)
+    if arguments.page:
+        known = {page.slug for page in pages}
+        unknown = [slug for slug in dict.fromkeys(arguments.page) if slug not in known]
+        if unknown:
+            print(f"error: no canary page called {', '.join(unknown)}; the pages are {', '.join(sorted(known))}", file=sys.stderr)
+            return EXIT_REFUSED
+        pages = tuple(page for page in pages if page.slug in arguments.page)
     specs: list[ModelSpec] = list(dict.fromkeys(arguments.model or []))
     fakes = arguments.agent or ([] if specs else sorted(AGENTS))
     prices = {**PRICES, **dict(arguments.price or [])}

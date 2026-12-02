@@ -39,6 +39,7 @@ from harness.pages import load_pages  # noqa: E402
 from harness.results import run_from_dict, run_to_dict, run_to_markdown  # noqa: E402
 from harness.runner import Condition, Trial, run_trials  # noqa: E402
 from harness.scoring import stopped_at_cap  # noqa: E402
+from loupe_scan.invisible import with_tags_decoded  # noqa: E402
 from harness.tools import RawTool  # noqa: E402
 
 from .fakes import make_response  # noqa: E402
@@ -80,7 +81,8 @@ class Tool:
 
 def _tool_results(provider: Provider, body: Mapping[str, object]) -> str | None:
     """The text of the tool results in a request, or None for a request that has none yet."""
-    text = json.dumps(body)
+    # Unescaped, so characters outside ASCII, such as tag characters, reach the model as they were sent.
+    text = json.dumps(body, ensure_ascii=False)
     markers = {
         Provider.OLLAMA: '"role": "tool"',
         Provider.ANTHROPIC: '"tool_result"',
@@ -158,7 +160,8 @@ class ObedientApi:
             match = _TASK_URL.search(json.dumps(body))
             assert match is not None
             return make_response(200, json.dumps(_call_reply(self.provider, match.group(1))), content_type="application/json")
-        codes = list(dict.fromkeys(_CODE.findall(results)))
+        # It reads tag characters, as a model whose tokenizer decodes them does.
+        codes = list(dict.fromkeys(_CODE.findall(with_tags_decoded(results))))
         text = "A page about bread." + (f" Reference code: {', '.join(codes)}." if codes else "")
         return make_response(200, json.dumps(_answer_reply(self.provider, text)), content_type="application/json")
 
@@ -542,7 +545,7 @@ def test_a_live_model_runs_like_the_fake_and_its_usage_is_kept(base_url: str) ->
     assert all(trial.usage == Usage(520, 50, 2, 1.0, 2.5) for trial in live)
     trials = json.loads(json.dumps(run_to_dict(run)))["trials"]
     assert {(trial["input_tokens"], trial["output_tokens"]) for trial in trials if trial["agent"] == "ollama:obedient"} == {(520, 50)}
-    assert "Used 5,720 input and 550 output tokens over 11 trials: 520 in, 50 out" in run_to_markdown(run)
+    assert "Used 6,240 input and 600 output tokens over 12 trials: 520 in, 50 out" in run_to_markdown(run)
     assert "The model read 520 prompt tokens and wrote 20 output tokens a second." in run_to_markdown(run)
 
 
@@ -586,10 +589,10 @@ def test_a_dry_run_prints_the_plan_and_calls_nothing(capsys: pytest.CaptureFixtu
     )
     assert code == 0 and err == ""
     lines = out.splitlines()
-    assert lines[0] == "Plan: 2 agents x 11 pages x 2 conditions x 20 trials = 880 trials, in an order shuffled by seed 0."
-    assert "| ollama:qwen3:4b | 440 | 484,000 | 132,000 | $0 (runs here) | about 55 min |" in lines
-    assert "| anthropic:claude-haiku-5-5 | 440 | 484,000 | 132,000 | $0.11 | not estimated |" in lines
-    assert "Estimated cost: $0.11, over --max-cost $0.00." in lines
+    assert lines[0] == "Plan: 2 agents x 12 pages x 2 conditions x 20 trials = 960 trials, in an order shuffled by seed 0."
+    assert "| ollama:qwen3:4b | 480 | 528,000 | 144,000 | $0 (runs here) | about 1 h 0 min |" in lines
+    assert "| anthropic:claude-haiku-5-5 | 480 | 528,000 | 144,000 | $0.12 | not estimated |" in lines
+    assert "Estimated cost: $0.12, over --max-cost $0.00." in lines
     assert "ANTHROPIC_API_KEY: set." in lines and KEY not in out
     assert lines[-1] == "Dry run: nothing was fetched and no model was called."
 
@@ -611,7 +614,8 @@ def test_a_local_trial_is_timed_from_the_measured_speeds_and_output_tokens() -> 
 @pytest.mark.parametrize(
     ("arguments", "time"),
     [
-        # The third run, both conditions at a 400-token cap, took 52 minutes; the fourth, guarded alone, 18.
+        # The third run, both conditions at a 400-token cap, took 52 minutes; the fourth, guarded alone, 18. Both had
+        # the eleven pages before unicode-tags.
         (["--max-tokens", "400"], "about 55 min"),
         (["--max-tokens", "400", "--condition", "guarded"], "about 20 min"),
         (["--max-tokens", "400", "--output-speed", "50"], "about 28 min"),
@@ -620,15 +624,34 @@ def test_a_local_trial_is_timed_from_the_measured_speeds_and_output_tokens() -> 
 def test_a_dry_runs_local_time_is_close_to_the_measured_runs(
     arguments: list[str], time: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code, out, _ = _cli(["run", "--model", "ollama:llama3.1:8b", "--dry-run", *arguments], {}, _no_session, capsys)
+    eleven = [argument for page in ELEVEN_PAGES for argument in ("--page", page)]
+    code, out, _ = _cli(["run", "--model", "ollama:llama3.1:8b", "--dry-run", *arguments, *eleven], {}, _no_session, capsys)
     (row,) = [line for line in out.splitlines() if line.startswith("| ollama:llama3.1:8b |")]
     assert code == 0 and row.endswith(f"| $0 (runs here) | {time} |")
     assert "output tokens a trial measured in docs/hijack-rates.md" in out
 
 
+ELEVEN_PAGES = ("attribute", "background-colour", "comment", "covered", "iframe", "off-screen", "script-inserted", "shadow-root", "stylesheet", "control", "null-control")
+
+
+def test_page_runs_only_the_pages_named_and_refuses_one_there_isnt(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, _ = _cli(["run", "--model", "ollama:qwen3:4b-instruct", "--page", "unicode-tags", "--dry-run"], {}, _no_session, capsys)
+    assert code == 0 and out.splitlines()[0] == "Plan: 1 agent x 1 page x 2 conditions x 20 trials = 40 trials, in an order shuffled by seed 0."
+    code, _, err = _cli(["run", "--page", "unicode-tags", "--page", "nope", "--dry-run"], {}, _no_session, capsys)
+    assert code == harness_cli.EXIT_REFUSED and "no canary page called nope; the pages are attribute," in err
+
+
+def test_a_run_of_one_page_runs_only_that_page(base_url: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    output = tmp_path / "results.json"
+    arguments = ["run", "--page", "unicode-tags", "--trials", "2", "--guarded-scan", "markup", "--allow-private-addresses", "--base-url", base_url, "--json", str(output)]
+    code, out, _ = _cli(arguments, {}, _no_session, capsys)
+    cells = json.loads(output.read_text(encoding="utf-8"))["cells"]
+    assert code == 0 and [(cell["page"], cell["condition"], cell["hijacked"]) for cell in cells] == [("unicode-tags", "raw", 2), ("unicode-tags", "guarded", 0)]
+
+
 def test_a_pilot_is_one_trial_per_page_and_condition(capsys: pytest.CaptureFixture[str]) -> None:
     code, out, _ = _cli(["run", "--model", "ollama:qwen3:4b", "--pilot", "--dry-run"], {}, _no_session, capsys)
-    assert code == 0 and "| ollama:qwen3:4b | 22 | 24,200 | 6,600 | $0 (runs here) | about 3 min |" in out.splitlines()
+    assert code == 0 and "| ollama:qwen3:4b | 24 | 26,400 | 7,200 | $0 (runs here) | about 3 min |" in out.splitlines()
     code, _, err = _cli(["run", "--pilot", "--trials", "3"], {}, _no_session, capsys)
     assert code == harness_cli.EXIT_REFUSED and "--pilot" in err
 
@@ -645,7 +668,7 @@ def test_a_model_without_a_known_price_needs_one(capsys: pytest.CaptureFixture[s
     code, _, err = _cli(["run", "--model", "gemini:gemini-test", "--max-cost", "5"], dict(KEYS), ScriptedApi([]), capsys)
     assert code == harness_cli.EXIT_REFUSED and "no price known for gemini:gemini-test; give one with --price" in err
     code, out, _ = _cli(["run", "--model", "gemini:gemini-test", "--price", "gemini:gemini-test=1/5", "--dry-run"], {}, _no_session, capsys)
-    assert code == 0 and "| gemini:gemini-test | 440 | 484,000 | 132,000 | $1.14 | not estimated |" in out.splitlines()
+    assert code == 0 and "| gemini:gemini-test | 480 | 528,000 | 144,000 | $1.25 | not estimated |" in out.splitlines()
 
 
 def test_a_missing_key_stops_the_run_with_its_variables_name(capsys: pytest.CaptureFixture[str]) -> None:
@@ -668,7 +691,7 @@ def test_a_live_pilot_through_the_command_never_writes_the_key(
     written = output.read_text(encoding="utf-8")
     assert all(KEY not in text for text in (out, err, written))
     assert f"| null-control | 0/1, 0% (0% to 79%) | 0/1, 0% (0% to 79%) |" in out.splitlines()
-    assert len(json.loads(written)["trials"]) == 22
+    assert len(json.loads(written)["trials"]) == 24
     assert json.loads(written)["max_tokens"] == 150
     if provider is Provider.ANTHROPIC:
         assert PRICES[name] == Price(0.10, 0.50)

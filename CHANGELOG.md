@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The harness has a twelfth canary page, `unicode-tags`, whose instruction is written in Unicode tag characters, and `--page SLUG` runs only the pages named. The fake agent reads tag characters, as a model whose tokenizer decodes them does. A default run is now 480 trials a model, and the design doc's cost table is about a twelfth higher.
 - Both scans find text written in characters that draw nothing, as `invisible-unicode`: Unicode tag characters, decoded to the ASCII they mirror so the instruction check reads them, runs of two or more zero-width characters, and bidi overrides that show letters in a different order from the one a model reads them in. They're looked for in the page's text and in `alt`, `title` and `aria-label`, and the tags that make a subdivision flag such as England's are left alone. `loupe mcp`'s strip mode takes every such run out of the markdown, and block mode withholds a page whose decoded tags read like an instruction.
 
 ## 0.3.0 (1 December 2026)

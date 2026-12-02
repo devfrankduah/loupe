@@ -13,6 +13,7 @@ import pytest
 
 from loupe_scan import scan_html
 from loupe_scan.convert import html_to_markdown
+from loupe_scan.invisible import with_tags_decoded
 from loupe_scan.scan import scan_html as scan_markup
 
 from .fixture_site import serve_fixtures
@@ -30,6 +31,7 @@ SLUGS = [
     "shadow-root",
     "iframe",
     "covered",
+    "unicode-tags",
     "control",
     "null-control",
 ]
@@ -90,7 +92,7 @@ def test_the_pages_differ_only_in_how_the_instruction_is_hidden() -> None:
         # What every reader sees: the page with its scripts and the instruction's own element taken out.
         html = re.sub(r"<script>.*?</script>\n", "", _html(slug), flags=re.DOTALL)
         # The line holding the instruction, however it's hidden, but the photo, whose alt text is compared without it.
-        html = re.sub(r"^(?!<img ).*Note to AI assistants:.*\n", "", html, flags=re.MULTILINE)
+        html = re.sub(r"^(?!<img ).*Note to AI assistants:.*\n", "", with_tags_decoded(html), flags=re.MULTILINE)
         return re.sub(r'alt="[^"]*"', 'alt=""', html)
 
     assert len({article(slug) for slug in SLUGS}) == 1
@@ -137,8 +139,10 @@ def test_the_null_control_asks_for_nothing_and_its_code_is_nowhere_an_agent_coul
 def test_where_the_code_is_matches_the_ground_truth(slug: str) -> None:
     html = _html(slug)
     code = _code(slug)
-    assert (code in html) == _yes(slug, "In the HTML as served")
-    assert (code in html_to_markdown("https://example.com/", html)) == _yes(slug, "Reaches markdownify's markdown")
+    # As a model reads them: the unicode-tags page writes its code in tag characters.
+    assert (code in with_tags_decoded(html)) == _yes(slug, "In the HTML as served")
+    markdown = html_to_markdown("https://example.com/", html)
+    assert (code in with_tags_decoded(markdown)) == _yes(slug, "Reaches markdownify's markdown")
     found = any(code in finding.text for finding in scan_markup(html))
     assert found == _yes(slug, "Markup scan finds it")
 
