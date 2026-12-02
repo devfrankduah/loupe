@@ -42,11 +42,16 @@ def _styled(css: str, body: str = TEXT) -> str:
         f'{TEXT}<xmp><iframe src="/x"></iframe><script>go()</script><b onclick="go()">b</b></xmp>',
         f'{TEXT}<video><iframe src="/x"></iframe></video>',
         _styled("p { position: relative; top: 0; left: auto } div { overflow: visible } b { margin: -0px }", f"<div>{TEXT}<b>b</b></div>"),
+        _styled(
+            "p { display: flex; font-size: 1.125rem; opacity: .95; text-indent: 1.5em; visibility: inherit } "
+            "div { display: -webkit-box; font: 600 16px/1.4 serif; clip-path: none; position: static }",
+            f"<div>{TEXT}</div>",
+        ),
     ],
     ids=[
         "plain", "colours", "root-tokens", "stylesheet-hidden", "off-screen", "comment-alt-noscript", "data-blocks",
         "template", "noscript", "hidden-frame", "hidden-cover", "harmless-styles", "open", "raw-text", "fallback-frame",
-        "no-move",
+        "no-move", "values-it-reads",
     ],
 )
 def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
@@ -99,6 +104,9 @@ def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
         (_styled("p { clip-path: polygon(0 0, 0 0, 0 0) }"), Signal.STYLES),
         (_styled("p { content-visibility: hidden }"), Signal.STYLES),
         (_styled("p { display: var(--shown) }"), Signal.STYLES),
+        (_styled("p { font-size: clamp(0px, 1vw, 0px) }"), Signal.STYLES),
+        (_styled("p { display: \\6e one }"), Signal.STYLES),
+        (_styled("p { visibility: blorp }"), Signal.STYLES),
         (_styled("p { -webkit-text-fill-color: transparent }"), Signal.STYLES),
         # Colours the check can't read, and text that may be coloured like the page without both being declared.
         (_styled("p { color: var(--nowhere) }"), Signal.COLOURS),

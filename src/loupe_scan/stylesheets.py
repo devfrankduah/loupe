@@ -26,10 +26,12 @@ viewport the rendered scan uses never hide anything here, and when one of
 them could show an element another rule hides, the element isn't reported.
 Those are rules inside @supports, @layer, @container and @scope, media
 queries asking about anything but the media type, width, height and
-orientation, and selectors that can't be matched. It doesn't follow
-@import, read stylesheets from other hosts, resolve var() or lay the page
-out, and it can't see what scripts do. A rendered scan checks all of that in
-a real browser.
+orientation, and selectors that can't be matched. A hiding property set to
+a value it can't read, such as calc(), a typo or an escaped keyword, is
+treated the same way, since a browser drops a value it can't parse and keeps
+the declaration before it. It doesn't follow @import, read stylesheets from
+other hosts, resolve var() or lay the page out, and it can't see what
+scripts do. A rendered scan checks all of that in a real browser.
 """
 
 from __future__ import annotations
@@ -61,7 +63,9 @@ OFFSCREEN_THRESHOLD_PX: Final[float] = 1000.0
 # root size and is close enough for deciding whether something is off-screen.
 PX_PER_EM: Final[float] = 16.0
 
-_LENGTH_PATTERN: Final[re.Pattern[str]] = re.compile(r"^([+-]?(?:\d+\.?\d*|\.\d+))([a-z%]*)$")
+# A CSS number, in ASCII digits as CSS writes them: Python's \d takes other scripts' digits too, which no browser reads.
+_CSS_NUMBER: Final[str] = r"[+-]?(?:[0-9]+\.[0-9]+|[0-9]+|\.[0-9]+)(?:e[+-]?[0-9]+)?"
+_LENGTH_PATTERN: Final[re.Pattern[str]] = re.compile(rf"^({_CSS_NUMBER})([a-z%]*)$")
 _OFFSET_PROPERTIES: Final[tuple[str, ...]] = ("left", "top", "right", "bottom")
 # The properties whose values can hide an element. Shorthands are expanded into these.
 HIDING_PROPERTIES: Final[frozenset[str]] = frozenset(
@@ -313,7 +317,9 @@ def hiding_reasons(values: Mapping[str, str]) -> tuple[HidingReason, ...]:
         reasons.append(HidingReason("visibility", ("visibility",), f"visibility:{values['visibility']}"))
     if _is_zero_quantity(values.get("font-size", "")):
         reasons.append(HidingReason("font-size", ("font-size",), "font-size:0"))
-    if _is_zero_quantity(values.get("opacity", "")):
+    # A browser reads an opacity under 0 as 0.
+    opacity = _opacity(values.get("opacity", "1"))
+    if opacity is not None and opacity <= 0:
         reasons.append(HidingReason("opacity", ("opacity",), "opacity:0"))
     positioned = values.get("position") in ("absolute", "fixed")
     if positioned:
@@ -494,6 +500,57 @@ _BLACK: Final[Colour] = (0.0, 0.0, 0.0, 1.0)
 _FADED_BELOW: Final[float] = 0.25
 _NOT_PLACED: Final[frozenset[str]] = frozenset({"static", "initial", "unset", "inherit", "revert", "revert-layer"})
 _NO_OFFSET: Final[frozenset[str]] = frozenset({"auto", "initial", "unset", "inherit", "revert", "revert-layer"})
+_GLOBAL_KEYWORDS: Final[frozenset[str]] = frozenset({"initial", "unset", "inherit", "revert", "revert-layer"})
+_LENGTH_UNITS: Final[frozenset[str]] = frozenset(
+    """px em rem ex ch cap ic lh rlh vw vh vi vb vmin vmax svw svh lvw lvh dvw dvh cqw cqh cqi cqb cqmin cqmax cm mm q
+    in pt pc""".split()
+)
+# The keywords every current browser keeps for these hiding properties.
+_KEYWORDS: Final[dict[str, frozenset[str]]] = {
+    "display": frozenset(
+        """none block inline inline-block flex inline-flex grid inline-grid flow-root contents list-item table
+        inline-table table-row-group table-header-group table-footer-group table-row table-cell table-column-group
+        table-column table-caption -webkit-box -webkit-inline-box""".split()
+    ),
+    "visibility": frozenset({"visible", "hidden", "collapse"}),
+    "position": frozenset({"static", "relative", "absolute", "fixed", "sticky"}),
+}
+_SHAPE: Final[re.Pattern[str]] = re.compile(r"(?:inset|circle|ellipse|polygon|path|rect|xywh|url)\(.*\)")
+
+
+def _readable(name: str, value: str) -> bool:
+    """True when value, for the hiding property name, is one the checks read and every browser keeps.
+
+    Any other value, such as a typo, an escape or a math function, might be one a browser drops, which leaves the
+    declaration before it in force, or one it keeps, which might hide anything. So it never decides on its own: it
+    might apply instead, and the page needs a browser to judge it.
+    """
+    if value in _GLOBAL_KEYWORDS:
+        return True
+    keywords = _KEYWORDS.get(name)
+    if keywords is not None:
+        return value in keywords
+    if name == "opacity":
+        return re.fullmatch(f"{_CSS_NUMBER}%?", value) is not None
+    if name == "clip":
+        return value == "auto" or re.fullmatch(r"rect\(.*\)", value) is not None
+    if name == "clip-path":
+        return value == "none" or _SHAPE.fullmatch(value) is not None
+    # font-size, the offsets and text-indent take a length or a percentage.
+    length = _LENGTH_PATTERN.match(value)
+    if length is not None:
+        number, unit = float(length.group(1)), length.group(2)
+        if unit == "%" or unit in _LENGTH_UNITS:
+            return name != "font-size" or number >= 0
+        return unit == "" and number == 0
+    if name == "font-size":
+        return value in _FONT_SIZE_KEYWORDS
+    return name in _OFFSET_PROPERTIES and value == "auto"
+
+
+def _decides(declaration: Declaration) -> bool:
+    """False for a hiding property's value that, unread, may only apply instead of the winner."""
+    return declaration.name not in HIDING_PROPERTIES or _readable(declaration.name, declaration.value)
 _CLIPPING_OVERFLOW: Final[frozenset[str]] = frozenset({"hidden", "clip", "scroll", "auto"})
 # Text this small or smaller, in px, can't be read; the rendered scan calls under 2px hidden.
 _TINY_TEXT_PX: Final[float] = 4.0
@@ -549,8 +606,8 @@ def _styled_past_judging(values: Callable[[str], list[str]]) -> bool:
         number = float(match.group(1))
         if (pixels is not None and 0 < pixels < _TINY_TEXT_PX) or (pixels is None and 0 < number < (25 if match.group(2) == "%" else 1)):
             return True
-    # A hiding property set with var() could hold anything.
-    return any("var(" in value for name in HIDING_PROPERTIES for value in values(name))
+    # A hiding property set with var(), or to anything else the checks can't read, could hold anything.
+    return any(not _readable(name, value) for name in HIDING_PROPERTIES for value in values(name))
 
 
 def _edges(values: list[str]) -> tuple[str, str, str, str]:
@@ -1188,24 +1245,24 @@ class StyleCascade:
                     rule.order,
                     position,
                 )
-                if rule.certain:
+                if rule.certain and _decides(declaration):
                     _keep_highest(resolved.winners, declaration.name, key, declaration.value, True)
                 else:
                     resolved.alternatives.setdefault(declaration.name, []).append((key, declaration.value))
         style = element.get("style")
         if isinstance(style, str):
-            _add_style_attribute(resolved.winners, style)
+            _add_style_attribute(resolved, style)
         self._resolved[id(element)] = resolved
         return resolved
 
     def hiding(self, element: Tag) -> StyleHiding | None:
         """How element's styles hide it, or None. Only what's certain counts: see the module docstring."""
         if element.name.lower() in _WHOLE_PAGE_ELEMENTS:
-            winners: dict[str, tuple[_CascadeKey, str, bool]] = {}
+            own = _Resolved({}, {})
             style = element.get("style")
             if isinstance(style, str):
-                _add_style_attribute(winners, style)
-            return _decide(winners, {})
+                _add_style_attribute(own, style)
+            return _decide(own.winners, own.alternatives)
         resolved = self._resolve(element)
         decided = _decide(resolved.winners, resolved.alternatives)
         if decided is not None:
@@ -1384,10 +1441,13 @@ class _Resolved:
     alternatives: dict[str, list[tuple[_CascadeKey, str]]]
 
 
-def _add_style_attribute(winners: dict[str, tuple[_CascadeKey, str, bool]], style: str) -> None:
+def _add_style_attribute(resolved: _Resolved, style: str) -> None:
     for position, declaration in enumerate(parse_declarations(style)):
         key: _CascadeKey = (declaration.important, True, (0, 0, 0), 0, position)
-        _keep_highest(winners, declaration.name, key, declaration.value, False)
+        if _decides(declaration):
+            _keep_highest(resolved.winners, declaration.name, key, declaration.value, False)
+        else:
+            resolved.alternatives.setdefault(declaration.name, []).append((key, declaration.value))
 
 
 def _decide(
@@ -1408,9 +1468,9 @@ def _decide(
 
 def style_attribute_hiding_reasons(style: str) -> tuple[str, ...]:
     """The ways a style attribute hides its element on its own, with !important beating a later declaration."""
-    winners: dict[str, tuple[_CascadeKey, str, bool]] = {}
-    _add_style_attribute(winners, style)
-    hiding = _decide(winners, {})
+    own = _Resolved({}, {})
+    _add_style_attribute(own, style)
+    hiding = _decide(own.winners, own.alternatives)
     return () if hiding is None else hiding.reasons
 
 

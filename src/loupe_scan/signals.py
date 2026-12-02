@@ -28,7 +28,7 @@ class Signal(str, Enum):
     # Positioned, transformed or grid-placed elements, negative margins or z-index: what lets one element cover another.
     PLACED = "elements placed where they could cover text"
     # Overflow clipping, low opacity, tiny text, filters, blending, masks, clip shapes, content-visibility, or a hiding
-    # property set with var().
+    # property set with var() or to any other value the stylesheet check can't read.
     STYLES = "styles loupe can't judge without a browser"
     # Text whose colour or background is set in a way it can't read, or that may be coloured like the page itself.
     COLOURS = "colours loupe can't compare without a browser"

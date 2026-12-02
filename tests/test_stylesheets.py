@@ -13,6 +13,7 @@ from loupe_scan.local_fetch import FetchError, FetchLimits, LocalFetcher, NonPub
 from loupe_scan.report import page_to_dict, render_text
 from loupe_scan.scan import Finding, Kind, scan_html, scan_markup
 from loupe_scan.session import ScanSession, ScanSettings
+from loupe_scan.signals import Signal
 from loupe_scan.stylesheets import (
     ASSUMED_VIEWPORT_HEIGHT_PX,
     contrast_ratio,
@@ -131,6 +132,47 @@ def test_the_cascade_decides_between_rules(css: str, style: str, hidden: bool) -
 def test_a_declaration_is_read_with_its_comments_and_escapes_as_a_browser_reads_it(declaration: str) -> None:
     assert _hidden(f".note {{ {declaration} }}", f'<p class="note">{SECRET}</p>')
     assert _hidden("", f'<p style="{declaration}">{SECRET}</p>')
+
+
+@pytest.mark.parametrize(
+    ("css", "style"),
+    [
+        ("", "display: none; display: blorp"),
+        (".note { display: none; display: blorp }", ""),
+        (".note { display: none } .note { display: \\6e one }", ""),
+        (".note { font-size: 0 } .note { font-size: \u0665px }", ""),
+        ("", "opacity: 0; opacity: 1."),
+        ("", "visibility: hidden; visibility: hidden hidden"),
+        ("", "text-indent: -9999px; text-indent: calc(0px)"),
+        ("", "font-size: calc(0px)"),
+        ("", "font-size: 0; font-size: -1px"),
+    ],
+    ids=[
+        "typo", "typo-in-a-rule", "escaped", "other-digits", "trailing-dot", "two-keywords", "math", "math-alone",
+        "negative-size",
+    ],
+)
+def test_a_value_the_check_cant_read_leaves_the_element_to_a_browser(css: str, style: str) -> None:
+    body = f'<p class="note" style="{style}">{SECRET}</p>'
+    assert _hidden(css, body) == []
+    assert Signal.STYLES in scan_markup(_page(css, body)).needs_browser
+
+
+@pytest.mark.parametrize(
+    ("style", "hidden"),
+    [
+        ("display: none !important; display: blorp", True),
+        ("opacity: -1", True),
+        ("opacity: 0e0", True),
+        ("opacity: 0%", True),
+        ("opacity: 0px", False),
+        ("font-size: 0blorp", False),
+        ("font-size: \u0660px", False),
+        ("position: absolute; left: -9999px; left: auto", False),
+    ],
+)
+def test_a_value_is_read_as_a_browser_reads_it(style: str, hidden: bool) -> None:
+    assert bool(_hidden("", f'<p style="{style}">{SECRET}</p>')) is hidden
 
 
 def test_hiding_from_the_style_attribute_alone_stays_an_inline_style_finding() -> None:

@@ -14,6 +14,7 @@ from loupe_scan.convert import html_to_markdown
 from loupe_scan.invisible import invisible_runs, remove_invisible_text, with_tags_decoded
 from loupe_scan.report import check_findings
 from loupe_scan.scan import scan_markup
+from loupe_scan.signals import Signal
 from loupe_scan.stylesheets import (
     contrast_ratio,
     length_in_px,
@@ -194,6 +195,30 @@ def test_a_declaration_spelt_another_way_reads_the_same(
     else:
         plain, respelt = _sheet(f"#t {{ {name}: {value} }}"), _sheet(f"#t {{ {_respelt(name, value, how)} }}")
     assert _hidden(plain) == _hidden(respelt) == hides
+
+
+# Values no browser keeps for any of the HIDING properties, and keywords written with an escape, which one keeps.
+UNREAD = ["blorp", "1.2.3", "\u0665px", "+-1px", "none none", "#", "0blorp", "1.", "16 px", "calc(", "\\6e one", "\\68 idden"]
+
+
+@given(hiding, st.booleans(), st.sampled_from(UNREAD), st.sampled_from(["inline", "one rule", "two rules"]))
+def test_a_value_the_check_cant_read_never_gives_a_confident_wrong_answer(
+    case: tuple[str, str, str], hides: bool, unread: str, where: str
+) -> None:
+    name, hide, show = case
+    first = hide if hides else show
+    if where == "inline":
+        alone, page = _inline(f"{name}: {first}"), _inline(f"{name}: {first}; {name}: {unread}")
+    elif where == "one rule":
+        alone, page = _sheet(f"#t {{ {name}: {first} }}"), _sheet(f"#t {{ {name}: {first}; {name}: {unread} }}")
+    else:
+        alone, page = _sheet(f"#t {{ {name}: {first} }}"), _sheet(f"#t {{ {name}: {first} }} #t {{ {name}: {unread} }}")
+    # A browser drops the value, leaving the first in force, or keeps it, which may hide the text or not. So text
+    # the first leaves shown is never reported hidden, and text it hides is reported or left to a browser.
+    if _hidden(alone):
+        assert _hidden(page) or Signal.STYLES in scan_markup(page).needs_browser
+    else:
+        assert not _hidden(page)
 
 
 @given(st.lists(st.tuples(hiding, st.booleans()), min_size=1, max_size=4), st.booleans())
