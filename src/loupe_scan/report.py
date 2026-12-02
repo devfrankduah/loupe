@@ -42,11 +42,14 @@ class FailureKind(str, Enum):
     BLOCKED = "blocked"
     # robots.txt asked loupe not to fetch the page, or couldn't be read.
     ROBOTS = "robots"
+    # Any other failure to fetch the page.
     FETCH = "fetch"
+    # Any other failure to load the page in the browser.
     RENDER = "render"
 
     @property
     def summary(self) -> str:
+        """The failure as a phrase, such as "the page couldn't be fetched"."""
         return _FAILURE_SUMMARIES[self]
 
 
@@ -115,6 +118,7 @@ class FailOn(str, Enum):
     INSTRUCTIONS = "instructions"
     # Any hidden text at all.
     HIDDEN = "hidden"
+    # Nothing, so loupe exits 0, or 2 when a page couldn't be scanned in full.
     NEVER = "never"
 
 

@@ -54,9 +54,11 @@ class HiddenText:
 
     # The whole text. Per-request meta values such as nonces are replaced with a placeholder.
     text: str
+    # How it was hidden.
     kind: Kind
-    # How it was hidden, such as "display:none" or "alt".
+    # How it was hidden, in more detail, such as "display:none" or "alt".
     detail: str
+    # The name of the element that holds it.
     tag: str
     # STATIC when the markup scan found it, RENDERED when the browser did.
     mode: ScanMode
@@ -67,6 +69,7 @@ class HiddenText:
 
     @property
     def is_instruction_like(self) -> bool:
+        """True when instruction_phrases isn't empty."""
         return bool(self.instruction_phrases)
 
 
@@ -87,11 +90,15 @@ def _hidden_text(item: CheckedFinding, redact: Callable[[str], str]) -> HiddenTe
 class ScanResult:
     """What loupe found on one page. scan() and Scanner.scan() make these."""
 
+    # The page's URL, as given.
     url: str
+    # Which backend fetched it.
     backend: Backend
+    # STATIC for a markup scan, RENDERED when the page was loaded in Chromium.
     mode: ScanMode
     # The plain-English summary the command line prints first. Its wording can change between releases.
     verdict: str
+    # Every piece of hidden text the scan found.
     hidden_text: tuple[HiddenText, ...]
     # The markdown's length, or None when no markdown was compared.
     markdown_characters: int | None

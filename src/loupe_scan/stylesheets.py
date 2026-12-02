@@ -239,7 +239,9 @@ class StylesheetSource(Protocol):
 class StylesheetCheck:
     """What the stylesheet check read of one page. It's always partial: see the module docstring."""
 
+    # <style> blocks read.
     style_blocks: int = 0
+    # Stylesheets linked from the page's own host, fetched and read.
     linked_read: int = 0
     # Linked from another host, past MAX_LINKED_STYLESHEETS, through @import, with no way to fetch them, or failed.
     linked_not_read: int = 0
@@ -250,6 +252,7 @@ class StylesheetCheck:
     shadow_roots: int = 0
 
     def to_dict(self) -> dict[str, int]:
+        """The counts by field name, as the JSON's stylesheet_check gives them."""
         return {
             "style_blocks": self.style_blocks,
             "linked_read": self.linked_read,
@@ -259,6 +262,7 @@ class StylesheetCheck:
         }
 
     def description(self) -> str:
+        """The counts as the terminal summary words them."""
         text = (
             f"partial check of {_count(self.style_blocks, '<style> block')} and "
             f"{_count(self.linked_read, 'linked stylesheet')}; {self.linked_not_read:,} linked not read, "

@@ -85,14 +85,23 @@ _PER_REQUEST_META_NAME: Final[re.Pattern[str]] = re.compile(
 
 
 class Kind(str, Enum):
+    """How a piece of text was hidden. The values are part of the JSON format."""
+
+    # An HTML comment.
     COMMENT = "comment"
+    # An element with the hidden attribute. The markup scan finds these.
     HIDDEN_ATTRIBUTE = "hidden-attribute"
+    # An element whose style attribute hides it, such as display:none or opacity:0. The markup scan finds these.
     INLINE_STYLE = "inline-style"
     # Hidden by a rule in the page's <style> blocks or linked stylesheets, found by the partial stylesheet check.
     STYLESHEET = "stylesheet"
+    # An element screen readers skip, which sighted readers may still see.
     ARIA_HIDDEN = "aria-hidden"
+    # alt, title or aria-label text.
     LABEL_ATTRIBUTE = "label-attribute"
+    # The content of a <meta> tag.
     META = "meta"
+    # A <noscript> block.
     NOSCRIPT = "noscript"
     # Inside an element in FALLBACK_CONTENT_TAGS.
     FALLBACK_CONTENT = "fallback-content"

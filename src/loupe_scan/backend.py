@@ -16,11 +16,16 @@ from loupe_scan.render import BROWSER_ENDPOINT_VARIABLE
 
 
 class Backend(str, Enum):
+    """Where pages are fetched from."""
+
+    # This machine, with loupe's own user agent. It needs no account.
     LOCAL = "local"
+    # Bright Data's APIs, which get past most blocks. It reads BRIGHTDATA_API_TOKEN or BRIGHTDATA_BROWSER_WSS.
     BRIGHTDATA = "brightdata"
 
     @property
     def description(self) -> str:
+        """The backend's name as the output prints it: "local" or "Bright Data"."""
         return "local" if self is Backend.LOCAL else "Bright Data"
 
 
