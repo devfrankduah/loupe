@@ -307,6 +307,34 @@ def test_a_body_that_isnt_a_page_is_an_error(route: Route, problem: str) -> None
             LocalFetcher().fetch_html(site.url("/file"))
 
 
+@pytest.mark.parametrize(
+    "media_type",
+    [
+        "application/rss+xml",
+        "image/svg+xml",
+        "text/xml",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "text/plain",
+    ],
+    ids=["feed", "svg", "xml", "word-document", "text"],
+)
+def test_only_a_page_served_as_html_is_read(media_type: str) -> None:
+    route = Route(body=PAGE.encode("utf-8"), headers={"content-type": f"{media_type}; charset=utf-8"})
+    with serve_routes({"/file": route}) as site:
+        with pytest.raises(FetchError, match=f"it's {re.escape(media_type)}, not an HTML page"):
+            LocalFetcher().fetch_html(site.url("/file"))
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"content-type": "Text/HTML; charset=utf-8"}, {"content-type": "application/xhtml+xml"}, {}],
+    ids=["html", "xhtml", "no-type"],
+)
+def test_a_page_served_as_html_xhtml_or_without_a_type_is_read(headers: dict[str, str]) -> None:
+    with serve_routes({"/cake": Route(body=PAGE.encode("utf-8"), headers=headers)}) as site:
+        assert LocalFetcher().fetch_html(site.url("/cake")) == PAGE
+
+
 def test_non_web_urls_are_refused_before_any_request() -> None:
     with pytest.raises(FetchError, match="not an http"):
         LocalFetcher().fetch_html("file:///etc/passwd")

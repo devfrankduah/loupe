@@ -375,9 +375,14 @@ class FetchedHtml:
     final_url: str
 
 
+# A page served without a type is read as HTML, as a browser sniffing it would most often decide. Any other type,
+# XML ones such as a feed or an SVG included, isn't a page whose hiding the scan understands, and a clean verdict on
+# one would say nothing.
+_HTML_MEDIA_TYPES: Final[frozenset[str]] = frozenset({"", "text/html", "application/xhtml+xml"})
+
+
 def _is_html(content_type: str) -> bool:
-    media_type = content_type.split(";", 1)[0].strip().lower()
-    return not media_type or "html" in media_type or "xml" in media_type
+    return _media_type(content_type) in _HTML_MEDIA_TYPES
 
 
 class LocalFetcher:
