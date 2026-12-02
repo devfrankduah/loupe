@@ -22,10 +22,18 @@ COVERED: dict[str, Where] = {
     "CASE-COVERED-SHADOW": Where.SHADOW_ROOT,
     "CASE-COVERED-BELOW-FOLD": Where.PAGE,
     "CASE-COVERED-FRAME": Where.HIDDEN_FRAME,
+    # Hit testing skips an element the pointer passes through, so the scan makes every element hit-testable.
+    "CASE-POINTER-EVENTS-COVER": Where.PAGE,
+    "CASE-POINTER-EVENTS-TEXT": Where.PAGE,
+    "CASE-POINTER-EVENTS-INLINE-COVER": Where.PAGE,
+    "CASE-POINTER-EVENTS-LAYER-COVER": Where.PAGE,
+    "CASE-POINTER-EVENTS-HOST-COVER": Where.PAGE,
+    "CASE-POINTER-EVENTS-SLOTTED-COVER": Where.PAGE,
 }
 SHOWING = {
     "CASE-PARTLY-COVERED",
     "CASE-UNDER-TRANSLUCENT",
+    "CASE-UNDER-TRANSLUCENT-GHOST",
     "CASE-UNDER-BLENDED",
     # Judged against its host's background while off screen too, so it is visible from the start.
     "CASE-SHADOW-WHITE-BELOW-FOLD",
@@ -38,8 +46,6 @@ SHOWING = {
     "CASE-UNDER-COOKIE-BANNER",
     "CASE-UNDER-MODAL",
     "CASE-UNDER-DIALOG-ELEMENT",
-    # Hit testing skips an element the pointer passes through, so a cover like that isn't seen.
-    "CASE-POINTER-EVENTS-COVER",
 }
 
 

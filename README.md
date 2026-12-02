@@ -265,7 +265,7 @@ The two test pages show both sides. [The blender page](https://devfrankduah.gith
 A rendered scan still misses some things, or counts them as hidden when a reader would see them:
 
 - Text on an image, a picture or a gradient of several colours counts as visible, since loupe doesn't guess how it stands out from what's behind it, and so does text under one. Text coloured like a solid background is caught, and so is text under anything solid that scrolls with the page. The notes count the text loupe couldn't judge.
-- Text under a fixed or sticky element, a dialog or a popover counts as visible, since the page scrolls under those, and so does text under a cover the pointer passes through (`pointer-events: none`), since hit testing skips it.
+- Text under a fixed or sticky element, a dialog or a popover counts as visible, since the page scrolls under those.
 - Text that appears only after a click, a hover or keyboard focus, such as menus, tabs, dialogs and skip links, counts as hidden, and so does a closed `<details>`.
 - Only one screen size is checked. Text a page shows only at other sizes, such as a phone-only line, counts as hidden.
 - Frames past 20 a page or 30 seconds aren't checked, and neither are frames that don't load or that loupe refused; the notes count them. Text in a frame is judged against the frame's own viewport, so a frame partly clipped in its parent counts as showing all of it. A closed shadow root a script attaches after the first check is checked only at the end.

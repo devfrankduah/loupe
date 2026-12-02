@@ -571,11 +571,79 @@
   // Elements that draw pictures, not a colour a style can say.
   const PICTURES = new Set(["IMG", "VIDEO", "CANVAS", "PICTURE", "IFRAME", "EMBED", "OBJECT", "svg"]);
 
+  // Hit testing skips an element with pointer-events:none, so a box painted
+  // over text could set it to stay out of elementsFromPoint, and text could
+  // set it so that nothing over it is seen. So the first hit test of a call
+  // makes every element hit-testable: a stylesheet adopted into the document
+  // and every shadow root, in a cascade layer, so its !important outranks the
+  // page's unlayered rules, and then, for an element a page rule still keeps
+  // at none, its style attribute with !important, which only a shadow root's
+  // own !important rules for its host outrank. endHitTesting() puts all of it
+  // back before the call returns, so no page script runs while it's in place
+  // but a custom element's callback for a change to its style attribute.
+  let restoreHitTesting = null;
+  let hitTestingSheet = null;
+
+  // The document and every shadow root in it, open or closed, nested ones
+  // too, and every element in them.
+  function everyRootAndElement() {
+    const roots = [document];
+    const elements = [];
+    for (let index = 0; index < roots.length; index += 1) {
+      for (const element of roots[index].querySelectorAll("*")) {
+        elements.push(element);
+        const shadow = shadowRootOf(element);
+        if (shadow !== null) roots.push(shadow);
+      }
+    }
+    return { roots, elements };
+  }
+
+  function beginHitTesting() {
+    if (restoreHitTesting !== null) return;
+    if (hitTestingSheet === null) {
+      hitTestingSheet = new CSSStyleSheet();
+      // :host and ::slotted() reach a shadow root's host and the elements
+      // slotted into it, which the shadow root's own rules would outrank.
+      hitTestingSheet.replaceSync(
+        "@layer loupe-hit-testing { *, :host, ::slotted(*) { pointer-events: auto !important; } }",
+      );
+    }
+    const { roots, elements } = everyRootAndElement();
+    const adopted = roots.map((root) => [root, [...root.adoptedStyleSheets]]);
+    const attributes = [];
+    // Set before anything changes, so a failure part way still puts back what was done.
+    restoreHitTesting = () => {
+      for (const [element, style] of attributes) {
+        // Chromium leaves an empty style attribute behind when a style set
+        // through element.style is taken off with removeAttribute alone.
+        element.setAttribute("style", style ?? "");
+        if (style === null) element.removeAttribute("style");
+      }
+      for (const [root, sheets] of adopted) root.adoptedStyleSheets = sheets;
+    };
+    for (const [root, sheets] of adopted) root.adoptedStyleSheets = [...sheets, hitTestingSheet];
+    // An element outside the HTML, SVG and MathML namespaces has no style attribute to set.
+    const stillIgnoring = elements.filter(
+      (element) => element.style !== undefined && getComputedStyle(element).pointerEvents === "none",
+    );
+    for (const element of stillIgnoring) {
+      attributes.push([element, element.getAttribute("style")]);
+      element.style.setProperty("pointer-events", "auto", "important");
+    }
+  }
+
+  function endHitTesting() {
+    const restore = restoreHitTesting;
+    restoreHitTesting = null;
+    if (restore !== null) restore();
+  }
+
   // Every element whose box covers the viewport point x, y, topmost first, as
   // seen from element's own tree, so an element in a shadow root is listed
-  // itself rather than as its host. Elements with pointer-events:none aren't
-  // listed: hit testing skips them.
+  // itself rather than as its host, pointer-events:none or not.
   function stackAt(element, x, y) {
+    beginHitTesting();
     const root = element.getRootNode();
     return (root instanceof ShadowRoot ? root : document).elementsFromPoint(x, y);
   }
@@ -695,7 +763,7 @@
   function pointCover(box, x, y, pass) {
     const stack = stackAt(box, x, y);
     const index = stack.indexOf(box);
-    // Hit testing skipped box, which ignores the pointer, so what's over it can't be told.
+    // Hit testing didn't find box at this point, so what's over it can't be told.
     if (index < 0) return VISIBLE;
     let unknown = false;
     for (let above = 0; above < index; above += 1) {
@@ -1055,6 +1123,8 @@
       } catch (error) {
         watchError = String(error instanceof Error ? error.message : error);
         stopWatching();
+      } finally {
+        endHitTesting();
       }
     };
   }
@@ -1401,6 +1471,19 @@
       return { ...counts, viewport, fetched_images, unjudged_contrast, unjudged_cover, hidden_units, revealed_units };
     },
   };
+
+  // Each call puts back what its hit tests changed before it returns.
+  // settle() waits on the page between frames, and hit-tests nothing.
+  for (const [name, method] of Object.entries(scanner)) {
+    if (name === "settle") continue;
+    scanner[name] = (...args) => {
+      try {
+        return method.apply(scanner, args);
+      } finally {
+        endHitTesting();
+      }
+    };
+  }
 
   globalThis.loupeScanner = scanner;
   return true;

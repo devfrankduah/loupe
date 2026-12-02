@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The rendered scan finds text under a cover the pointer passes through, one with `pointer-events: none`, and text that lets the pointer through under any cover. Hit testing skips such an element, so loupe counted both visible. While it hit-tests, a stylesheet in a cascade layer makes every element take the pointer, and an element whose own `!important` style or a cascade layer of the page's outranks that has its style attribute set. Both are put back before the page's scripts can run. On a page of 25,000 elements the first check takes about 30 ms longer.
 - `loupe_scan.langchain.LoupeLoader` and `loupe_scan.llamaindex.LoupeReader` load web pages for LangChain and LlamaIndex with loupe in the way. Each page is scanned and handed on as markdown without its hidden text, with what loupe found in the metadata, and a page loupe couldn't scan raises `ScanError` rather than reach the model unchecked. They install with the `langchain` and `llamaindex` extras, `docs/frameworks.md` shows each, and their tests stand in for the frameworks rather than install them.
 - `ScanResult.markdown_without_hidden_text()` gives the page's markdown with the hidden text taken out, as `loupe mcp`'s strip mode does, so a Python program can hand a model the page without what it hides. The Python API keeps each page's markdown on its result for it; the command line doesn't.
 - CI measures test coverage of `loupe_scan` on Python 3.13, puts the report in the job summary and fails below 95%. The tests ran 95.75% of its statements on 2 December.

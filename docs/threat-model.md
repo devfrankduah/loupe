@@ -52,7 +52,7 @@ loupe takes out text a reader can't see. An instruction printed on the page is t
 
 ### Hiding loupe's checks miss
 
-Some ways of hiding text get past both scans: text under a picture, under a fixed or sticky element or under a cover the pointer passes through (`pointer-events: none`), text coloured like an image or a gradient behind it, variation selectors that carry bytes after an emoji, and a web font that draws different letters from the characters a model reads. Without rendering, loupe misses more, such as text a script hides. [mcp.md](mcp.md#what-strip-cant-promise) and [hijack-rates.md](hijack-rates.md#what-loupe-does-not-stop) keep the list. SECURITY.md counts these as bugs in the checks, for the hidden-text issue form.
+Some ways of hiding text get past both scans: text under a picture or under a fixed or sticky element, text coloured like an image or a gradient behind it, variation selectors that carry bytes after an emoji, and a web font that draws different letters from the characters a model reads. Without rendering, loupe misses more, such as text a script hides. [mcp.md](mcp.md#what-strip-cant-promise) and [hijack-rates.md](hijack-rates.md#what-loupe-does-not-stop) keep the list. SECURITY.md counts these as bugs in the checks, for the hidden-text issue form.
 
 ### A copy loupe didn't fetch
 
