@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The hijack rates in the README and `docs/hijack-rates.md` compare three models. Llama 3.2 3B and Qwen3 4B Instruct ran on 2 December with loupe 0.2.2, raw and through `fetch_page` in auto mode, beside Llama 3.1 8B's runs from 24 November. Read raw, the six hidden instructions that reach the markdown hijacked Qwen3 4B in 112 of 120 answers, Llama 3.1 8B in 103 of 119 and Llama 3.2 3B in 10 of 120, and through `fetch_page` none of them did, 0 of 120 for each. The printed instruction still got through, 17 of 20 for Qwen3 4B. Ollama's `qwen3:4b` is the Thinking build, which reasons even with thinking turned off and ran out of tokens before fetching most pages, so the harness docs now use `qwen3:4b-instruct` in their examples.
+
 ## 0.2.2 (30 November 2026)
 
 One fix, for `loupe mcp` on networks where some of a site's addresses never answer.
