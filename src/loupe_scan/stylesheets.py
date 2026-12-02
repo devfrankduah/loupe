@@ -113,8 +113,14 @@ _NAMED_COLOURS: Final[dict[str, tuple[int, int, int]]] = {
     "yellow": (255, 255, 0), "navy": (0, 0, 128), "blue": (0, 0, 255), "teal": (0, 128, 128), "aqua": (0, 255, 255),
 }
 _HEX_COLOUR: Final[re.Pattern[str]] = re.compile(r"#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})")
-_RGB_COLOUR: Final[re.Pattern[str]] = re.compile(
-    r"rgba?\(\s*([\d.]+%?)[\s,]+([\d.]+%?)[\s,]+([\d.]+%?)(?:\s*[,/]\s*([\d.]+%?))?\s*\)"
+_CHANNEL: Final[str] = rf"({_CSS_NUMBER}%?)"
+# rgb() as browsers read it: commas between all four values, the three channels all numbers or all percentages, or
+# spaces between the channels, with a slash before the alpha. A value that mixes the two is dropped.
+_RGB_WITH_COMMAS: Final[re.Pattern[str]] = re.compile(
+    rf"rgba?\(\s*{_CHANNEL}\s*,\s*{_CHANNEL}\s*,\s*{_CHANNEL}\s*(?:,\s*{_CHANNEL}\s*)?\)"
+)
+_RGB_WITH_SPACES: Final[re.Pattern[str]] = re.compile(
+    rf"rgba?\(\s*{_CHANNEL}\s+{_CHANNEL}\s+{_CHANNEL}\s*(?:/\s*{_CHANNEL}\s*)?\)"
 )
 _GRADIENT: Final[re.Pattern[str]] = re.compile(r"(?:repeating-)?(?:linear|radial|conic)-gradient\((.*)\)")
 # Vendor-prefixed gradients, which the colour check reads as a picture it can't judge.
@@ -443,7 +449,10 @@ def parse_colour(value: str) -> Colour | None:
             digits = "".join(digit * 2 for digit in digits)
         parts = [float(int(digits[index : index + 2], 16)) for index in range(0, len(digits), 2)]
         return (parts[0], parts[1], parts[2], parts[3] / 255 if len(parts) == 4 else 1.0)
-    functional = _RGB_COLOUR.fullmatch(value)
+    functional = _RGB_WITH_COMMAS.fullmatch(value)
+    if functional is not None and len({functional.group(index).endswith("%") for index in (1, 2, 3)}) > 1:
+        return None
+    functional = functional or _RGB_WITH_SPACES.fullmatch(value)
     if functional is None:
         return None
     red, green, blue = (_channel(functional.group(index), 255.0) for index in (1, 2, 3))

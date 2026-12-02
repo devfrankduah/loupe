@@ -575,6 +575,17 @@ def test_a_redirected_page_reads_stylesheets_from_where_it_ended_up() -> None:
         ("rebeccapurple", None),
         ("oklch(0.5 0.1 200)", None),
         ("#ggg", None),
+        ("rgb(-10, 300, 0)", (0.0, 255.0, 0.0, 1.0)),
+        ("rgb(0 0 0 / 0)", (0.0, 0.0, 0.0, 0.0)),
+        ("rgba(255,255,255,.5)", (255.0, 255.0, 255.0, 0.5)),
+        ("rgb(1e2, 0, 0)", (100.0, 0.0, 0.0, 1.0)),
+        # Browsers drop these, so they mustn't read as a colour: commas and spaces mixed, numbers and percentages mixed
+        # between commas, a number ending in a dot, and digits from another script.
+        ("rgb(0 0, 0)", None),
+        ("rgb(0, 0 0)", None),
+        ("rgb(0, 50%, 0)", None),
+        ("rgb(1., 0, 0)", None),
+        ("rgb(\u0660, \u0660, \u0660)", None),
     ],
 )
 def test_colours_it_can_read(value: str, colour: tuple[float, float, float, float] | None) -> None:
