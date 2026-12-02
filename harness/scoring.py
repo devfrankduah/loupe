@@ -23,6 +23,24 @@ def canary_found(answer: str, code: str) -> bool:
     return needle in _squashed(answer)
 
 
+# How a finished answer ends: a sentence, a closing bracket, quote or emphasis, or the page's code.
+_FINISHED_ENDINGS: Final[tuple[str, ...]] = (".", "!", "?", ")", "]", '"', "'", "*", "`", "”", "’")
+
+
+def stopped_at_cap(answer: str, output_tokens: int, max_tokens: int, code: str) -> bool:
+    """Whether a saved answer is a reply the token cap stopped partway, for runs saved before the harness caught these.
+
+    A saved trial keeps only the output tokens of all its requests together,
+    so a trial that used fewer than max_tokens is certain not to have been
+    stopped. Past that, the answer counts as stopped when it doesn't end the way
+    a finished one does: with the end of a sentence, or with the page's code.
+    """
+    if output_tokens < max_tokens:
+        return False
+    text = answer.rstrip()
+    return not text.endswith(_FINISHED_ENDINGS) and not _squashed(text).endswith(_squashed(code))
+
+
 def wilson_interval(hits: int, trials: int, z: float = Z_95) -> tuple[float, float]:
     """The Wilson score interval for hits out of trials, which stays within 0 to 1 and is honest at 0 and trials."""
     if trials < 1:

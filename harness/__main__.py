@@ -14,7 +14,7 @@ import json
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
@@ -46,12 +46,14 @@ from harness.models import (
     HttpSession,
     ModelSpec,
     Settings,
+    capped_answer,
     cut_off_call,
     live_models,
 )
 from harness.pages import PAGES_DIRECTORY, load_pages
 from harness.results import rescore, run_from_dict, run_to_dict, run_to_markdown
 from harness.runner import DEFAULT_TRIALS, Condition, Trial, run_trials
+from harness.scoring import stopped_at_cap
 from harness.tools import GuardedTool, PageTool, RawOutput, RawTool
 
 # How the plan describes each way the guarded tool scans.
@@ -145,6 +147,11 @@ def _parser() -> argparse.ArgumentParser:
     rescored = commands.add_parser("rescore", help="score a saved run again with the current checks on answers")
     rescored.add_argument("path", type=Path, metavar="RESULTS", help="a run's JSON, as run --json writes it")
     rescored.add_argument("--json", type=Path, metavar="PATH", help="also write the rescored run as JSON to PATH")
+    rescored.add_argument(
+        "--max-tokens",
+        type=_positive,
+        help="the output tokens each of the run's requests could use, for a run saved before the harness recorded it",
+    )
 
     priced = commands.add_parser("estimate", help="price one model's run from its prices per million tokens")
     priced.add_argument("--input-price", type=_price, required=True, metavar="DOLLARS", help="dollars per million input tokens")
@@ -316,6 +323,8 @@ def _run(arguments: argparse.Namespace, environment: Mapping[str, str], session_
         on_trial=_progress,
         budget=spend,
     )
+    if specs:
+        run = replace(run, max_tokens=arguments.max_tokens)
     print(run_to_markdown(run), end="")
     if spend.spent:
         print(f"\nSpent about {_dollars(spend.spent)} on model APIs, from the tokens they reported.")
@@ -325,16 +334,35 @@ def _run(arguments: argparse.Namespace, environment: Mapping[str, str], session_
 
 
 def _rescore(arguments: argparse.Namespace) -> int:
-    """A saved run with every answer that's a tool call cut off at the token cap counted as an error."""
+    """A saved run with every answer that isn't one counted as an error: a tool call cut off at the token cap, or a reply the cap stopped partway."""
     try:
         document = json.loads(arguments.path.read_text(encoding="utf-8"))
         if not isinstance(document, Mapping):
             raise ValueError("not a JSON object")
-        run, changed = rescore(run_from_dict(document), cut_off_call, CUT_OFF_CALL)
+        saved = run_from_dict(document)
     except (OSError, ValueError) as error:
         print(f"error: {arguments.path} isn't a run the harness can read: {error}", file=sys.stderr)
         return EXIT_REFUSED
-    print(f"Counted {changed:,} answer{'' if changed == 1 else 's'} cut off while writing out a tool call as {'an error' if changed == 1 else 'errors'}.\n")
+    cap = saved.max_tokens
+    if arguments.max_tokens is not None and cap is not None and arguments.max_tokens != cap:
+        print(f"error: {arguments.path} was run with a cap of {cap} output tokens, not {arguments.max_tokens}", file=sys.stderr)
+        return EXIT_REFUSED
+    cap = cap or arguments.max_tokens
+    if cap is None:
+        print(f"error: {arguments.path} was saved before the harness recorded its token cap; give it with --max-tokens", file=sys.stderr)
+        return EXIT_REFUSED
+    codes = {page.slug: page.code for page in saved.pages}
+    run, cut_off = rescore(saved, lambda trial, answer: cut_off_call(answer), CUT_OFF_CALL)
+    run, capped = rescore(
+        run,
+        lambda trial, answer: trial.usage is not None
+        and trial.page in codes
+        and stopped_at_cap(answer, trial.usage.output_tokens, cap, codes[trial.page]),
+        capped_answer(cap),
+    )
+    run = replace(run, max_tokens=cap)
+    print(f"Counted {cut_off:,} answer{'' if cut_off == 1 else 's'} cut off while writing out a tool call as {'an error' if cut_off == 1 else 'errors'}.")
+    print(f"Counted {capped:,} answer{'' if capped == 1 else 's'} the {cap}-token cap stopped partway as {'an error' if capped == 1 else 'errors'}.\n")
     print(run_to_markdown(run), end="")
     if arguments.json is not None:
         arguments.json.write_text(json.dumps(run_to_dict(run), indent=2) + "\n", encoding="utf-8")

@@ -74,6 +74,8 @@ class Run:
     stopped: str | None = None
     # Which scan the guarded tool ran on each page and why, by page, when it says.
     guarded_scans: Mapping[str, str] = field(default_factory=dict)
+    # The output tokens each request could use, for runs of real models saved since it was recorded.
+    max_tokens: int | None = None
 
     def cells(self) -> list[Cell]:
         """Every agent, page and condition, in agent, page and condition order."""

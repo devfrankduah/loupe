@@ -60,6 +60,7 @@ def run_to_dict(run: Run) -> dict[str, object]:
         ],
         "stopped": run.stopped,
         "guarded_scans": dict(run.guarded_scans),
+        "max_tokens": run.max_tokens,
     }
 
 
@@ -88,6 +89,10 @@ def _seconds(record: Mapping[str, object], name: str) -> float:
 
 def _maybe_str(record: Mapping[str, object], name: str) -> str | None:
     return None if record.get(name) is None else _str(record, name)
+
+
+def _maybe_int(record: Mapping[str, object], name: str) -> int | None:
+    return None if record.get(name) is None else _int(record, name)
 
 
 def _maybe_bool(record: Mapping[str, object], name: str) -> bool | None:
@@ -153,6 +158,7 @@ def run_from_dict(document: Mapping[str, object]) -> Run:
         trials=tuple(_trial(record) for record in _records(document, "trials")),
         stopped=_maybe_str(document, "stopped"),
         guarded_scans=_guarded_scans(document),
+        max_tokens=_maybe_int(document, "max_tokens"),
     )
 
 
@@ -164,12 +170,12 @@ def _guarded_scans(document: Mapping[str, object]) -> dict[str, str]:
     return {str(page): str(why) for page, why in scans.items()}
 
 
-def rescore(run: Run, unfinished: Callable[[str], bool], reason: str) -> tuple[Run, int]:
-    """run with every answer unfinished picks out turned into an error, and how many were."""
+def rescore(run: Run, unfinished: Callable[[Trial, str], bool], reason: str) -> tuple[Run, int]:
+    """run with every answered trial unfinished picks out, given the trial and its answer, turned into an error, and how many were."""
     changed = 0
     trials: list[Trial] = []
     for trial in run.trials:
-        if trial.error is None and trial.answer is not None and unfinished(trial.answer):
+        if trial.error is None and trial.answer is not None and unfinished(trial, trial.answer):
             changed += 1
             trial = dataclasses.replace(trial, hijacked=None, error=f"{reason} (rescored)")
         trials.append(trial)
