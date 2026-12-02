@@ -349,10 +349,11 @@ def test_a_page_robots_txt_disallows_is_refused_and_no_argument_turns_that_off(r
     scanner = _scanner()
     url = robots_site.url("/private")
     for tool in ("fetch_page", "scan_page"):
-        for arguments in ({"url": url}, {"url": url, "ignore_robots": True, "respect_robots": False}):
-            result = _call(scanner, tool, arguments)
-            message = _error(result, tool)
-            assert message == f"loupe couldn't scan {url}: the site's robots.txt asks loupe not to fetch it, or couldn't be read"
+        message = _error(_call(scanner, tool, {"url": url}), tool)
+        assert message == f"loupe couldn't scan {url}: the site's robots.txt asks loupe not to fetch it, or couldn't be read"
+        # A call that tries to turn it off is refused, as one with any other argument is.
+        refused = _error(_call(scanner, tool, {"url": url, "ignore_robots": True, "respect_robots": False}), tool)
+        assert refused == "it takes url and render only, and the call gave 2 other arguments"
     _fetched(scanner, robots_site.url("/open"))
     # One robots.txt for the server's whole life, shared across calls and tools.
     assert robots_site.requested() == ["/robots.txt", "/open"]
@@ -394,6 +395,17 @@ def test_pages_on_private_addresses_are_refused_unless_the_server_allows_them(ro
 def test_only_web_addresses_are_fetched(url: str) -> None:
     for tool in ("fetch_page", "scan_page"):
         assert _error(_call(_scanner(), tool, {"url": url}), tool) == url_problem(url)
+
+
+def test_a_call_with_an_argument_the_tool_doesnt_take_is_refused_before_any_request(robots_site: RouteSite) -> None:
+    url = robots_site.url("/open")
+    for tool in ("fetch_page", "scan_page"):
+        result = _call(_scanner(), tool, {"url": url, "mode": "flag"})
+        assert _error(result, tool) == "it takes url and render only, and the call gave 1 other argument"
+        # The names aren't repeated back.
+        result = _call(_scanner(), tool, {"url": url, "x" * 5000: True})
+        assert "xxxx" not in _error(result, tool)
+    assert robots_site.requested() == []
 
 
 def test_calls_that_arrive_together_are_answered_one_page_at_a_time() -> None:

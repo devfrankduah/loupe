@@ -80,7 +80,7 @@ loupe decides whether text is worded like an instruction from a short list of ph
 
 ## Limits the server sets
 
-These hold for every call. A tool call gives only a URL and `render`, and any other argument is ignored, so nothing in a call can change them, nor the `--scan` a server was started with:
+These hold for every call. A tool call gives only a URL and `render`, and a call that gives any other argument is refused, so nothing in a call can change them, nor the `--scan` a server was started with:
 
 - robots.txt is obeyed, read once per site and again after a day, and any Crawl-delay is waited out between pages. A site that asks for more than 30 seconds gets its first page fetched and later ones refused.
 - One page at a time. Calls that arrive together wait their turn, so no site gets two requests from the server at once.

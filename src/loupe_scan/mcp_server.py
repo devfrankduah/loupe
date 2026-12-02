@@ -41,7 +41,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Annotated, Final
+from typing import Annotated, Any, Final
 
 if sys.version_info >= (3, 12):
     from typing import TypedDict
@@ -50,9 +50,9 @@ else:
     # Python 3.12, and requires typing_extensions itself, so it's always installed with the SDK.
     from typing_extensions import TypedDict
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import Field
 
 from loupe_scan._version import __version__
@@ -609,9 +609,34 @@ def _instructions(settings: ServerSettings) -> str:
     )
 
 
+class _StrictServer(MCPServer):
+    """An MCPServer that refuses a call giving an argument its tool doesn't take, where the SDK would drop it unread.
+
+    An agent that adds one, say to ask for the page unstripped, would otherwise read the answer as if it had been
+    granted.
+    """
+
+    # Any, as the SDK's own signature has it: arguments are whatever JSON the client sent.
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context[Any, Any] | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        for tool in await self.list_tools():
+            if tool.name == name:
+                taken = list(tool.input_schema.get("properties", {}))
+                others = len(set(arguments) - set(taken))
+                if others:
+                    # The SDK's own wording for a call whose arguments don't fit. The names aren't repeated back,
+                    # since a client can make them as long as it likes.
+                    raise ToolError(
+                        f"Error executing tool {name}: it takes {' and '.join(taken)} only, and the call gave "
+                        f"{others} other argument{'s' if others > 1 else ''}"
+                    )
+        return await super().call_tool(name, arguments, context)
+
+
 def build_server(scanner: PageScanner) -> MCPServer:
     settings = scanner.settings
-    server = MCPServer(name="loupe", version=__version__, instructions=_instructions(settings))
+    server = _StrictServer(name="loupe", version=__version__, instructions=_instructions(settings))
     reading = ToolAnnotations(read_only_hint=True, open_world_hint=True, idempotent_hint=True)
     quote_with: Callable[[str], str] | None = None
     if settings.quote_hidden_text:
