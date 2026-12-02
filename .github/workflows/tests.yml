@@ -35,7 +35,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
       - name: Install loupe with the test, render and mcp extras
-        run: pip install -e ".[test,render,mcp]" "mypy==2.4.1" types-jsonschema "ruff==0.17.6" "coverage==7.18.0"
+        run: pip install -e ".[test,render,mcp]" "mypy==2.4.1" types-jsonschema "ruff==0.17.6"
+      # coverage 7.17 and later need Python 3.11, and only the 3.13 job measures coverage.
+      - name: Install coverage
+        if: matrix.python-version == '3.13'
+        run: pip install "coverage==7.18.0"
       - name: Install Chromium for the rendered tests
         run: python -m playwright install --with-deps chromium
       - name: Type check
