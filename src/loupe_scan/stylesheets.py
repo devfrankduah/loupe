@@ -561,14 +561,32 @@ def _edges(values: list[str]) -> tuple[str, str, str, str]:
     return values[0], values[1], values[2], values[3]
 
 
+# A CSS escape: a backslash and up to six hex digits, with one whitespace character after them, or a backslash and
+# the character it stands for.
+_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))", re.DOTALL)
+
+
+def _escape_read(match: re.Match[str]) -> str:
+    digits, character = match.groups()
+    if digits is None:
+        return str(character)
+    code = int(digits, 16)
+    # As CSS Syntax says: the null character, a surrogate or a code point past Unicode reads as the replacement.
+    return "\ufffd" if code == 0 or 0xD800 <= code <= 0xDFFF or code > 0x10FFFF else chr(code)
+
+
 def parse_declarations(text: str) -> list[Declaration]:
-    """The hiding properties a declaration list sets, in order, lowercased and with shorthands expanded."""
+    """The hiding properties a declaration list sets, in order, lowercased and with shorthands expanded.
+
+    Comments go, as a browser drops them, and a name's escapes are read, so disp\\6c ay:/* */none sets display to
+    none. A value's escapes are left: one makes an identifier, never a number, so \\2d 9999px isn't a length.
+    """
     declarations: list[Declaration] = []
-    for item in _split_values(text, ";"):
+    for item in _split_values(_without_comments(text), ";"):
         name, separator, value = item.partition(":")
         if not separator:
             continue
-        name = name.strip().lower()
+        name = _ESCAPE.sub(_escape_read, name).strip().lower()
         value = value.strip().lower()
         important = _IMPORTANT.search(value) is not None
         value = _IMPORTANT.sub("", value).strip()

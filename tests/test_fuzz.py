@@ -158,6 +158,44 @@ def test_the_later_of_two_declarations_wins(case: tuple[str, str, str], where: s
     assert _hidden(both) == _hidden(alone) == hide_last
 
 
+def _respelt(name: str, value: str, how: str) -> str:
+    """name: value written another way that a browser reads the same."""
+    spellings = {
+        "comment after the colon": f"{name}:/* x */{value}",
+        "comment after the value": f"{name}: {value}/* x */",
+        "comments around": f"/* a */{name}: {value};/* b */",
+        "capital name": f"{name.upper()}: {value}",
+        "capital value": f"{name}: {value.upper()}",
+        "spaces": f"  {name}  :   {value}   ",
+        "newlines": f"\n{name}\n:\n{value}\n",
+        "extra semicolons": f";{name}: {value};;",
+        "escaped name": f"\\{ord(name[0]):x} {name[1:]}: {value}",
+        "important": f"{name}: {value} ! IMPORTANT",
+    }
+    return spellings[how]
+
+
+@given(
+    hiding,
+    st.sampled_from(
+        ["comment after the colon", "comment after the value", "comments around", "capital name", "capital value",
+         "spaces", "newlines", "extra semicolons", "escaped name", "important"]
+    ),
+    st.sampled_from(["inline", "rule"]),
+    st.booleans(),
+)
+def test_a_declaration_spelt_another_way_reads_the_same(
+    case: tuple[str, str, str], how: str, where: str, hides: bool
+) -> None:
+    name, hide, show = case
+    value = hide if hides else show
+    if where == "inline":
+        plain, respelt = _inline(f"{name}: {value}"), _inline(_respelt(name, value, how))
+    else:
+        plain, respelt = _sheet(f"#t {{ {name}: {value} }}"), _sheet(f"#t {{ {_respelt(name, value, how)} }}")
+    assert _hidden(plain) == _hidden(respelt) == hides
+
+
 @given(st.lists(st.tuples(hiding, st.booleans()), min_size=1, max_size=4), st.booleans())
 def test_a_style_attribute_and_a_rule_for_its_element_agree(chosen: list[tuple[tuple[str, str, str], bool]], important: bool) -> None:
     flag = " !important" if important else ""

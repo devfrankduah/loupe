@@ -124,6 +124,15 @@ def test_the_cascade_decides_between_rules(css: str, style: str, hidden: bool) -
     assert bool(_hidden(css, body)) is hidden
 
 
+@pytest.mark.parametrize(
+    "declaration",
+    ["display:/* shown */none", "disp\\6c ay: none", "di\\splay: none", "display: none ! important", "DISPLAY: NONE"],
+)
+def test_a_declaration_is_read_with_its_comments_and_escapes_as_a_browser_reads_it(declaration: str) -> None:
+    assert _hidden(f".note {{ {declaration} }}", f'<p class="note">{SECRET}</p>')
+    assert _hidden("", f'<p style="{declaration}">{SECRET}</p>')
+
+
 def test_hiding_from_the_style_attribute_alone_stays_an_inline_style_finding() -> None:
     assert _hidden(".note { color: red }", f'<p class="note" style="display:none">{SECRET}</p>') == [
         ("inline-style", "display:none", SECRET)
