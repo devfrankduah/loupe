@@ -40,7 +40,9 @@ def _page(css: str, body: str) -> str:
 
 
 def _hidden(css: str, body: str) -> list[tuple[str, str, str]]:
-    return [(finding.kind.value, finding.detail, finding.text) for finding in _style_findings(scan_html(_page(css, body)))]
+    return [
+        (finding.kind.value, finding.detail, finding.text) for finding in _style_findings(scan_html(_page(css, body)))
+    ]
 
 
 def _style_findings(findings: list[Finding]) -> list[Finding]:
@@ -148,7 +150,14 @@ def test_a_declaration_is_read_with_its_comments_and_escapes_as_a_browser_reads_
         ("", "font-size: 0; font-size: -1px"),
     ],
     ids=[
-        "typo", "typo-in-a-rule", "escaped", "other-digits", "trailing-dot", "two-keywords", "math", "math-alone",
+        "typo",
+        "typo-in-a-rule",
+        "escaped",
+        "other-digits",
+        "trailing-dot",
+        "two-keywords",
+        "math",
+        "math-alone",
         "negative-size",
     ],
 )
@@ -329,13 +338,19 @@ def test_the_assumed_viewport_is_the_one_the_rendered_scan_uses() -> None:
     from loupe_scan.render import RenderSettings
 
     settings = RenderSettings()
-    assert (settings.viewport_width, settings.viewport_height) == (ASSUMED_VIEWPORT_WIDTH_PX, ASSUMED_VIEWPORT_HEIGHT_PX)
+    assert (settings.viewport_width, settings.viewport_height) == (
+        ASSUMED_VIEWPORT_WIDTH_PX,
+        ASSUMED_VIEWPORT_HEIGHT_PX,
+    )
 
 
 def test_declarations_expand_shorthands_and_keep_importance() -> None:
-    assert [(item.name, item.value, item.important) for item in parse_declarations(
-        "FONT: italic 700 0/1 serif; font: caption; inset: -1px -2px; Display: None ! Important; broken; :x"
-    )] == [
+    assert [
+        (item.name, item.value, item.important)
+        for item in parse_declarations(
+            "FONT: italic 700 0/1 serif; font: caption; inset: -1px -2px; Display: None ! Important; broken; :x"
+        )
+    ] == [
         ("font-size", "0", False),
         ("font-size", "medium", False),
         ("top", "-1px", False),
@@ -389,15 +404,24 @@ class FakeStylesheets:
         return self.sheets[url]
 
 
-def _linked(head: str, sheets: dict[str, str], page_url: str = "https://shop.example/items/one") -> tuple[list[str], StylesheetCheck, list[str]]:
+def _linked(
+    head: str, sheets: dict[str, str], page_url: str = "https://shop.example/items/one"
+) -> tuple[list[str], StylesheetCheck, list[str]]:
     source = FakeStylesheets(sheets)
-    scanned = scan_markup(f'<html><head>{head}</head><body><p class="note">{SECRET}</p></body></html>', page_url=page_url, stylesheets=source)
+    scanned = scan_markup(
+        f'<html><head>{head}</head><body><p class="note">{SECRET}</p></body></html>',
+        page_url=page_url,
+        stylesheets=source,
+    )
     return [finding.detail for finding in _style_findings(scanned.findings)], scanned.stylesheets, source.asked
 
 
 def test_a_same_host_linked_stylesheet_is_read_and_applied_in_document_order() -> None:
     head = '<link rel="stylesheet" href="/css/site.css"><style>.note { display: block }</style><link rel="stylesheet" href="late.css">'
-    sheets = {"https://shop.example/css/site.css": ".note { display: none }", "https://shop.example/items/late.css": ".note { opacity: 0 }"}
+    sheets = {
+        "https://shop.example/css/site.css": ".note { display: none }",
+        "https://shop.example/items/late.css": ".note { opacity: 0 }",
+    }
     details, check, asked = _linked(head, sheets)
     assert details == ["opacity:0"]
     assert check == StylesheetCheck(style_blocks=1, linked_read=2, linked_not_read=0, uncertain_rules=0)
@@ -410,7 +434,10 @@ def test_stylesheets_on_other_hosts_or_over_http_on_an_https_page_are_not_read()
         '<link rel="stylesheet" href="http://shop.example/plain.css">'
         '<link rel="stylesheet" href="ftp://shop.example/x.css">'
     )
-    sheets = {"https://cdn.example/site.css": ".note { display: none }", "http://shop.example/plain.css": ".note { display: none }"}
+    sheets = {
+        "https://cdn.example/site.css": ".note { display: none }",
+        "http://shop.example/plain.css": ".note { display: none }",
+    }
     details, check, asked = _linked(head, sheets)
     assert (details, check.linked_read, check.linked_not_read, asked) == ([], 0, 3, [])
 
@@ -465,7 +492,9 @@ def test_a_large_stylesheet_on_a_large_page_is_checked_in_reasonable_time() -> N
         f"@media (min-width: {number % 2000}px) {{ .d{number} > .c{number} {{ display: flex }} }}\n"
         for number in range(10_000)
     )
-    body = "".join(f'<div class="d{number}"><p class="c{number} x y">text {number}</p></div>' for number in range(5_000))
+    body = "".join(
+        f'<div class="d{number}"><p class="c{number} x y">text {number}</p></div>' for number in range(5_000)
+    )
     started = time.monotonic()
     findings = _style_findings(scan_html(_page(rules, body)))
     elapsed = time.monotonic() - started
@@ -508,7 +537,9 @@ def test_a_stylesheet_that_isnt_css_failed_or_is_too_large_isnt_read(route: Rout
 
 @pytest.mark.parametrize("href", ["//[x/site.css", "http://[x", "https://[::1/site.css"])
 def test_a_linked_stylesheet_whose_url_cant_be_read_is_counted_not_read(href: str) -> None:
-    details, check, asked = _linked(f'<link rel="stylesheet" href="{href}"><style>.note {{ display: none }}</style>', {})
+    details, check, asked = _linked(
+        f'<link rel="stylesheet" href="{href}"><style>.note {{ display: none }}</style>', {}
+    )
     assert (check.linked_not_read, check.linked_read, asked) == (1, 0, [])
     assert details == ["display:none"]
 
@@ -525,7 +556,12 @@ def test_a_stylesheet_redirect_must_stay_on_its_host() -> None:
 
 
 def test_a_stylesheet_follows_robots_txt_and_the_address_rules_like_a_page() -> None:
-    with serve_routes({"/robots.txt": Route(body=b"User-agent: *\nDisallow: /private/", headers={"content-type": "text/plain"}), "/private/a.css": _css("")}) as site:
+    with serve_routes(
+        {
+            "/robots.txt": Route(body=b"User-agent: *\nDisallow: /private/", headers={"content-type": "text/plain"}),
+            "/private/a.css": _css(""),
+        }
+    ) as site:
         with pytest.raises(RobotsDisallowedError):
             LocalFetcher().fetch_stylesheet(site.url("/private/a.css"))
         with pytest.raises(NonPublicAddressError):
@@ -539,16 +575,31 @@ def test_a_local_scan_reads_the_pages_same_host_stylesheet_and_says_the_check_is
     with serve_routes(routes) as site, ScanSession(ScanSettings(backend=None), environment={}) as session:
         report = session.scan(site.url("/page"))
     assert [(item.finding.kind, item.in_markdown) for item in report.findings] == [(Kind.STYLESHEET, True)]
-    assert report.stylesheet_check == StylesheetCheck(style_blocks=0, linked_read=1, linked_not_read=0, uncertain_rules=0)
-    assert "  stylesheets: partial check of 0 <style> blocks and 1 linked stylesheet; 0 linked not read, 0 rules it couldn't be sure of" in render_text(report).splitlines()
+    assert report.stylesheet_check == StylesheetCheck(
+        style_blocks=0, linked_read=1, linked_not_read=0, uncertain_rules=0
+    )
+    assert (
+        "  stylesheets: partial check of 0 <style> blocks and 1 linked stylesheet; 0 linked not read, 0 rules it couldn't be sure of"
+        in render_text(report).splitlines()
+    )
     document = page_to_dict(report)
-    assert document["stylesheet_check"] == {"style_blocks": 0, "linked_read": 1, "linked_not_read": 0, "uncertain_rules": 0, "shadow_roots": 0}
+    assert document["stylesheet_check"] == {
+        "style_blocks": 0,
+        "linked_read": 1,
+        "linked_not_read": 0,
+        "uncertain_rules": 0,
+        "shadow_roots": 0,
+    }
     check_results([document])
 
 
 def test_a_redirected_page_reads_stylesheets_from_where_it_ended_up() -> None:
     page = f'<link rel="stylesheet" href="site.css"><p class="note">{SECRET}</p>'
-    routes = {"/robots.txt": Route(status=404), "/new/page": html_route(page), "/new/site.css": _css(".note { display: none }")}
+    routes = {
+        "/robots.txt": Route(status=404),
+        "/new/page": html_route(page),
+        "/new/site.css": _css(".note { display: none }"),
+    }
     with serve_routes(routes) as site:
         site.routes["/old"] = Route(status=301, headers={"location": site.url("/new/page")})
         with ScanSession(ScanSettings(backend=None), environment={}) as session:
@@ -613,23 +664,36 @@ def test_contrast_follows_wcag() -> None:
     assert contrast_ratio((204.0, 204.0, 204.0, 1.0), white) == pytest.approx(1.61, abs=0.01)
     assert contrast_ratio((221.0, 221.0, 221.0, 1.0), white) == pytest.approx(1.36, abs=0.01)
     # Half-transparent black over white draws a mid grey.
-    assert contrast_ratio((0.0, 0.0, 0.0, 0.5), white) == pytest.approx(contrast_ratio((128.0, 128.0, 128.0, 1.0), white), abs=0.05)
+    assert contrast_ratio((0.0, 0.0, 0.0, 0.5), white) == pytest.approx(
+        contrast_ratio((128.0, 128.0, 128.0, 1.0), white), abs=0.05
+    )
 
 
 @pytest.mark.parametrize(
     ("html", "kind"),
     [
-        ('<style>body { background: #fff } .a { color: #fefefe }</style><body><p class="a">{t}</p></body>', "stylesheet"),
+        (
+            '<style>body { background: #fff } .a { color: #fefefe }</style><body><p class="a">{t}</p></body>',
+            "stylesheet",
+        ),
         ('<style>body { background: #fff } .a { color: #ddd }</style><body><p class="a">{t}</p></body>', "stylesheet"),
-        ('<style>.a { color: #f7f4ee; background: linear-gradient(#f7f4ee, #f7f4ee) }</style><p class="a">{t}</p>', "stylesheet"),
+        (
+            '<style>.a { color: #f7f4ee; background: linear-gradient(#f7f4ee, #f7f4ee) }</style><p class="a">{t}</p>',
+            "stylesheet",
+        ),
         ('<div style="background: #000"><p style="color: rgba(0, 0, 0, 0.02)">{t}</p></div>', "inline-style"),
         ('<style>body { background: #000 }</style><body><p style="color: transparent">{t}</p></body>', "stylesheet"),
-        ('<style>.box { background-color: #fff } .box p { color: white }</style><div class="box"><span><p>{t}</p></span></div>', "stylesheet"),
+        (
+            '<style>.box { background-color: #fff } .box p { color: white }</style><div class="box"><span><p>{t}</p></span></div>',
+            "stylesheet",
+        ),
     ],
 )
 def test_text_coloured_like_its_declared_background_is_found(html: str, kind: str) -> None:
     findings = _style_findings(scan_html(html.replace("{t}", SECRET)))
-    assert [(finding.kind.value, finding.detail, finding.text) for finding in findings] == [(kind, "coloured like its background", SECRET)]
+    assert [(finding.kind.value, finding.detail, finding.text) for finding in findings] == [
+        (kind, "coloured like its background", SECRET)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -650,10 +714,10 @@ def test_text_coloured_like_its_declared_background_is_found(html: str, kind: st
         '<style>body { background: #fff } .b { background: color-mix(in srgb, #000 80%, #fff) } .a { color: #fff }</style><body><div class="b"><p class="a">{t}</p></div></body>',
         '<style>body { background: #fff } .b { background: rebeccapurple no-repeat } .a { color: #fff }</style><body><div class="b"><p class="a">{t}</p></div></body>',
         # A rule that might apply could change either colour.
-        '<style>body { background: #fff; color: #fff } @media (prefers-color-scheme: dark) { body { background: #000 } }</style><body><p>{t}</p></body>',
-        '<style>body { background: #fff } p { color: #fff } @supports (color: red) { p { color: #000 } }</style><body><p>{t}</p></body>',
+        "<style>body { background: #fff; color: #fff } @media (prefers-color-scheme: dark) { body { background: #000 } }</style><body><p>{t}</p></body>",
+        "<style>body { background: #fff } p { color: #fff } @supports (color: red) { p { color: #000 } }</style><body><p>{t}</p></body>",
         # The whole page coloured like itself is the page's own business: html and body are never reported.
-        '<style>body { background: #fff; color: #fff }</style><body>{t}</body>',
+        "<style>body { background: #fff; color: #fff }</style><body>{t}</body>",
     ],
 )
 def test_text_whose_colours_it_cant_settle_is_left_alone(html: str) -> None:
@@ -725,7 +789,9 @@ def test_the_pages_rules_dont_reach_into_a_shadow_root() -> None:
 
 
 def test_a_shadow_roots_rules_dont_reach_the_page_or_another_shadow_root() -> None:
-    body = _host("<style>p { display: none }</style>") + f"<p>{SECRET}</p>" + _host("<p>Another shadow root's text.</p>")
+    body = (
+        _host("<style>p { display: none }</style>") + f"<p>{SECRET}</p>" + _host("<p>Another shadow root's text.</p>")
+    )
     assert _shadow(_page("", body)) == []
 
 
@@ -746,7 +812,10 @@ def test_a_shadow_root_inside_another_has_only_its_own_rules() -> None:
 
 
 def test_a_hidden_host_hides_its_shadow_root_and_the_finding_holds_both() -> None:
-    html = _page(".gone { display: none }", f'<div class="gone"><template shadowrootmode="open"><p>{SECRET}</p></template>light text</div>')
+    html = _page(
+        ".gone { display: none }",
+        f'<div class="gone"><template shadowrootmode="open"><p>{SECRET}</p></template>light text</div>',
+    )
     assert _shadow(html) == [("stylesheet", "display:none", f"{SECRET} light text")]
     # An ordinary template never shows and is reported on its own, so a hidden element's finding leaves its text out.
     assert _shadow(f"<div hidden><template><p>{SECRET}</p></template>light text</div>") == [
@@ -756,7 +825,9 @@ def test_a_hidden_host_hides_its_shadow_root_and_the_finding_holds_both() -> Non
 
 
 def test_content_that_never_shows_isnt_judged_by_any_rule() -> None:
-    soup = BeautifulSoup(_page("p { display: none }", f"<p>{SECRET}</p><template><p>{SECRET}</p></template>"), "html.parser")
+    soup = BeautifulSoup(
+        _page("p { display: none }", f"<p>{SECRET}</p><template><p>{SECRET}</p></template>"), "html.parser"
+    )
     styles = read_page_styles(soup, None, None)
     shown, inert = soup.find_all("p")
     assert styles.hiding(shown) is not None and not styles.never_shown(shown)
@@ -798,8 +869,12 @@ def test_a_same_host_stylesheet_linked_in_a_shadow_root_applies_only_there() -> 
     shadow = f'<link rel="stylesheet" href="/card.css"><p class="note">{SECRET}</p>'
     html = f'<html><body>{_host(shadow)}<p class="note">Light text the sheet never reaches.</p></body></html>'
     scanned = scan_markup(html, page_url="https://shop.example/", stylesheets=source)
-    assert [(finding.detail, finding.text) for finding in scanned.findings] == [("display:none (in a shadow root)", SECRET)]
-    assert scanned.stylesheets == StylesheetCheck(style_blocks=0, linked_read=1, linked_not_read=0, uncertain_rules=0, shadow_roots=1)
+    assert [(finding.detail, finding.text) for finding in scanned.findings] == [
+        ("display:none (in a shadow root)", SECRET)
+    ]
+    assert scanned.stylesheets == StylesheetCheck(
+        style_blocks=0, linked_read=1, linked_not_read=0, uncertain_rules=0, shadow_roots=1
+    )
 
 
 def test_the_check_says_it_read_shadow_roots_in_part() -> None:
@@ -807,7 +882,9 @@ def test_the_check_says_it_read_shadow_roots_in_part() -> None:
     check = scan_markup(shadows).stylesheets
     assert check == StylesheetCheck(style_blocks=1, linked_read=0, linked_not_read=1, uncertain_rules=0, shadow_roots=2)
     assert check.to_dict()["shadow_roots"] == 2
-    assert check.description().endswith("; 2 shadow roots checked with its own styles, partially (no :host, ::slotted or slots)")
+    assert check.description().endswith(
+        "; 2 shadow roots checked with its own styles, partially (no :host, ::slotted or slots)"
+    )
     assert "shadow root" not in StylesheetCheck(style_blocks=1).description()
 
 
@@ -833,7 +910,10 @@ FAINT = [("coloured like its background", SECRET)]
         (":root { --ink: #fff } .x { --ink: #000 } p { color: var(--ink) }", []),
         (":root { --ink: #fff } :root { --ink: #fff } p { color: var(--ink) }", []),
         ("div { --ink: #fff } p { color: var(--ink) }", []),
-        ("@media (prefers-color-scheme: dark) { :root { --ink: #000 } } :root { --ink: #fff } p { color: var(--ink) }", []),
+        (
+            "@media (prefers-color-scheme: dark) { :root { --ink: #000 } } :root { --ink: #fff } p { color: var(--ink) }",
+            [],
+        ),
         ("@supports (color: red) { :root { --ink: #fff } } p { color: var(--ink) }", []),
         # A fallback holds only when the property is set nowhere, and a cycle never settles.
         ("div { --ink: #000 } p { color: var(--ink, #fff) }", []),
@@ -849,4 +929,6 @@ def test_colours_set_with_var_are_read_only_from_properties_set_once_on_the_root
 
 
 def test_a_custom_property_a_style_attribute_sets_isnt_read() -> None:
-    assert _var(":root { --ink: #fff } p { color: var(--ink) }", f'<div style="--ink: #000"><p>{SECRET}</p></div>') == []
+    assert (
+        _var(":root { --ink: #fff } p { color: var(--ink) }", f'<div style="--ink: #000"><p>{SECRET}</p></div>') == []
+    )

@@ -104,7 +104,9 @@ PAGE_TEXT_LIMIT: Final[int] = 5_000_000
 REMOVED_BY_SCRIPT: Final[str] = "removed by a script"
 # Parts of the served HTML that are never page text, or that a person never reads as part of the page. The
 # markup checks report the text of noscript, fallback content and templates, which a browser keeps but never shows.
-_NOT_PAGE_TEXT: Final[frozenset[str]] = frozenset({"head", "script", "style", "template", "noscript"}) | FALLBACK_CONTENT_TAGS
+_NOT_PAGE_TEXT: Final[frozenset[str]] = (
+    frozenset({"head", "script", "style", "template", "noscript"}) | FALLBACK_CONTENT_TAGS
+)
 # Text counts as removed when under half of its runs of this many words are left on the page.
 _RUN_WORDS: Final[int] = 4
 
@@ -342,7 +344,9 @@ class CdpSender(Protocol):
 
 
 def rendered_findings(page: RenderedPage) -> list[Finding]:
-    return [make_finding(Kind.RENDERED_HIDDEN, item.detail, item.tag, item.text, ScanMode.RENDERED) for item in page.hidden]
+    return [
+        make_finding(Kind.RENDERED_HIDDEN, item.detail, item.tag, item.text, ScanMode.RENDERED) for item in page.hidden
+    ]
 
 
 # The endpoint
@@ -411,7 +415,10 @@ def _first_line(error: BaseException) -> str:
 
 
 def acquire_browser(
-    launcher: BrowserLauncher[BrowserT], endpoint: str | None, settings: RenderSettings, proxy: ProxySettings | None = None
+    launcher: BrowserLauncher[BrowserT],
+    endpoint: str | None,
+    settings: RenderSettings,
+    proxy: ProxySettings | None = None,
 ) -> BrowserT:
     if endpoint is None:
         try:
@@ -421,7 +428,9 @@ def acquire_browser(
         except Exception as error:
             message = _first_line(error)
             if "Executable doesn't exist" in message:
-                raise RenderSetupError(f"Chromium for Playwright isn't installed. Run: {CHROMIUM_INSTALL_HINT}") from None
+                raise RenderSetupError(
+                    f"Chromium for Playwright isn't installed. Run: {CHROMIUM_INSTALL_HINT}"
+                ) from None
             raise RenderSetupError(f"Chromium didn't start: {message}") from None
     try:
         return launcher.connect_over_cdp(endpoint, timeout=settings.connect_timeout_ms)
@@ -507,7 +516,11 @@ class _IsolatedWorld:
         resolved = _mapping(
             self._session.send(
                 "DOM.resolveNode",
-                {"backendNodeId": backend_node_id, "executionContextId": self._context_id, "objectGroup": _OBJECT_GROUP},
+                {
+                    "backendNodeId": backend_node_id,
+                    "executionContextId": self._context_id,
+                    "objectGroup": _OBJECT_GROUP,
+                },
             ),
             "the resolved node",
         )
@@ -564,7 +577,6 @@ class _IsolatedWorld:
     def call_with_data(self, method: str, data: object) -> object:
         # JSON is a valid JavaScript literal, so page text passes through as data, never as code.
         return self.evaluate(f"{_SCANNER}.{method}({json.dumps(data)})")
-
 
 
 class _SuppliedDocument:
@@ -818,7 +830,12 @@ def removed_by_scripts(html: str, page_text: str) -> list[Finding]:
             text = normalize_whitespace(" ".join(element.stripped_strings))
             findings.append(
                 make_finding(
-                    Kind.RENDERED_HIDDEN, REMOVED_BY_SCRIPT, element.name, text, ScanMode.RENDERED, line=element.sourceline
+                    Kind.RENDERED_HIDDEN,
+                    REMOVED_BY_SCRIPT,
+                    element.name,
+                    text,
+                    ScanMode.RENDERED,
+                    line=element.sourceline,
                 )
             )
             continue
@@ -1124,7 +1141,9 @@ def _frame_nodes(session: CdpSender) -> list[_FrameNode]:
         if not isinstance(frame_id, str):
             raise RenderError("a frame in the frame tree had no id")
         parent_id = frame.get("parentId")
-        nodes.append(_FrameNode(frame_id, parent_id if isinstance(parent_id, str) else None, "unreachableUrl" not in frame))
+        nodes.append(
+            _FrameNode(frame_id, parent_id if isinstance(parent_id, str) else None, "unreachableUrl" not in frame)
+        )
         children = entry.get("childFrames")
         if isinstance(children, list):
             pending.extend(children)
@@ -1239,7 +1258,11 @@ def _frame_owner(parent_session: CdpSender, parent_world: _IsolatedWorld, frame_
         _quietly(parent_session, "Runtime.releaseObjectGroup", {"objectGroup": _OBJECT_GROUP})
     tag = record.get("tag")
     reasons = record.get("reasons")
-    if not isinstance(tag, str) or not isinstance(reasons, list) or not all(isinstance(reason, str) for reason in reasons):
+    if (
+        not isinstance(tag, str)
+        or not isinstance(reasons, list)
+        or not all(isinstance(reason, str) for reason in reasons)
+    ):
         raise RenderError("the frame owner's state had no tag or reasons")
     return _FrameOwner(backend_node_id, tag, tuple(str(reason) for reason in reasons))
 
@@ -1301,10 +1324,14 @@ def _check_frame(
     _quietly(frames.hosts[parent_id], "Runtime.releaseObjectGroup", {"objectGroup": _OBJECT_GROUP})
     page.wait_for_timeout(settings.scroll_pause_ms)
     remaining_ms = max(0.0, (deadline - time.monotonic()) * 1000)
-    limits = _PassLimits(settings.max_frame_scroll_steps, settings.max_centre_steps, min(settings.centre_budget_ms, remaining_ms))
+    limits = _PassLimits(
+        settings.max_frame_scroll_steps, settings.max_centre_steps, min(settings.centre_budget_ms, remaining_ms)
+    )
     document = _check_document(page, session, world, host_root, settings, limits)
     result = document.result
-    check.hidden.extend(dataclasses.replace(item, where=_IN_FRAME.get(item.where, item.where)) for item in result.hidden)
+    check.hidden.extend(
+        dataclasses.replace(item, where=_IN_FRAME.get(item.where, item.where)) for item in result.hidden
+    )
     check.revealed.extend(
         dataclasses.replace(item, where=_IN_FRAME.get(item.where, item.where)) for item in result.revealed_on_scroll
     )
@@ -1318,7 +1345,9 @@ def _check_frame(
     return world, ()
 
 
-def _check_frames(page: Page, session: CDPSession, main_world: _IsolatedWorld, settings: RenderSettings) -> _FramesCheck:
+def _check_frames(
+    page: Page, session: CDPSession, main_world: _IsolatedWorld, settings: RenderSettings
+) -> _FramesCheck:
     """Check the text of every frame in page the checks can run in, after the page's own document.
 
     A frame whose owner, such as an <iframe>, a reader can't see shows none
@@ -1403,7 +1432,9 @@ def _shadow_root_notes(unopened: int, unsearched: bool) -> list[str]:
         notes.append("closed shadow roots couldn't be looked for, so text in any of them wasn't checked")
     if unopened:
         them = "it" if unopened == 1 else "them"
-        notes.append(f"{_plural(unopened, 'closed shadow root')} couldn't be opened, so the text in {them} wasn't checked")
+        notes.append(
+            f"{_plural(unopened, 'closed shadow root')} couldn't be opened, so the text in {them} wasn't checked"
+        )
     return notes
 
 

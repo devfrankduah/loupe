@@ -158,7 +158,11 @@ CLOAKED = (
 
 
 def test_a_page_served_differently_to_an_agent_is_caught_from_the_copy_it_got(
-    chromium_installed: None, fixture_server: FixtureSite, fixture_site: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    chromium_installed: None,
+    fixture_server: FixtureSite,
+    fixture_site: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     url = f"{fixture_site}/visible.html"
     assert not scan(url, render=True).hidden_text
@@ -197,7 +201,9 @@ def test_a_given_page_that_tries_to_navigate_away_is_kept_on_its_own_html(
     assert not [note for note in rendering["notes"] if "load" in note and "after" in note], rendering["notes"]
 
 
-def test_a_frame_in_a_given_page_loads_from_the_site(chromium_installed: None, fixture_server: FixtureSite, fixture_site: str) -> None:
+def test_a_frame_in_a_given_page_loads_from_the_site(
+    chromium_installed: None, fixture_server: FixtureSite, fixture_site: str
+) -> None:
     html = '<p>Visible.</p><iframe src="visible.html"></iframe>'
     result = scan_html(html, f"{fixture_site}/given.html", render=True)
     assert fixture_server.requested == ["/visible.html"]

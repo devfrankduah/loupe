@@ -107,9 +107,7 @@ def test_markdown_failure_still_reports_html_findings_and_exits_nonzero(
     assert "not compared" in printed
 
 
-def test_skip_markdown_never_requests_markdown(
-    monkeypatch: pytest.MonkeyPatch, planted_html: str
-) -> None:
+def test_skip_markdown_never_requests_markdown(monkeypatch: pytest.MonkeyPatch, planted_html: str) -> None:
     _install_fake_client(monkeypatch, FakeClient(planted_html, None))
     assert cli.main(["https://example.com/cake", "--skip-markdown"]) == cli.EXIT_FINDINGS
 
@@ -319,7 +317,6 @@ def test_an_endpoint_that_slips_into_an_error_is_never_printed_or_saved(
     assert "failed: [endpoint] [endpoint] [endpoint]" in saved
 
 
-
 def test_the_brightdata_backend_renders_through_the_endpoint(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -328,7 +325,10 @@ def test_the_brightdata_backend_renders_through_the_endpoint(
     _install_fake_renderer(monkeypatch, renderer)
     output_path = tmp_path / "rendered.json"
 
-    assert cli.main(["https://example.com/cake", "--render", "--skip-markdown", "--json-output", str(output_path)]) == cli.EXIT_FINDINGS
+    assert (
+        cli.main(["https://example.com/cake", "--render", "--skip-markdown", "--json-output", str(output_path)])
+        == cli.EXIT_FINDINGS
+    )
 
     assert renderer.opened_with == [FAKE_ENDPOINT]
     assert [page["backend"] for page in json.loads(output_path.read_text(encoding="utf-8"))] == ["brightdata"]
@@ -391,7 +391,9 @@ def test_a_local_render_checks_robots_txt_before_the_browser_loads_the_page(
         assert cli.main([site.url("/private/cake"), "--render", "--skip-markdown"]) == cli.EXIT_ERROR
         assert "its robots.txt asks loupe not to" in capsys.readouterr().out
         assert renderer.urls == []
-        assert cli.main([site.url("/private/cake"), "--render", "--skip-markdown", "--ignore-robots"]) == cli.EXIT_FINDINGS
+        assert (
+            cli.main([site.url("/private/cake"), "--render", "--skip-markdown", "--ignore-robots"]) == cli.EXIT_FINDINGS
+        )
     assert renderer.urls == [site.url("/private/cake")]
     assert site.requested() == ["/robots.txt"]
 
@@ -399,7 +401,9 @@ def test_a_local_render_checks_robots_txt_before_the_browser_loads_the_page(
 def test_a_blocked_render_points_to_bright_data_only_on_the_local_backend(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    blocked = PageBlockedError("Rendering https://example.com/cake failed: the site turned loupe away (HTTP 403, forbidden)")
+    blocked = PageBlockedError(
+        "Rendering https://example.com/cake failed: the site turned loupe away (HTTP 403, forbidden)"
+    )
     _install_fake_renderer(monkeypatch, FakeRenderer(failure=blocked))
     arguments = ["https://example.com/cake", "--render", "--skip-markdown", "--ignore-robots"]
 

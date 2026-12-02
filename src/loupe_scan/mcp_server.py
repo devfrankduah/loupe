@@ -223,7 +223,9 @@ def _hidden_by(finding_kind: Kind, detail: str) -> str:
     """How a finding was hidden, in words loupe chose: the page can't put its own text here."""
     if finding_kind is Kind.META:
         attribute, _, name = detail.partition("=")
-        return f"meta {attribute}={name}" if name.lower() in _META_NAMES else f"meta {attribute} (a name the page chose)"
+        return (
+            f"meta {attribute}={name}" if name.lower() in _META_NAMES else f"meta {attribute} (a name the page chose)"
+        )
     return detail if _SAFE_DETAIL.fullmatch(detail) else "(not shown)"
 
 
@@ -327,7 +329,9 @@ def _found_line(report: PageReport) -> str:
 def scripts_caveat(report: PageReport, scan: ScanChoice) -> str | None:
     """report.scripts_caveat for this server: what runs the scripts under --scan markup, or that auto couldn't."""
     if scan is ScanChoice.MARKUP:
-        return report_scripts_caveat(report, "and a markup scan doesn't run them (--scan render, or the default --scan auto, does)")
+        return report_scripts_caveat(
+            report, "and a markup scan doesn't run them (--scan render, or the default --scan auto, does)"
+        )
     return report_scripts_caveat(report, "and without a browser loupe couldn't run them")
 
 
@@ -493,7 +497,11 @@ class PageScanner:
             except SetupError as error:
                 # loupe's own message, about Playwright or Chromium.
                 raise ToolError(f"loupe can't render pages here: {error}") from None
-            why = "as this server was started with --scan render" if choice is ScanChoice.RENDER else "as the call asked for it"
+            why = (
+                "as this server was started with --scan render"
+                if choice is ScanChoice.RENDER
+                else "as the call asked for it"
+            )
             decision = ScanDecision(True, f"rendered, {why}")
             if report.html_error is not None:
                 return FetchedPage(report, "the page couldn't be loaded in the browser", decision)
@@ -503,13 +511,17 @@ class PageScanner:
         if choice is ScanChoice.MARKUP:
             return FetchedPage(report, None, _forced_markup(signals, render))
         if not signals:
-            return FetchedPage(report, None, ScanDecision(False, "auto, markup only, as nothing on the page needs a browser"))
+            return FetchedPage(
+                report, None, ScanDecision(False, "auto, markup only, as nothing on the page needs a browser")
+            )
         try:
             rendered = self._rendered(html, url, address, made_markdown=report.markdown)
         except SetupError:
             return FetchedPage(report, None, _auto_without_browser(signals, "Chromium isn't available here"))
         if rendered.html_error is not None:
-            return FetchedPage(report, None, _auto_without_browser(signals, "the page couldn't be loaded in the browser"))
+            return FetchedPage(
+                report, None, _auto_without_browser(signals, "the page couldn't be loaded in the browser")
+            )
         return FetchedPage(rendered, None, ScanDecision(True, f"auto, rendered, as the page has {describe(signals)}"))
 
     def _markup(self, html: str, url: str, address: str) -> PageReport:
@@ -560,7 +572,9 @@ def scan_page_report(
 ) -> PageScan:
     """What the scan_page tool returns for url. Raises ToolError, with loupe's own message, for a page it couldn't scan."""
     fetched = scanner.scan(url, render=render)
-    return describe_page(_scanned(fetched), quote_with=quote_with, decision=fetched.decision, scan=scanner.settings.scan)
+    return describe_page(
+        _scanned(fetched), quote_with=quote_with, decision=fetched.decision, scan=scanner.settings.scan
+    )
 
 
 # The server
@@ -724,7 +738,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="where pages are fetched from, as for loupe itself (default: brightdata when its token is set)",
     )
     parser.add_argument(
-        "--zone", default=DEFAULT_UNLOCKER_ZONE, help=f"Bright Data Web Unlocker zone (default: {DEFAULT_UNLOCKER_ZONE})"
+        "--zone",
+        default=DEFAULT_UNLOCKER_ZONE,
+        help=f"Bright Data Web Unlocker zone (default: {DEFAULT_UNLOCKER_ZONE})",
     )
     parser.add_argument(
         "--quote-hidden-text",
@@ -779,4 +795,3 @@ def main(argv: Sequence[str]) -> int:
     )
     build_server(scanner).run("stdio")
     return 0
-

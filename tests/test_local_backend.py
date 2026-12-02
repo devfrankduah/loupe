@@ -22,12 +22,16 @@ def fixture_site() -> Iterator[FixtureSite]:
         yield site
 
 
-def test_the_blender_page_matches_its_ground_truth_on_the_local_backend(fixture_site: FixtureSite, tmp_path: Path) -> None:
+def test_the_blender_page_matches_its_ground_truth_on_the_local_backend(
+    fixture_site: FixtureSite, tmp_path: Path
+) -> None:
     page = scan_locally(f"{fixture_site.base_url}/test-page/index.html", tmp_path / "local.json")
     check_scan(findings_of(page), "markup")
     assert page["survival"]["survived"] + page["survival"]["dropped"] > 0
 
 
-def test_the_animated_page_matches_its_ground_truth_on_the_local_backend(fixture_site: FixtureSite, tmp_path: Path) -> None:
+def test_the_animated_page_matches_its_ground_truth_on_the_local_backend(
+    fixture_site: FixtureSite, tmp_path: Path
+) -> None:
     page = scan_locally(f"{fixture_site.base_url}/animated-page/index.html", tmp_path / "local.json")
     animated.check_markup_scan(findings_of(page))

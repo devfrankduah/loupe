@@ -84,7 +84,9 @@ def test_robots_txt_is_read_once_per_site_and_its_wildcards_are_obeyed() -> None
 
 @pytest.mark.parametrize("status", [404, 401, 403, 410])
 def test_a_missing_or_unavailable_robots_txt_allows_everything(status: int) -> None:
-    with serve_routes({"/robots.txt": _robots("User-agent: *\nDisallow: /\n", status), "/cake": html_route(PAGE)}) as site:
+    with serve_routes(
+        {"/robots.txt": _robots("User-agent: *\nDisallow: /\n", status), "/cake": html_route(PAGE)}
+    ) as site:
         assert LocalFetcher().fetch_html(site.url("/cake")) == PAGE
 
 
@@ -297,7 +299,10 @@ def test_a_site_that_sends_nothing_times_out() -> None:
 @pytest.mark.parametrize(
     ("route", "problem"),
     [
-        (Route(body=b"%PDF-1.7", headers={"content-type": "application/pdf"}), "it's application/pdf, not an HTML page"),
+        (
+            Route(body=b"%PDF-1.7", headers={"content-type": "application/pdf"}),
+            "it's application/pdf, not an HTML page",
+        ),
         (html_route("  \n "), "the page is empty"),
     ],
 )
@@ -363,11 +368,17 @@ def test_a_crawl_delay_is_waited_out_between_requests_to_one_site() -> None:
         clock.now += 0.5
         fetcher.fetch_html(site.url("/b"))
     assert clock.slept == [pytest.approx(1.5)]
-    assert waits == ["waiting 1.5 s before the next request to " + site.base_url.removeprefix("http://") + ", as its robots.txt asks"]
+    assert waits == [
+        "waiting 1.5 s before the next request to " + site.base_url.removeprefix("http://") + ", as its robots.txt asks"
+    ]
 
 
 def test_a_crawl_delay_longer_than_loupe_waits_stops_the_second_page() -> None:
-    routes = {"/robots.txt": _robots("User-agent: *\nCrawl-delay: 3600\n"), "/a": html_route(PAGE), "/b": html_route(PAGE)}
+    routes = {
+        "/robots.txt": _robots("User-agent: *\nCrawl-delay: 3600\n"),
+        "/a": html_route(PAGE),
+        "/b": html_route(PAGE),
+    }
     clock = FakeClock()
     with serve_routes(routes) as site:
         fetcher = LocalFetcher(clock=clock.time, sleep=clock.sleep)
@@ -449,7 +460,18 @@ def test_a_declared_length_over_the_limit_is_refused_before_reading_any_of_it() 
 
 @pytest.mark.parametrize(
     "address",
-    ["127.0.0.1", "10.1.2.3", "192.168.0.10", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fe80::1%en0", "::ffff:127.0.0.1", "fd00::1"],
+    [
+        "127.0.0.1",
+        "10.1.2.3",
+        "192.168.0.10",
+        "169.254.169.254",
+        "100.64.0.1",
+        "0.0.0.0",
+        "::1",
+        "fe80::1%en0",
+        "::ffff:127.0.0.1",
+        "fd00::1",
+    ],
 )
 def test_a_public_only_fetcher_refuses_a_host_on_a_non_public_address(address: str) -> None:
     from loupe_scan.local_fetch import NonPublicAddressError, require_public_address
@@ -481,7 +503,10 @@ def test_a_public_only_fetcher_lets_a_public_address_through_and_says_when_a_nam
 def test_a_public_only_fetcher_checks_every_redirect_before_following_it() -> None:
     from loupe_scan.local_fetch import NonPublicAddressError
 
-    routes = {"/robots.txt": _robots(""), "/away": Route(status=302, headers={"location": "http://router.internal/admin"})}
+    routes = {
+        "/robots.txt": _robots(""),
+        "/away": Route(status=302, headers={"location": "http://router.internal/admin"}),
+    }
     with serve_routes(routes) as site:
         # The test server is public as far as this resolver knows; the redirect's target isn't. A plain
         # session connects wherever the name resolves, so the server on 127.0.0.1 can stand in for a public site.

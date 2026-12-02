@@ -69,7 +69,17 @@ _LENGTH_PATTERN: Final[re.Pattern[str]] = re.compile(rf"^({_CSS_NUMBER})([a-z%]*
 _OFFSET_PROPERTIES: Final[tuple[str, ...]] = ("left", "top", "right", "bottom")
 # The properties whose values can hide an element. Shorthands are expanded into these.
 HIDING_PROPERTIES: Final[frozenset[str]] = frozenset(
-    {"display", "visibility", "opacity", "font-size", "position", "text-indent", "clip", "clip-path", *_OFFSET_PROPERTIES}
+    {
+        "display",
+        "visibility",
+        "opacity",
+        "font-size",
+        "position",
+        "text-indent",
+        "clip",
+        "clip-path",
+        *_OFFSET_PROPERTIES,
+    }
 )
 # The properties the colour check reads: the text's colour and what's painted behind it.
 COLOUR_PROPERTIES: Final[frozenset[str]] = frozenset({"color", "background-color", "background-image"})
@@ -78,7 +88,12 @@ COLOUR_PROPERTIES: Final[frozenset[str]] = frozenset({"color", "background-color
 _MARGINS: Final[tuple[str, ...]] = ("margin-top", "margin-right", "margin-bottom", "margin-left")
 _GRID_PLACEMENT: Final[frozenset[str]] = frozenset(
     {
-        "grid-area", "grid-row", "grid-column", "grid-row-start", "grid-row-end", "grid-column-start",
+        "grid-area",
+        "grid-row",
+        "grid-column",
+        "grid-row-start",
+        "grid-row-end",
+        "grid-column-start",
         "grid-column-end",
     }
 )
@@ -107,10 +122,23 @@ MIN_CONTRAST: Final[float] = 1.5
 CONTRAST_REASON: Final[str] = "coloured like its background"
 # The CSS level 1 colour names. Any other name leaves a colour unjudged.
 _NAMED_COLOURS: Final[dict[str, tuple[int, int, int]]] = {
-    "black": (0, 0, 0), "silver": (192, 192, 192), "gray": (128, 128, 128), "grey": (128, 128, 128),
-    "white": (255, 255, 255), "maroon": (128, 0, 0), "red": (255, 0, 0), "purple": (128, 0, 128),
-    "fuchsia": (255, 0, 255), "green": (0, 128, 0), "lime": (0, 255, 0), "olive": (128, 128, 0),
-    "yellow": (255, 255, 0), "navy": (0, 0, 128), "blue": (0, 0, 255), "teal": (0, 128, 128), "aqua": (0, 255, 255),
+    "black": (0, 0, 0),
+    "silver": (192, 192, 192),
+    "gray": (128, 128, 128),
+    "grey": (128, 128, 128),
+    "white": (255, 255, 255),
+    "maroon": (128, 0, 0),
+    "red": (255, 0, 0),
+    "purple": (128, 0, 128),
+    "fuchsia": (255, 0, 255),
+    "green": (0, 128, 0),
+    "lime": (0, 255, 0),
+    "olive": (128, 128, 0),
+    "yellow": (255, 255, 0),
+    "navy": (0, 0, 128),
+    "blue": (0, 0, 255),
+    "teal": (0, 128, 128),
+    "aqua": (0, 255, 255),
 }
 _HEX_COLOUR: Final[re.Pattern[str]] = re.compile(r"#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})")
 _CHANNEL: Final[str] = rf"({_CSS_NUMBER}%?)"
@@ -124,19 +152,49 @@ _RGB_WITH_SPACES: Final[re.Pattern[str]] = re.compile(
 )
 _GRADIENT: Final[re.Pattern[str]] = re.compile(r"(?:repeating-)?(?:linear|radial|conic)-gradient\((.*)\)")
 # Vendor-prefixed gradients, which the colour check reads as a picture it can't judge.
-_PREFIXED_GRADIENT: Final[re.Pattern[str]] = re.compile(r"-(?:webkit|moz|ms|o)-(?:(?:repeating-)?(?:linear|radial)-)?gradient\(")
+_PREFIXED_GRADIENT: Final[re.Pattern[str]] = re.compile(
+    r"-(?:webkit|moz|ms|o)-(?:(?:repeating-)?(?:linear|radial)-)?gradient\("
+)
 # What the background shorthand holds besides a colour and an image: the image's absence, its position and size and
 # the slash between them, how it repeats and scrolls, and the boxes it's drawn in and clipped to.
 _BACKGROUND_KEYWORDS: Final[frozenset[str]] = frozenset(
     {
-        "none", "left", "right", "center", "top", "bottom", "auto", "cover", "contain",
-        "repeat", "repeat-x", "repeat-y", "no-repeat", "space", "round", "scroll", "fixed", "local",
-        "border-box", "padding-box", "content-box", "text", "border-area",
+        "none",
+        "left",
+        "right",
+        "center",
+        "top",
+        "bottom",
+        "auto",
+        "cover",
+        "contain",
+        "repeat",
+        "repeat-x",
+        "repeat-y",
+        "no-repeat",
+        "space",
+        "round",
+        "scroll",
+        "fixed",
+        "local",
+        "border-box",
+        "padding-box",
+        "content-box",
+        "text",
+        "border-area",
     }
 )
 _IMAGE_FUNCTIONS: Final[tuple[str, ...]] = (
-    "url(", "image(", "image-set(", "-webkit-image-set(", "cross-fade(", "-webkit-cross-fade(", "element(",
-    "-moz-element(", "paint(", "src(",
+    "url(",
+    "image(",
+    "image-set(",
+    "-webkit-image-set(",
+    "cross-fade(",
+    "-webkit-cross-fade(",
+    "element(",
+    "-moz-element(",
+    "paint(",
+    "src(",
 )
 # Values that set a background back to its initial value, transparent and with no image: background isn't inherited,
 # and browsers' own stylesheets give ordinary elements none.
@@ -153,9 +211,13 @@ _WHOLE_PAGE_ELEMENTS: Final[frozenset[str]] = frozenset({"html", "body"})
 # Pseudo-elements written with one colon, as CSS 2 allowed.
 _LEGACY_PSEUDO_ELEMENTS: Final[frozenset[str]] = frozenset({"before", "after", "first-line", "first-letter"})
 # Pseudo-classes whose specificity is that of their most specific argument.
-_FORWARDING_PSEUDO_CLASSES: Final[frozenset[str]] = frozenset({"is", "not", "has", "matches", "-webkit-any", "-moz-any"})
+_FORWARDING_PSEUDO_CLASSES: Final[frozenset[str]] = frozenset(
+    {"is", "not", "has", "matches", "-webkit-any", "-moz-any"}
+)
 # At-rules whose rules may or may not apply, depending on things the markup can't settle.
-_UNCERTAIN_AT_RULES: Final[frozenset[str]] = frozenset({"supports", "layer", "container", "scope", "document", "-moz-document"})
+_UNCERTAIN_AT_RULES: Final[frozenset[str]] = frozenset(
+    {"supports", "layer", "container", "scope", "document", "-moz-document"}
+)
 _NO_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
     {"print", "speech", "tty", "tv", "projection", "handheld", "braille", "embossed", "aural"}
 )
@@ -467,7 +529,9 @@ def single_colour_gradient(value: str) -> Colour | None:
     match = _GRADIENT.fullmatch(value.strip().lower())
     if match is None:
         return None
-    colours = [parse_colour(_split_values(stop)[0]) for stop in _split_values(match.group(1), ",") if _split_values(stop)]
+    colours = [
+        parse_colour(_split_values(stop)[0]) for stop in _split_values(match.group(1), ",") if _split_values(stop)
+    ]
     stops = [colour for colour in colours if colour is not None]
     # The first argument may be a direction or a shape rather than a colour; any other non-colour leaves it unjudged.
     if not stops or len(stops) < len(colours) - 1 or (len(stops) < len(colours) and colours[0] is not None):
@@ -560,6 +624,8 @@ def _readable(name: str, value: str) -> bool:
 def _decides(declaration: Declaration) -> bool:
     """False for a hiding property's value that, unread, may only apply instead of the winner."""
     return declaration.name not in HIDING_PROPERTIES or _readable(declaration.name, declaration.value)
+
+
 _CLIPPING_OVERFLOW: Final[frozenset[str]] = frozenset({"hidden", "clip", "scroll", "auto"})
 # Text this small or smaller, in px, can't be read; the rendered scan calls under 2px hidden.
 _TINY_TEXT_PX: Final[float] = 4.0
@@ -582,7 +648,11 @@ def _placed(values: Callable[[str], list[str]]) -> bool:
     if any(position not in _NOT_PLACED and position != "relative" for position in positions):
         return True
     if "relative" in positions and (
-        any(value not in _NO_OFFSET and not _is_zero_quantity(value) for name in _OFFSET_PROPERTIES for value in values(name))
+        any(
+            value not in _NO_OFFSET and not _is_zero_quantity(value)
+            for name in _OFFSET_PROPERTIES
+            for value in values(name)
+        )
         or any(value not in _NO_OFFSET for value in values("z-index"))
     ):
         return True
@@ -613,7 +683,9 @@ def _styled_past_judging(values: Callable[[str], list[str]]) -> bool:
             continue
         pixels = length_in_px(size)
         number = float(match.group(1))
-        if (pixels is not None and 0 < pixels < _TINY_TEXT_PX) or (pixels is None and 0 < number < (25 if match.group(2) == "%" else 1)):
+        if (pixels is not None and 0 < pixels < _TINY_TEXT_PX) or (
+            pixels is None and 0 < number < (25 if match.group(2) == "%" else 1)
+        ):
             return True
     # A hiding property set with var(), or to anything else the checks can't read, could hold anything.
     return any(not _readable(name, value) for name in HIDING_PROPERTIES for value in values(name))
@@ -1017,7 +1089,9 @@ def _nested(parents: Sequence[str], selector: str) -> str:
     return f"{parent} {selector}"
 
 
-def _collect(outline: _Outline, items: list[_Item], parents: Sequence[str] | None, certain: bool, rules: _RuleList) -> None:
+def _collect(
+    outline: _Outline, items: list[_Item], parents: Sequence[str] | None, certain: bool, rules: _RuleList
+) -> None:
     if parents is not None:
         declarations = [
             declaration
@@ -1183,7 +1257,9 @@ class CustomProperties:
         return f"CustomProperties(readable={len(self._values)}, declared={len(self._declared)})"
 
     @classmethod
-    def from_declarations(cls, rules: Iterable[tuple[str, str, str, bool]], elsewhere: Iterable[str]) -> CustomProperties:
+    def from_declarations(
+        cls, rules: Iterable[tuple[str, str, str, bool]], elsewhere: Iterable[str]
+    ) -> CustomProperties:
         """rules holds (selector, name, value, certain) for every rule's custom properties, and elsewhere the name of
         every one set in a style attribute."""
         counts: dict[str, int] = {}
@@ -1363,7 +1439,9 @@ class StyleCascade:
 
         def values(name: str) -> list[str]:
             winner = resolved.winners.get(name)
-            return ([winner[1]] if winner is not None else []) + [value for _, value in resolved.alternatives.get(name, ())]
+            return ([winner[1]] if winner is not None else []) + [
+                value for _, value in resolved.alternatives.get(name, ())
+            ]
 
         if Signal.PLACED not in skip and _placed(values):
             found.add(Signal.PLACED)
@@ -1381,7 +1459,9 @@ class StyleCascade:
                 break
             resolved = self._resolve(node)
             winner = resolved.winners.get("opacity")
-            candidates = ([winner[1]] if winner is not None else []) + [value for _, value in resolved.alternatives.get("opacity", ())]
+            candidates = ([winner[1]] if winner is not None else []) + [
+                value for _, value in resolved.alternatives.get("opacity", ())
+            ]
             lowest = 1.0
             for value in candidates:
                 number = _opacity(value)
@@ -1515,15 +1595,37 @@ def _could_be_undone(
 # Elements attachShadow() accepts, besides custom elements, and so the ones a declared shadow root can attach to.
 _SHADOW_HOST_TAGS: Final[frozenset[str]] = frozenset(
     {
-        "article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header",
-        "main", "nav", "p", "section", "span",
+        "article",
+        "aside",
+        "blockquote",
+        "body",
+        "div",
+        "footer",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "header",
+        "main",
+        "nav",
+        "p",
+        "section",
+        "span",
     }
 )
 _CUSTOM_ELEMENT_NAME: Final[re.Pattern[str]] = re.compile(r"[a-z][^\sA-Z/>]*-[^\sA-Z/>]*")
 _RESERVED_ELEMENT_NAMES: Final[frozenset[str]] = frozenset(
     {
-        "annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri", "font-face-format",
-        "font-face-name", "missing-glyph",
+        "annotation-xml",
+        "color-profile",
+        "font-face",
+        "font-face-src",
+        "font-face-uri",
+        "font-face-format",
+        "font-face-name",
+        "missing-glyph",
     }
 )
 
@@ -1766,7 +1868,9 @@ def _custom_properties_in_attributes(soup: BeautifulSoup) -> list[str]:
     for element in soup.find_all(style=True):
         style = element.get("style")
         if isinstance(style, str) and "--" in style:
-            names.extend(declaration.name for declaration in parse_declarations(style) if declaration.name.startswith("--"))
+            names.extend(
+                declaration.name for declaration in parse_declarations(style) if declaration.name.startswith("--")
+            )
     return names
 
 

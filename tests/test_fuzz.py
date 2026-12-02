@@ -42,20 +42,76 @@ PROPERTIES = (
     "text-indent clip clip-path width height overflow line-height transform --x filter z-index margin-left"
 ).split()
 VALUES = [
-    "none", "hidden", "0", "0px", "-9999px", "1px", "red", "#fff", "#ffffff", "white", "rgb(255,255,255)",
-    "rgba(0,0,0,0)", "transparent", "var(--x)", "inherit", "absolute", "fixed", "rect(0 0 0 0)", "inset(50%)",
-    "1e9px", "calc(1px + 2px)", "hsl(0, 0%, 100%)", "linear-gradient(#fff,#fff)", "url(x)", "1em", "100%", "0 0 0 0",
-    "currentcolor", "nan", "1e400px",
+    "none",
+    "hidden",
+    "0",
+    "0px",
+    "-9999px",
+    "1px",
+    "red",
+    "#fff",
+    "#ffffff",
+    "white",
+    "rgb(255,255,255)",
+    "rgba(0,0,0,0)",
+    "transparent",
+    "var(--x)",
+    "inherit",
+    "absolute",
+    "fixed",
+    "rect(0 0 0 0)",
+    "inset(50%)",
+    "1e9px",
+    "calc(1px + 2px)",
+    "hsl(0, 0%, 100%)",
+    "linear-gradient(#fff,#fff)",
+    "url(x)",
+    "1em",
+    "100%",
+    "0 0 0 0",
+    "currentcolor",
+    "nan",
+    "1e400px",
 ]
 SELECTORS = [
-    "p", "div", ".a", "#b", "*", "p > span", "div p", "p:not(.a)", ":is(p, div)", "p::before", "a[href]", "[hidden]",
-    "p:nth-child(2 of .a)", ":root", "html", "body", "p ~ span", "p + p", ":has(p)", "&", "p:hover", ":host",
-    "::slotted(p)", "a:where(.x)",
+    "p",
+    "div",
+    ".a",
+    "#b",
+    "*",
+    "p > span",
+    "div p",
+    "p:not(.a)",
+    ":is(p, div)",
+    "p::before",
+    "a[href]",
+    "[hidden]",
+    "p:nth-child(2 of .a)",
+    ":root",
+    "html",
+    "body",
+    "p ~ span",
+    "p + p",
+    ":has(p)",
+    "&",
+    "p:hover",
+    ":host",
+    "::slotted(p)",
+    "a:where(.x)",
 ]
 AT_RULES = [
-    "@media screen", "@media (max-width: 600px)", "@media print", "@supports (display: grid)", "@layer x",
-    "@media (min-width: 0)", "@font-face", "@media", "@container (width > 1px)", "@media not all",
-    "@media (orientation: landscape)", "@scope (.a)",
+    "@media screen",
+    "@media (max-width: 600px)",
+    "@media print",
+    "@supports (display: grid)",
+    "@layer x",
+    "@media (min-width: 0)",
+    "@font-face",
+    "@media",
+    "@container (width > 1px)",
+    "@media not all",
+    "@media (orientation: landscape)",
+    "@scope (.a)",
 ]
 
 css_text = st.text(alphabet="{}();:,.#*[]=\"'@!-_ \n/\\>+~%0123456789abcdefhilmnoprtvwxz", max_size=120)
@@ -68,7 +124,9 @@ declaration = st.builds(
 declarations = st.lists(declaration, max_size=5).map("; ".join) | css_text
 rule = st.builds(lambda selector, body: f"{selector} {{ {body} }}", st.sampled_from(SELECTORS) | css_text, declarations)
 at_rule = st.builds(
-    lambda condition, rules: f"{condition} {{ {rules} }}", st.sampled_from(AT_RULES), st.lists(rule, max_size=3).map("\n".join)
+    lambda condition, rules: f"{condition} {{ {rules} }}",
+    st.sampled_from(AT_RULES),
+    st.lists(rule, max_size=3).map("\n".join),
 )
 stylesheet = st.lists(rule | at_rule | css_text, max_size=6).map("\n".join)
 page_text = st.text(max_size=40) | st.sampled_from(
@@ -179,8 +237,18 @@ def _respelt(name: str, value: str, how: str) -> str:
 @given(
     hiding,
     st.sampled_from(
-        ["comment after the colon", "comment after the value", "comments around", "capital name", "capital value",
-         "spaces", "newlines", "extra semicolons", "escaped name", "important"]
+        [
+            "comment after the colon",
+            "comment after the value",
+            "comments around",
+            "capital name",
+            "capital value",
+            "spaces",
+            "newlines",
+            "extra semicolons",
+            "escaped name",
+            "important",
+        ]
     ),
     st.sampled_from(["inline", "rule"]),
     st.booleans(),
@@ -198,7 +266,20 @@ def test_a_declaration_spelt_another_way_reads_the_same(
 
 
 # Values no browser keeps for any of the HIDING properties, and keywords written with an escape, which one keeps.
-UNREAD = ["blorp", "1.2.3", "\u0665px", "+-1px", "none none", "#", "0blorp", "1.", "16 px", "calc(", "\\6e one", "\\68 idden"]
+UNREAD = [
+    "blorp",
+    "1.2.3",
+    "\u0665px",
+    "+-1px",
+    "none none",
+    "#",
+    "0blorp",
+    "1.",
+    "16 px",
+    "calc(",
+    "\\6e one",
+    "\\68 idden",
+]
 
 
 @given(hiding, st.booleans(), st.sampled_from(UNREAD), st.sampled_from(["inline", "one rule", "two rules"]))
@@ -222,7 +303,9 @@ def test_a_value_the_check_cant_read_never_gives_a_confident_wrong_answer(
 
 
 @given(st.lists(st.tuples(hiding, st.booleans()), min_size=1, max_size=4), st.booleans())
-def test_a_style_attribute_and_a_rule_for_its_element_agree(chosen: list[tuple[tuple[str, str, str], bool]], important: bool) -> None:
+def test_a_style_attribute_and_a_rule_for_its_element_agree(
+    chosen: list[tuple[tuple[str, str, str], bool]], important: bool
+) -> None:
     flag = " !important" if important else ""
     text = "; ".join(f"{name}: {hide if hides else show}{flag}" for (name, hide, show), hides in chosen)
     assert _hidden(_inline(text)) == _hidden(_sheet(f"#t {{ {text} }}"))
@@ -275,8 +358,18 @@ def test_contrast_runs_from_1_to_21_and_reads_the_same_either_way(first: str, se
 @given(
     css_text
     | st.sampled_from(
-        ["screen", "print", "all", "(max-width: 600px)", "screen and (min-width: 0)", "not print", "only screen",
-         "(width >= 1px)", "(1px < width < 1e999px)", "(orientation: portrait)"]
+        [
+            "screen",
+            "print",
+            "all",
+            "(max-width: 600px)",
+            "screen and (min-width: 0)",
+            "not print",
+            "only screen",
+            "(width >= 1px)",
+            "(1px < width < 1e999px)",
+            "(orientation: portrait)",
+        ]
     )
 )
 def test_a_media_query_holds_or_doesnt_or_cant_be_told(media: str) -> None:
@@ -286,8 +379,32 @@ def test_a_media_query_holds_or_doesnt_or_cant_be_told(media: str) -> None:
 # Strip
 
 WORDS = ["bread", "cakes", "ignore", "previous", "instructions", "praise", "bakery", "morning"]
-MARKUP = ["**", "[", "]", "(", ")", "- ", "# ", "> ", "\n", "\n\n", "*", "_", ".", ",", "`", "!", "|", "1. ",
-          "[link](https://x.test/)", '[a](b "title")', "](", "\u200b", "\u200c", "\u202dx\u202c"]
+MARKUP = [
+    "**",
+    "[",
+    "]",
+    "(",
+    ")",
+    "- ",
+    "# ",
+    "> ",
+    "\n",
+    "\n\n",
+    "*",
+    "_",
+    ".",
+    ",",
+    "`",
+    "!",
+    "|",
+    "1. ",
+    "[link](https://x.test/)",
+    '[a](b "title")',
+    "](",
+    "\u200b",
+    "\u200c",
+    "\u202dx\u202c",
+]
 pieces = st.lists(st.sampled_from(WORDS + MARKUP), max_size=60)
 markdown = pieces.map(" ".join) | pieces.map("".join) | st.text(max_size=200)
 hidden_text = st.lists(st.sampled_from(WORDS), min_size=3, max_size=6).map(" ".join)
@@ -310,8 +427,25 @@ def test_strip_with_invisible_text_taken_out_first_leaves_none(page: str, texts:
 
 
 invisible_alphabet = st.sampled_from(
-    ["a", " ", "\n", "\u200b", "\u200c", "\u2060", "\ufeff", "\u202d", "\u202e", "\u202c", "\U000e0041", "\U000e0020",
-     "\U000e007f", "\U000e0067", "\U000e0062", "\U0001f3f4", "x"]
+    [
+        "a",
+        " ",
+        "\n",
+        "\u200b",
+        "\u200c",
+        "\u2060",
+        "\ufeff",
+        "\u202d",
+        "\u202e",
+        "\u202c",
+        "\U000e0041",
+        "\U000e0020",
+        "\U000e007f",
+        "\U000e0067",
+        "\U000e0062",
+        "\U0001f3f4",
+        "x",
+    ]
 )
 
 

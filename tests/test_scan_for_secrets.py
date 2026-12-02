@@ -69,7 +69,9 @@ def _scan(
 
 
 def _meta(value: str) -> list[dict[str, Any]]:
-    return [{"url": "https://bakery.example/", "findings": [{"kind": "meta", "detail": "name=csrf-token", "text": value}]}]
+    return [
+        {"url": "https://bakery.example/", "findings": [{"kind": "meta", "detail": "name=csrf-token", "text": value}]}
+    ]
 
 
 @pytest.mark.parametrize(
@@ -101,7 +103,9 @@ def test_a_clean_diff_passes(scanner: ModuleType, tmp_path: Path, capsys: pytest
     assert "values checked: 9; diff bytes: 49; results files: 0" in out.splitlines()
 
 
-def test_a_short_piece_counts_only_as_a_whole_word(scanner: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_short_piece_counts_only_as_a_whole_word(
+    scanner: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert _scan(scanner, tmp_path, capsys, "+zq7x and xzq7 and zq7_1\n")[0] == 0
     assert _scan(scanner, tmp_path, capsys, "+zone (zq7) here\n")[0] == 1
 
@@ -116,7 +120,9 @@ def test_a_results_file_is_checked_for_planted_values_and_per_request_meta(
 
     code, out = _scan(scanner, tmp_path, capsys, "+ok\n", _meta(CSRF))
     assert code == 1
-    assert f"hit: a per-request meta value (csrf-token) on https://bakery.example/ in {tmp_path / 'results-0.json'}" in out
+    assert (
+        f"hit: a per-request meta value (csrf-token) on https://bakery.example/ in {tmp_path / 'results-0.json'}" in out
+    )
     assert CSRF not in out
 
     code, out = _scan(scanner, tmp_path, capsys, "+ok\n", _meta(f"contact {PRIVATE}"))

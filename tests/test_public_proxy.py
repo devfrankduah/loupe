@@ -121,7 +121,12 @@ def test_a_tunnel_opens_only_to_a_public_host(site: RouteSite) -> None:
 
 @pytest.mark.parametrize(
     "request_head",
-    [b"NONSENSE\r\n\r\n", b"GET ftp://allowed.test/x HTTP/1.1\r\n\r\n", b"CONNECT user@allowed.test:443 HTTP/1.1\r\n\r\n", b"GET /relative HTTP/1.1\r\n\r\n"],
+    [
+        b"NONSENSE\r\n\r\n",
+        b"GET ftp://allowed.test/x HTTP/1.1\r\n\r\n",
+        b"CONNECT user@allowed.test:443 HTTP/1.1\r\n\r\n",
+        b"GET /relative HTTP/1.1\r\n\r\n",
+    ],
 )
 def test_a_request_it_cant_read_is_refused_as_bad(request_head: bytes) -> None:
     with PublicOnlyProxy(_admit) as proxy:
@@ -234,7 +239,9 @@ def test_a_remote_browser_cant_be_guarded() -> None:
             pass
 
 
-def test_loupe_mcp_guards_its_rendered_scans_unless_private_addresses_are_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_loupe_mcp_guards_its_rendered_scans_unless_private_addresses_are_allowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     pytest.importorskip("mcp")
     from contextlib import contextmanager
 
@@ -255,7 +262,9 @@ def test_loupe_mcp_guards_its_rendered_scans_unless_private_addresses_are_allowe
     monkeypatch.setattr(mcp_server, "open_renderer", fake_open_renderer)
     monkeypatch.setattr(mcp_server, "fetch_with_address", lambda source, url: ("<p>x</p>", url))
     for allow in (False, True):
-        scanner = PageScanner(ServerSettings(allow_private_addresses=allow), environment={}, on_note=lambda message: None)
+        scanner = PageScanner(
+            ServerSettings(allow_private_addresses=allow), environment={}, on_note=lambda message: None
+        )
         with pytest.raises(ToolError):
             scanner.scan("https://example.test/", render=True)
     assert opened == [{"endpoint": None, "public_only": True}, {"endpoint": None, "public_only": False}]

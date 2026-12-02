@@ -41,7 +41,7 @@ def _scan_mode(record: dict[str, object], name: str, where: str) -> ScanMode:
         return ScanMode.STATIC
     if value == ScanMode.RENDERED.value:
         return ScanMode.RENDERED
-    raise ReportFormatError(f"{where}.{name} should be \"static\" or \"rendered\"")
+    raise ReportFormatError(f'{where}.{name} should be "static" or "rendered"')
 
 
 @dataclass(frozen=True)
@@ -241,7 +241,7 @@ def _backend(record: dict[str, object], where: str) -> Backend:
     for backend in Backend:
         if value == backend.value:
             return backend
-    raise ReportFormatError(f"{where}.backend should be \"local\" or \"brightdata\"")
+    raise ReportFormatError(f'{where}.backend should be "local" or "brightdata"')
 
 
 def _local_converter(record: dict[str, object], where: str) -> str | None:
@@ -281,9 +281,7 @@ def _load_page(value: object, where: str) -> PageRecord:
         url=_string(record, "url", where),
         html_error=html_error,
         markdown_error=_optional_string(record, "markdown_error", where),
-        findings=tuple(
-            _load_finding(item, f"{where}.findings[{index}]", mode) for index, item in enumerate(findings)
-        ),
+        findings=tuple(_load_finding(item, f"{where}.findings[{index}]", mode) for index, item in enumerate(findings)),
         mode=mode,
         rendering=rendering,
         backend=_backend(record, where),
@@ -353,9 +351,7 @@ def _has_reason(finding: FindingRecord, reason: str) -> bool:
 def _element_hiding(findings: list[FindingRecord]) -> list[FindingRecord]:
     """Findings hidden by the hidden attribute or display:none, the two plainest ways to hide markup."""
     return [
-        finding
-        for finding in findings
-        if finding.kind is Kind.HIDDEN_ATTRIBUTE or _has_reason(finding, "display:none")
+        finding for finding in findings if finding.kind is Kind.HIDDEN_ATTRIBUTE or _has_reason(finding, "display:none")
     ]
 
 
@@ -647,7 +643,7 @@ def _page_card(page: PageRecord) -> str:
     orders = len(page.instruction_like)
     parts.append(
         f'<p class="card-stats"><b>{len(page.findings)}</b> hidden findings, '
-        f'<b>{orders}</b> {"sounds" if orders == 1 else "sound"} like an order to an AI</p>'
+        f"<b>{orders}</b> {'sounds' if orders == 1 else 'sound'} like an order to an AI</p>"
     )
     parts.append(_strip(counts))
     parts.append(
@@ -887,7 +883,7 @@ def _caveats(pages: tuple[PageRecord, ...], with_rendering: bool = False) -> str
     )
     return (
         '<section aria-labelledby="caveats-title">'
-        "<h2 id=\"caveats-title\">Limits of these results</h2>"
+        '<h2 id="caveats-title">Limits of these results</h2>'
         f'<ul class="caveats">{"".join(items)}</ul>'
         "</section>"
     )
@@ -1121,7 +1117,9 @@ _MOON: Final[str] = (
 
 
 def _page_count(static_pages: tuple[PageRecord, ...], rendered_pages: tuple[PageRecord, ...]) -> str:
-    count = len(static_pages) if not rendered_pages else len({_url_key(page.url) for page in static_pages + rendered_pages})
+    count = (
+        len(static_pages) if not rendered_pages else len({_url_key(page.url) for page in static_pages + rendered_pages})
+    )
     return "one page" if count == 1 else f"{count} pages"
 
 

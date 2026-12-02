@@ -44,7 +44,12 @@ class MarkdownSource:
         return f"converted here by {made_by}, an approximation of what agent tools produce"
 
     def to_dict(self) -> dict[str, object]:
-        return {"name": self.name, "version": self.version, "license": self.license, "approximation": self.approximation}
+        return {
+            "name": self.name,
+            "version": self.version,
+            "license": self.license,
+            "approximation": self.approximation,
+        }
 
 
 BRIGHT_DATA_MARKDOWN: Final[MarkdownSource] = MarkdownSource(

@@ -27,7 +27,10 @@ assert [(page["url"], page["scan_mode"], page["backend"]) for page in never] == 
 expected = [instruction_like("test-page", "Markup"), instruction_like("animated-page", "Markup")]
 assert [page["instruction_like_count"] for page in never] == expected, (expected, never)
 (blender,) = rendered
-assert (blender["scan_mode"], blender["instruction_like_count"]) == ("rendered", instruction_like("test-page", "Rendered")), blender
+assert (blender["scan_mode"], blender["instruction_like_count"]) == (
+    "rendered",
+    instruction_like("test-page", "Rendered"),
+), blender
 assert [page["error"]["kind"] for page in missing] == ["fetch", "fetch"], missing
 assert all(page["schema_version"] == 1 for page in never + rendered + missing)
 print("The action's results match the test pages.")

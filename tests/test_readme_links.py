@@ -60,7 +60,13 @@ def test_images_load_from_raw_files_so_pypi_can_show_them() -> None:
     images = re.findall(r"!\[[^\]]*\]\(([^)\s]+)", text) + re.findall(r"<img[^>]*\ssrc=\"([^\"]+)\"", text)
     assert len(images) >= 5
     for image in images:
-        assert image.startswith(("https://raw.githubusercontent.com/", "https://img.shields.io/", "https://github.com/devfrankduah/loupe/actions/")), image
+        assert image.startswith(
+            (
+                "https://raw.githubusercontent.com/",
+                "https://img.shields.io/",
+                "https://github.com/devfrankduah/loupe/actions/",
+            )
+        ), image
 
 
 def test_the_patterns_catch_each_kind_of_relative_link() -> None:
@@ -68,4 +74,12 @@ def test_the_patterns_catch_each_kind_of_relative_link() -> None:
         "[a](docs/a.md) ![b](docs/b.png) [c](#anchor) <img src=\"c.png\"> <a href='d.md'>d</a>\n"
         "[e]: docs/e.md\n```\n[ignored](inside/a/code/block)\n```\n[f](https://example.com/f)"
     )
-    assert _targets(text) == ["docs/a.md", "docs/b.png", "#anchor", "https://example.com/f", "docs/e.md", "c.png", "d.md"]
+    assert _targets(text) == [
+        "docs/a.md",
+        "docs/b.png",
+        "#anchor",
+        "https://example.com/f",
+        "docs/e.md",
+        "c.png",
+        "d.md",
+    ]

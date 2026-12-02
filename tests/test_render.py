@@ -409,7 +409,6 @@ def test_measurement_problems(
         assert found is not None and problem in found
 
 
-
 def test_the_watch_status_is_read() -> None:
     assert parse_watch_status({"samples": 3, "error": None}) == WatchStatus(samples=3, error=None)
     assert parse_watch_status({"samples": 0, "error": "boom"}) == WatchStatus(samples=0, error="boom")
@@ -417,7 +416,14 @@ def test_the_watch_status_is_read() -> None:
 
 @pytest.mark.parametrize(
     "status",
-    [None, [], {"error": None}, {"samples": -1, "error": None}, {"samples": True, "error": None}, {"samples": 1, "error": 5}],
+    [
+        None,
+        [],
+        {"error": None},
+        {"samples": -1, "error": None},
+        {"samples": True, "error": None},
+        {"samples": 1, "error": 5},
+    ],
 )
 def test_a_malformed_watch_status_is_rejected(status: object) -> None:
     with pytest.raises(RenderError):

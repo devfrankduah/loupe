@@ -36,10 +36,14 @@ def _offenders(pattern: re.Pattern[str]) -> list[str]:
 def test_the_patterns_catch_the_wrong_instructions_and_allow_the_right_ones() -> None:
     for wrong in ("pip install loupe", "pip install 'loupe[render]'", 'pip3 install -U "loupe"'):
         assert _PYPI_LOUPE.search(wrong), wrong
-    for right in ('pip install -e ".[render]"', 'pip install "$GITHUB_ACTION_PATH"', "pip install loupe-scan", 'pip install "loupe-scan[render]"'):
+    for right in (
+        'pip install -e ".[render]"',
+        'pip install "$GITHUB_ACTION_PATH"',
+        "pip install loupe-scan",
+        'pip install "loupe-scan[render]"',
+    ):
         assert not _PYPI_LOUPE.search(right), right
 
 
 def test_no_file_tells_people_to_install_loupe_from_pypi() -> None:
     assert _offenders(_PYPI_LOUPE) == []
-

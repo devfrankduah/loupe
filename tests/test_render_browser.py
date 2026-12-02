@@ -197,10 +197,7 @@ def test_without_blocking_every_asset_is_requested_and_nothing_is_counted(
     assert page.browser_version == chromium.version
 
 
-
-def test_a_reveal_tied_to_the_middle_of_the_screen_is_found_by_centring(
-    chromium: Browser, fixture_site: str
-) -> None:
+def test_a_reveal_tied_to_the_middle_of_the_screen_is_found_by_centring(chromium: Browser, fixture_site: str) -> None:
     page = render_page(chromium, f"{fixture_site}/centre.html", FAST)
     assert _buckets(page) == {"CASE-CENTRE": "revealed", "CASE-CENTRE-SECOND": "revealed"}
     assert page.centre_checks == 2
@@ -214,9 +211,7 @@ def test_screen_sized_steps_alone_skip_the_middle_band(chromium: Browser, fixtur
     assert any("stopped at the limit of 0 with 2 left" in note for note in page.notes)
 
 
-def test_each_static_inline_style_candidate_is_traced_to_where_it_landed(
-    chromium: Browser, fixture_site: str
-) -> None:
+def test_each_static_inline_style_candidate_is_traced_to_where_it_landed(chromium: Browser, fixture_site: str) -> None:
     page = render_page(chromium, f"{fixture_site}/inline.html", FAST)
     landed = {(item.tag, MARKER.findall(item.text)[0]): item.landed.value for item in page.static_comparison}
     assert landed == {
@@ -230,7 +225,6 @@ def test_each_static_inline_style_candidate_is_traced_to_where_it_landed(
         ("span", "CASE-INLINE-SWAPPED"): "revealed on scroll",
         ("p", "CASE-INLINE-REVEAL"): "revealed on scroll",
     }
-
 
 
 def _trace(page: RenderedPage) -> dict[str, str]:
@@ -266,9 +260,7 @@ def test_a_copy_counts_as_seen_only_once_the_page_has_painted(chromium: Browser,
     assert _trace(page) == {"CASE-PREPAINT": "still hidden"}
 
 
-def test_a_page_that_replaces_its_document_while_loading_is_watched_again(
-    chromium: Browser, fixture_site: str
-) -> None:
+def test_a_page_that_replaces_its_document_while_loading_is_watched_again(chromium: Browser, fixture_site: str) -> None:
     page = render_page(chromium, f"{fixture_site}/replaced.html", FAST)
     assert page.final_url.endswith("/inline.html")
     assert any("replaced its document while it loaded" in note for note in page.notes)
@@ -296,6 +288,7 @@ def test_other_setup_failures_are_not_mistaken_for_a_replaced_document() -> None
     with pytest.raises(RenderError, match="frame tree"):
         _early_watching_world(_NoFrameTree(), [])
 
+
 def test_a_page_whose_images_slip_past_blocking_fails(chromium: Browser, fixture_site: str) -> None:
     # Blocking is on, but only for media, so the photo still loads: the run
     # must refuse to trust its bandwidth rather than carry on quietly.
@@ -304,9 +297,7 @@ def test_a_page_whose_images_slip_past_blocking_fails(chromium: Browser, fixture
         render_page(chromium, f"{fixture_site}/picture.html", settings)
 
 
-def test_only_text_hidden_the_way_scroll_animations_hide_it_is_centred(
-    chromium: Browser, fixture_site: str
-) -> None:
+def test_only_text_hidden_the_way_scroll_animations_hide_it_is_centred(chromium: Browser, fixture_site: str) -> None:
     page = render_page(chromium, f"{fixture_site}/centre-eligibility.html", FAST)
     # The faded line and the slid-away line, not visibility, display:none or a closed details.
     assert page.centre_checks == 2
@@ -368,7 +359,9 @@ def _what_the_checks_found(page: RenderedPage) -> tuple[object, ...]:
 
 
 @pytest.mark.parametrize("path", ["test-page/index.html", "animated-page/index.html", "rendered.html"])
-def test_local_chromium_runs_the_same_checks_as_the_remote_path(chromium: Browser, fixture_site: str, path: str) -> None:
+def test_local_chromium_runs_the_same_checks_as_the_remote_path(
+    chromium: Browser, fixture_site: str, path: str
+) -> None:
     local = render_page(chromium, f"{fixture_site}/{path}", LOCAL_LIKE)
     remote = render_page(chromium, f"{fixture_site}/{path}", REMOTE_LIKE)
     assert _what_the_checks_found(local) == _what_the_checks_found(remote)

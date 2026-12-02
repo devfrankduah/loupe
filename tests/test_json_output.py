@@ -35,7 +35,10 @@ def test_readers_accept_a_new_field_but_the_tests_reject_an_undocumented_one(
     jsonschema.Draft202012Validator(published_schema()).validate([page])
     with pytest.raises(jsonschema.ValidationError) as rejected:
         check_results([page])
-    assert (rejected.value.validator, list(rejected.value.absolute_path)) == ("additionalProperties", [0, "findings", 0])
+    assert (rejected.value.validator, list(rejected.value.absolute_path)) == (
+        "additionalProperties",
+        [0, "findings", 0],
+    )
 
 
 def test_json_prints_only_a_json_array_that_fits_the_schema(
@@ -78,7 +81,9 @@ def test_json_on_the_terminal_escapes_control_and_direction_characters(capsys: p
     assert "\x1b[2J" in page["findings"][0]["text"] and "‮" in page["findings"][0]["text"]
 
 
-def test_json_output_alone_keeps_the_text_report(planted_html: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_json_output_alone_keeps_the_text_report(
+    planted_html: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     output_path = tmp_path / "results.json"
     with serve_routes({"/cake": html_route(planted_html)}) as site:
         assert cli.main([site.url("/cake"), "--json-output", str(output_path)]) == cli.EXIT_FINDINGS

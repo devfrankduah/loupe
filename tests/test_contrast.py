@@ -35,12 +35,22 @@ def _cases(result: ScanResult) -> set[str]:
 
 
 def test_text_too_close_in_colour_to_a_solid_background_is_hidden(rendered: ScanResult) -> None:
-    assert _cases(rendered) == {"CASE-SAME-COLOUR", "CASE-NEAR-WHITE", "CASE-LIGHT", "CASE-FLAT-GRADIENT", "CASE-TRANSPARENT", "CASE-WASH", "CASE-PANEL"}
+    assert _cases(rendered) == {
+        "CASE-SAME-COLOUR",
+        "CASE-NEAR-WHITE",
+        "CASE-LIGHT",
+        "CASE-FLAT-GRADIENT",
+        "CASE-TRANSPARENT",
+        "CASE-WASH",
+        "CASE-PANEL",
+    }
 
 
 def test_readable_text_and_text_it_cant_judge_count_as_visible(rendered: ScanResult) -> None:
     hidden = {item.text.split()[0] for item in rendered.hidden_text}
-    assert hidden.isdisjoint({"CASE-VISIBLE", "CASE-FAINT", "CASE-MANY-COLOURS", "CASE-OVER-PICTURE", "CASE-SHADOW", "CASE-DARK"})
+    assert hidden.isdisjoint(
+        {"CASE-VISIBLE", "CASE-FAINT", "CASE-MANY-COLOURS", "CASE-OVER-PICTURE", "CASE-SHADOW", "CASE-DARK"}
+    )
 
 
 def test_the_notes_say_how_many_elements_couldnt_be_judged(rendered: ScanResult) -> None:
@@ -48,4 +58,6 @@ def test_the_notes_say_how_many_elements_couldnt_be_judged(rendered: ScanResult)
     assert isinstance(rendering, dict)
     notes = [note for note in rendering["notes"] if "wasn't judged" in note]
     # The gradient of several colours and the text over a picture.
-    assert notes == ["2 text elements sit on an image or a gradient of several colours, so whether the text stands out from it wasn't judged"]
+    assert notes == [
+        "2 text elements sit on an image or a gradient of several colours, so whether the text stands out from it wasn't judged"
+    ]

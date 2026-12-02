@@ -71,7 +71,8 @@ def test_no_script_has_an_expression_pasted_into_it() -> None:
 
 
 @pytest.mark.parametrize(
-    ("tag", "passes"), [("v{version}", True), ("{version}", False), ("v{version}.1", False), ("v{version}; true", False)]
+    ("tag", "passes"),
+    [("v{version}", True), ("{version}", False), ("v{version}.1", False), ("v{version}; true", False)],
 )
 def test_the_tag_check_passes_only_the_packages_own_version(tag: str, passes: bool) -> None:
     bash = shutil.which("bash")

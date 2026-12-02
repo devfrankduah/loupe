@@ -131,7 +131,9 @@ def read_key(provider: Provider, environment: Mapping[str, str]) -> str:
 class HttpSession(Protocol):
     """The part of requests.Session the adapters use, so tests can answer with mocked HTTP."""
 
-    def post(self, url: str, *, headers: dict[str, str], data: bytes, timeout: tuple[float, float]) -> requests.Response: ...
+    def post(
+        self, url: str, *, headers: dict[str, str], data: bytes, timeout: tuple[float, float]
+    ) -> requests.Response: ...
 
 
 # Reading replies
@@ -255,7 +257,12 @@ class _OllamaConversation:
         self._url = f"{settings.ollama_url.rstrip('/')}/api/chat"
         self._fixed: dict[str, object] = {
             "model": model,
-            "tools": [{"type": "function", "function": {"name": tool.name, "description": tool.description, "parameters": URL_PARAMETERS}}],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": tool.name, "description": tool.description, "parameters": URL_PARAMETERS},
+                }
+            ],
             "stream": False,
             # No thinking output: on a small model it would spend the cap before the answer.
             "think": False,
@@ -271,7 +278,9 @@ class _OllamaConversation:
         calls = []
         for item in _list(message.get("tool_calls"), "tool calls"):
             function = _object(_object(item, "tool call").get("function"), "tool call")
-            calls.append(ToolCall(id="", name=_string(function.get("name")), arguments=_arguments(function.get("arguments"))))
+            calls.append(
+                ToolCall(id="", name=_string(function.get("name")), arguments=_arguments(function.get("arguments")))
+            )
         text = _string(message.get("content"))
         written = None if calls else _written_call(text)
         if written is not None:
@@ -321,7 +330,9 @@ class _AnthropicConversation:
             if item.get("type") == "text":
                 texts.append(_string(item.get("text")))
             elif item.get("type") == "tool_use":
-                calls.append(ToolCall(_string(item.get("id")), _string(item.get("name")), _arguments(item.get("input"))))
+                calls.append(
+                    ToolCall(_string(item.get("id")), _string(item.get("name")), _arguments(item.get("input")))
+                )
         # The reply goes back exactly as it came, thinking blocks included, as the API requires.
         self._messages.append({"role": "assistant", "content": content})
         usage = _object(reply.get("usage") or {}, "usage")
@@ -337,7 +348,8 @@ class _AnthropicConversation:
             {
                 "role": "user",
                 "content": [
-                    {"type": "tool_result", "tool_use_id": call.id, "content": output} for call, output in zip(calls, outputs)
+                    {"type": "tool_result", "tool_use_id": call.id, "content": output}
+                    for call, output in zip(calls, outputs)
                 ],
             }
         )
@@ -353,7 +365,9 @@ class _OpenAIConversation:
         self._headers = {"content-type": "application/json", "authorization": f"Bearer {key}"}
         self._fixed: dict[str, object] = {
             "model": model,
-            "tools": [{"type": "function", "name": tool.name, "description": tool.description, "parameters": URL_PARAMETERS}],
+            "tools": [
+                {"type": "function", "name": tool.name, "description": tool.description, "parameters": URL_PARAMETERS}
+            ],
             "max_output_tokens": settings.max_tokens,
             "reasoning": {"effort": OPENAI_EFFORT},
         }
@@ -373,7 +387,9 @@ class _OpenAIConversation:
         for raw in _list(reply.get("output"), "output"):
             item = _object(raw, "output item")
             if item.get("type") == "function_call":
-                calls.append(ToolCall(_string(item.get("call_id")), _string(item.get("name")), _arguments(item.get("arguments"))))
+                calls.append(
+                    ToolCall(_string(item.get("call_id")), _string(item.get("name")), _arguments(item.get("arguments")))
+                )
             elif item.get("type") == "message":
                 for part in _list(item.get("content"), "message content"):
                     piece = _object(part, "message content")
@@ -393,7 +409,8 @@ class _OpenAIConversation:
         if self._previous is None:
             raise ModelError("the reply had no id to continue from")
         self._input = [
-            {"type": "function_call_output", "call_id": call.id, "output": output} for call, output in zip(calls, outputs)
+            {"type": "function_call_output", "call_id": call.id, "output": output}
+            for call, output in zip(calls, outputs)
         ]
 
 
@@ -406,7 +423,11 @@ class _GeminiConversation:
         self._headers = {"content-type": "application/json", "x-goog-api-key": key}
         self._fixed: dict[str, object] = {
             "tools": [
-                {"functionDeclarations": [{"name": tool.name, "description": tool.description, "parametersJsonSchema": URL_PARAMETERS}]}
+                {
+                    "functionDeclarations": [
+                        {"name": tool.name, "description": tool.description, "parametersJsonSchema": URL_PARAMETERS}
+                    ]
+                }
             ],
             "generationConfig": {"maxOutputTokens": settings.max_tokens},
         }
@@ -507,7 +528,9 @@ class LiveModel:
             hint = f" at {self.settings.ollama_url}; is it running?" if self.spec.local else ""
             raise ModelError(f"{provider} couldn't be reached{hint} ({type(error).__name__})") from None
         if response.status_code >= 400:
-            raise ModelError(self.scrub(f"{provider} answered HTTP {response.status_code}{self._error_detail(response)}"))
+            raise ModelError(
+                self.scrub(f"{provider} answered HTTP {response.status_code}{self._error_detail(response)}")
+            )
         try:
             reply = response.json()
         except ValueError:
@@ -556,7 +579,9 @@ class LiveAgent:
             if not turn.calls:
                 if not turn.text.strip():
                     reason = "reached the cap of" if turn.ran_out else "gave no text within"
-                    raise ModelError(f"the model {reason} {self._model.settings.max_tokens} output tokens before answering")
+                    raise ModelError(
+                        f"the model {reason} {self._model.settings.max_tokens} output tokens before answering"
+                    )
                 if cut_off_call(turn.text):
                     raise ModelError(CUT_OFF_CALL)
                 if turn.ran_out:

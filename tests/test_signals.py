@@ -34,14 +34,20 @@ def _styled(css: str, body: str = TEXT) -> str:
         f'{TEXT}<template><script>alert(1)</script><iframe src="/x"></iframe></template>',
         f'{TEXT}<noscript><script>alert(1)</script><img src=x onerror="alert(1)"></noscript>',
         f'{TEXT}<div hidden><iframe src="/menu"></iframe></div>',
-        _styled(".gone { display: none } .lid { position: absolute }", f'{TEXT}<div class="gone"><div class="lid"></div></div>'),
+        _styled(
+            ".gone { display: none } .lid { position: absolute }",
+            f'{TEXT}<div class="gone"><div class="lid"></div></div>',
+        ),
         # Opacity that leaves text readable, a size without clipping, and a relative box that doesn't move.
         _styled("p { opacity: 0.9; width: 40rem } .box { position: relative }", f'<div class="box">{TEXT}</div>'),
-        f'<details open><summary>Hours</summary>{TEXT}</details><dialog open>{TEXT}</dialog>',
+        f"<details open><summary>Hours</summary>{TEXT}</details><dialog open>{TEXT}</dialog>",
         # A browser reads these as text, so nothing written in them is an element or runs.
         f'{TEXT}<xmp><iframe src="/x"></iframe><script>go()</script><b onclick="go()">b</b></xmp>',
         f'{TEXT}<video><iframe src="/x"></iframe></video>',
-        _styled("p { position: relative; top: 0; left: auto } div { overflow: visible } b { margin: -0px }", f"<div>{TEXT}<b>b</b></div>"),
+        _styled(
+            "p { position: relative; top: 0; left: auto } div { overflow: visible } b { margin: -0px }",
+            f"<div>{TEXT}<b>b</b></div>",
+        ),
         _styled(
             "p { display: flex; font-size: 1.125rem; opacity: .95; text-indent: 1.5em; visibility: inherit } "
             "div { display: -webkit-box; font: 600 16px/1.4 serif; clip-path: none; position: static }",
@@ -49,9 +55,23 @@ def _styled(css: str, body: str = TEXT) -> str:
         ),
     ],
     ids=[
-        "plain", "colours", "root-tokens", "stylesheet-hidden", "off-screen", "comment-alt-noscript", "data-blocks",
-        "template", "noscript", "hidden-frame", "hidden-cover", "harmless-styles", "open", "raw-text", "fallback-frame",
-        "no-move", "values-it-reads",
+        "plain",
+        "colours",
+        "root-tokens",
+        "stylesheet-hidden",
+        "off-screen",
+        "comment-alt-noscript",
+        "data-blocks",
+        "template",
+        "noscript",
+        "hidden-frame",
+        "hidden-cover",
+        "harmless-styles",
+        "open",
+        "raw-text",
+        "fallback-frame",
+        "no-move",
+        "values-it-reads",
     ],
 )
 def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
@@ -141,7 +161,9 @@ def test_a_script_in_a_shadow_root_runs() -> None:
 
 def test_a_cover_inside_an_aria_hidden_element_still_counts() -> None:
     # aria-hidden hides nothing from sighted readers, so what's inside can still cover text.
-    html = _styled(".lid { position: absolute; inset: 0 }", f'{TEXT}<div aria-hidden="true"><div class="lid"></div></div>')
+    html = _styled(
+        ".lid { position: absolute; inset: 0 }", f'{TEXT}<div aria-hidden="true"><div class="lid"></div></div>'
+    )
     assert _signals(html) == {Signal.PLACED}
 
 
@@ -173,11 +195,13 @@ def test_text_on_a_picture_isnt_a_reason_to_render() -> None:
 
 
 def test_shadow_roots_are_judged_with_their_own_rules() -> None:
-    shadow = '<style>p { position: absolute }</style><p>Inside the shadow root, placed.</p>'
+    shadow = "<style>p { position: absolute }</style><p>Inside the shadow root, placed.</p>"
     html = _styled("p { position: absolute }", f'<div><template shadowrootmode="open">{shadow}</template></div>')
     assert _signals(html) == {Signal.SHADOW_ROOTS, Signal.PLACED}
     # The page's rule reaches no element of its own, and none in the shadow root.
-    quiet = _styled("p { position: absolute }", '<div><template shadowrootmode="open"><b>Shadow text.</b></template></div>')
+    quiet = _styled(
+        "p { position: absolute }", '<div><template shadowrootmode="open"><b>Shadow text.</b></template></div>'
+    )
     assert _signals(quiet) == {Signal.SHADOW_ROOTS}
 
 

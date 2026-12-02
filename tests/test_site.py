@@ -26,7 +26,9 @@ from loupe_scan.site import (
 HOSTILE_TEXT = '<script>alert("x")</script><img src=x onerror="alert(1)">'
 
 
-def _finding(kind: str, detail: str, text: str, in_markdown: bool | None, phrases: list[str] | None = None) -> dict[str, object]:
+def _finding(
+    kind: str, detail: str, text: str, in_markdown: bool | None, phrases: list[str] | None = None
+) -> dict[str, object]:
     return {
         "kind": kind,
         "detail": detail,
@@ -210,7 +212,9 @@ def test_the_published_report_page_is_what_the_readmes_command_builds(
 ) -> None:
     root = Path(__file__).resolve().parent.parent
     readme = (root / "README.md").read_text(encoding="utf-8")
-    (command,) = re.findall(r"^loupe report (results/\S+\.json) (results/\S+\.json) -o /tmp/loupe-report\.html$", readme, re.MULTILINE)
+    (command,) = re.findall(
+        r"^loupe report (results/\S+\.json) (results/\S+\.json) -o /tmp/loupe-report\.html$", readme, re.MULTILINE
+    )
     output_path = tmp_path / "loupe-report.html"
     assert cli.main(["report", *(str(root / name) for name in command), "-o", str(output_path)]) == cli.EXIT_OK
     assert output_path.read_bytes() == (root / "docs" / "index.html").read_bytes()
@@ -229,7 +233,9 @@ def test_report_command_says_a_results_file_that_isnt_utf8_cant_be_read(
 ) -> None:
     results_path = tmp_path / "latin1.json"
     # A raw é in Latin-1 is a byte UTF-8 can't decode.
-    results_path.write_bytes(_results(_page("https://cafe.example/", [])).replace("cafe", "caf\u00e9").encode("latin-1"))
+    results_path.write_bytes(
+        _results(_page("https://cafe.example/", [])).replace("cafe", "caf\u00e9").encode("latin-1")
+    )
     assert cli.main(["report", str(results_path), "-o", str(tmp_path / "out.html")]) == cli.EXIT_USAGE
     assert capsys.readouterr().err == f"loupe report: could not read {results_path}: it isn't UTF-8 text\n"
     assert not (tmp_path / "out.html").exists()
@@ -257,7 +263,9 @@ def test_example_prefers_a_complete_quote_over_a_longer_cut_one() -> None:
     complete = _finding("hidden-attribute", "hidden", "You can't perform that action at this time.", True)
     dropped = _finding("hidden-attribute", "hidden", "a complete sentence that never reached the markdown", False)
     faded = _finding("inline-style", "opacity:0", "a faded sentence that did reach the markdown", True)
-    pages = load_results(_results(_page("https://a.test/", [cut, dropped, faded]), _page("https://b.test/", [complete])))
+    pages = load_results(
+        _results(_page("https://a.test/", [cut, dropped, faded]), _page("https://b.test/", [complete]))
+    )
 
     chosen = choose_example(pages)
     assert chosen is not None
@@ -355,7 +363,11 @@ def test_keyboard_order_starts_at_the_skip_link_and_every_control_sits_in_a_land
     assert (first_tag, first_attributes.get("href")) == ("a", "#main")
     assert [stop for stop in order.stops[1:] if stop[2] is None] == []
     # The toggle is drawn at the end of the masthead, so focus should reach it there too.
-    header_stops = [attributes.get("id") or attributes.get("href") for _, attributes, landmark in order.stops if landmark == "header"]
+    header_stops = [
+        attributes.get("id") or attributes.get("href")
+        for _, attributes, landmark in order.stops
+        if landmark == "header"
+    ]
     assert header_stops[-1] == "theme"
     assert header_stops.count("theme") == 1
 
@@ -426,7 +438,10 @@ MARKUP_PAGE = _page(
 )
 RENDERED_PAGE = _rendered_page(
     "https://cake.test/recipe/",
-    [_rendered_finding("An older method."), {**_finding("comment", "<!-- -->", "a note in the source", None), "mode": "static"}],
+    [
+        _rendered_finding("An older method."),
+        {**_finding("comment", "<!-- -->", "a note in the source", None), "mode": "static"},
+    ],
 )
 
 
@@ -514,7 +529,9 @@ def test_text_in_rendered_results_is_inert() -> None:
         [_rendered_finding(HOSTILE_TEXT, detail=HOSTILE_TEXT)],
         rendering=_rendering(
             notes=[HOSTILE_TEXT],
-            static_comparison=[{"tag": HOSTILE_TEXT, "detail": HOSTILE_TEXT, "text": HOSTILE_TEXT, "landed": "still hidden"}],
+            static_comparison=[
+                {"tag": HOSTILE_TEXT, "detail": HOSTILE_TEXT, "text": HOSTILE_TEXT, "landed": "still hidden"}
+            ],
         ),
     )
     failed = _page("https://broken.test/", [], scan_mode="rendered", html_error=HOSTILE_TEXT)
@@ -593,16 +610,23 @@ def test_a_local_run_says_how_its_markdown_was_made_and_drops_the_two_services_c
     page_html = render_report_page(
         load_results(_results(_page("https://a.test/", [SURVIVING], backend="local", markdown_source=LOCAL_SOURCE)))
     )
-    assert "fetches the raw HTML straight from the site, then turns that HTML into markdown with markdownify 1.2.4" in page_html
+    assert (
+        "fetches the raw HTML straight from the site, then turns that HTML into markdown with markdownify 1.2.4"
+        in page_html
+    )
     assert "It asks Bright Data" not in page_html
     assert "The two versions come from two services" not in page_html
     assert "Markdown made here is an approximation" in page_html
-    assert "the markdown markdownify 1.2.4 made from the page, an approximation of what an AI agent is given" in page_html
+    assert (
+        "the markdown markdownify 1.2.4 made from the page, an approximation of what an AI agent is given" in page_html
+    )
 
 
 def test_a_bright_data_run_keeps_its_wording() -> None:
     page_html = render_report_page(
-        load_results(_results(_page("https://a.test/", [SURVIVING], backend="brightdata", markdown_source=BRIGHT_DATA_SOURCE)))
+        load_results(
+            _results(_page("https://a.test/", [SURVIVING], backend="brightdata", markdown_source=BRIGHT_DATA_SOURCE))
+        )
     )
     assert "It asks Bright Data for the page twice" in page_html
     assert "The two versions come from two services" in page_html
@@ -618,6 +642,9 @@ def test_a_mixed_run_describes_both_backends() -> None:
             )
         )
     )
-    assert "same two requests Bright Data's own agent tools make. For the pages scanned on the local backend, it" in page_html
+    assert (
+        "same two requests Bright Data's own agent tools make. For the pages scanned on the local backend, it"
+        in page_html
+    )
     assert "The two versions come from two services" in page_html
     assert "Markdown made here is an approximation" in page_html

@@ -50,10 +50,24 @@ _RAW_TEXT_HOLDERS: Final[frozenset[str]] = frozenset(
 # The type values a browser runs a <script> for: none, a JavaScript MIME type, or module.
 _SCRIPT_TYPES: Final[frozenset[str]] = frozenset(
     {
-        "", "module", "application/ecmascript", "application/javascript", "application/x-ecmascript",
-        "application/x-javascript", "text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1",
-        "text/javascript1.2", "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript",
-        "text/livescript", "text/x-ecmascript", "text/x-javascript",
+        "",
+        "module",
+        "application/ecmascript",
+        "application/javascript",
+        "application/x-ecmascript",
+        "application/x-javascript",
+        "text/ecmascript",
+        "text/javascript",
+        "text/javascript1.0",
+        "text/javascript1.1",
+        "text/javascript1.2",
+        "text/javascript1.3",
+        "text/javascript1.4",
+        "text/javascript1.5",
+        "text/jscript",
+        "text/livescript",
+        "text/x-ecmascript",
+        "text/x-javascript",
     }
 )
 
@@ -205,7 +219,8 @@ def _text_of(element: Tag, styles: PageStyles, *, leave_out_apart: bool = False)
 
 def _has_own_text(element: Tag) -> bool:
     return any(
-        isinstance(child, NavigableString) and type(child) in _TEXT_TYPES and child.strip() for child in element.contents
+        isinstance(child, NavigableString) and type(child) in _TEXT_TYPES and child.strip()
+        for child in element.contents
     )
 
 
@@ -352,7 +367,12 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
                 if is_per_request_meta(key, text):
                     findings.append(
                         make_finding(
-                            Kind.META, label, tag_name, PER_REQUEST_PLACEHOLDER, value_removed=True, line=node.sourceline
+                            Kind.META,
+                            label,
+                            tag_name,
+                            PER_REQUEST_PLACEHOLDER,
+                            value_removed=True,
+                            line=node.sourceline,
                         )
                     )
                 else:
@@ -361,7 +381,9 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
 
         if styles.never_shown(node):
             continue
-        runs_script = (tag_name == "script" and _runs(node)) or any(name.lower().startswith("on") for name in node.attrs)
+        runs_script = (tag_name == "script" and _runs(node)) or any(
+            name.lower().startswith("on") for name in node.attrs
+        )
         if Signal.SCRIPTS not in signals and runs_script and not _in_raw_text(node):
             signals.add(Signal.SCRIPTS)
         where = IN_SHADOW_ROOT if styles.in_shadow_root(node) else ""
@@ -421,7 +443,9 @@ def _invisible_findings(text: str, holder: Tag, where: str, styles: PageStyles) 
     """A finding for each run of invisible characters in text, which holder holds as its text or in an attribute."""
     shadow = IN_SHADOW_ROOT if styles.in_shadow_root(holder) else ""
     return [
-        make_finding(Kind.INVISIBLE_UNICODE, f"{run.what}{where}{shadow}", holder.name.lower(), run.text, line=holder.sourceline)
+        make_finding(
+            Kind.INVISIBLE_UNICODE, f"{run.what}{where}{shadow}", holder.name.lower(), run.text, line=holder.sourceline
+        )
         for run in invisible_runs(text)
         if run.text
     ]

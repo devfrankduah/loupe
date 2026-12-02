@@ -196,7 +196,9 @@ def remove_hidden_text(markdown: str, texts: list[str]) -> Stripped:
     try:
         markdown, remaining = _remove_copies(markdown, needles, removed, budget)
     except _TooMuchWork:
-        return Stripped(markdown=markdown, removed=len(removed), remaining=sum(len(numbers) for _, _, numbers in needles))
+        return Stripped(
+            markdown=markdown, removed=len(removed), remaining=sum(len(numbers) for _, _, numbers in needles)
+        )
     tidied = _EXTRA_BLANK_LINES.sub("\n\n", _TRAILING_SPACE.sub("", _tidy_cuts(markdown))).strip("\n")
     if tidied and ends_with_newline:
         tidied += "\n"

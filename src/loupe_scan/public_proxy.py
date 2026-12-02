@@ -35,7 +35,9 @@ CONNECT_TIMEOUT_SECONDS: Final[float] = 10.0
 # A connection with nothing moving either way for this long is closed.
 IDLE_SECONDS: Final[float] = 120.0
 _CHUNK: Final[int] = 65_536
-_HOP_HEADERS: Final[frozenset[bytes]] = frozenset({b"connection", b"proxy-connection", b"keep-alive", b"proxy-authorization"})
+_HOP_HEADERS: Final[frozenset[bytes]] = frozenset(
+    {b"connection", b"proxy-connection", b"keep-alive", b"proxy-authorization"}
+)
 # A frame the browser was refused shows this, as plain text.
 REFUSED_MESSAGE: Final[str] = "loupe refused this request: it goes to a private, loopback or other non-public address"
 _REFUSED_BODY: Final[bytes] = f"{REFUSED_MESSAGE}\n".encode("ascii")
@@ -162,7 +164,9 @@ class _Handler(socketserver.BaseRequestHandler):
                 return
             _relay(client, upstream)
 
-    def _forward(self, client: socket.socket, method: str, target: str, version: str, headers: list[bytes], rest: bytes) -> None:
+    def _forward(
+        self, client: socket.socket, method: str, target: str, version: str, headers: list[bytes], rest: bytes
+    ) -> None:
         try:
             parts = urlsplit(target)
             if parts.scheme != "http":

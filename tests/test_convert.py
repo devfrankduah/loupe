@@ -25,7 +25,10 @@ def test_the_local_source_names_the_converter_its_version_and_licence() -> None:
     source = local_markdown_source()
     assert (source.name, source.license, source.approximation) == ("markdownify", "MIT", True)
     assert source.version is not None and source.version[0].isdigit()
-    assert source.description == f"converted here by markdownify {source.version}, an approximation of what agent tools produce"
+    assert (
+        source.description
+        == f"converted here by markdownify {source.version}, an approximation of what agent tools produce"
+    )
     assert BRIGHT_DATA_MARKDOWN.description == "from Bright Data's Fetch API"
     assert not BRIGHT_DATA_MARKDOWN.approximation
 

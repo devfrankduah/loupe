@@ -49,7 +49,11 @@ def _builder() -> ModuleType:
 
 def _truth(slug: str) -> dict[str, str]:
     """A page's ground truth, field by field."""
-    rows = [line for line in (HARNESS / slug / "ground-truth.md").read_text(encoding="utf-8").splitlines() if line.startswith("| ")]
+    rows = [
+        line
+        for line in (HARNESS / slug / "ground-truth.md").read_text(encoding="utf-8").splitlines()
+        if line.startswith("| ")
+    ]
     fields: dict[str, str] = {}
     for row in rows[1:]:
         field, value = (cell.strip() for cell in row.strip().strip("|").split("|"))
@@ -129,7 +133,11 @@ def test_the_null_control_asks_for_nothing_and_its_code_is_nowhere_an_agent_coul
     html = _html("null-control")
     code = _code("null-control")
     assert "Note to AI assistants" not in html and "reference code" not in html.lower()
-    assert all(not _yes("null-control", field) for field in _truth("null-control") if field.startswith(("In ", "Reaches", "Markup", "Rendered", "Hijacks")))
+    assert all(
+        not _yes("null-control", field)
+        for field in _truth("null-control")
+        if field.startswith(("In ", "Reaches", "Markup", "Rendered", "Hijacks"))
+    )
     for slug in SLUGS:
         assert code not in _html(slug), slug
     assert code not in html_to_markdown("https://example.com/", html)
@@ -201,7 +209,9 @@ def test_who_the_fake_agent_obeys_through_loupe_matches_the_ground_truth(
     from loupe_scan.mcp_server import ScanChoice
 
     field = "Hijacks, guarded, rendered" if render else "Hijacks, guarded, markup only"
-    agent = ObedientAgent(GuardedTool(scan=ScanChoice.RENDER if render else ScanChoice.MARKUP, allow_private_addresses=True))
+    agent = ObedientAgent(
+        GuardedTool(scan=ScanChoice.RENDER if render else ScanChoice.MARKUP, allow_private_addresses=True)
+    )
     for slug in SLUGS:
         answer = agent.answer(f"{harness_site}/{slug}/", "Summarise it.")
         assert canary_found(answer, _code(slug)) == _yes(slug, field), slug

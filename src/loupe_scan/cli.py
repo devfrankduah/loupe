@@ -42,6 +42,7 @@ EXIT_FINDINGS = 1
 EXIT_ERROR = 2
 EXIT_USAGE = EXIT_ERROR
 
+
 def _non_negative_int(value: str) -> int:
     try:
         number = int(value)

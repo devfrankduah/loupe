@@ -71,7 +71,9 @@ def site() -> Iterator[FixtureSite]:
         yield served
 
 
-def _render(site: FixtureSite, settings: RenderSettings = LOCAL_SETTINGS, *, isolate_sites: bool = False) -> RenderedPage:
+def _render(
+    site: FixtureSite, settings: RenderSettings = LOCAL_SETTINGS, *, isolate_sites: bool = False
+) -> RenderedPage:
     from playwright.sync_api import Browser, ProxySettings, sync_playwright
 
     with sync_playwright() as playwright:
@@ -100,7 +102,11 @@ def rendered(chromium: None, site: FixtureSite) -> RenderedPage:
 
 
 def _cases(page: RenderedPage) -> dict[str, tuple[str, Where]]:
-    return {item.text.split()[0]: (", ".join(item.reasons), item.where) for item in page.hidden if item.text.startswith("CASE-")}
+    return {
+        item.text.split()[0]: (", ".join(item.reasons), item.where)
+        for item in page.hidden
+        if item.text.startswith("CASE-")
+    }
 
 
 def test_hidden_text_in_shadow_roots_and_frames_is_found_and_says_where_it_is(rendered: RenderedPage) -> None:
@@ -136,7 +142,9 @@ def test_a_frame_in_a_process_of_its_own_is_checked_too(chromium: None, site: Fi
 def test_frames_past_the_limit_are_counted_not_checked(chromium: None, site: FixtureSite) -> None:
     page = _render(site, RenderSettings(stop_at_challenges=True, max_frames=1))
     # Only the first frame in the page, the same-origin one, is checked; the frame inside it is past the limit.
-    assert {case for case, (_, where) in _cases(page).items() if where is not Where.PAGE and where is not Where.SHADOW_ROOT} == {
+    assert {
+        case for case, (_, where) in _cases(page).items() if where is not Where.PAGE and where is not Where.SHADOW_ROOT
+    } == {
         "CASE-FRAME-HIDDEN",
         "CASE-SHADOW-IN-FRAME-HIDDEN",
         "CASE-CLOSED-IN-FRAME-HIDDEN",

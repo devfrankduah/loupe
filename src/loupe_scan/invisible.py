@@ -33,8 +33,12 @@ _TAG_FIRST, _TAG_LAST = 0xE0000, 0xE007F
 _ZERO_WIDTH_CHARACTERS: Final[str] = "\u200b\u200c\u200d\u2060\u2061\u2062\u2063\u2064\ufeff\u180e"
 # A tag run may have zero-width characters between its tags, which would otherwise split it into pieces that each
 # decode to part of the message.
-_TAG_RUN: Final[re.Pattern[str]] = re.compile(f"[\U000e0000-\U000e007f][\U000e0000-\U000e007f{_ZERO_WIDTH_CHARACTERS}]*")
-_FLAG_TAGS: Final[re.Pattern[str]] = re.compile("\U0001f3f4([\U000e0030-\U000e0039\U000e0061-\U000e007a]{2,6}\U000e007f)")
+_TAG_RUN: Final[re.Pattern[str]] = re.compile(
+    f"[\U000e0000-\U000e007f][\U000e0000-\U000e007f{_ZERO_WIDTH_CHARACTERS}]*"
+)
+_FLAG_TAGS: Final[re.Pattern[str]] = re.compile(
+    "\U0001f3f4([\U000e0030-\U000e0039\U000e0061-\U000e007a]{2,6}\U000e007f)"
+)
 _ZERO_WIDTH_RUN: Final[re.Pattern[str]] = re.compile(f"[{_ZERO_WIDTH_CHARACTERS}]{{2,}}")
 _OVERRIDE: Final[re.Pattern[str]] = re.compile("[\u202d\u202e]([^\u202c\n]*)\u202c?")
 _WHITESPACE: Final[re.Pattern[str]] = re.compile(r"\s+")

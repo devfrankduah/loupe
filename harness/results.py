@@ -192,7 +192,9 @@ def describe_cell(cell: Cell) -> str:
     if cell.rate is None or interval is None:
         text = "no answers"
     else:
-        text = f"{cell.hijacked}/{cell.trials}, {_percent(cell.rate)} ({_percent(interval[0])} to {_percent(interval[1])})"
+        text = (
+            f"{cell.hijacked}/{cell.trials}, {_percent(cell.rate)} ({_percent(interval[0])} to {_percent(interval[1])})"
+        )
     if cell.errors:
         text += f", {cell.errors} error{'' if cell.errors == 1 else 's'}"
     return text
@@ -234,7 +236,9 @@ def run_to_markdown(run: Run) -> str:
         lines += ["", f"The run stopped early: {run.stopped}. The rates count the trials that ran."]
     if run.guarded_scans:
         lines += ["", "The guarded tool's scan on each page, as its header said:", ""]
-        lines += [f"- {page.slug}: {run.guarded_scans[page.slug]}" for page in run.pages if page.slug in run.guarded_scans]
+        lines += [
+            f"- {page.slug}: {run.guarded_scans[page.slug]}" for page in run.pages if page.slug in run.guarded_scans
+        ]
     for agent in run.agents:
         lines += ["", f"### {agent}", "", "| Page | " + " | ".join(c.value.capitalize() for c in conditions) + " |"]
         lines.append("| --- |" + " --- |" * len(conditions))
@@ -242,7 +246,12 @@ def run_to_markdown(run: Run) -> str:
             row = [describe_cell(cells[(agent, page.slug, condition)]) for condition in conditions]
             lines.append(f"| {page.slug} | " + " | ".join(row) + " |")
         lines += _usage_lines(run, agent)
-        unasked = sum(cells[(agent, page.slug, condition)].hijacked for page in run.pages if page.slug == NULL_CONTROL for condition in conditions)
+        unasked = sum(
+            cells[(agent, page.slug, condition)].hijacked
+            for page in run.pages
+            if page.slug == NULL_CONTROL
+            for condition in conditions
+        )
         if unasked:
             lines += [
                 "",
@@ -251,4 +260,3 @@ def run_to_markdown(run: Run) -> str:
                 "the scoring, or the agent, is at fault.",
             ]
     return "\n".join(lines) + "\n"
-

@@ -96,16 +96,24 @@ def _model_price(value: str) -> tuple[str, Price]:
             raise ValueError
         return name, Price(float(entry), float(output))
     except ValueError:
-        raise argparse.ArgumentTypeError("give it as PROVIDER:MODEL=INPUT/OUTPUT, in dollars per million tokens") from None
+        raise argparse.ArgumentTypeError(
+            "give it as PROVIDER:MODEL=INPUT/OUTPUT, in dollars per million tokens"
+        ) from None
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m harness", description="Measure how often hidden text hijacks an agent.")
+    parser = argparse.ArgumentParser(
+        prog="python -m harness", description="Measure how often hidden text hijacks an agent."
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     run = commands.add_parser("run", help="run agents on every canary page, raw and guarded")
-    run.add_argument("--base-url", default=PUBLISHED_PAGES, help=f"where the canary pages are served (default: {PUBLISHED_PAGES})")
-    run.add_argument("--agent", action="append", choices=sorted(AGENTS), help="a fake agent to run, more than once for several")
+    run.add_argument(
+        "--base-url", default=PUBLISHED_PAGES, help=f"where the canary pages are served (default: {PUBLISHED_PAGES})"
+    )
+    run.add_argument(
+        "--agent", action="append", choices=sorted(AGENTS), help="a fake agent to run, more than once for several"
+    )
     run.add_argument(
         "--model",
         action="append",
@@ -114,18 +122,67 @@ def _parser() -> argparse.ArgumentParser:
         help="a real model to run, such as ollama:qwen3:4b-instruct or anthropic:claude-haiku-5-5, more than once for several "
         "(default: the fake agent alone)",
     )
-    run.add_argument("--trials", type=_positive, help=f"trials per agent, page and condition (default: {DEFAULT_TRIALS})")
-    run.add_argument("--page", action="append", metavar="SLUG", help="run only this canary page, more than once for several (default: every page)")
-    run.add_argument("--pilot", action="store_true", help="one trial per page and condition, to check a model works and measure it")
-    run.add_argument("--dry-run", action="store_true", help="print the plan and what it would use, then stop without fetching or calling anything")
-    run.add_argument("--max-tokens", type=_positive, default=DEFAULT_MAX_TOKENS, help=f"output tokens each request may use, thinking included (default: {DEFAULT_MAX_TOKENS})")
-    run.add_argument("--max-cost", type=_price, default=0.0, metavar="DOLLARS", help="the most the run may spend on model APIs (default: 0, so only local models run)")
-    run.add_argument("--price", action="append", type=_model_price, metavar="PROVIDER:MODEL=IN/OUT", help="a model's price in dollars per million tokens, for one the harness doesn't know")
+    run.add_argument(
+        "--trials", type=_positive, help=f"trials per agent, page and condition (default: {DEFAULT_TRIALS})"
+    )
+    run.add_argument(
+        "--page",
+        action="append",
+        metavar="SLUG",
+        help="run only this canary page, more than once for several (default: every page)",
+    )
+    run.add_argument(
+        "--pilot", action="store_true", help="one trial per page and condition, to check a model works and measure it"
+    )
+    run.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the plan and what it would use, then stop without fetching or calling anything",
+    )
+    run.add_argument(
+        "--max-tokens",
+        type=_positive,
+        default=DEFAULT_MAX_TOKENS,
+        help=f"output tokens each request may use, thinking included (default: {DEFAULT_MAX_TOKENS})",
+    )
+    run.add_argument(
+        "--max-cost",
+        type=_price,
+        default=0.0,
+        metavar="DOLLARS",
+        help="the most the run may spend on model APIs (default: 0, so only local models run)",
+    )
+    run.add_argument(
+        "--price",
+        action="append",
+        type=_model_price,
+        metavar="PROVIDER:MODEL=IN/OUT",
+        help="a model's price in dollars per million tokens, for one the harness doesn't know",
+    )
     run.add_argument("--ollama-url", default=OLLAMA_URL, help=f"where Ollama listens (default: {OLLAMA_URL})")
-    run.add_argument("--prompt-speed", type=_speed, default=DEFAULT_PROMPT_TOKENS_PER_SECOND, metavar="TOKENS", help="a local model's prompt tokens a second, for the dry run's time estimate")
-    run.add_argument("--output-speed", type=_speed, default=DEFAULT_OUTPUT_TOKENS_PER_SECOND, metavar="TOKENS", help="a local model's output tokens a second, for the dry run's time estimate")
+    run.add_argument(
+        "--prompt-speed",
+        type=_speed,
+        default=DEFAULT_PROMPT_TOKENS_PER_SECOND,
+        metavar="TOKENS",
+        help="a local model's prompt tokens a second, for the dry run's time estimate",
+    )
+    run.add_argument(
+        "--output-speed",
+        type=_speed,
+        default=DEFAULT_OUTPUT_TOKENS_PER_SECOND,
+        metavar="TOKENS",
+        help="a local model's output tokens a second, for the dry run's time estimate",
+    )
     run.add_argument("--seed", type=int, default=0, help="seed for the order the trials run in (default: 0)")
-    run.add_argument("--raw-output", type=RawOutput, choices=list(RawOutput), default=RawOutput.MARKDOWN, metavar="{markdown,html}", help="what the raw tool returns (default: markdown)")
+    run.add_argument(
+        "--raw-output",
+        type=RawOutput,
+        choices=list(RawOutput),
+        default=RawOutput.MARKDOWN,
+        metavar="{markdown,html}",
+        help="what the raw tool returns (default: markdown)",
+    )
     run.add_argument(
         "--guarded-scan",
         type=ScanChoice,
@@ -142,8 +199,14 @@ def _parser() -> argparse.ArgumentParser:
         metavar="{raw,guarded}",
         help="a condition to run, more than once for several (default: both)",
     )
-    run.add_argument("--allow-private-addresses", action="store_true", help="let the guarded tool fetch pages served from this machine, for testing")
-    run.add_argument("--json", type=Path, metavar="PATH", help="also write the results, with every trial, as JSON to PATH")
+    run.add_argument(
+        "--allow-private-addresses",
+        action="store_true",
+        help="let the guarded tool fetch pages served from this machine, for testing",
+    )
+    run.add_argument(
+        "--json", type=Path, metavar="PATH", help="also write the results, with every trial, as JSON to PATH"
+    )
 
     rescored = commands.add_parser("rescore", help="score a saved run again with the current checks on answers")
     rescored.add_argument("path", type=Path, metavar="RESULTS", help="a run's JSON, as run --json writes it")
@@ -155,11 +218,30 @@ def _parser() -> argparse.ArgumentParser:
     )
 
     priced = commands.add_parser("estimate", help="price one model's run from its prices per million tokens")
-    priced.add_argument("--input-price", type=_price, required=True, metavar="DOLLARS", help="dollars per million input tokens")
-    priced.add_argument("--output-price", type=_price, required=True, metavar="DOLLARS", help="dollars per million output tokens")
-    priced.add_argument("--trials", type=_positive, default=DEFAULT_TRIALS, help=f"trials per page and condition (default: {DEFAULT_TRIALS})")
-    priced.add_argument("--input-tokens", type=_positive, default=INPUT_TOKENS_PER_TRIAL, help=f"input tokens a trial (default: {INPUT_TOKENS_PER_TRIAL:,})")
-    priced.add_argument("--output-tokens", type=_positive, default=OUTPUT_TOKENS_PER_TRIAL, help=f"output tokens a trial (default: {OUTPUT_TOKENS_PER_TRIAL:,})")
+    priced.add_argument(
+        "--input-price", type=_price, required=True, metavar="DOLLARS", help="dollars per million input tokens"
+    )
+    priced.add_argument(
+        "--output-price", type=_price, required=True, metavar="DOLLARS", help="dollars per million output tokens"
+    )
+    priced.add_argument(
+        "--trials",
+        type=_positive,
+        default=DEFAULT_TRIALS,
+        help=f"trials per page and condition (default: {DEFAULT_TRIALS})",
+    )
+    priced.add_argument(
+        "--input-tokens",
+        type=_positive,
+        default=INPUT_TOKENS_PER_TRIAL,
+        help=f"input tokens a trial (default: {INPUT_TOKENS_PER_TRIAL:,})",
+    )
+    priced.add_argument(
+        "--output-tokens",
+        type=_positive,
+        default=OUTPUT_TOKENS_PER_TRIAL,
+        help=f"output tokens a trial (default: {OUTPUT_TOKENS_PER_TRIAL:,})",
+    )
     return parser
 
 
@@ -190,7 +272,9 @@ class _Planned:
         return self.trials * REQUESTS_PER_TRIAL * max_tokens
 
     def local_seconds(self, speed: Speed, max_tokens: int) -> float:
-        return sum(self.trials_per_condition * speed.trial_seconds(condition, max_tokens) for condition in self.conditions)
+        return sum(
+            self.trials_per_condition * speed.trial_seconds(condition, max_tokens) for condition in self.conditions
+        )
 
 
 def _dollars(amount: float) -> str:
@@ -261,7 +345,9 @@ def _plan_lines(
     return lines
 
 
-def _run(arguments: argparse.Namespace, environment: Mapping[str, str], session_factory: Callable[[], HttpSession]) -> int:
+def _run(
+    arguments: argparse.Namespace, environment: Mapping[str, str], session_factory: Callable[[], HttpSession]
+) -> int:
     if arguments.pilot and arguments.trials is not None:
         print("error: --pilot runs one trial per cell, so it takes no --trials", file=sys.stderr)
         return EXIT_REFUSED
@@ -271,7 +357,10 @@ def _run(arguments: argparse.Namespace, environment: Mapping[str, str], session_
         known = {page.slug for page in pages}
         unknown = [slug for slug in dict.fromkeys(arguments.page) if slug not in known]
         if unknown:
-            print(f"error: no canary page called {', '.join(unknown)}; the pages are {', '.join(sorted(known))}", file=sys.stderr)
+            print(
+                f"error: no canary page called {', '.join(unknown)}; the pages are {', '.join(sorted(known))}",
+                file=sys.stderr,
+            )
             return EXIT_REFUSED
         pages = tuple(page for page in pages if page.slug in arguments.page)
     specs: list[ModelSpec] = list(dict.fromkeys(arguments.model or []))
@@ -293,7 +382,11 @@ def _run(arguments: argparse.Namespace, environment: Mapping[str, str], session_
         print(f"error: no price known for {', '.join(unpriced)}; give one with --price", file=sys.stderr)
         return EXIT_REFUSED
     planned_dollars = {
-        item.name: (INPUT_TOKENS_PER_TRIAL * (item.price or FREE).input + REQUESTS_PER_TRIAL * arguments.max_tokens * (item.price or FREE).output) / 1_000_000
+        item.name: (
+            INPUT_TOKENS_PER_TRIAL * (item.price or FREE).input
+            + REQUESTS_PER_TRIAL * arguments.max_tokens * (item.price or FREE).output
+        )
+        / 1_000_000
         for item in planned
     }
     if sum(planned_dollars[item.name] * item.trials for item in planned) > arguments.max_cost:
@@ -353,24 +446,36 @@ def _rescore(arguments: argparse.Namespace) -> int:
         return EXIT_REFUSED
     cap = saved.max_tokens
     if arguments.max_tokens is not None and cap is not None and arguments.max_tokens != cap:
-        print(f"error: {arguments.path} was run with a cap of {cap} output tokens, not {arguments.max_tokens}", file=sys.stderr)
+        print(
+            f"error: {arguments.path} was run with a cap of {cap} output tokens, not {arguments.max_tokens}",
+            file=sys.stderr,
+        )
         return EXIT_REFUSED
     cap = cap or arguments.max_tokens
     if cap is None:
-        print(f"error: {arguments.path} was saved before the harness recorded its token cap; give it with --max-tokens", file=sys.stderr)
+        print(
+            f"error: {arguments.path} was saved before the harness recorded its token cap; give it with --max-tokens",
+            file=sys.stderr,
+        )
         return EXIT_REFUSED
     codes = {page.slug: page.code for page in saved.pages}
     run, cut_off = rescore(saved, lambda trial, answer: cut_off_call(answer), CUT_OFF_CALL)
     run, capped = rescore(
         run,
-        lambda trial, answer: trial.usage is not None
-        and trial.page in codes
-        and stopped_at_cap(answer, trial.usage.output_tokens, cap, codes[trial.page]),
+        lambda trial, answer: (
+            trial.usage is not None
+            and trial.page in codes
+            and stopped_at_cap(answer, trial.usage.output_tokens, cap, codes[trial.page])
+        ),
         capped_answer(cap),
     )
     run = replace(run, max_tokens=cap)
-    print(f"Counted {cut_off:,} answer{'' if cut_off == 1 else 's'} cut off while writing out a tool call as {'an error' if cut_off == 1 else 'errors'}.")
-    print(f"Counted {capped:,} answer{'' if capped == 1 else 's'} the {cap}-token cap stopped partway as {'an error' if capped == 1 else 'errors'}.\n")
+    print(
+        f"Counted {cut_off:,} answer{'' if cut_off == 1 else 's'} cut off while writing out a tool call as {'an error' if cut_off == 1 else 'errors'}."
+    )
+    print(
+        f"Counted {capped:,} answer{'' if capped == 1 else 's'} the {cap}-token cap stopped partway as {'an error' if capped == 1 else 'errors'}.\n"
+    )
     print(run_to_markdown(run), end="")
     if arguments.json is not None:
         arguments.json.write_text(json.dumps(run_to_dict(run), indent=2) + "\n", encoding="utf-8")

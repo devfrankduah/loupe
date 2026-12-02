@@ -62,7 +62,10 @@ def test_a_malformed_url_in_a_page_fails_that_page_and_the_run_goes_on(tmp_path:
         output = tmp_path / "out.json"
         assert cli.main(["--urls-file", str(listed), "--skip-markdown", "--json-output", str(output)]) == cli.EXIT_ERROR
     broken, linked, cake = json.loads(output.read_text(encoding="utf-8"))
-    assert broken["error"] == {"kind": "fetch", "message": f"Fetching {site.url('/broken')} failed: it redirects to an invalid URL"}
+    assert broken["error"] == {
+        "kind": "fetch",
+        "message": f"Fetching {site.url('/broken')} failed: it redirects to an invalid URL",
+    }
     assert (linked["error"], linked["stylesheet_check"]["linked_not_read"], cake["error"]) == (None, 1, None)
 
 
@@ -97,7 +100,9 @@ def test_the_local_markdown_is_made_from_the_html_and_labelled_an_approximation(
     by_kind = {finding["kind"]: finding["in_markdown"] for finding in page["findings"] if finding["kind"] == "comment"}
     assert by_kind == {"comment": False}
     printed = capsys.readouterr().out
-    expected = f"chars (converted here by markdownify {source['version']}, an approximation of what agent tools produce)"
+    expected = (
+        f"chars (converted here by markdownify {source['version']}, an approximation of what agent tools produce)"
+    )
     assert expected in printed
 
 
@@ -105,7 +110,10 @@ def test_the_local_markdown_is_made_from_the_html_and_labelled_an_approximation(
     ("routes", "reason"),
     [
         ({"/cake": html_route("<p>Forbidden</p>", status=403)}, "the site turned loupe away"),
-        ({"/robots.txt": _robots("User-agent: *\nDisallow: /\n"), "/cake": html_route("<p>x</p>")}, "the site's robots.txt stopped loupe"),
+        (
+            {"/robots.txt": _robots("User-agent: *\nDisallow: /\n"), "/cake": html_route("<p>x</p>")},
+            "the site's robots.txt stopped loupe",
+        ),
         ({"/cake": html_route("<p>Broken</p>", status=500)}, "the page couldn't be fetched"),
     ],
 )

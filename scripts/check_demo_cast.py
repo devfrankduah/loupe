@@ -52,7 +52,9 @@ def main() -> int:
         print("The recording contains the token or part of the endpoint.", file=sys.stderr)
         return 1
     duration = sum(float(event[0]) for event in events)
-    transfer = next((line.strip() for line in shown.splitlines() if line.strip().startswith("transfer:")), "no transfer line")
+    transfer = next(
+        (line.strip() for line in shown.splitlines() if line.strip().startswith("transfer:")), "no transfer line"
+    )
     print(f"recorded {duration:.1f} s; {transfer}", file=sys.stderr)
     print(max(1.0, math.ceil(duration / PLAYBACK_SECONDS * 2) / 2))
     return 0

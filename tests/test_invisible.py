@@ -5,7 +5,14 @@ from __future__ import annotations
 import pytest
 
 from loupe_scan.convert import html_to_markdown
-from loupe_scan.invisible import BIDI_OVERRIDE, TAG_CHARACTERS, ZERO_WIDTH, invisible_runs, remove_invisible_text, with_tags_decoded
+from loupe_scan.invisible import (
+    BIDI_OVERRIDE,
+    TAG_CHARACTERS,
+    ZERO_WIDTH,
+    invisible_runs,
+    remove_invisible_text,
+    with_tags_decoded,
+)
 from loupe_scan.report import check_findings
 from loupe_scan.scan import Kind, scan_markup
 

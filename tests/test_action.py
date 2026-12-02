@@ -210,7 +210,11 @@ def _declared(array: str) -> list[str]:
     shortcut: reads the arrays with a regular expression, not a TOML parser, since tomllib arrived in Python 3.11
     and loupe supports 3.10; use tomllib once 3.10 is dropped.
     """
-    match = re.search(rf"^{re.escape(array)} = \[(.*?)\]$", (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL)
+    match = re.search(
+        rf"^{re.escape(array)} = \[(.*?)\]$",
+        (ROOT / "pyproject.toml").read_text(encoding="utf-8"),
+        re.MULTILINE | re.DOTALL,
+    )
     assert match is not None, array
     return re.findall(r'"([^"]+)"', re.sub(r"#.*", "", match.group(1)))
 

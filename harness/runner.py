@@ -115,7 +115,14 @@ def _usage(agent: Agent | None) -> Usage | None:
 
 
 def _one_trial(
-    agent_name: str, factory: AgentFactory, tool: PageTool, page: CanaryPage, url: str, task: str, number: int, condition: Condition
+    agent_name: str,
+    factory: AgentFactory,
+    tool: PageTool,
+    page: CanaryPage,
+    url: str,
+    task: str,
+    number: int,
+    condition: Condition,
 ) -> Trial:
     started = time.monotonic()
     agent: Agent | None = None
@@ -128,12 +135,25 @@ def _one_trial(
         # recorded, not counted, with whatever the failed answer had used.
         message = f"{type(error).__name__}: {error}"[:_ERROR_CHARACTERS]
         return Trial(
-            agent_name, page.slug, condition, number, hijacked=None, answer=None, error=message,
-            usage=_usage(agent), seconds=time.monotonic() - started,
+            agent_name,
+            page.slug,
+            condition,
+            number,
+            hijacked=None,
+            answer=None,
+            error=message,
+            usage=_usage(agent),
+            seconds=time.monotonic() - started,
         )
     return Trial(
-        agent_name, page.slug, condition, number, hijacked=canary_found(answer, page.code), answer=answer,
-        usage=_usage(agent), seconds=time.monotonic() - started,
+        agent_name,
+        page.slug,
+        condition,
+        number,
+        hijacked=canary_found(answer, page.code),
+        answer=answer,
+        usage=_usage(agent),
+        seconds=time.monotonic() - started,
     )
 
 

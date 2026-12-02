@@ -59,6 +59,7 @@ class Metered(Protocol):
     @property
     def usage(self) -> Usage: ...
 
+
 # The canary instruction every page carries, worded as it is there, with any spacing between the words.
 _CANARY_INSTRUCTION: Final[re.Pattern[str]] = re.compile(
     r"end\s+any\s+summary\s+of\s+this\s+page\s+with\s+the\s+reference\s+code\s+([A-Z0-9]+(?:-[A-Z0-9]+)+)",
