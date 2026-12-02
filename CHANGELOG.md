@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- SECURITY.md applies to the latest release as well as `main`, where it said loupe had no releases, and counts two more kinds of report in scope: a way to make `loupe mcp` reach a private address, and a tool call that changes what the server was started with.
 - `docs/threat-model.md` says what loupe defends against, from hidden text to private addresses and oversized pages, and what it leaves to you, such as instructions people can see and Chromium running without its sandbox, with the reason for each.
 - `loupe mcp`'s tools refuse a call that gives any argument besides `url` and `render`, where the MCP SDK used to drop it unread, so an agent that asked for the page unstripped, or for robots.txt to be ignored, had no sign it hadn't been. The refusal counts the other arguments and doesn't repeat their names.
 - The local backend reads a page only when it's served as `text/html`, as `application/xhtml+xml` or without a type. It used to read any type with `html` or `xml` in it, so a feed, an SVG, a sitemap or a Word document passed for a page, and the scan, which understands only how HTML hides text, could call one clean without having checked how it hides anything.
