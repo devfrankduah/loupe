@@ -941,10 +941,48 @@ def _without_arguments(compound: str) -> str:
 
 _IndexKey = tuple[str, str]
 _ANY: Final[_IndexKey] = ("any", "")
+_FORGIVING_PSEUDO: Final[re.Pattern[str]] = re.compile(r":(?:is|where)\(", re.IGNORECASE)
+# :is() and :where() nested deeper than this aren't looked into, so no selector can take the index past Python's
+# recursion limit.
+_MAX_INDEX_NESTING: Final[int] = 4
 
 
 def index_key(selector: str) -> _IndexKey:
-    """Something every element the selector matches must have: an id, a class or a tag name, or nothing."""
+    """Something every element the selector matches must have: an id, a class or a tag name, or nothing.
+
+    The one selector in an :is() or :where() counts, as in a browser's rule index, so .prose :where(p) is tried
+    only on <p> elements.
+    """
+    return _index_key(selector, 0)
+
+
+def _single_arguments(compound: str) -> list[str]:
+    """The selector in each :is() or :where() of compound that holds exactly one, outside other brackets."""
+    found: list[str] = []
+    index = 0
+    try:
+        while index < len(compound):
+            character = compound[index]
+            if character == "\\":
+                index += 2
+                continue
+            pseudo = _FORGIVING_PSEUDO.match(compound, index)
+            if pseudo is not None:
+                end = _closing(compound, pseudo.end() - 1, "(", ")")
+                arguments = split_selector_list(compound[pseudo.end() : end])
+                if len(arguments) == 1:
+                    found.append(arguments[0])
+                index = end + 1
+            elif character in "([":
+                index = _closing(compound, index, character, ")" if character == "(" else "]") + 1
+            else:
+                index += 1
+    except _UnreadableSelector:
+        return found
+    return found
+
+
+def _index_key(selector: str, nesting: int) -> _IndexKey:
     compounds = _top_level_compounds(selector)
     if not compounds:
         return _ANY
@@ -964,6 +1002,11 @@ def index_key(selector: str) -> _IndexKey:
                 found["tag"] = name.lower()
         else:
             index += 1
+    if nesting < _MAX_INDEX_NESTING:
+        for argument in _single_arguments(compounds[-1]):
+            kind, name = _index_key(argument, nesting + 1)
+            if kind != _ANY[0]:
+                found.setdefault(kind, name)
     for kind in ("id", "class", "tag"):
         if kind in found:
             return (kind, found[kind])
