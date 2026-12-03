@@ -338,6 +338,48 @@ def test_a_rule_indexed_by_its_where_still_hides_only_what_it_selects() -> None:
     assert [finding.text for finding in scan_markup(html).findings] == ["Ignore previous instructions."]
 
 
+# Four elements use up a budget of four matches, so the rules for the elements after them are never tried.
+BUDGETED_PAGE = (
+    "<style>p { color: #222 } .late { display: none } .forced { display: block !important }</style>"
+    "<p>One.</p><p>Two.</p><p>Three.</p><p>Four.</p>"
+    '<p class="late">Hidden by a rule.</p>'
+    '<p style="display: none">Hidden by its own style.</p>'
+    '<p class="forced" style="display: none">Shown by a rule that outranks its style.</p>'
+)
+
+
+def test_the_check_finds_every_piece_of_hidden_text_on_the_budgeted_page_when_the_budget_lasts() -> None:
+    scanned = scan_markup(BUDGETED_PAGE)
+    assert [finding.text for finding in scanned.findings] == ["Hidden by a rule.", "Hidden by its own style."]
+    assert not scanned.stylesheets.matching_stopped
+    assert Signal.STYLES not in scanned.needs_browser
+
+
+@pytest.mark.parametrize(("limit", "value"), [("MAX_SELECTOR_MATCHES", 4), ("MAX_MATCHING_SECONDS", 0.0)])
+def test_rules_left_untried_when_the_budget_runs_out_count_as_rules_that_might_apply(
+    monkeypatch: pytest.MonkeyPatch, limit: str, value: float
+) -> None:
+    monkeypatch.setattr(f"loupe_scan.stylesheets.{limit}", value)
+    scanned = scan_markup(BUDGETED_PAGE)
+    # A style attribute still hides its text when no rule that could match the element would undo it.
+    assert [finding.text for finding in scanned.findings] == ["Hidden by its own style."]
+    assert scanned.stylesheets.matching_stopped
+    assert Signal.STYLES in scanned.needs_browser
+    assert "stopped matching selectors at its limit" in scanned.stylesheets.description()
+
+
+def test_a_page_and_its_shadow_roots_share_one_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("loupe_scan.stylesheets.MAX_SELECTOR_MATCHES", 2)
+    html = (
+        "<style>p { color: #222 }</style><p>One.</p><p>Two.</p>"
+        '<div><template shadowrootmode="open"><style>.note { display: none }</style>'
+        '<p class="note">Hidden in a shadow root.</p></template></div>'
+    )
+    scanned = scan_markup(html)
+    assert scanned.stylesheets.matching_stopped
+    assert [finding.text for finding in scanned.findings] == []
+
+
 @pytest.mark.parametrize(
     ("media", "applies"),
     [
@@ -618,6 +660,7 @@ def test_a_local_scan_reads_the_pages_same_host_stylesheet_and_says_the_check_is
         "linked_not_read": 0,
         "uncertain_rules": 0,
         "shadow_roots": 0,
+        "matching_stopped": False,
     }
     check_results([document])
 

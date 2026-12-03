@@ -39,6 +39,7 @@ from __future__ import annotations
 import bisect
 import copy
 import re
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Protocol
@@ -250,8 +251,11 @@ class StylesheetCheck:
     # Shadow roots declared in the HTML, each checked with its own styles. style_blocks and the linked counts
     # include theirs.
     shadow_roots: int = 0
+    # True when matching selectors used up the page's MatchBudget, so the rules it didn't try counted as rules that
+    # might apply.
+    matching_stopped: bool = False
 
-    def to_dict(self) -> dict[str, int]:
+    def to_dict(self) -> dict[str, int | bool]:
         """The counts by field name, as the JSON's stylesheet_check gives them."""
         return {
             "style_blocks": self.style_blocks,
@@ -259,6 +263,7 @@ class StylesheetCheck:
             "linked_not_read": self.linked_not_read,
             "uncertain_rules": self.uncertain_rules,
             "shadow_roots": self.shadow_roots,
+            "matching_stopped": self.matching_stopped,
         }
 
     def description(self) -> str:
@@ -272,6 +277,10 @@ class StylesheetCheck:
             text += (
                 f"; {_count(self.shadow_roots, 'shadow root')} checked with its own styles, "
                 "partially (no :host, ::slotted or slots)"
+            )
+        if self.matching_stopped:
+            text += (
+                "; it stopped matching selectors at its limit for a page, and took the rest as rules that might apply"
             )
         return text
 
@@ -1368,22 +1377,61 @@ class CustomProperties:
 
 NO_CUSTOM_PROPERTIES: Final[CustomProperties] = CustomProperties({}, frozenset())
 
+# The selector matches one page gets, its own and its shadow roots' together, and the time they may take from the
+# first, so no page's stylesheets can tie a scan up. One match can walk all of an element's ancestors or its whole
+# subtree, so the time limit is needed besides the count. Of 77 public pages tried on 3 December, the median needed
+# 12,000 matches and the most 640,000, in 6 s.
+MAX_SELECTOR_MATCHES: Final[int] = 1_000_000
+MAX_MATCHING_SECONDS: Final[float] = 10.0
+
+
+class MatchBudget:
+    """The selector matches one page has left. Once they're used up, or the time is, every rule left to try counts
+    as one that might apply."""
+
+    def __init__(self) -> None:
+        self._left = MAX_SELECTOR_MATCHES
+        self._deadline: float | None = None
+        self.spent = False
+
+    def take(self) -> bool:
+        """Count one match, or return False when there are none left, from then on."""
+        if self.spent:
+            return False
+        now = time.monotonic()
+        if self._deadline is None:
+            self._deadline = now + MAX_MATCHING_SECONDS
+        if self._left <= 0 or now >= self._deadline:
+            self.spent = True
+            return False
+        self._left -= 1
+        return True
+
 
 class StyleCascade:
     """A page's rules that bear on hiding, applied element by element with the cascade."""
 
-    def __init__(self, rules: Sequence[_Rule], custom: CustomProperties = NO_CUSTOM_PROPERTIES) -> None:
+    def __init__(
+        self,
+        rules: Sequence[_Rule],
+        custom: CustomProperties = NO_CUSTOM_PROPERTIES,
+        budget: MatchBudget | None = None,
+    ) -> None:
         self._custom = custom
+        self._budget = MatchBudget() if budget is None else budget
         self._buckets: dict[_IndexKey, list[_Rule]] = {}
         for rule in rules:
             self._buckets.setdefault(index_key(rule.selector), []).append(rule)
         self._resolved: dict[int, _Resolved] = {}
 
-    def _matching(self, element: Tag) -> Iterable[_Rule]:
+    def _matching(self, element: Tag) -> Iterable[tuple[_Rule, bool]]:
+        """Each rule that matches element or might, and whether it certainly applies."""
         for key in _element_keys(element):
             for rule in self._buckets.get(key, ()):
-                if rule.compiled is None or rule.compiled.match(element):
-                    yield rule
+                if rule.compiled is None or not self._budget.take():
+                    yield rule, False
+                elif rule.compiled.match(element):
+                    yield rule, rule.certain
 
     def _resolve(self, element: Tag) -> _Resolved:
         """The winning declaration of each property for element, and what might apply instead."""
@@ -1391,7 +1439,7 @@ class StyleCascade:
         if cached is not None:
             return cached
         resolved = _Resolved({}, {})
-        for rule in self._matching(element):
+        for rule, certain in self._matching(element):
             for position, declaration in enumerate(rule.declarations):
                 key: _CascadeKey = (
                     declaration.important,
@@ -1400,7 +1448,7 @@ class StyleCascade:
                     rule.order,
                     position,
                 )
-                if rule.certain and _decides(declaration):
+                if certain and _decides(declaration):
                     _keep_highest(resolved.winners, declaration.name, key, declaration.value, True)
                 else:
                     resolved.alternatives.setdefault(declaration.name, []).append((key, declaration.value))
@@ -1807,6 +1855,8 @@ class PageStyles:
     scopes: Mapping[int, Scope] = field(default_factory=dict)
     # The templates a browser makes shadow roots of.
     shadow_templates: frozenset[int] = frozenset()
+    # Shared by every cascade above, so the page's own rules and its shadow roots' draw on one budget.
+    budget: MatchBudget = field(default_factory=MatchBudget)
 
     def hiding(self, element: Tag) -> StyleHiding | None:
         """How element's styles hide it, from the rules of the tree it's in, or None. Content that never shows isn't
@@ -1914,9 +1964,10 @@ def read_page_styles(soup: BeautifulSoup, page_url: str | None, source: Styleshe
     custom = CustomProperties.from_declarations(
         (declaration for rules in rule_lists for declaration in rules.custom), _custom_properties_in_attributes(soup)
     )
+    budget = MatchBudget()
     for tree in trees:
         _copy_on_its_own(tree)
-        tree.cascade = StyleCascade(tree.rules.rules, custom)
+        tree.cascade = StyleCascade(tree.rules.rules, custom, budget)
     check = StylesheetCheck(
         style_blocks=reader.style_blocks,
         linked_read=reader.linked_read,
@@ -1925,10 +1976,11 @@ def read_page_styles(soup: BeautifulSoup, page_url: str | None, source: Styleshe
         shadow_roots=len(trees),
     )
     return PageStyles(
-        StyleCascade(page_rules.rules, custom),
+        StyleCascade(page_rules.rules, custom, budget),
         check,
         scopes,
         frozenset(id(tree.template) for tree in trees),
+        budget,
     )
 
 

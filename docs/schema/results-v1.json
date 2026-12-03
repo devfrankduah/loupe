@@ -124,7 +124,7 @@
           }
         },
         "stylesheet_check": {
-          "description": "What the markup scan's stylesheet check read: style_blocks, the linked stylesheets it read and didn't, the rules bearing on hiding it couldn't be sure apply, and shadow_roots, the shadow roots declared in the HTML that it checked with their own styles, whose style blocks and stylesheets the other counts include. The check is always partial. null for rendered scans, where the browser applies the stylesheets, and for pages with an error. Added in version 1, so a reader should treat it as null when it's missing.",
+          "description": "What the markup scan's stylesheet check read: style_blocks, the linked stylesheets it read and didn't, the rules bearing on hiding it couldn't be sure apply, and shadow_roots, the shadow roots declared in the HTML that it checked with their own styles, whose style blocks and stylesheets the other counts include, and matching_stopped. The check is always partial. null for rendered scans, where the browser applies the stylesheets, and for pages with an error. Added in version 1, so a reader should treat it as null when it's missing.",
           "oneOf": [
             { "type": "null" },
             {
@@ -136,7 +136,8 @@
                 "linked_read": { "$ref": "#/$defs/count" },
                 "linked_not_read": { "$ref": "#/$defs/count" },
                 "uncertain_rules": { "$ref": "#/$defs/count" },
-                "shadow_roots": { "$ref": "#/$defs/count", "description": "Absent from files written before it was added: treat it as 0 when it's missing." }
+                "shadow_roots": { "$ref": "#/$defs/count", "description": "Absent from files written before it was added: treat it as 0 when it's missing." },
+                "matching_stopped": { "type": "boolean", "description": "True when matching selectors used up the page's budget, so the rules the check didn't try counted as rules that might apply. Absent from files written before it was added: treat it as false when it's missing." }
               }
             }
           ]

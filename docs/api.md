@@ -103,7 +103,8 @@ What the stylesheet check read of one page. It's always partial: see the module 
 - `linked_not_read: int`: Linked from another host, past MAX_LINKED_STYLESHEETS, through @import, with no way to fetch them, or failed.
 - `uncertain_rules: int`: Rules bearing on hiding that it couldn't be sure apply.
 - `shadow_roots: int`: Shadow roots declared in the HTML, each checked with its own styles. style_blocks and the linked counts include theirs.
-- `to_dict() -> dict[str, int]`: The counts by field name, as the JSON's stylesheet_check gives them.
+- `matching_stopped: bool`: True when matching selectors used up the page's MatchBudget, so the rules it didn't try counted as rules that might apply.
+- `to_dict() -> dict[str, int | bool]`: The counts by field name, as the JSON's stylesheet_check gives them.
 - `description() -> str`: The counts as the terminal summary words them.
 
 ## Enums

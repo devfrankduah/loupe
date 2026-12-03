@@ -9,7 +9,7 @@ evaluated; loupe_scan.render covers those by asking a real browser.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Final
 
@@ -439,6 +439,9 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         _add_concerns(node, styles, signals)
 
     check = styles.check
+    if styles.budget.spent:
+        check = replace(check, matching_stopped=True)
+        signals.add(Signal.STYLES)
     if check.shadow_roots:
         signals.add(Signal.SHADOW_ROOTS)
     if check.linked_not_read:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -232,6 +233,7 @@ def test_a_markup_only_fetch_applies_the_pages_same_host_stylesheet() -> None:
         "linked_not_read": 0,
         "uncertain_rules": 0,
         "shadow_roots": 0,
+        "matching_stopped": False,
     }
     assert [finding["kind"] for finding in report["findings"]] == ["stylesheet"]
 
@@ -432,6 +434,29 @@ def test_calls_that_arrive_together_are_answered_one_page_at_a_time() -> None:
         anyio.run(together)
     assert sorted(site.requested()) == ["/robots.txt", "/slow/0", "/slow/1", "/slow/2"]
     assert site.most_at_once == 1
+
+
+def test_stylesheets_that_would_take_minutes_to_match_cant_tie_the_server_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Each rule ends in .a, which every element has, and backtracks up all 300 ancestors looking for a .never-N that
+    # isn't there: 60,200 matches of about a millisecond each, too few for the count to stop them.
+    rules = "\n".join(f".never-{index} .a .a .a .a {{ display: none }}" for index in range(200))
+    page = (
+        f"<style>{rules}</style>"
+        + '<div class="a">' * 300
+        + '<p class="a">Fresh bread every morning.</p>'
+        + "</div>" * 300
+    )
+    monkeypatch.setattr("loupe_scan.stylesheets.MAX_MATCHING_SECONDS", 1.0)
+    routes = {"/robots.txt": Route(status=404), "/bakery": html_route(page)}
+    with serve_routes(routes) as site:
+        started = time.monotonic()
+        header, body = _fetched(_scanner(scan=ScanChoice.MARKUP), site.url("/bakery"))
+        elapsed = time.monotonic() - started
+        report = _call(_scanner(scan=ScanChoice.MARKUP), "scan_page", {"url": site.url("/bakery")}).structured_content
+    assert elapsed < 10, elapsed
+    assert "styles loupe can't judge without a browser" in header
+    assert "Fresh bread every morning." in body
+    assert report is not None and report["stylesheet_check"]["matching_stopped"] is True
 
 
 def test_a_page_over_the_size_limit_is_refused() -> None:

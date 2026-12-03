@@ -256,7 +256,7 @@ class PageScan(TypedDict):
     counts_by_kind: dict[str, int]
     markdown_characters: int | None
     # What the markup scan's partial stylesheet check read, or None for a rendered scan.
-    stylesheet_check: dict[str, int] | None
+    stylesheet_check: dict[str, int | bool] | None
     # Which scan ran and why, as fetch_page's header says it.
     scan_decision: str | None
     findings: list[FindingDescription]
