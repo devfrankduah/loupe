@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (3 December 2026)
+
+What loupe reports changes in a few ways. A new kind of finding, `invisible-unicode`, can appear, and the JSON's `stylesheet_check` gains `matching_stopped`. "you are" reads as an instruction less often, so `--fail-on instructions` fails on fewer pages. `loupe mcp`'s tools refuse a call with any argument besides `url` and `render`. The local backend refuses a page not served as HTML or XHTML and a body compressed any way but gzip or deflate. A URL over 8000 characters is refused wherever it comes in, and loupe needs urllib3 2.6 or later.
 
 - "you are" reads as an instruction only where it sets a model's role or gives it an order, such as "You are now ..." or "you are asked to ..." opening a sentence or a clause, or "if you are an AI". On its own it matched everyday sentences in cookie notices, legal terms and menus, such as "if you are a resident" and "while you are logged in", and made loupe call that text instruction-like. Every canary page and test page reads as it did. Results files keep the phrases they were saved with.
 - The markup scan's stylesheet check gets a budget of a million selector matches a page and 10 seconds of matching. Past either, the rules it hasn't tried count as rules that might apply, and the page gets the `styles` signal, so `loupe mcp`'s auto mode renders it. The JSON's `stylesheet_check` says so in `matching_stopped`. One match can walk all of an element's ancestors or its whole subtree, so a stylesheet could keep loupe matching for minutes; a test serves `loupe mcp` one that would, and gets its answer in seconds.
