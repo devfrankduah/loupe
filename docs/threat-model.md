@@ -30,7 +30,7 @@ The command line and the Python API fetch whatever address they're given, this m
 
 A fetch on the local backend gives up after 10 seconds connecting, 30 seconds without data or about 60 seconds in all, follows at most 5 redirects and stops reading at 10 MB, or 2 MB for a stylesheet. The size counts what a compressed page expands to. loupe asks for gzip or deflate only and refuses a body sent any other way: Brotli and zstd decode through libraries loupe doesn't pin, and a stack of codings multiplies how far a small body grows. It needs urllib3 2.6 or later, the first release to decompress a chunk at a time (CVE-2025-66471). On urllib3 2.8, a gzip body that expands to 300 MB is refused once 10 MB of it has arrived.
 
-`loupe mcp` adds limits of its own. It obeys robots.txt and waits out a site's crawl delay up to 30 seconds, fetches one page at a time and cuts the markdown to 60,000 characters. Strip mode stops, and withholds the page, after five rounds of taking text out or 50 million word comparisons, so a page built to make the search slow costs a bounded amount of work.
+`loupe mcp` adds limits of its own. It obeys robots.txt and waits out a site's crawl delay up to 30 seconds, fetches one page at a time and cuts the markdown to 60,000 characters. Strip mode stops, and withholds the page, after five rounds of taking text out or 50 million word comparisons, so a page built to make the search slow costs a bounded amount of work. A selector nested more than 32 brackets deep isn't read.
 
 A URL longer than 8000 characters is refused before any request, wherever it comes in, and the refusal gives its length without repeating it. RFC 9110 asks every site to handle URLs of 8000 octets, so no page anyone links to should need more.
 

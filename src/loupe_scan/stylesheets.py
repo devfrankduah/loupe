@@ -806,8 +806,31 @@ def split_selector_list(text: str) -> list[str]:
     return _split_values(text, ",")
 
 
+# A selector nested deeper than this in brackets isn't read, so none can take specificity() or soupsieve past Python's
+# recursion limit. Real stylesheets nest a few levels at most.
+_MAX_SELECTOR_NESTING: Final[int] = 32
+
+
+def _nesting(selector: str) -> int:
+    """How deep selector's brackets go. An escaped bracket counts, which only makes a selector unreadable sooner."""
+    deepest = depth = 0
+    for character in selector:
+        if character in "([":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif character in ")]":
+            depth -= 1
+    return deepest
+
+
 def specificity(selector: str) -> Specificity:
     """The specificity of one complex selector. Raises _PseudoElement or _UnreadableSelector."""
+    if _nesting(selector) > _MAX_SELECTOR_NESTING:
+        raise _UnreadableSelector("nested too deeply")
+    return _specificity(selector)
+
+
+def _specificity(selector: str) -> Specificity:
     ids = classes = types = 0
     index = 0
     while index < len(selector):
@@ -858,7 +881,7 @@ def specificity(selector: str) -> Specificity:
 
 
 def _most_specific(selectors: list[str]) -> Specificity:
-    return max((specificity(selector) for selector in selectors), default=(0, 0, 0))
+    return max((_specificity(selector) for selector in selectors), default=(0, 0, 0))
 
 
 def _top_level_compounds(selector: str) -> list[str]:

@@ -309,6 +309,15 @@ def test_each_rule_is_tried_only_on_elements_that_could_match(selector: str, key
     assert index_key(selector) == key
 
 
+@pytest.mark.parametrize("depth", [32, 5_000])
+def test_a_selector_nested_thousands_deep_is_a_rule_that_might_apply_not_an_error(depth: int) -> None:
+    selector = ":is(" * depth + ".note" + ")" * depth
+    scanned = scan_markup(f'<style>{selector} {{ display: none }}</style><p class="note">Bread.</p>')
+    # 32 levels are read, and the rule hides the text; deeper, the rule might apply, so a browser has to judge it.
+    assert [finding.text for finding in scanned.findings] == (["Bread."] if depth == 32 else [])
+    assert scanned.stylesheets.uncertain_rules == (0 if depth == 32 else 1)
+
+
 @pytest.mark.parametrize(
     ("media", "applies"),
     [
