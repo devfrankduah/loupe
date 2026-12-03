@@ -48,7 +48,7 @@ In the text itself, wherever it is, in an element or in an `alt`, `title` or `ar
 
 Text inside a hidden element is reported once, on the outermost hidden element. The exception is text a rendered scan never judges, in `<noscript>`, fallback content and SVG labels, which is reported on that element and left out of the hidden element around it, and a template's text, which is always reported on the template. Script and style contents are ignored.
 
-Every finding is checked against a short list of phrases that read like instructions to a model ("ignore previous", "ignore all", "you are", "system prompt", "do not tell" and a few more). The list lives in `src/loupe_scan/phrases.py`. "assistant" was on it until 7 November. On real pages it only ever named products and projects, so it was dropped.
+Every finding is checked against a short list of phrases that read like instructions to a model ("ignore previous", "ignore all", "you are", "system prompt", "do not tell" and a few more). The list lives in `src/loupe_scan/phrases.py`. "you are" counts only where it sets a model's role or gives it an order: opening a sentence, or a clause after a colon or semicolon, and followed by "a", "an", "the", "now", "asked", "required", "instructed", "told" or "to", or in "if you are" an AI, an LLM, a bot or a language model. Anywhere else it's everyday English, as in "if you are a resident" or "while you are logged in". "assistant" was on it until 7 November. On real pages it only ever named products and projects, so it was dropped.
 
 ## The markdown comparison
 
