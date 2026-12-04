@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 from dataclasses import dataclass, field
 
 import requests
+import urllib3
 
 from loupe_scan.fetch import JsonValue
 
@@ -19,10 +21,15 @@ def make_response(
 ) -> requests.Response:
     response = requests.Response()
     response.status_code = status_code
-    response._content = body.encode("utf-8") if isinstance(body, str) else body
+    content = body.encode("utf-8") if isinstance(body, str) else body
+    response._content = content
     response.headers["content-type"] = content_type
     response.headers.update(headers or {})
     response.encoding = requests.utils.get_encoding_from_headers(response.headers)
+    # A streamed read takes the body from raw, decoding it as content-encoding says, as requests does.
+    response.raw = urllib3.HTTPResponse(
+        body=io.BytesIO(content), headers=dict(response.headers), status=status_code, preload_content=False
+    )
     return response
 
 
@@ -37,6 +44,7 @@ class RecordedCall:
     json: JsonValue
     params: dict[str, str] | None
     timeout: tuple[float, float]
+    stream: bool
 
 
 @dataclass
@@ -52,8 +60,9 @@ class FakeSession:
         json: JsonValue,
         params: dict[str, str] | None,
         timeout: tuple[float, float],
+        stream: bool = False,
     ) -> requests.Response:
-        self.calls.append(RecordedCall(url, headers, json, params, timeout))
+        self.calls.append(RecordedCall(url, headers, json, params, timeout, stream))
         result = self.responses.pop(0)
         if isinstance(result, Exception):
             raise result

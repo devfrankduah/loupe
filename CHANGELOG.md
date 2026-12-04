@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The Bright Data backend reads an answer as the local backend reads a page. It stops at 10 MB, counting what a compressed answer expands to, and asks for gzip or deflate only, refusing any other coding. An answer gets as long as the request's two timeouts together to arrive in full, 100 seconds for HTML. It used to read the whole answer into memory before anything measured it, so the command line had no limit on that backend and `loupe mcp` refused an oversized page only once it held all of it. An error's body is read only as far as the message quotes it.
+
 ## 0.4.0 (3 December 2026)
 
 What loupe reports changes in a few ways. A new kind of finding, `invisible-unicode`, can appear, and the JSON's `stylesheet_check` gains `matching_stopped`. "you are" reads as an instruction less often, so `--fail-on instructions` fails on fewer pages. `loupe mcp`'s tools refuse a call with any argument besides `url` and `render`. The local backend refuses a page not served as HTML or XHTML and a body compressed any way but gzip or deflate. A URL over 8000 characters is refused wherever it comes in, and loupe needs urllib3 2.6 or later.

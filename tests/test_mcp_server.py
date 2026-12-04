@@ -604,7 +604,9 @@ def test_the_brightdata_backend_fetches_once_and_makes_the_markdown_here(monkeyp
     monkeypatch.setattr(
         mcp_server,
         "bright_data_client",
-        lambda environment, zone: BrightDataClient("not-a-real-token", session=session),
+        lambda environment, zone, *, max_body_bytes: BrightDataClient(
+            "not-a-real-token", session=session, max_body_bytes=max_body_bytes
+        ),
     )
     header, body = _fetched(_scanner({"BRIGHTDATA_API_TOKEN": "not-a-real-token"}), "https://bakery.example/")
     assert "scan: markup only, with a partial stylesheet check, fetched through Bright Data" in header.splitlines()
@@ -623,7 +625,9 @@ def test_a_page_from_brightdata_over_the_size_limit_is_refused(monkeypatch: pyte
     monkeypatch.setattr(
         mcp_server,
         "bright_data_client",
-        lambda environment, zone: BrightDataClient("not-a-real-token", session=session),
+        lambda environment, zone, *, max_body_bytes: BrightDataClient(
+            "not-a-real-token", session=session, max_body_bytes=max_body_bytes
+        ),
     )
     scanner = PageScanner(
         ServerSettings(),
@@ -642,7 +646,9 @@ def test_a_brightdata_error_passes_on_its_status_and_nothing_the_site_said(monke
     monkeypatch.setattr(
         mcp_server,
         "bright_data_client",
-        lambda environment, zone: BrightDataClient("not-a-real-token", session=FakeSession([error])),
+        lambda environment, zone, *, max_body_bytes: BrightDataClient(
+            "not-a-real-token", session=FakeSession([error]), max_body_bytes=max_body_bytes
+        ),
     )
     result = _call(
         _scanner({"BRIGHTDATA_API_TOKEN": "not-a-real-token"}), "fetch_page", {"url": "https://bakery.example/"}

@@ -18,6 +18,7 @@ from loupe_scan.convert import BRIGHT_DATA_MARKDOWN, MarkdownSource, html_to_mar
 from loupe_scan.errors import BlockedError, PageFetchError, SetupError
 from loupe_scan.fetch import (
     DEFAULT_UNLOCKER_ZONE,
+    MAX_BODY_BYTES,
     TOKEN_ENVIRONMENT_VARIABLE,
     BrightDataClient,
     MissingTokenError,
@@ -292,9 +293,13 @@ def endpoint_redactor(environment: Mapping[str, str]) -> Callable[[str], str]:
         return lambda text: text.replace(value, ENDPOINT_PLACEHOLDER)
 
 
-def bright_data_client(environment: Mapping[str, str], zone: str) -> BrightDataClient:
+def bright_data_client(
+    environment: Mapping[str, str], zone: str, *, max_body_bytes: int = MAX_BODY_BYTES
+) -> BrightDataClient:
     try:
-        return BrightDataClient(read_token_from_environment(environment), unlocker_zone=zone)
+        return BrightDataClient(
+            read_token_from_environment(environment), unlocker_zone=zone, max_body_bytes=max_body_bytes
+        )
     except MissingTokenError:
         raise SetupError(
             f"the brightdata backend needs {TOKEN_ENVIRONMENT_VARIABLE} set to a Bright Data API token; "
