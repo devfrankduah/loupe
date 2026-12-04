@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A rendered scan starts local Chromium in its sandbox, so a page that exploits a bug in Chromium's renderer is held in a process that can't read your files or start programs. Playwright starts Chromium without one unless asked, and loupe didn't ask. Where the sandbox can't start, as for root or on Linux without unprivileged user namespaces, Chromium starts without it. Each page rendered that way says so in its notes, and the command line and `loupe mcp` say so once on stderr. `docs/threat-model.md` says how to let it start. On a Mac, starting Chromium takes about 80 ms longer.
+
 ## 0.4.0 (3 December 2026)
 
 What loupe reports changes in a few ways. A new kind of finding, `invisible-unicode`, can appear, and the JSON's `stylesheet_check` gains `matching_stopped`. "you are" reads as an instruction less often, so `--fail-on instructions` fails on fewer pages. `loupe mcp`'s tools refuse a call with any argument besides `url` and `render`. The local backend refuses a page not served as HTML or XHTML and a body compressed any way but gzip or deflate. A URL over 8000 characters is refused wherever it comes in, and loupe needs urllib3 2.6 or later.

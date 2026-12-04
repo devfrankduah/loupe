@@ -261,10 +261,16 @@ def test_loupe_mcp_guards_its_rendered_scans_unless_private_addresses_are_allowe
 
     monkeypatch.setattr(mcp_server, "open_renderer", fake_open_renderer)
     monkeypatch.setattr(mcp_server, "fetch_with_address", lambda source, url: ("<p>x</p>", url))
+
+    def note(message: str) -> None:
+        return None
+
     for allow in (False, True):
-        scanner = PageScanner(
-            ServerSettings(allow_private_addresses=allow), environment={}, on_note=lambda message: None
-        )
+        scanner = PageScanner(ServerSettings(allow_private_addresses=allow), environment={}, on_note=note)
         with pytest.raises(ToolError):
             scanner.scan("https://example.test/", render=True)
-    assert opened == [{"endpoint": None, "public_only": True}, {"endpoint": None, "public_only": False}]
+    # The server's notices reach the person running it, a failed sandbox among them.
+    assert opened == [
+        {"endpoint": None, "public_only": True, "on_note": note},
+        {"endpoint": None, "public_only": False, "on_note": note},
+    ]

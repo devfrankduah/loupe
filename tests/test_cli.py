@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +18,7 @@ from loupe_scan.render import (
     RenderedText,
     RenderError,
     RenderSetupError,
+    SANDBOX_FAILED_NOTICE,
 )
 
 from .route_site import Route, serve_routes
@@ -190,7 +191,7 @@ class FakeRenderer:
 
 def _install_fake_renderer(monkeypatch: pytest.MonkeyPatch, renderer: FakeRenderer | RenderSetupError) -> None:
     @contextmanager
-    def fake_open_renderer(endpoint: str | None) -> Iterator[FakeRenderer]:
+    def fake_open_renderer(endpoint: str | None, *, on_note: object = None) -> Iterator[FakeRenderer]:
         if isinstance(renderer, RenderSetupError):
             raise renderer
         renderer.opened_with.append(endpoint)
@@ -237,6 +238,19 @@ def test_render_needs_no_token_when_markdown_is_skipped(
     assert "rendered in local Chromium: 4 text elements, 3 scroll steps, reached the bottom" in printed
     assert "revealed on scroll: 1 (not counted as hidden)" in printed
     assert "note: the network was still busy" in printed
+
+
+def test_chromium_without_its_sandbox_is_told_on_standard_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    @contextmanager
+    def unsandboxed(endpoint: str | None, *, on_note: Callable[[str], None]) -> Iterator[FakeRenderer]:
+        on_note(SANDBOX_FAILED_NOTICE)
+        yield FakeRenderer()
+
+    monkeypatch.setattr(session, "open_renderer", unsandboxed)
+    cli.main(["https://example.com/cake", "--render", "--skip-markdown", "--ignore-robots"])
+    assert f"loupe: {SANDBOX_FAILED_NOTICE}\n" in capsys.readouterr().err
 
 
 def test_rendered_findings_are_compared_with_the_markdown(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

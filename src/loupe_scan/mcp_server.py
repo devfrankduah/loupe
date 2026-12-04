@@ -436,6 +436,7 @@ class PageScanner:
         self.settings = settings
         self.backend = choose_backend(settings.backend, environment)
         self._limits = limits
+        self._on_note = on_note
         self._lock = threading.Lock()
         self._redact = endpoint_redactor(environment)
         self._source: HtmlSource
@@ -525,7 +526,9 @@ class PageScanner:
         """The page rendered in Chromium at address, where its redirects ended, so its relative links resolve as they
         did for the fetch. Raises SetupError when Playwright or Chromium is missing."""
         # Chromium fetches the page's stylesheets, scripts and frames itself, so it's held to the same addresses.
-        with open_renderer(None, public_only=not self.settings.allow_private_addresses) as renderer:
+        with open_renderer(
+            None, public_only=not self.settings.allow_private_addresses, on_note=self._on_note
+        ) as renderer:
             return scan_html_once(
                 html,
                 url,

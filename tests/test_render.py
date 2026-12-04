@@ -8,9 +8,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from loupe_scan.public_proxy import PublicOnlyProxy
 from loupe_scan.render import (
     CHROMIUM_INSTALL_HINT,
     PLAYWRIGHT_INSTALL_HINT,
+    PROXIED_ONLY_ARGUMENTS,
+    SANDBOX_FAILED_NOTICE,
+    UNSANDBOXED_NOTE,
     BROWSER_ENDPOINT_VARIABLE,
     BrowserSource,
     EndpointRedactor,
@@ -56,18 +60,27 @@ class FakeBrowser:
 @dataclass
 class FakeLauncher:
     failure: Exception | None = None
-    calls: list[tuple[str, object]] = field(default_factory=list)
+    # Raised only by a launch that asks for the sandbox, as where the system can't give Chromium one.
+    sandbox_failure: Exception | None = None
+    calls: list[tuple[object, ...]] = field(default_factory=list)
 
     def launch(
-        self, *, headless: bool | None = None, proxy: ProxySettings | None = None, args: Sequence[str] | None = None
+        self,
+        *,
+        headless: bool | None = None,
+        chromium_sandbox: bool | None = None,
+        proxy: ProxySettings | None = None,
+        args: Sequence[str] | None = None,
     ) -> FakeBrowser:
-        self.calls.append(("launch", headless))
+        self.calls.append(("launch", headless, chromium_sandbox))
         if proxy is not None:
             self.calls.append(("proxy", proxy))
         if args is not None:
             self.calls.append(("args", tuple(args)))
         if self.failure is not None:
             raise self.failure
+        if chromium_sandbox and self.sandbox_failure is not None:
+            raise self.sandbox_failure
         return FakeBrowser("launched")
 
     def connect_over_cdp(self, endpoint_url: str, *, timeout: float | None = None) -> FakeBrowser:
@@ -113,7 +126,7 @@ def test_an_endpoint_means_connecting_not_launching() -> None:
 def test_no_endpoint_means_a_headless_local_launch() -> None:
     launcher = FakeLauncher()
     assert acquire_browser(launcher, None, RenderSettings()).how == "launched"
-    assert launcher.calls == [("launch", True)]
+    assert launcher.calls == [("launch", True, True)]
 
 
 def test_a_failed_connection_reveals_nothing_about_the_endpoint() -> None:
@@ -138,6 +151,79 @@ def test_missing_chromium_is_a_setup_problem_with_the_fix() -> None:
         acquire_browser(FakeLauncher(failure=missing), None, RenderSettings())
     assert "playwright install chromium" in str(caught.value)
     assert "/somewhere" not in str(caught.value)
+
+
+# What Playwright raises when Chromium exits at once because the system can't give it a sandbox.
+SANDBOX_FAILED = RuntimeError(
+    "BrowserType.launch: Target page, context or browser has been closed\nBrowser logs:\n\nChromium sandboxing failed!"
+)
+
+
+def test_local_chromium_runs_in_its_sandbox_and_says_nothing_about_it() -> None:
+    launcher = FakeLauncher()
+    notices: list[str] = []
+    page = Renderer(launcher, None, RenderSettings(), RecordingRender(), on_note=notices.append).render(
+        "https://a.test/"
+    )
+    assert launcher.calls == [("launch", True, True)]
+    assert page.notes == () and notices == []
+
+
+def test_chromium_that_cant_start_its_sandbox_runs_without_it_and_each_page_says_so() -> None:
+    launcher = FakeLauncher(sandbox_failure=SANDBOX_FAILED)
+    notices: list[str] = []
+    renderer = Renderer(launcher, None, RenderSettings(), RecordingRender(), on_note=notices.append)
+    pages = [renderer.render("https://a.test/"), renderer.render("https://b.test/")]
+    assert [page.notes for page in pages] == [(UNSANDBOXED_NOTE,), (UNSANDBOXED_NOTE,)]
+    assert notices == [SANDBOX_FAILED_NOTICE]
+    # The second page starts without trying the sandbox again.
+    assert launcher.calls == [("launch", True, True), ("launch", True, False), ("launch", True, False)]
+
+
+def test_chromium_started_again_without_its_sandbox_keeps_the_public_only_proxy() -> None:
+    launcher = FakeLauncher(sandbox_failure=SANDBOX_FAILED)
+    with PublicOnlyProxy() as guard:
+        page = Renderer(launcher, None, RenderSettings(), RecordingRender(), guard).render("https://a.test/")
+        proxy = {"server": guard.url, "bypass": "<-loopback>"}
+    assert page.notes == (UNSANDBOXED_NOTE,)
+    assert launcher.calls == [
+        ("launch", True, True),
+        ("proxy", proxy),
+        ("args", PROXIED_ONLY_ARGUMENTS),
+        ("launch", True, False),
+        ("proxy", proxy),
+        ("args", PROXIED_ONLY_ARGUMENTS),
+    ]
+
+
+def test_missing_chromium_isnt_tried_again_without_the_sandbox() -> None:
+    missing = RuntimeError("BrowserType.launch: Executable doesn't exist at /somewhere/chrome-headless-shell")
+    launcher = FakeLauncher(sandbox_failure=missing)
+    notices: list[str] = []
+    with pytest.raises(RenderSetupError, match="playwright install chromium"):
+        Renderer(launcher, None, RenderSettings(), RecordingRender(), on_note=notices.append).render("https://a.test/")
+    assert launcher.calls == [("launch", True, True)] and notices == []
+
+
+def test_chromium_that_wont_start_either_way_says_why_and_tries_the_sandbox_next_time() -> None:
+    launcher = FakeLauncher(failure=RuntimeError("BrowserType.launch: out of memory"))
+    notices: list[str] = []
+    renderer = Renderer(launcher, None, RenderSettings(), RecordingRender(), on_note=notices.append)
+    for _ in range(2):
+        with pytest.raises(RenderSetupError, match="Chromium didn't start: BrowserType.launch: out of memory"):
+            renderer.render("https://a.test/")
+    assert notices == []
+    assert [call[2] for call in launcher.calls] == [True, False, True, False]
+
+
+def test_a_remote_browser_is_left_to_its_own_sandbox() -> None:
+    launcher = FakeLauncher(sandbox_failure=SANDBOX_FAILED)
+    notices: list[str] = []
+    page = Renderer(launcher, ENDPOINT, RenderSettings(), RecordingRender(), on_note=notices.append).render(
+        "https://a.test/"
+    )
+    assert launcher.calls == [("connect", ENDPOINT)]
+    assert page.notes == () and notices == []
 
 
 ENDPOINT_PARTS = (
@@ -243,7 +329,7 @@ def test_the_renderer_refuses_a_non_http_url_before_starting_a_browser() -> None
 def test_the_renderer_takes_a_web_url_in_any_case_as_every_other_check_does(url: str) -> None:
     launcher, render = FakeLauncher(), RecordingRender()
     Renderer(launcher, None, RenderSettings(), render).render(url)
-    assert launcher.calls == [("launch", True)] and len(render.browsers) == 1
+    assert launcher.calls == [("launch", True, True)] and len(render.browsers) == 1
 
 
 def _scan_result(**changes: object) -> dict[str, object]:

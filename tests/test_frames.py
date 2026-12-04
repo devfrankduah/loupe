@@ -85,10 +85,15 @@ def _render(
                 self,
                 *,
                 headless: bool | None = None,
+                chromium_sandbox: bool | None = None,
                 proxy: ProxySettings | None = None,
                 args: Sequence[str] | None = None,
             ) -> Browser:
-                return playwright.chromium.launch(headless=True, args=["--site-per-process"] if isolate_sites else [])
+                return playwright.chromium.launch(
+                    headless=True,
+                    chromium_sandbox=chromium_sandbox,
+                    args=["--site-per-process"] if isolate_sites else [],
+                )
 
             def connect_over_cdp(self, endpoint_url: str, *, timeout: float | None = None) -> Browser:
                 raise AssertionError("these tests render locally")

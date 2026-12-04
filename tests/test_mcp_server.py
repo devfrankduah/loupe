@@ -714,7 +714,7 @@ def _no_browser(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Make loupe's browser fail to start, and count the attempts."""
     attempts: list[str] = []
 
-    def refuse(endpoint: object = None, *, public_only: bool = False) -> Iterator[object]:
+    def refuse(endpoint: object = None, *, public_only: bool = False, on_note: object = None) -> Iterator[object]:
         attempts.append("open")
         raise RenderSetupError("Chromium for Playwright isn't installed")
 
@@ -786,7 +786,9 @@ class _BrokenRenderer:
 
 def test_auto_keeps_the_markup_result_when_the_browser_cant_load_the_page(monkeypatch: pytest.MonkeyPatch) -> None:
     @contextmanager
-    def broken(endpoint: object = None, *, public_only: bool = False) -> Iterator[_BrokenRenderer]:
+    def broken(
+        endpoint: object = None, *, public_only: bool = False, on_note: object = None
+    ) -> Iterator[_BrokenRenderer]:
         yield _BrokenRenderer()
 
     monkeypatch.setattr(mcp_server, "open_renderer", broken)

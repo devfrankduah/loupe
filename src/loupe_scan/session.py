@@ -352,6 +352,7 @@ class ScanSession:
         self._fetcher: LocalFetcher | None = None
         if self.backend is Backend.LOCAL:
             self._fetcher = LocalFetcher(respect_robots=settings.respect_robots, on_wait=on_note)
+        self._on_note = on_note
         self._resources = ExitStack()
         self._renderer: PageRenderer | None = None
 
@@ -361,7 +362,7 @@ class ScanSession:
     def __enter__(self) -> ScanSession:
         if self.settings.render:
             endpoint = read_browser_endpoint(self._environment) if self.backend is Backend.BRIGHTDATA else None
-            self._renderer = self._resources.enter_context(open_renderer(endpoint))
+            self._renderer = self._resources.enter_context(open_renderer(endpoint, on_note=self._on_note))
         return self
 
     def __exit__(

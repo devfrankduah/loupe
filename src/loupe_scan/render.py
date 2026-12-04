@@ -88,6 +88,15 @@ CHROMIUM_INSTALL_HINT: Final[str] = "playwright install chromium"
 # sees, so a page could otherwise send STUN to an address on this machine's network and learn from the answer what's
 # there. With this policy WebRTC uses UDP only through a proxy, which this one can't carry, so it sends none.
 PROXIED_ONLY_ARGUMENTS: Final[tuple[str, ...]] = ("--force-webrtc-ip-handling-policy=disable_non_proxied_udp",)
+# Each page rendered in local Chromium without its sandbox gets this note, and the first such page this notice.
+UNSANDBOXED_NOTE: Final[str] = (
+    "rendered without Chromium's sandbox, which didn't start here, so a page exploiting a bug in Chromium could reach "
+    "this machine"
+)
+SANDBOX_FAILED_NOTICE: Final[str] = (
+    "Chromium's sandbox didn't start here, so pages are rendered without it. docs/threat-model.md says what that "
+    "risks and how to let it start"
+)
 ENDPOINT_PLACEHOLDER: Final[str] = "[endpoint]"
 # Bright Data's browser usernames read brd-customer-<id>-zone-<zone>, and the
 # customer id or zone name can turn up on its own in an error.
@@ -331,7 +340,12 @@ class BrowserLauncher(Protocol[BrowserT_co]):
     """The part of Playwright's BrowserType used here, so tests can pass a fake."""
 
     def launch(
-        self, *, headless: bool | None = None, proxy: ProxySettings | None = None, args: Sequence[str] | None = None
+        self,
+        *,
+        headless: bool | None = None,
+        chromium_sandbox: bool | None = None,
+        proxy: ProxySettings | None = None,
+        args: Sequence[str] | None = None,
     ) -> BrowserT_co: ...
 
     def connect_over_cdp(self, endpoint_url: str, *, timeout: float | None = None) -> BrowserT_co: ...
@@ -414,21 +428,31 @@ def _first_line(error: BaseException) -> str:
     return line[:_ERROR_MESSAGE_LIMIT]
 
 
+class _ChromiumMissingError(RenderSetupError):
+    pass
+
+
 def acquire_browser(
     launcher: BrowserLauncher[BrowserT],
     endpoint: str | None,
     settings: RenderSettings,
     proxy: ProxySettings | None = None,
+    *,
+    sandbox: bool = True,
 ) -> BrowserT:
+    """The browser at endpoint, or local Chromium when it's None, with its sandbox unless sandbox is False."""
     if endpoint is None:
         try:
-            if proxy is None:
-                return launcher.launch(headless=True)
-            return launcher.launch(headless=True, proxy=proxy, args=PROXIED_ONLY_ARGUMENTS)
+            return launcher.launch(
+                headless=True,
+                chromium_sandbox=sandbox,
+                proxy=proxy,
+                args=None if proxy is None else PROXIED_ONLY_ARGUMENTS,
+            )
         except Exception as error:
             message = _first_line(error)
             if "Executable doesn't exist" in message:
-                raise RenderSetupError(
+                raise _ChromiumMissingError(
                     f"Chromium for Playwright isn't installed. Run: {CHROMIUM_INSTALL_HINT}"
                 ) from None
             raise RenderSetupError(f"Chromium didn't start: {message}") from None
@@ -1653,6 +1677,11 @@ class Renderer(Generic[BrowserT]):
 
     With a guard, local Chromium sends every request through it, loopback
     included, and each page's notes say how many requests it refused.
+
+    Local Chromium starts with its sandbox. When it can't, as on Linux without
+    unprivileged user namespaces or when running as root, it starts without
+    one: on_note gets SANDBOX_FAILED_NOTICE once, and each page rendered that
+    way gets UNSANDBOXED_NOTE.
     """
 
     def __init__(
@@ -1662,6 +1691,7 @@ class Renderer(Generic[BrowserT]):
         settings: RenderSettings,
         render_in: Callable[[BrowserT, str, RenderSettings, Callable[[str], str], str | None], RenderedPage],
         guard: PublicOnlyProxy | None = None,
+        on_note: Callable[[str], None] = lambda message: None,
     ) -> None:
         if guard is not None and endpoint is not None:
             raise RenderSetupError("only local Chromium can be kept to public addresses")
@@ -1671,6 +1701,8 @@ class Renderer(Generic[BrowserT]):
         self._render_in = render_in
         self._redact = EndpointRedactor(endpoint)
         self._guard = guard
+        self._on_note = on_note
+        self._try_sandbox = endpoint is None
 
     def __repr__(self) -> str:
         return f"Renderer(source={self.source.value!r})"
@@ -1703,19 +1735,36 @@ class Renderer(Generic[BrowserT]):
             # Chromium skips its proxy for loopback unless told otherwise.
             proxy = {"server": self._guard.url, "bypass": "<-loopback>"}
             refused_before = self._guard.refused
-        browser = acquire_browser(self._launcher, self._endpoint, self._settings, proxy)
+        browser, notes = self._browser(proxy)
         try:
             rendered = self._render_in(browser, url, self._settings, self._redact, html)
         finally:
             _close_quietly(browser)
-        if self._guard is None or self._guard.refused == refused_before:
-            return rendered
-        refused = self._guard.refused - refused_before
-        note = (
-            f"refused {refused} request{'' if refused == 1 else 's'} the page made to a private, loopback or other "
-            "non-public address"
-        )
-        return dataclasses.replace(rendered, notes=(*rendered.notes, note))
+        if self._guard is not None and self._guard.refused != refused_before:
+            refused = self._guard.refused - refused_before
+            notes.append(
+                f"refused {refused} request{'' if refused == 1 else 's'} the page made to a private, loopback or "
+                "other non-public address"
+            )
+        return dataclasses.replace(rendered, notes=(*rendered.notes, *notes)) if notes else rendered
+
+    def _browser(self, proxy: ProxySettings | None) -> tuple[BrowserT, list[str]]:
+        """A browser for one page, and the notes it leaves on the page."""
+        if self._try_sandbox:
+            try:
+                return acquire_browser(self._launcher, None, self._settings, proxy), []
+            except _ChromiumMissingError:
+                raise
+            except RenderSetupError:
+                pass
+        browser = acquire_browser(self._launcher, self._endpoint, self._settings, proxy, sandbox=False)
+        if self._endpoint is not None:
+            return browser, []
+        if self._try_sandbox:
+            # One failure is enough to know, so the next page starts without trying.
+            self._try_sandbox = False
+            self._on_note(SANDBOX_FAILED_NOTICE)
+        return browser, [UNSANDBOXED_NOTE]
 
 
 def _start_playwright() -> Playwright:
@@ -1736,12 +1785,14 @@ def open_renderer(
     *,
     public_only: bool = False,
     admit: Admit | None = None,
+    on_note: Callable[[str], None] = lambda message: None,
 ) -> Iterator[Renderer[Browser]]:
     """A renderer that connects to endpoint, a CDP websocket URL, or launches local Chromium when it's None.
 
     With public_only, local Chromium reaches public addresses only, as loupe
     mcp's fetches do: every request it makes goes through a PublicOnlyProxy,
-    which checks each one with admit (public addresses, unless given).
+    which checks each one with admit (public addresses, unless given). on_note
+    hears when local Chromium has to run without its sandbox.
     """
     if public_only and endpoint is not None:
         raise RenderSetupError("only local Chromium can be kept to public addresses")
@@ -1749,6 +1800,8 @@ def open_renderer(
     try:
         with ExitStack() as guards:
             guard = guards.enter_context(PublicOnlyProxy(admit)) if public_only else None
-            yield Renderer(playwright.chromium, endpoint, settings or settings_for(endpoint), render_page, guard)
+            yield Renderer(
+                playwright.chromium, endpoint, settings or settings_for(endpoint), render_page, guard, on_note
+            )
     finally:
         playwright.stop()
