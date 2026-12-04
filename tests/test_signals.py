@@ -38,6 +38,8 @@ def _styled(css: str, body: str = TEXT) -> str:
             ".gone { display: none } .lid { position: absolute }",
             f'{TEXT}<div class="gone"><div class="lid"></div></div>',
         ),
+        # Font sizes the check works out for itself.
+        _styled("h1 { font-size: clamp(1.5rem, 1rem + 2vw, 3rem) } p { font-size: calc(1rem + 0.25vw) }"),
         # Opacity that leaves text readable, a size without clipping, and a relative box that doesn't move.
         _styled("p { opacity: 0.9; width: 40rem } .box { position: relative }", f'<div class="box">{TEXT}</div>'),
         f"<details open><summary>Hours</summary>{TEXT}</details><dialog open>{TEXT}</dialog>",
@@ -66,6 +68,7 @@ def _styled(css: str, body: str = TEXT) -> str:
         "noscript",
         "hidden-frame",
         "hidden-cover",
+        "font-size-math",
         "harmless-styles",
         "open",
         "raw-text",
@@ -124,7 +127,8 @@ def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
         (_styled("p { clip-path: polygon(0 0, 0 0, 0 0) }"), Signal.STYLES),
         (_styled("p { content-visibility: hidden }"), Signal.STYLES),
         (_styled("p { display: var(--shown) }"), Signal.STYLES),
-        (_styled("p { font-size: clamp(0px, 1vw, 0px) }"), Signal.STYLES),
+        (_styled("p { font-size: clamp(0px, 1vh, 0px) }"), Signal.STYLES),
+        (_styled("p { font-size: calc(0.1rem) }"), Signal.STYLES),
         (_styled("p { display: \\6e one }"), Signal.STYLES),
         (_styled("p { visibility: blorp }"), Signal.STYLES),
         (_styled("p { -webkit-text-fill-color: transparent }"), Signal.STYLES),

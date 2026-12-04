@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The markup scan works out a font size written with `calc()`, `min()`, `max()` or `clamp()` when it uses only px, em, rem and vw, with em and rem at 16px and vw against the 1280px viewport the rendered scan uses. Such sizes are common in responsive designs, and each one sent the page to a browser in `loupe mcp`'s auto mode. Math that comes to 0 hides its text, as `font-size: 0` does, and math that comes to under 4px leaves the page to a browser, as a small plain size does. Math a browser drops, such as `calc(1px+2px)` with no spaces around the `+`, or a size that's a plain number, is left to a browser as before, and so is math that uses `var()` or a unit besides those four. A font size in the `font` shorthand is read the same way, where math there used to read as `medium`. A test checks the sizes against Chromium's.
+
 ## 0.4.0 (3 December 2026)
 
 What loupe reports changes in a few ways. A new kind of finding, `invisible-unicode`, can appear, and the JSON's `stylesheet_check` gains `matching_stopped`. "you are" reads as an instruction less often, so `--fail-on instructions` fails on fewer pages. `loupe mcp`'s tools refuse a call with any argument besides `url` and `render`. The local backend refuses a page not served as HTML or XHTML and a body compressed any way but gzip or deflate. A URL over 8000 characters is refused wherever it comes in, and loupe needs urllib3 2.6 or later.

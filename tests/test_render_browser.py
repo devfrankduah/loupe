@@ -391,3 +391,23 @@ def test_a_challenge_header_stops_a_local_render_whatever_the_status(chromium: B
     with serve_routes({"/cake": route}) as site:
         with pytest.raises(PageBlockedError, match="a Cloudflare challenge\\)"):
             render_page(chromium, site.url("/cake"), LOCAL_LIKE)
+
+
+def test_chromium_gives_the_font_sizes_the_markup_scan_works_out(chromium: Browser) -> None:
+    from loupe_scan.stylesheets import ASSUMED_VIEWPORT_HEIGHT_PX, ASSUMED_VIEWPORT_WIDTH_PX, font_size_math_px
+
+    from .test_stylesheets import FONT_SIZE_MATH, FONT_SIZE_MATH_DROPPED
+
+    values = [value for value, _ in FONT_SIZE_MATH] + FONT_SIZE_MATH_DROPPED
+    page = chromium.new_page(
+        viewport={"width": int(ASSUMED_VIEWPORT_WIDTH_PX), "height": int(ASSUMED_VIEWPORT_HEIGHT_PX)}
+    )
+    try:
+        page.set_content("".join(f'<p style="font-size: {value}">x</p>' for value in values))
+        sizes = page.eval_on_selector_all("p", "ps => ps.map((p) => parseFloat(getComputedStyle(p).fontSize))")
+    finally:
+        page.close()
+    for value, size in zip(values, sizes):
+        worked_out = font_size_math_px(value.lower())
+        # A dropped value leaves the 16px the paragraph inherits.
+        assert size == pytest.approx(16.0 if worked_out is None else worked_out, abs=0.01), value

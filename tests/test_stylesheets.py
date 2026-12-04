@@ -22,6 +22,7 @@ from loupe_scan.stylesheets import (
     ASSUMED_VIEWPORT_WIDTH_PX,
     MAX_LINKED_STYLESHEETS,
     StylesheetCheck,
+    font_size_math_px,
     index_key,
     media_applies,
     parse_declarations,
@@ -146,7 +147,7 @@ def test_a_declaration_is_read_with_its_comments_and_escapes_as_a_browser_reads_
         ("", "opacity: 0; opacity: 1."),
         ("", "visibility: hidden; visibility: hidden hidden"),
         ("", "text-indent: -9999px; text-indent: calc(0px)"),
-        ("", "font-size: calc(0px)"),
+        ("", "font-size: 0; font-size: calc(1px+2px)"),
         ("", "font-size: 0; font-size: -1px"),
     ],
     ids=[
@@ -157,7 +158,7 @@ def test_a_declaration_is_read_with_its_comments_and_escapes_as_a_browser_reads_
         "trailing-dot",
         "two-keywords",
         "math",
-        "math-alone",
+        "math-a-browser-drops",
         "negative-size",
     ],
 )
@@ -165,6 +166,105 @@ def test_a_value_the_check_cant_read_leaves_the_element_to_a_browser(css: str, s
     body = f'<p class="note" style="{style}">{SECRET}</p>'
     assert _hidden(css, body) == []
     assert Signal.STYLES in scan_markup(_page(css, body)).needs_browser
+
+
+# Font sizes in calc(), min(), max() and clamp(), with what the markup scan works them out to. A browser gives the
+# same at the 1280 by 800 viewport, which test_render_browser.py checks.
+FONT_SIZE_MATH: list[tuple[str, float]] = [
+    ("calc(1rem + 2px)", 18.0),
+    ("clamp(1.5rem, 1rem + 2vw, 3rem)", 41.6),
+    ("clamp(1rem, 0.5rem + 0.5vw, 2rem)", 16.0),
+    ("min(10px, 1vw)", 10.0),
+    ("max(1em, 2px)", 16.0),
+    ("calc((1px + 2px) * 2)", 6.0),
+    ("calc(2 * 3px)", 6.0),
+    ("calc(10px/2)", 5.0),
+    ("calc( 1px + 2px )", 3.0),
+    ("calc(1px - 2px)", 0.0),
+    ("calc(1px - -2px)", 3.0),
+    ("calc(1e2px)", 100.0),
+    ("calc(min(1rem, 10vw) + max(2px, 1px))", 18.0),
+    ("CALC(1REM + 2PX)", 18.0),
+]
+# Math a browser drops, since + and - need spaces and a size has to be a length.
+FONT_SIZE_MATH_DROPPED: list[str] = [
+    "calc(1px+2px)",
+    "calc(1px+ 2px)",
+    "calc(2px -(1px))",
+    "calc(1px -2px)",
+    "calc(1px + 2)",
+    "calc(2)",
+    "calc(1px * 2px)",
+    "calc(10px / 2px)",
+    "min(1px, 2)",
+    "clamp(1px, 2px)",
+]
+
+
+@pytest.mark.parametrize(("value", "px"), FONT_SIZE_MATH)
+def test_simple_math_in_a_font_size_is_worked_out(value: str, px: float) -> None:
+    assert font_size_math_px(value.lower()) == pytest.approx(px)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        *FONT_SIZE_MATH_DROPPED,
+        "calc(10px / 0)",
+        "calc(1vh)",
+        "calc(10%)",
+        "calc(var(--size))",
+        "clamp(1rem, var(--x), 2rem)",
+        "calc(pi * 1px)",
+        "calc(1px + 2px",
+        "calc(1px) 2px",
+        # Nested deeper than any stylesheet needs, which reading would recurse through.
+        "calc(" + "(" * 5000 + "1px" + ")" * 5000 + ")",
+        "min(" * 5000 + "1px" + ")" * 5000,
+        "-webkit-calc(1px)",
+        "calc(1e400px)",
+    ],
+)
+def test_other_math_in_a_font_size_is_left_to_a_browser(value: str) -> None:
+    assert font_size_math_px(value) is None
+    body = f'<p style="font-size: {value}">{SECRET}</p>'
+    assert _hidden("", body) == []
+    assert Signal.STYLES in scan_markup(_page("", body)).needs_browser
+
+
+@pytest.mark.parametrize(
+    "css",
+    [
+        "h1 { font-size: clamp(1.5rem, 1rem + 2vw, 3rem) } p { font-size: calc(1rem + 0.25vw) }",
+        "p { font: italic clamp(1rem, 2vw, 3rem)/1.2 sans-serif }",
+        "p { font-size: 0; font-size: min(1rem, 4vw) }",
+    ],
+)
+def test_a_font_size_the_check_works_out_needs_no_browser(css: str) -> None:
+    body = f"<h1>Bakery</h1><p>{SECRET}</p>"
+    assert _hidden(css, body) == []
+    assert scan_markup(_page(css, body)).needs_browser == ()
+
+
+@pytest.mark.parametrize(
+    "style",
+    [
+        "font-size: calc(0px)",
+        "font-size: clamp(0px, 0vw, 0px)",
+        "font-size: calc(1rem - 20px)",
+        "font-size: min(0px, 2vw)",
+        "font: calc(0px) serif",
+        "font: italic min(0rem, 1vw)/1.2 serif",
+    ],
+)
+def test_math_that_comes_to_nothing_hides_the_text(style: str) -> None:
+    assert _hidden("", f'<p style="{style}">{SECRET}</p>') == [("inline-style", "font-size:0", SECRET)]
+
+
+@pytest.mark.parametrize("value", ["calc(0.1rem)", "clamp(1px, 0.1vw, 3px)", "min(2px, 1rem)"])
+def test_math_that_comes_to_tiny_text_is_left_to_a_browser(value: str) -> None:
+    page = _page(f"p {{ font-size: {value} }}", f"<p>{SECRET}</p>")
+    assert Signal.STYLES in scan_markup(page).needs_browser
 
 
 @pytest.mark.parametrize(
