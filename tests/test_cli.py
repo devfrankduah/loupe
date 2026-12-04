@@ -175,8 +175,10 @@ class FakeRenderer:
     urls: list[str] = field(default_factory=list)
     # The endpoint open_renderer was given each time, None for local Chromium.
     opened_with: list[str | None] = field(default_factory=list)
-    # Whether open_renderer was asked to keep the browser to public addresses, each time.
+    # Whether open_renderer was asked to keep the browser to public addresses, each time, and to send its requests
+    # through a proxy the environment sets.
     public_only: list[bool] = field(default_factory=list)
+    use_environment_proxy: list[bool] = field(default_factory=list)
 
     def render(self, url: str) -> RenderedPage:
         self.urls.append(url)
@@ -194,12 +196,13 @@ class FakeRenderer:
 def _install_fake_renderer(monkeypatch: pytest.MonkeyPatch, renderer: FakeRenderer | RenderSetupError) -> None:
     @contextmanager
     def fake_open_renderer(
-        endpoint: str | None, *, public_only: bool = False, on_note: object = None
+        endpoint: str | None, *, public_only: bool = False, use_environment_proxy: bool = False, on_note: object = None
     ) -> Iterator[FakeRenderer]:
         if isinstance(renderer, RenderSetupError):
             raise renderer
         renderer.opened_with.append(endpoint)
         renderer.public_only.append(public_only)
+        renderer.use_environment_proxy.append(use_environment_proxy)
         yield renderer
 
     monkeypatch.setattr(session, "open_renderer", fake_open_renderer)
@@ -269,6 +272,7 @@ def test_local_chromium_is_kept_to_public_addresses_unless_private_ones_are_allo
     cli.main(arguments)
     cli.main([*arguments, "--allow-private-addresses"])
     assert renderer.public_only == [True, False]
+    assert renderer.use_environment_proxy == [True, True]
 
 
 def test_rendered_findings_are_compared_with_the_markdown(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

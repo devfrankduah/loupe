@@ -30,19 +30,29 @@ connects to one of the addresses that passed the check, and to nothing else,
 while the Host header and TLS's server name (SNI) and certificate check stay
 the site's own name. A name that answers with a public address for the check
 and a private one a moment later (DNS rebinding) can't send the request
-elsewhere. Such a fetcher connects directly, ignoring proxy and CA bundle
-settings in the environment, since a proxy would make its own connection.
+elsewhere. Such a fetcher connects directly, ignoring proxy settings in the
+environment, since a proxy would make its own connection. With
+use_environment_proxy too, as the command line and the Python API use it,
+a request that HTTPS_PROXY, HTTP_PROXY or ALL_PROXY names a proxy for, and
+NO_PROXY doesn't exempt, goes through that proxy once its host has passed
+the check here. The proxy looks the name up again itself, so for those
+requests the check is best effort.
+
+Every fetcher uses the CA bundle REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE or
+SSL_CERT_FILE names, in that order, and certifi's otherwise.
 """
 
 from __future__ import annotations
 
 import codecs
 import ipaddress
+import os
 import re
 import socket
 import sys
 import threading
 import time
+import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
@@ -250,11 +260,34 @@ class _CheckedAdapter(requests.adapters.HTTPAdapter):
         self.poolmanager.pool_classes_by_scheme = _checked_pool_classes(self._checked)
 
 
+# Where a CA bundle can be named: requests reads the first two, and OpenSSL the third.
+_CA_BUNDLE_VARIABLES: Final[tuple[str, ...]] = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
+
+
+def ca_bundle_from_environment() -> str | bool:
+    """The CA bundle the environment names, or True for certifi's."""
+    for name in _CA_BUNDLE_VARIABLES:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value
+    return True
+
+
+def environment_proxy(url: str) -> str | None:
+    """The proxy HTTPS_PROXY, HTTP_PROXY or ALL_PROXY names for url, or None when none does or NO_PROXY exempts it."""
+    proxies = urllib.request.getproxies_environment()
+    if not proxies or requests.utils.should_bypass_proxies(url, no_proxy=None):
+        return None
+    return requests.utils.select_proxy(url, proxies)
+
+
 def checked_session(checked: CheckedAddresses) -> requests.Session:
-    """A session whose requests connect only to the addresses checked has for their host."""
+    """A session whose direct requests connect only to the addresses checked has for their host."""
     session = requests.Session()
-    # Proxies from the environment would make the connection themselves, to wherever they resolve the name.
+    # Proxies from the environment would make the connection themselves, to wherever they resolve the name, so a
+    # proxy is used only when the fetcher passes one for a request.
     session.trust_env = False
+    session.verify = ca_bundle_from_environment()
     adapter = _CheckedAdapter(checked)
     session.mount("http://", adapter)
     session.mount("https://", adapter)
@@ -340,6 +373,7 @@ class GetSession(Protocol):
         timeout: tuple[float, float],
         stream: bool,
         allow_redirects: bool,
+        proxies: dict[str, str] | None = None,
     ) -> requests.Response: ...
 
 
@@ -445,14 +479,21 @@ class LocalFetcher:
         on_wait: Callable[[str], None] = lambda message: None,
         public_only: bool = False,
         resolve: Resolver = resolve_addresses,
+        use_environment_proxy: bool = False,
     ) -> None:
         self._respect_robots = respect_robots
         self._public_only = public_only
+        self._use_environment_proxy = use_environment_proxy
         self._resolve = resolve
         self._limits = limits
         self._checked = CheckedAddresses()
         if session is None:
-            session = checked_session(self._checked) if public_only else requests.Session()
+            if public_only:
+                session = checked_session(self._checked)
+            else:
+                session = requests.Session()
+                # requests reads the first two variables itself; this adds SSL_CERT_FILE.
+                session.verify = ca_bundle_from_environment()
         self._session: GetSession = session
         self._clock = clock
         self._sleep = sleep
@@ -596,6 +637,8 @@ class LocalFetcher:
         own errors, and _UnreadableRedirect."""
         left = max(deadline - self._clock(), _SHORTEST_WAIT_SECONDS)
         connect, read = self._timeout
+        # Only after admit has checked url's host: the proxy looks the name up again itself.
+        proxy = environment_proxy(url) if self._public_only and self._use_environment_proxy else None
         try:
             return self._session.get(
                 url,
@@ -603,6 +646,7 @@ class LocalFetcher:
                 timeout=(min(connect, left), min(read, left)),
                 stream=True,
                 allow_redirects=False,
+                proxies=None if proxy is None else {urlsplit(url).scheme: proxy},
             )
         except requests.RequestException:
             raise

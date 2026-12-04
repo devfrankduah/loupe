@@ -367,7 +367,10 @@ class ScanSession:
         self._fetcher: LocalFetcher | None = None
         if self.backend is Backend.LOCAL:
             self._fetcher = LocalFetcher(
-                respect_robots=settings.respect_robots, on_wait=on_note, public_only=not settings.allow_private
+                respect_robots=settings.respect_robots,
+                on_wait=on_note,
+                public_only=not settings.allow_private,
+                use_environment_proxy=True,
             )
         self._on_note = on_note
         self._resources = ExitStack()
@@ -382,7 +385,7 @@ class ScanSession:
             # A remote browser is on someone else's network, so only local Chromium is kept to public addresses.
             public_only = endpoint is None and not self.settings.allow_private
             self._renderer = self._resources.enter_context(
-                open_renderer(endpoint, public_only=public_only, on_note=self._on_note)
+                open_renderer(endpoint, public_only=public_only, on_note=self._on_note, use_environment_proxy=True)
             )
         return self
 

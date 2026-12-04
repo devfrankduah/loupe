@@ -7,13 +7,16 @@ import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from loupe_scan import ScanError, Scanner, api, cli, scan, scan_html
+from loupe_scan import ScanError, Scanner, api, cli, scan, scan_html, session
+from loupe_scan.backend import Backend
+from loupe_scan.local_fetch import LocalFetcher
 from loupe_scan.render import RenderSetupError
 from loupe_scan.report import FailureKind
-from loupe_scan.session import PRIVATE_HINT
+from loupe_scan.session import PRIVATE_HINT, ScanSession, ScanSettings
 
 from .route_site import Route, RouteSite, html_route, serve_routes
 
@@ -59,10 +62,32 @@ def test_the_python_api_refuses_it_unless_allow_private_is_true(site: RouteSite)
 
 
 @contextmanager
-def _record_public_only(seen: list[bool], endpoint: str | None, *, public_only: bool = False) -> Iterator[None]:
+def _record_public_only(
+    seen: list[bool], endpoint: str | None, *, public_only: bool = False, use_environment_proxy: bool = False
+) -> Iterator[None]:
+    # Kept to public addresses, Chromium's requests still go through a proxy the environment sets.
+    assert use_environment_proxy
     seen.append(public_only)
     raise RenderSetupError("stop before starting a browser")
     yield None
+
+
+def test_the_command_lines_and_pythons_fetcher_sends_requests_through_a_proxy_the_environment_sets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made: list[dict[str, object]] = []
+
+    def recording(**options: Any) -> LocalFetcher:
+        made.append(options)
+        return LocalFetcher(**options)
+
+    monkeypatch.setattr(session, "LocalFetcher", recording)
+    for allow in (False, True):
+        ScanSession(ScanSettings(backend=Backend.LOCAL, allow_private=allow), environment={})
+    assert [(options["public_only"], options["use_environment_proxy"]) for options in made] == [
+        (True, True),
+        (False, True),
+    ]
 
 
 def test_given_html_renders_with_chromium_kept_to_public_addresses_unless_allowed(

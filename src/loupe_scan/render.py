@@ -1786,12 +1786,15 @@ def open_renderer(
     public_only: bool = False,
     admit: Admit | None = None,
     on_note: Callable[[str], None] = lambda message: None,
+    use_environment_proxy: bool = False,
 ) -> Iterator[Renderer[Browser]]:
     """A renderer that connects to endpoint, a CDP websocket URL, or launches local Chromium when it's None.
 
     With public_only, local Chromium reaches public addresses only, as loupe
     mcp's fetches do: every request it makes goes through a PublicOnlyProxy,
-    which checks each one with admit (public addresses, unless given). on_note
+    which checks each one with admit (public addresses, unless given). With
+    use_environment_proxy too, a request a proxy in the environment applies
+    to goes through it once it passes, as PublicOnlyProxy describes. on_note
     hears when local Chromium has to run without its sandbox.
     """
     if public_only and endpoint is not None:
@@ -1799,7 +1802,11 @@ def open_renderer(
     playwright = _start_playwright()
     try:
         with ExitStack() as guards:
-            guard = guards.enter_context(PublicOnlyProxy(admit)) if public_only else None
+            guard = (
+                guards.enter_context(PublicOnlyProxy(admit, use_environment_proxy=use_environment_proxy))
+                if public_only
+                else None
+            )
             yield Renderer(
                 playwright.chromium, endpoint, settings or settings_for(endpoint), render_page, guard, on_note
             )

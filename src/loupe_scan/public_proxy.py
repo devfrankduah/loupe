@@ -14,20 +14,28 @@ Plain HTTP requests are forwarded with "Connection: close", one request a
 connection, and HTTPS and WebSockets travel through CONNECT tunnels, so the
 browser's own TLS reaches the site untouched. A redirect is a new request
 from the browser, so each hop is checked.
+
+With use_environment_proxy, as the command line and the Python API use it,
+a request that HTTPS_PROXY, HTTP_PROXY or ALL_PROXY names an http:// proxy
+for, and NO_PROXY doesn't exempt, goes through that proxy once its host has
+passed the check. The proxy looks the name up again itself, so for those
+requests the check is best effort. A proxy of any other kind is refused.
 """
 
 from __future__ import annotations
 
+import base64
 import selectors
 import socket
 import socketserver
 import threading
 from collections.abc import Callable, Sequence
 from types import TracebackType
+from dataclasses import dataclass
 from typing import Final
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
-from loupe_scan.local_fetch import FetchError, Resolver, require_public_address, resolve_addresses
+from loupe_scan.local_fetch import FetchError, Resolver, environment_proxy, require_public_address, resolve_addresses
 
 # The most a request's line and headers may take.
 MAX_HEAD_BYTES: Final[int] = 64 * 1024
@@ -63,6 +71,35 @@ def _split_authority(authority: str, default_port: int) -> tuple[str, int]:
     if not host or parts.username is not None or parts.path or parts.query:
         raise ValueError(f"not a host and port: {authority!r}")
     return host, parts.port or default_port
+
+
+@dataclass(frozen=True)
+class _Upstream:
+    """An http:// proxy from the environment, and the Proxy-Authorization its URL's credentials make, if any."""
+
+    host: str
+    port: int
+    authorization: bytes | None
+
+
+def _upstream(proxy: str) -> _Upstream | None:
+    """proxy as an _Upstream, or None for a proxy that isn't plain http://."""
+    parts = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
+    try:
+        port = parts.port or 80
+    except ValueError:
+        return None
+    if parts.scheme != "http" or not parts.hostname:
+        return None
+    authorization = None
+    if parts.username is not None:
+        credentials = f"{unquote(parts.username)}:{unquote(parts.password or '')}".encode()
+        authorization = b"Basic " + base64.b64encode(credentials)
+    return _Upstream(parts.hostname, port, authorization)
+
+
+def _authority(host: str, port: int) -> str:
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def _read_head(connection: socket.socket) -> tuple[bytes, bytes] | None:
@@ -130,17 +167,35 @@ class _Handler(socketserver.BaseRequestHandler):
         except OSError:
             pass
 
-    def _open(self, client: socket.socket, host: str, port: int) -> socket.socket | None:
-        """A connection to an address host passed the check with, or None once the client has been told why not."""
+    def _open(
+        self, client: socket.socket, scheme: str, host: str, port: int
+    ) -> tuple[socket.socket, _Upstream | None] | None:
+        """A connection to an address host passed the check with, or to the proxy the environment names for it, and
+        that proxy. None once the client has been told why not."""
         try:
             addresses = self.server.admit(host, port)
         except FetchError:
             self.server.count_refused()
             self._answer(client, 403, _REFUSED_BODY)
             return None
+        if self.server.use_environment_proxy:
+            proxy = environment_proxy(f"{scheme}://{_authority(host, port)}/")
+            if proxy is not None:
+                upstream = _upstream(proxy)
+                if upstream is None:
+                    self._answer(client, 502, b"")
+                    return None
+                try:
+                    connection = socket.create_connection(
+                        (upstream.host, upstream.port), timeout=CONNECT_TIMEOUT_SECONDS
+                    )
+                except OSError:
+                    self._answer(client, 502, b"")
+                    return None
+                return connection, upstream
         for address in addresses:
             try:
-                return socket.create_connection((address, port), timeout=CONNECT_TIMEOUT_SECONDS)
+                return socket.create_connection((address, port), timeout=CONNECT_TIMEOUT_SECONDS), None
             except OSError:
                 continue
         self._answer(client, 502, b"")
@@ -152,10 +207,13 @@ class _Handler(socketserver.BaseRequestHandler):
         except ValueError:
             self._answer(client, 400, b"")
             return
-        upstream = self._open(client, host, port)
-        if upstream is None:
+        opened = self._open(client, "http" if port == 80 else "https", host, port)
+        if opened is None:
             return
+        upstream, proxy = opened
         with upstream:
+            if proxy is not None and not self._connect_through(client, upstream, proxy, _authority(host, port)):
+                return
             try:
                 client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 if rest:
@@ -163,6 +221,23 @@ class _Handler(socketserver.BaseRequestHandler):
             except OSError:
                 return
             _relay(client, upstream)
+
+    def _connect_through(self, client: socket.socket, upstream: socket.socket, proxy: _Upstream, target: str) -> bool:
+        """Ask proxy, at the other end of upstream, for a tunnel to target. False once the client has been told it
+        failed."""
+        request = f"CONNECT {target} HTTP/1.1\r\nhost: {target}\r\n".encode("ascii")
+        if proxy.authorization is not None:
+            request += b"proxy-authorization: " + proxy.authorization + b"\r\n"
+        try:
+            upstream.sendall(request + b"\r\n")
+            answer = _read_head(upstream)
+        except OSError:
+            answer = None
+        status = answer[0].split(b"\r\n", 1)[0].split(b" ") if answer is not None else []
+        if len(status) < 2 or status[1] != b"200" or (answer is not None and answer[1]):
+            self._answer(client, 502, b"")
+            return False
+        return True
 
     def _forward(
         self, client: socket.socket, method: str, target: str, version: str, headers: list[bytes], rest: bytes
@@ -175,11 +250,17 @@ class _Handler(socketserver.BaseRequestHandler):
         except ValueError:
             self._answer(client, 400, b"")
             return
-        upstream = self._open(client, host, port)
-        if upstream is None:
+        opened = self._open(client, "http", host, port)
+        if opened is None:
             return
+        upstream, proxy = opened
         path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         kept = [line for line in headers if line.split(b":", 1)[0].strip().lower() not in _HOP_HEADERS]
+        if proxy is not None:
+            # A proxy takes the whole URL, and its own credentials.
+            path = f"http://{_authority(host, port)}{path}"
+            if proxy.authorization is not None:
+                kept.append(b"proxy-authorization: " + proxy.authorization)
         request = f"{method} {path} {version}\r\n".encode("latin-1") + b"".join(line + b"\r\n" for line in kept)
         # One request a connection, so a reused browser connection can't reach a host nobody checked.
         request += b"connection: close\r\n\r\n" + rest
@@ -196,8 +277,9 @@ class PublicOnlyServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, admit: Admit) -> None:
+    def __init__(self, admit: Admit, *, use_environment_proxy: bool = False) -> None:
         self.admit = admit
+        self.use_environment_proxy = use_environment_proxy
         self.refused = 0
         self._count_lock = threading.Lock()
         super().__init__(("127.0.0.1", 0), _Handler)
@@ -210,8 +292,10 @@ class PublicOnlyServer(socketserver.ThreadingTCPServer):
 class PublicOnlyProxy:
     """The proxy, serving on 127.0.0.1 from a thread of its own while it's open. Use it in a with block."""
 
-    def __init__(self, admit: Admit | None = None) -> None:
-        self._server = PublicOnlyServer(admit if admit is not None else public_addresses())
+    def __init__(self, admit: Admit | None = None, *, use_environment_proxy: bool = False) -> None:
+        self._server = PublicOnlyServer(
+            admit if admit is not None else public_addresses(), use_environment_proxy=use_environment_proxy
+        )
         self._thread = threading.Thread(target=self._server.serve_forever, name="loupe-public-proxy", daemon=True)
 
     def __repr__(self) -> str:

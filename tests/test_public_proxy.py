@@ -9,6 +9,8 @@ let through, and one that doesn't shows what was refused.
 from __future__ import annotations
 
 import socket
+import socketserver
+import threading
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -274,3 +276,142 @@ def test_loupe_mcp_guards_its_rendered_scans_unless_private_addresses_are_allowe
         {"endpoint": None, "public_only": True, "on_note": note},
         {"endpoint": None, "public_only": False, "on_note": note},
     ]
+
+
+# A proxy in the environment, which the command line's and the Python API's guard sends requests on to.
+
+PROXY_VARIABLES = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+
+
+class _Upstream(socketserver.ThreadingTCPServer):
+    """A stand-in for a proxy in the environment: it records each request's head, answers a plain request with "ok",
+    and answers a CONNECT with 200 and then echoes what comes through the tunnel."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self) -> None:
+        self.heads: list[str] = []
+        # What a CONNECT is answered with: 200, or a refusal such as 407.
+        self.connect_answer = b"HTTP/1.1 200 Connection Established\r\n\r\n"
+        super().__init__(("127.0.0.1", 0), _UpstreamHandler)
+
+    @property
+    def url(self) -> str:
+        return f"http://user:p%40ss@127.0.0.1:{self.server_address[1]}"
+
+
+class _UpstreamHandler(socketserver.BaseRequestHandler):
+    server: _Upstream
+
+    def handle(self) -> None:
+        connection: socket.socket = self.request
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = connection.recv(4096)
+            if not chunk:
+                return
+            data += chunk
+        head = data.split(b"\r\n\r\n", 1)[0].decode("latin-1")
+        self.server.heads.append(head)
+        if head.startswith("CONNECT "):
+            connection.sendall(self.server.connect_answer)
+            echoed = connection.recv(4096)
+            connection.sendall(echoed)
+        else:
+            connection.sendall(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+
+
+@pytest.fixture
+def upstream(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Upstream]:
+    for name in PROXY_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    server = _Upstream()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv("HTTP_PROXY", server.url)
+    monkeypatch.setenv("HTTPS_PROXY", server.url)
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _public_name(host: str, port: int) -> Sequence[str]:
+    if host == "bakery.test":
+        return ["93.184.216.34"]
+    return _admit(host, port)
+
+
+def test_a_plain_request_goes_on_to_the_proxy_with_its_credentials_once_its_host_passes(upstream: _Upstream) -> None:
+    with PublicOnlyProxy(_public_name, use_environment_proxy=True) as proxy:
+        response = _through(proxy, "http://bakery.test/menu?day=1")
+    assert (response.status_code, response.text) == (200, "ok")
+    (head,) = upstream.heads
+    lines = head.split("\r\n")
+    assert lines[0] == "GET http://bakery.test:80/menu?day=1 HTTP/1.1"
+    # user:p@ss, as the URL's percent-encoding gives it.
+    assert "proxy-authorization: Basic dXNlcjpwQHNz" in lines
+
+
+def test_a_tunnel_is_asked_of_the_proxy_and_carries_the_browsers_bytes(upstream: _Upstream) -> None:
+    with PublicOnlyProxy(_public_name, use_environment_proxy=True) as proxy:
+        with socket.create_connection(("127.0.0.1", proxy.port), timeout=10) as client:
+            client.sendall(b"CONNECT bakery.test:443 HTTP/1.1\r\nhost: bakery.test:443\r\n\r\n")
+            assert client.recv(4096).startswith(b"HTTP/1.1 200")
+            client.sendall(b"hello through the tunnel")
+            assert client.recv(4096) == b"hello through the tunnel"
+    (head,) = upstream.heads
+    assert head.split("\r\n")[:2] == ["CONNECT bakery.test:443 HTTP/1.1", "host: bakery.test:443"]
+
+
+def test_a_tunnel_the_proxy_refuses_fails_rather_than_carry_the_refusal(upstream: _Upstream) -> None:
+    upstream.connect_answer = b"HTTP/1.1 407 Proxy Authentication Required\r\ncontent-length: 0\r\n\r\n"
+    with PublicOnlyProxy(_public_name, use_environment_proxy=True) as proxy:
+        with socket.create_connection(("127.0.0.1", proxy.port), timeout=10) as client:
+            client.sendall(b"CONNECT bakery.test:443 HTTP/1.1\r\nhost: bakery.test:443\r\n\r\n")
+            assert client.recv(4096).startswith(b"HTTP/1.1 502")
+
+
+def test_a_private_host_is_refused_before_the_proxy_hears_of_it(upstream: _Upstream, site: RouteSite) -> None:
+    with PublicOnlyProxy(_public_name, use_environment_proxy=True) as proxy:
+        response = _through(proxy, f"http://127.0.0.1:{_port(site)}/ok")
+        assert response.status_code == 403 and proxy.refused == 1
+    assert upstream.heads == [] and site.requests == []
+
+
+def test_no_proxy_and_loupe_mcps_guard_go_straight_to_the_checked_address(
+    upstream: _Upstream, site: RouteSite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = f"http://{ALLOWED}:{_port(site)}/ok"
+    with PublicOnlyProxy(_admit) as proxy:
+        assert _through(proxy, url).text == "<p>ok</p>"
+    monkeypatch.setenv("NO_PROXY", ALLOWED)
+    with PublicOnlyProxy(_admit, use_environment_proxy=True) as proxy:
+        assert _through(proxy, url).text == "<p>ok</p>"
+    assert upstream.heads == [] and len(site.requests) == 2
+
+
+def test_a_guarded_render_sends_the_browsers_requests_on_to_the_proxy_after_the_check(
+    chromium: None, upstream: _Upstream
+) -> None:
+    from loupe_scan.render import open_renderer
+
+    html = '<p>Visible text for the scan to read.</p><img src="/loaf.png" alt="">'
+    with open_renderer(None, public_only=True, admit=_public_name, use_environment_proxy=True) as renderer:
+        renderer.render_html("http://bakery.test/", html)
+    assert [head.split("\r\n")[0] for head in upstream.heads] == ["GET http://bakery.test:80/loaf.png HTTP/1.1"]
+
+
+@pytest.mark.parametrize("scheme", ["https", "socks5"])
+def test_a_proxy_that_isnt_plain_http_is_refused(
+    upstream: _Upstream, monkeypatch: pytest.MonkeyPatch, scheme: str
+) -> None:
+    # The stand-in is listening there, so a proxy taken for plain http would reach it.
+    monkeypatch.setenv("HTTP_PROXY", f"{scheme}://127.0.0.1:{upstream.server_address[1]}")
+    with PublicOnlyProxy(_public_name, use_environment_proxy=True) as proxy:
+        assert _through(proxy, "http://bakery.test/menu").status_code == 502
+    assert upstream.heads == []
