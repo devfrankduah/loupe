@@ -25,9 +25,18 @@ import io
 
 import pytest
 import requests
+import urllib3
 import urllib3.util.connection
 
-from loupe_scan.local_fetch import CheckedAddresses, FetchError, FetchLimits, LocalFetcher, checked_session
+from loupe_scan.local_fetch import (
+    CheckedAddresses,
+    FetchError,
+    FetchLimits,
+    LocalFetcher,
+    NonPublicAddressError,
+    ca_bundle_from_environment,
+    checked_session,
+)
 
 from .conftest import NetworkAccessError
 from .fakes import make_response
@@ -191,12 +200,23 @@ class _Answers:
 
     def __init__(self, answers: dict[str, requests.Response]) -> None:
         self.answers = answers
+        # The proxies each request was sent with, in order.
+        self.proxies: list[dict[str, str] | None] = []
 
     def get(
-        self, url: str, *, headers: dict[str, str], timeout: tuple[float, float], stream: bool, allow_redirects: bool
+        self,
+        url: str,
+        *,
+        headers: dict[str, str],
+        timeout: tuple[float, float],
+        stream: bool,
+        allow_redirects: bool,
+        proxies: dict[str, str] | None = None,
     ) -> requests.Response:
+        self.proxies.append(proxies)
         response = self.answers[url]
-        response.raw = io.BytesIO()
+        if response.raw is None:
+            response.raw = io.BytesIO()
         return response
 
 
@@ -292,3 +312,103 @@ def test_https_sends_and_verifies_the_sites_name_while_connecting_to_the_checked
         with pytest.raises(requests.exceptions.SSLError):
             session.get(f"https://other.test:{port}/", verify=str(certificate), timeout=5)
         assert names == ["rebind.test", "other.test"]
+
+
+# Proxies and CA bundles in the environment
+
+PROXY_VARIABLES = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+CA_BUNDLE_VARIABLES = ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "SSL_CERT_FILE")
+
+
+@pytest.fixture
+def environment(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """monkeypatch, with no proxy or CA bundle set in the environment to begin with."""
+    for name in (*PROXY_VARIABLES, *CA_BUNDLE_VARIABLES):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.upper(), raising=False)
+    return monkeypatch
+
+
+def _page(html: str) -> requests.Response:
+    response = make_response(200, html)
+    response.raw = urllib3.HTTPResponse(body=io.BytesIO(html.encode("utf-8")), preload_content=False)
+    return response
+
+
+def _fetch_through(session: _Answers, url: str, *, address: str = PUBLIC, use_environment_proxy: bool = True) -> str:
+    fetcher = LocalFetcher(
+        public_only=True,
+        respect_robots=False,
+        resolve=lambda host, port: [address],
+        session=session,
+        use_environment_proxy=use_environment_proxy,
+    )
+    return fetcher.fetch_html(url)
+
+
+def test_a_proxy_in_the_environment_gets_a_request_once_its_host_passes_the_check(
+    environment: pytest.MonkeyPatch,
+) -> None:
+    environment.setenv("HTTPS_PROXY", "http://proxy.corp.test:3128")
+    environment.setenv("HTTP_PROXY", "http://plain.corp.test:8080")
+    session = _Answers({url: _page("<p>x</p>") for url in ("https://shop.test/", "http://shop.test/")})
+    assert _fetch_through(session, "https://shop.test/") == "<p>x</p>"
+    assert _fetch_through(session, "http://shop.test/") == "<p>x</p>"
+    assert session.proxies == [{"https": "http://proxy.corp.test:3128"}, {"http": "http://plain.corp.test:8080"}]
+
+
+def test_a_private_address_is_refused_before_the_proxy_hears_of_it(environment: pytest.MonkeyPatch) -> None:
+    environment.setenv("HTTPS_PROXY", "http://proxy.corp.test:3128")
+    session = _Answers({})
+    with pytest.raises(NonPublicAddressError):
+        _fetch_through(session, "https://intranet.test/", address="10.0.0.5")
+    assert session.proxies == []
+
+
+@pytest.mark.parametrize("no_proxy", ["shop.test", ".test", "*"])
+def test_no_proxy_sends_its_hosts_straight_to_their_checked_address(
+    environment: pytest.MonkeyPatch, no_proxy: str
+) -> None:
+    environment.setenv("HTTPS_PROXY", "http://proxy.corp.test:3128")
+    environment.setenv("NO_PROXY", no_proxy)
+    session = _Answers({"https://shop.test/": _page("<p>x</p>")})
+    _fetch_through(session, "https://shop.test/")
+    assert session.proxies == [None]
+
+
+def test_loupe_mcps_fetcher_never_uses_a_proxy(environment: pytest.MonkeyPatch) -> None:
+    environment.setenv("HTTPS_PROXY", "http://proxy.corp.test:3128")
+    session = _Answers({"https://shop.test/": _page("<p>x</p>")})
+    _fetch_through(session, "https://shop.test/", use_environment_proxy=False)
+    assert session.proxies == [None]
+
+
+def test_the_ca_bundle_comes_from_the_first_variable_that_names_one(environment: pytest.MonkeyPatch) -> None:
+    assert ca_bundle_from_environment() is True
+    environment.setenv("SSL_CERT_FILE", "/certs/openssl.pem")
+    assert ca_bundle_from_environment() == "/certs/openssl.pem"
+    environment.setenv("CURL_CA_BUNDLE", "/certs/curl.pem")
+    assert ca_bundle_from_environment() == "/certs/curl.pem"
+    environment.setenv("REQUESTS_CA_BUNDLE", " /certs/requests.pem ")
+    assert ca_bundle_from_environment() == "/certs/requests.pem"
+
+
+@pytest.mark.parametrize("variable", ["REQUESTS_CA_BUNDLE", "SSL_CERT_FILE"])
+def test_a_checked_connection_trusts_the_ca_bundle_the_environment_names(
+    environment: pytest.MonkeyPatch, tmp_path: Path, variable: str
+) -> None:
+    with _tls_server(tmp_path, "rebind.test") as (port, certificate, _):
+        checked = CheckedAddresses()
+        checked.remember("rebind.test", port, ["127.0.0.1"])
+        with pytest.raises(requests.exceptions.SSLError):
+            checked_session(checked).get(f"https://rebind.test:{port}/", timeout=5)
+        environment.setenv(variable, str(certificate))
+        assert checked_session(checked).get(f"https://rebind.test:{port}/", timeout=5).text == "ok"
+
+
+def test_a_fetcher_allowed_private_addresses_trusts_ssl_cert_file_too(
+    environment: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    with _tls_server(tmp_path, "localhost") as (port, certificate, _):
+        environment.setenv("SSL_CERT_FILE", str(certificate))
+        assert LocalFetcher(respect_robots=False).fetch_html(f"https://localhost:{port}/") == "ok"

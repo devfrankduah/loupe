@@ -278,7 +278,7 @@ def scan_html(
         return _result(
             scan_supplied_html(html, url, backend=Backend.LOCAL, markdown=markdown, keep_markdown=True), redact
         )
-    with open_renderer(None, public_only=not allow_private) as renderer:
+    with open_renderer(None, public_only=not allow_private, use_environment_proxy=True) as renderer:
         report = scan_supplied_html(
             html, url, backend=Backend.LOCAL, markdown=markdown, renderer=renderer, keep_markdown=True
         )

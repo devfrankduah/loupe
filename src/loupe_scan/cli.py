@@ -277,7 +277,7 @@ def _scan_html_file(html: str, url: str, arguments: argparse.Namespace) -> PageR
     markdown = not arguments.skip_markdown
     if not arguments.render:
         return scan_supplied_html(html, url, backend=Backend.LOCAL, markdown=markdown)
-    with open_renderer(None, public_only=not arguments.allow_private_addresses) as renderer:
+    with open_renderer(None, public_only=not arguments.allow_private_addresses, use_environment_proxy=True) as renderer:
         return scan_supplied_html(html, url, backend=Backend.LOCAL, markdown=markdown, renderer=renderer)
 
 
