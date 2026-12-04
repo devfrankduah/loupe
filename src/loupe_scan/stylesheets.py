@@ -27,9 +27,9 @@ them could show an element another rule hides, the element isn't reported.
 Those are rules inside @supports, @layer, @container and @scope, media
 queries asking about anything but the media type, width, height and
 orientation, and selectors that can't be matched. A hiding property set to
-a value it can't read, such as calc(), a typo or an escaped keyword, is
-treated the same way, since a browser drops a value it can't parse and keeps
-the declaration before it. It doesn't follow @import, read stylesheets from
+a value it can't read, such as calc() anywhere but a font size of px, em,
+rem and vw, a typo or an escaped keyword, is treated the same way, since a
+browser drops a value it can't parse and keeps the declaration before it. It doesn't follow @import, read stylesheets from
 other hosts, resolve var() or lay the page out, and it can't see what
 scripts do. A rendered scan checks all of that in a real browser.
 """
@@ -310,6 +310,182 @@ def _is_zero_quantity(value: str) -> bool:
     return match is not None and float(match.group(1)) == 0.0
 
 
+# Font sizes written with calc(), min(), max() and clamp()
+
+# What a font size's math may use: px, em and rem, counted as PX_PER_EM, vw, a hundredth of the assumed viewport's
+# width, and plain numbers to multiply or divide by. Anything else, a percentage, another unit, var() or a constant
+# such as pi, leaves the value to a browser.
+_MATH_UNITS_PX: Final[dict[str, float]] = {
+    "": 1.0,
+    "px": 1.0,
+    "em": PX_PER_EM,
+    "rem": PX_PER_EM,
+    "vw": ASSUMED_VIEWPORT_WIDTH_PX / 100,
+}
+_FONT_SIZE_FUNCTIONS: Final[tuple[str, ...]] = ("calc(", "min(", "max(", "clamp(")
+_MATH_TOKEN: Final[re.Pattern[str]] = re.compile(
+    rf"(\s*)(?:(?P<number>{_CSS_NUMBER})(?P<unit>[a-z%]*)|(?P<function>calc|min|max|clamp)\(|(?P<symbol>[()+\-*/,]))"
+)
+# Deeper than this, a value is left to a browser rather than read with ever more recursion.
+_MAX_MATH_NESTING: Final[int] = 32
+
+
+class _Unreadable(Exception):
+    """The math is something the evaluator doesn't read, or something no browser keeps."""
+
+
+@dataclass(frozen=True)
+class _MathToken:
+    kind: str
+    text: str
+    spaced_before: bool
+    amount: float = 0.0
+    is_length: bool = False
+
+
+def _math_tokens(value: str) -> list[_MathToken]:
+    tokens: list[_MathToken] = []
+    position = 0
+    while position < len(value):
+        match = _MATH_TOKEN.match(value, position)
+        if match is None or match.end() == position:
+            raise _Unreadable
+        spaced = bool(match.group(1)) or position == 0
+        if match.group("number") is not None:
+            unit = match.group("unit")
+            if unit not in _MATH_UNITS_PX:
+                raise _Unreadable
+            amount = float(match.group("number")) * _MATH_UNITS_PX[unit]
+            tokens.append(_MathToken("value", match.group(0).strip(), spaced, amount, unit != ""))
+        elif match.group("function") is not None:
+            tokens.append(_MathToken("function", match.group("function"), spaced))
+        else:
+            tokens.append(_MathToken(match.group("symbol"), match.group("symbol"), spaced))
+        position = match.end()
+        if position < len(value) and value[position:].strip() == "":
+            position = len(value)
+    return tokens
+
+
+class _MathReader:
+    """Reads one calc(), min(), max() or clamp() as CSS Values 4 types it, to an amount in px and whether it's a length.
+
+    + and - need whitespace on both sides, a length adds only to a length, at least one side of * is a number, and
+    the right of / is a number other than 0. A browser drops anything else, so anything else is unreadable.
+    """
+
+    def __init__(self, tokens: list[_MathToken]) -> None:
+        self._tokens = tokens
+        self._next = 0
+
+    def _peek(self) -> _MathToken | None:
+        return self._tokens[self._next] if self._next < len(self._tokens) else None
+
+    def _take(self, kind: str) -> _MathToken:
+        token = self._peek()
+        if token is None or token.kind != kind:
+            raise _Unreadable
+        self._next += 1
+        return token
+
+    def whole(self) -> tuple[float, bool]:
+        result = self._function(0)
+        if self._peek() is not None:
+            raise _Unreadable
+        return result
+
+    def _function(self, depth: int) -> tuple[float, bool]:
+        if depth > _MAX_MATH_NESTING:
+            raise _Unreadable
+        name = self._take("function").text
+        arguments = [self._sum(depth)]
+        while (token := self._peek()) is not None and token.kind == ",":
+            self._next += 1
+            arguments.append(self._sum(depth))
+        self._take(")")
+        if len({is_length for _, is_length in arguments}) != 1:
+            raise _Unreadable
+        is_length = arguments[0][1]
+        amounts = [amount for amount, _ in arguments]
+        if name == "calc" and len(amounts) == 1:
+            return amounts[0], is_length
+        if name == "min":
+            return min(amounts), is_length
+        if name == "max":
+            return max(amounts), is_length
+        if name == "clamp" and len(amounts) == 3:
+            # As CSS defines it: the larger of the minimum and the smaller of the other two.
+            return max(amounts[0], min(amounts[1], amounts[2])), is_length
+        raise _Unreadable
+
+    def _sum(self, depth: int) -> tuple[float, bool]:
+        amount, is_length = self._product(depth)
+        while (token := self._peek()) is not None and token.kind in ("+", "-"):
+            following = self._tokens[self._next + 1] if self._next + 1 < len(self._tokens) else None
+            if not token.spaced_before or following is None or not following.spaced_before:
+                raise _Unreadable
+            self._next += 1
+            other, other_is_length = self._product(depth)
+            if other_is_length != is_length:
+                raise _Unreadable
+            amount = amount + other if token.kind == "+" else amount - other
+        return amount, is_length
+
+    def _product(self, depth: int) -> tuple[float, bool]:
+        amount, is_length = self._value(depth)
+        while (token := self._peek()) is not None and token.kind in ("*", "/"):
+            self._next += 1
+            other, other_is_length = self._value(depth)
+            if token.kind == "*":
+                if is_length and other_is_length:
+                    raise _Unreadable
+                amount, is_length = amount * other, is_length or other_is_length
+            else:
+                if other_is_length or other == 0:
+                    raise _Unreadable
+                amount = amount / other
+        return amount, is_length
+
+    def _value(self, depth: int) -> tuple[float, bool]:
+        token = self._peek()
+        if token is None:
+            raise _Unreadable
+        if token.kind == "value":
+            self._next += 1
+            return token.amount, token.is_length
+        if token.kind == "function":
+            return self._function(depth + 1)
+        if token.kind == "(":
+            if depth + 1 > _MAX_MATH_NESTING:
+                raise _Unreadable
+            self._next += 1
+            result = self._sum(depth + 1)
+            self._take(")")
+            return result
+        raise _Unreadable
+
+
+def font_size_math_px(value: str) -> float | None:
+    """The font size calc(), min(), max() or clamp() gives, in px, or None when it's math the evaluator doesn't read.
+
+    em counts as PX_PER_EM, though a browser takes the parent's size, and vw as a hundredth of the assumed viewport's
+    width. A negative result is 0, as a browser clamps it.
+    """
+    if not value.startswith(_FONT_SIZE_FUNCTIONS):
+        return None
+    try:
+        amount, is_length = _MathReader(_math_tokens(value)).whole()
+    except _Unreadable:
+        return None
+    if not is_length or amount != amount or amount in (float("inf"), float("-inf")):
+        return None
+    return max(amount, 0.0)
+
+
+def _is_zero_font_size(value: str) -> bool:
+    return _is_zero_quantity(value) or font_size_math_px(value) == 0.0
+
+
 def _split_values(text: str, separator: str | None = None) -> list[str]:
     """text split at separator (whitespace when None), outside brackets and quotes."""
     parts: list[str] = []
@@ -396,7 +572,7 @@ def hiding_reasons(values: Mapping[str, str]) -> tuple[HidingReason, ...]:
         reasons.append(HidingReason("display", ("display",), "display:none"))
     if values.get("visibility") in ("hidden", "collapse"):
         reasons.append(HidingReason("visibility", ("visibility",), f"visibility:{values['visibility']}"))
-    if _is_zero_quantity(values.get("font-size", "")):
+    if _is_zero_font_size(values.get("font-size", "")):
         reasons.append(HidingReason("font-size", ("font-size",), "font-size:0"))
     # A browser reads an opacity under 0 as 0.
     opacity = _opacity(values.get("opacity", "1"))
@@ -437,9 +613,11 @@ def _font_size_of(font: str) -> str:
     for token in _split_values(font):
         if token.startswith(("'", '"')):
             break
-        size = token.split("/", 1)[0] if "/" in token else token
+        size = _split_values(token, "/")[0] if "/" in token else token
         match = _LENGTH_PATTERN.match(size)
         if size in _FONT_SIZE_KEYWORDS or (match is not None and (match.group(2) or float(match.group(1)) == 0.0)):
+            return size
+        if size.startswith(_FONT_SIZE_FUNCTIONS):
             return size
     return "medium"
 
@@ -630,7 +808,7 @@ def _readable(name: str, value: str) -> bool:
             return name != "font-size" or number >= 0
         return unit == "" and number == 0
     if name == "font-size":
-        return value in _FONT_SIZE_KEYWORDS
+        return value in _FONT_SIZE_KEYWORDS or font_size_math_px(value) is not None
     return name in _OFFSET_PROPERTIES and value == "auto"
 
 
@@ -691,6 +869,9 @@ def _styled_past_judging(values: Callable[[str], list[str]]) -> bool:
     if any(value != "none" for value in values("clip-path")) or any(value != "auto" for value in values("clip")):
         return True
     for size in values("font-size"):
+        computed = font_size_math_px(size)
+        if computed is not None and 0 < computed < _TINY_TEXT_PX:
+            return True
         match = _LENGTH_PATTERN.match(size)
         if match is None:
             continue
