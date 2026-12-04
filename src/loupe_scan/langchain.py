@@ -33,7 +33,7 @@ class LoupeLoader(BaseLoader):
     many read like instructions to an AI; loupe_scan_mode, "static" or "rendered"; and loupe_withheld, True when
     loupe couldn't take all of the hidden text out, when page_content is empty.
 
-    render, backend and respect_robots are scan()'s. The pages are scanned one at a time as they're loaded, with one
+    render, backend, respect_robots and allow_private are scan()'s. The pages are scanned one at a time as they're loaded, with one
     Scanner, so each site's robots.txt is read once. A page loupe couldn't scan raises ScanError, so none reaches
     the model unchecked.
     """
@@ -45,9 +45,12 @@ class LoupeLoader(BaseLoader):
         render: bool = False,
         backend: Backend | BackendName | None = None,
         respect_robots: bool = True,
+        allow_private: bool = False,
     ) -> None:
         self._urls = url_list(urls)
-        self._settings = LoaderSettings(render=render, backend=backend, respect_robots=respect_robots)
+        self._settings = LoaderSettings(
+            render=render, backend=backend, respect_robots=respect_robots, allow_private=allow_private
+        )
 
     def lazy_load(self) -> Iterator[Document]:
         """Each page as a Document, scanned when it's asked for."""

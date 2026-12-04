@@ -23,7 +23,7 @@ from loupe_scan.fetch import (
     MissingTokenError,
     read_token_from_environment,
 )
-from loupe_scan.local_fetch import REPOSITORY_URL, LocalFetcher, RobotsDisallowedError
+from loupe_scan.local_fetch import REPOSITORY_URL, LocalFetcher, NonPublicAddressError, RobotsDisallowedError
 from loupe_scan.render import (
     BROWSER_ENDPOINT_VARIABLE,
     ENDPOINT_PLACEHOLDER,
@@ -48,6 +48,10 @@ BRIGHT_DATA_SECTION: Final[str] = "sites-that-block-bots-and-scanning-at-scale"
 BLOCKED_HINT: Final[str] = (
     "Sites that block automated visitors can be scanned through the Bright Data backend: "
     f"{REPOSITORY_URL}#{BRIGHT_DATA_SECTION}"
+)
+PRIVATE_HINT: Final[str] = (
+    "To scan a page on this machine or your network, run loupe with --allow-private-addresses, or pass "
+    "allow_private=True in Python"
 )
 
 
@@ -106,6 +110,9 @@ def record_failure(page: PageReport, error: PageFetchError | RenderError, *, oth
             page.html_error = f"{error}. {BLOCKED_HINT}"
     elif isinstance(error, RobotsDisallowedError):
         page.failure = FailureKind.ROBOTS
+    elif isinstance(error, NonPublicAddressError):
+        page.failure = otherwise
+        page.html_error = f"{error}. {PRIVATE_HINT}"
     else:
         page.failure = otherwise
 
@@ -316,6 +323,9 @@ class ScanSettings:
     # Keep each page's markdown on its report, as the Python API does for markdown_without_hidden_text. The command
     # line leaves it, since a run of many pages would hold every one.
     keep_markdown: bool = False
+    # Let the local backend, and local Chromium, reach private, loopback and other non-public addresses, as loupe
+    # mcp --allow-private-addresses does. Off, a page can't send loupe to this machine or its network.
+    allow_private: bool = False
 
 
 def _ignore(message: str) -> None:
@@ -351,7 +361,9 @@ class ScanSession:
             self._markdown = local_markdown() if client is None else bright_data_markdown(client)
         self._fetcher: LocalFetcher | None = None
         if self.backend is Backend.LOCAL:
-            self._fetcher = LocalFetcher(respect_robots=settings.respect_robots, on_wait=on_note)
+            self._fetcher = LocalFetcher(
+                respect_robots=settings.respect_robots, on_wait=on_note, public_only=not settings.allow_private
+            )
         self._resources = ExitStack()
         self._renderer: PageRenderer | None = None
 
@@ -361,7 +373,9 @@ class ScanSession:
     def __enter__(self) -> ScanSession:
         if self.settings.render:
             endpoint = read_browser_endpoint(self._environment) if self.backend is Backend.BRIGHTDATA else None
-            self._renderer = self._resources.enter_context(open_renderer(endpoint))
+            # A remote browser is on someone else's network, so only local Chromium is kept to public addresses.
+            public_only = endpoint is None and not self.settings.allow_private
+            self._renderer = self._resources.enter_context(open_renderer(endpoint, public_only=public_only))
         return self
 
     def __exit__(

@@ -643,7 +643,10 @@ def test_a_stylesheet_follows_robots_txt_and_the_address_rules_like_a_page() -> 
 def test_a_local_scan_reads_the_pages_same_host_stylesheet_and_says_the_check_is_partial() -> None:
     page = f'<html><head><link rel="stylesheet" href="/site.css"></head><body><p class="note">{SECRET}</p><p>Shown.</p></body></html>'
     routes = {"/robots.txt": Route(status=404), "/page": html_route(page), "/site.css": _css(".note { display: none }")}
-    with serve_routes(routes) as site, ScanSession(ScanSettings(backend=None), environment={}) as session:
+    with (
+        serve_routes(routes) as site,
+        ScanSession(ScanSettings(backend=None, allow_private=True), environment={}) as session,
+    ):
         report = session.scan(site.url("/page"))
     assert [(item.finding.kind, item.in_markdown) for item in report.findings] == [(Kind.STYLESHEET, True)]
     assert report.stylesheet_check == StylesheetCheck(
@@ -674,7 +677,7 @@ def test_a_redirected_page_reads_stylesheets_from_where_it_ended_up() -> None:
     }
     with serve_routes(routes) as site:
         site.routes["/old"] = Route(status=301, headers={"location": site.url("/new/page")})
-        with ScanSession(ScanSettings(backend=None), environment={}) as session:
+        with ScanSession(ScanSettings(backend=None, allow_private=True), environment={}) as session:
             report = session.scan(site.url("/old"))
         assert "/new/site.css" in site.requested()
     assert [item.finding.kind for item in report.findings] == [Kind.STYLESHEET]

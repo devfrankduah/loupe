@@ -20,11 +20,9 @@ What loupe writes itself carries none of the page's hidden text. `fetch_page`'s 
 
 ### A page reaching this machine or its network
 
-An agent can be sent to any URL, by the person or by a page, and a URL can name this machine (`http://127.0.0.1:8080/admin`) or a cloud provider's metadata address. `loupe mcp` fetches public addresses only. It resolves each host, refuses it unless every address is public, and connects to an address that passed, so a name that answers with a public address for the check and a private one a moment later (DNS rebinding) gets nowhere. Redirects and stylesheets are checked the same way. The server ignores proxy settings in its environment, since a proxy would make its own connection.
+An agent can be sent to any URL, by the person or by a page, and a URL can name this machine (`http://127.0.0.1:8080/admin`) or a cloud provider's metadata address. loupe fetches public addresses only, from the command line, the Python API and `loupe mcp` alike. It resolves each host, refuses it unless every address is public, and connects to an address that passed, so a name that answers with a public address for the check and a private one a moment later (DNS rebinding) gets nowhere. Redirects and stylesheets are checked the same way. The local backend ignores proxy settings in its environment while it does this, since a proxy would make its own connection.
 
-In a rendered scan, every request Chromium makes for the page goes through a proxy on this machine that applies the same check, and WebRTC is kept from sending UDP around it. `--allow-private-addresses` turns all of this off, for testing or for a network you trust.
-
-The command line and the Python API fetch whatever address they're given, this machine included, since the person who runs them chose it. A program that hands them URLs from a model or a page has to check the address itself.
+In a rendered scan, every request Chromium makes for the page goes through a proxy on this machine that applies the same check, and WebRTC is kept from sending UDP around it. `--allow-private-addresses`, or `allow_private=True` in Python, turns all of this off, for your own site served on this machine, for testing, or for a network you trust. A program that turns it off and hands loupe URLs from a model or a page has to check the address itself.
 
 ### Pages and calls that try to use up the machine
 

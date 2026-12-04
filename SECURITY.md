@@ -6,7 +6,7 @@ Reports apply to the latest release on PyPI and to the `main` branch. [docs/thre
 
 ## In scope
 
-- Reaching a private address. `loupe mcp` fetches public addresses only, a rendered scan's requests included, unless it was started with `--allow-private-addresses`. A page or a tool call that gets it to reach this machine or a private network is a vulnerability.
+- Reaching a private address. loupe fetches public addresses only, a rendered scan's requests included, unless it was run with `--allow-private-addresses` or `allow_private=True`. A page or a tool call that gets it to reach this machine or a private network is a vulnerability.
 - Tool calls that change the server. A call to `fetch_page` or `scan_page` that changes what `loupe mcp` was started with, such as its mode or whether it obeys robots.txt, is in scope.
 - Endpoint redaction. `BRIGHTDATA_BROWSER_WSS` carries a Browser API password. Any way the endpoint, or a piece of it (the host, username, zone, password or query), ends up in the terminal, an error message, a log or a results file is a vulnerability. The same goes for the API token.
 - Terminal escaping. Page text in the terminal summary has its control and direction-changing characters shown as escapes. A page that gets an escape sequence or a bidirectional override through to your terminal is in scope.

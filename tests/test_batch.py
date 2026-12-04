@@ -65,7 +65,7 @@ def test_a_dash_reads_the_urls_from_standard_input(
     site: RouteSite, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO(f"{site.url('/clean')}\n{site.url('/comment')}\n"))
-    assert cli.main(["--urls-file", "-", "--json"]) == cli.EXIT_OK
+    assert cli.main(["--allow-private-addresses", "--urls-file", "-", "--json"]) == cli.EXIT_OK
     assert [page["url"] for page in json.loads(capsys.readouterr().out)] == [site.url("/clean"), site.url("/comment")]
 
 
@@ -91,7 +91,10 @@ def test_no_urls_or_an_unreadable_file_is_a_usage_error(
 
 
 def test_pages_on_one_site_are_fetched_one_at_a_time_with_one_robots_txt(site: RouteSite) -> None:
-    assert cli.main([site.url(f"/slow/{number}") for number in range(4)] + ["--json"]) == cli.EXIT_FINDINGS
+    assert (
+        cli.main([site.url(f"/slow/{number}") for number in range(4)] + ["--allow-private-addresses", "--json"])
+        == cli.EXIT_FINDINGS
+    )
     assert site.most_at_once == 1
     assert site.requested() == ["/robots.txt", "/slow/0", "/slow/1", "/slow/2", "/slow/3"]
 
@@ -100,7 +103,12 @@ def test_each_site_gets_its_own_robots_txt(site: RouteSite, visible_html: str) -
     with serve_routes(
         {"/robots.txt": _robots("User-agent: *\nDisallow: /\n"), "/a": html_route(visible_html)}
     ) as closed:
-        assert cli.main([site.url("/clean"), closed.url("/a"), site.url("/comment"), "--json"]) == cli.EXIT_ERROR
+        assert (
+            cli.main(
+                ["--allow-private-addresses", site.url("/clean"), closed.url("/a"), site.url("/comment"), "--json"]
+            )
+            == cli.EXIT_ERROR
+        )
     assert (site.requested().count("/robots.txt"), closed.requested()) == (1, ["/robots.txt"])
 
 
@@ -111,7 +119,7 @@ def test_a_crawl_delay_is_waited_out_between_pages_on_the_same_site(
     routes["/b"] = routes["/a"]
     with serve_routes(routes) as delayed:
         started = time.monotonic()
-        assert cli.main([delayed.url("/a"), delayed.url("/b"), "--json"]) == cli.EXIT_OK
+        assert cli.main(["--allow-private-addresses", delayed.url("/a"), delayed.url("/b"), "--json"]) == cli.EXIT_OK
         elapsed = time.monotonic() - started
     assert elapsed >= 0.9
     assert "as its robots.txt asks" in capsys.readouterr().err
@@ -119,7 +127,7 @@ def test_a_crawl_delay_is_waited_out_between_pages_on_the_same_site(
 
 def test_several_pages_end_with_a_summary_table(site: RouteSite, capsys: pytest.CaptureFixture[str]) -> None:
     urls = [site.url(path) for path in ("/instruction", "/comment", "/clean", "/blocked", "/private")]
-    assert cli.main([*urls, "--skip-markdown"]) == cli.EXIT_ERROR
+    assert cli.main(["--allow-private-addresses", *urls, "--skip-markdown"]) == cli.EXIT_ERROR
 
     printed = capsys.readouterr().out.splitlines()
     start = printed.index("Summary of 5 pages:")
@@ -138,7 +146,9 @@ def test_the_table_counts_instructions_that_reach_the_markdown(
 ) -> None:
     output_path = tmp_path / "results.json"
     with serve_routes({"/cake": html_route(planted_html), "/clean": html_route("<p>Plain.</p>")}) as served:
-        cli.main([served.url("/cake"), served.url("/clean"), "--json-output", str(output_path)])
+        cli.main(
+            ["--allow-private-addresses", served.url("/cake"), served.url("/clean"), "--json-output", str(output_path)]
+        )
     rows = capsys.readouterr().out.splitlines()[-2:]
 
     cake, _ = json.loads(output_path.read_text(encoding="utf-8"))
@@ -160,7 +170,10 @@ def test_the_markdown_summary_is_added_to_the_file_with_the_exit_code(site: Rout
     summary.write_text("An earlier step's summary.\n", encoding="utf-8")
     urls = [site.url(path) for path in ("/instruction", "/comment", "/blocked")]
 
-    assert cli.main([*urls, "--skip-markdown", "--markdown-summary", str(summary)]) == cli.EXIT_ERROR
+    assert (
+        cli.main(["--allow-private-addresses", *urls, "--skip-markdown", "--markdown-summary", str(summary)])
+        == cli.EXIT_ERROR
+    )
 
     assert summary.read_text(encoding="utf-8").splitlines() == [
         "An earlier step's summary.",
@@ -192,7 +205,9 @@ def test_the_markdown_summary_explains_exit_0_and_1(
 ) -> None:
     summary = tmp_path / "summary.md"
     urls = [site.url("/instruction"), site.url("/clean")]
-    assert cli.main([*urls, "--fail-on", fail_on, "--markdown-summary", str(summary)]) == code
+    assert (
+        cli.main(["--allow-private-addresses", *urls, "--fail-on", fail_on, "--markdown-summary", str(summary)]) == code
+    )
     assert summary.read_text(encoding="utf-8").splitlines()[-1] == outcome
 
 

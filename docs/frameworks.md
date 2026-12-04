@@ -41,6 +41,6 @@ The text, LangChain's `page_content` or LlamaIndex's `text`, is `ScanResult.mark
 - `loupe_scan_mode`: `static` for the markup scan, `rendered` with `render=True`.
 - `loupe_withheld`: True when loupe couldn't take all of the hidden text out, in which case the text is empty.
 
-Both take `scan()`'s `render`, `backend` and `respect_robots`. The pages are scanned one at a time, as the framework asks for them, with one `Scanner`, so each site's robots.txt is read once. A page loupe couldn't scan, such as one the site blocked, raises `ScanError` instead of reaching the model unchecked.
+Both take `scan()`'s `render`, `backend`, `respect_robots` and `allow_private`. The pages are scanned one at a time, as the framework asks for them, with one `Scanner`, so each site's robots.txt is read once. A page loupe couldn't scan, such as one the site blocked, raises `ScanError` instead of reaching the model unchecked.
 
 What strip mode can't promise holds here too, and [mcp.md](mcp.md#what-strip-cant-promise) lists it: loupe's markdown is its own conversion, and a page also fetched some other way wasn't checked.

@@ -37,7 +37,7 @@ def _texts(document: dict[str, object]) -> list[tuple[object, ...]]:
 
 def test_scan_html_finds_what_a_fetch_and_scan_of_the_same_html_finds(site: RouteSite, planted_html: str) -> None:
     given = scan_html(planted_html, UNREACHABLE)
-    fetched = scan(site.url("/cake"))
+    fetched = scan(site.url("/cake"), allow_private=True)
 
     assert (given.url, given.backend, given.mode) == (UNREACHABLE, Backend.LOCAL, ScanMode.STATIC)
     assert _texts(given.to_dict()) == _texts(fetched.to_dict())

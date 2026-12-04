@@ -26,7 +26,12 @@ def test_with_no_credentials_a_markup_scan_runs_on_this_machine(
 ) -> None:
     output_path = tmp_path / "local.json"
     with serve_routes({"/cake": html_route(planted_html)}) as site:
-        assert cli.main([site.url("/cake"), "--skip-markdown", "--json-output", str(output_path)]) == cli.EXIT_FINDINGS
+        assert (
+            cli.main(
+                ["--allow-private-addresses", site.url("/cake"), "--skip-markdown", "--json-output", str(output_path)]
+            )
+            == cli.EXIT_FINDINGS
+        )
 
     report = json.loads(output_path.read_text(encoding="utf-8"))
     (page,) = report
@@ -38,7 +43,7 @@ def test_with_no_credentials_a_markup_scan_runs_on_this_machine(
 
 def test_a_page_that_turns_loupe_away_points_to_the_bright_data_backend(capsys: pytest.CaptureFixture[str]) -> None:
     with serve_routes({"/cake": html_route("<p>Forbidden</p>", status=403)}) as site:
-        assert cli.main([site.url("/cake"), "--skip-markdown"]) == cli.EXIT_ERROR
+        assert cli.main(["--allow-private-addresses", site.url("/cake"), "--skip-markdown"]) == cli.EXIT_ERROR
 
     printed = capsys.readouterr().out
     assert "the site turned loupe away (HTTP 403, forbidden). Sites that block automated visitors" in printed
@@ -60,7 +65,19 @@ def test_a_malformed_url_in_a_page_fails_that_page_and_the_run_goes_on(tmp_path:
         listed = tmp_path / "urls.txt"
         listed.write_text("".join(f"{site.url(path)}\n" for path in ("/broken", "/linked", "/cake")), encoding="utf-8")
         output = tmp_path / "out.json"
-        assert cli.main(["--urls-file", str(listed), "--skip-markdown", "--json-output", str(output)]) == cli.EXIT_ERROR
+        assert (
+            cli.main(
+                [
+                    "--allow-private-addresses",
+                    "--urls-file",
+                    str(listed),
+                    "--skip-markdown",
+                    "--json-output",
+                    str(output),
+                ]
+            )
+            == cli.EXIT_ERROR
+        )
     broken, linked, cake = json.loads(output.read_text(encoding="utf-8"))
     assert broken["error"] == {
         "kind": "fetch",
@@ -77,9 +94,12 @@ def test_the_bright_data_hint_links_to_a_real_readme_section() -> None:
 def test_robots_txt_is_obeyed_unless_the_user_says_the_page_is_theirs(capsys: pytest.CaptureFixture[str]) -> None:
     routes = {"/robots.txt": _robots("User-agent: *\nDisallow: /\n"), "/cake": html_route("<p>Cake</p>")}
     with serve_routes(routes) as site:
-        assert cli.main([site.url("/cake"), "--skip-markdown"]) == cli.EXIT_ERROR
+        assert cli.main(["--allow-private-addresses", site.url("/cake"), "--skip-markdown"]) == cli.EXIT_ERROR
         assert "its robots.txt asks loupe not to" in capsys.readouterr().out
-        assert cli.main([site.url("/cake"), "--skip-markdown", "--ignore-robots"]) == cli.EXIT_OK
+        assert (
+            cli.main(["--allow-private-addresses", site.url("/cake"), "--skip-markdown", "--ignore-robots"])
+            == cli.EXIT_OK
+        )
     assert site.requested() == ["/robots.txt", "/cake"]
 
 
@@ -88,7 +108,10 @@ def test_the_local_markdown_is_made_from_the_html_and_labelled_an_approximation(
 ) -> None:
     output_path = tmp_path / "local.json"
     with serve_routes({"/cake": html_route(planted_html)}) as site:
-        assert cli.main([site.url("/cake"), "--json-output", str(output_path)]) == cli.EXIT_FINDINGS
+        assert (
+            cli.main(["--allow-private-addresses", site.url("/cake"), "--json-output", str(output_path)])
+            == cli.EXIT_FINDINGS
+        )
     assert site.requested() == ["/robots.txt", "/cake"]
 
     (page,) = json.loads(output_path.read_text(encoding="utf-8"))
@@ -121,5 +144,5 @@ def test_a_page_that_wasnt_scanned_says_why_in_its_first_line(
     routes: dict[str, Route], reason: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with serve_routes(routes) as site:
-        cli.main([site.url("/cake")])
+        cli.main(["--allow-private-addresses", site.url("/cake")])
     assert capsys.readouterr().out.splitlines()[0] == f"Not scanned: {reason}. The details are below."

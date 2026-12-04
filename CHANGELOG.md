@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The command line and the Python API fetch public addresses only, as `loupe mcp` does, and a rendered scan's Chromium loads nothing from a private one. A URL from a model or a page could send them to this machine, as in `http://127.0.0.1:8080/admin`, or to a cloud provider's metadata address. **To scan a page on `localhost` or your own network, as when CI scans a site it serves itself, add `--allow-private-addresses` on the command line or `allow_private=True` in Python. The Action takes `allow-private-addresses: true`.** Without it, such a page fails with exit code 2, or `ScanError` in Python, and the message says how to allow it. The check connects to each site itself, so unless private addresses are allowed, the command line and the Python API no longer use a proxy or CA bundle set in the environment. The LangChain and LlamaIndex loaders take `allow_private` too.
+
 ## 0.4.0 (3 December 2026)
 
 What loupe reports changes in a few ways. A new kind of finding, `invisible-unicode`, can appear, and the JSON's `stylesheet_check` gains `matching_stopped`. "you are" reads as an instruction less often, so `--fail-on instructions` fails on fewer pages. `loupe mcp`'s tools refuse a call with any argument besides `url` and `render`. The local backend refuses a page not served as HTML or XHTML and a body compressed any way but gzip or deflate. A URL over 8000 characters is refused wherever it comes in, and loupe needs urllib3 2.6 or later.

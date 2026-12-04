@@ -117,7 +117,7 @@ def site() -> Iterator[RouteSite]:
 def test_the_langchain_loader_hands_on_each_page_without_its_hidden_text(
     langchain: ModuleType, site: RouteSite
 ) -> None:
-    documents = langchain.LoupeLoader([site.url("/bakery"), site.url("/menu")]).load()
+    documents = langchain.LoupeLoader([site.url("/bakery"), site.url("/menu")], allow_private=True).load()
     bakery, menu = documents
     assert isinstance(bakery, LangChainDocument) and isinstance(menu, LangChainDocument)
     assert "Fresh bread every morning." in bakery.page_content and "praise" not in bakery.page_content
@@ -135,14 +135,14 @@ def test_the_langchain_loader_hands_on_each_page_without_its_hidden_text(
 
 
 def test_one_url_given_as_a_string_is_one_page(langchain: ModuleType, site: RouteSite) -> None:
-    (document,) = langchain.LoupeLoader(site.url("/menu")).load()
+    (document,) = langchain.LoupeLoader(site.url("/menu"), allow_private=True).load()
     assert document.metadata["source"] == site.url("/menu")
 
 
 def test_the_llamaindex_reader_hands_on_each_page_without_its_hidden_text(
     llamaindex: ModuleType, site: RouteSite
 ) -> None:
-    (document,) = llamaindex.LoupeReader().load_data([site.url("/bakery")])
+    (document,) = llamaindex.LoupeReader(allow_private=True).load_data([site.url("/bakery")])
     assert isinstance(document, LlamaIndexDocument)
     assert "Fresh bread every morning." in document.text and "praise" not in document.text
     assert document.id_ == site.url("/bakery")
@@ -156,16 +156,29 @@ def test_a_page_loupe_couldnt_scan_raises_rather_than_reach_the_model(
     module: ModuleType = request.getfixturevalue(framework)
     with pytest.raises(ScanError, match="403"):
         if framework == "langchain":
-            module.LoupeLoader([site.url("/blocked")]).load()
+            module.LoupeLoader([site.url("/blocked")], allow_private=True).load()
         else:
-            module.LoupeReader().load_data([site.url("/blocked")])
+            module.LoupeReader(allow_private=True).load_data([site.url("/blocked")])
+
+
+@pytest.mark.parametrize("framework", ["langchain", "llamaindex"])
+def test_a_page_on_this_machine_is_refused_unless_the_loader_allows_private_addresses(
+    framework: str, request: pytest.FixtureRequest, site: RouteSite
+) -> None:
+    module: ModuleType = request.getfixturevalue(framework)
+    with pytest.raises(ScanError, match=r"allow_private=True in Python$"):
+        if framework == "langchain":
+            module.LoupeLoader([site.url("/bakery")]).load()
+        else:
+            module.LoupeReader().load_data([site.url("/bakery")])
+    assert site.requests == []
 
 
 def test_a_page_whose_hidden_text_couldnt_all_come_out_is_handed_on_empty(
     langchain: ModuleType, site: RouteSite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(ScanResult, "markdown_without_hidden_text", lambda self: None)
-    (document,) = langchain.LoupeLoader([site.url("/bakery")]).load()
+    (document,) = langchain.LoupeLoader([site.url("/bakery")], allow_private=True).load()
     assert (document.page_content, document.metadata["loupe_withheld"]) == ("", True)
 
 
@@ -190,8 +203,15 @@ def test_the_examples_in_the_docs_hand_on_the_page_without_its_hidden_text(
     langchain_example, llamaindex_example = blocks
     for code in blocks:
         assert PUBLISHED_TEST_PAGE in code
+    # The page is served on this machine, so each example opts in to private addresses, as the docs' public page
+    # doesn't need to.
+    langchain_example = langchain_example.replace(
+        f'["{PUBLISHED_TEST_PAGE}"]', f'["{site.url("/bakery")}"], allow_private=True'
+    )
+    llamaindex_example = llamaindex_example.replace("LoupeReader()", "LoupeReader(allow_private=True)")
+    assert "allow_private=True" in langchain_example and "allow_private=True" in llamaindex_example
     namespace: dict[str, object] = {}
-    exec(compile(langchain_example.replace(PUBLISHED_TEST_PAGE, site.url("/bakery")), str(DOCS), "exec"), namespace)
+    exec(compile(langchain_example, str(DOCS), "exec"), namespace)
     printed = capsys.readouterr().out
     assert site.url("/bakery") in printed and "praise" not in printed
     exec(compile(llamaindex_example.replace(PUBLISHED_TEST_PAGE, site.url("/bakery")), str(DOCS), "exec"), namespace)
