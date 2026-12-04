@@ -28,7 +28,7 @@ The command line and the Python API fetch whatever address they're given, this m
 
 ### Pages and calls that try to use up the machine
 
-A fetch on the local backend gives up after 10 seconds connecting, 30 seconds without data or about 60 seconds in all, follows at most 5 redirects and stops reading at 10 MB, or 2 MB for a stylesheet. The size counts what a compressed page expands to. loupe asks for gzip or deflate only and refuses a body sent any other way: Brotli and zstd decode through libraries loupe doesn't pin, and a stack of codings multiplies how far a small body grows. It needs urllib3 2.6 or later, the first release to decompress a chunk at a time (CVE-2025-66471). On urllib3 2.8, a gzip body that expands to 300 MB is refused once 10 MB of it has arrived.
+A fetch on the local backend gives up after 10 seconds connecting, 30 seconds without data or about 60 seconds in all, follows at most 5 redirects and stops reading at 10 MB, or 2 MB for a stylesheet. The size counts what a compressed page expands to. loupe asks for gzip or deflate only and refuses a body sent any other way: Brotli and zstd decode through libraries loupe doesn't pin, and a stack of codings multiplies how far a small body grows. It needs urllib3 2.6 or later, the first release to decompress a chunk at a time (CVE-2025-66471). On urllib3 2.8, a gzip body that expands to 300 MB is refused once 10 MB of it has arrived. Bright Data's answers are read the same way, with the same 10 MB limit, and each must arrive within its request's two timeouts together: 100 seconds for a page's HTML, 55 for its markdown.
 
 `loupe mcp` adds limits of its own. It obeys robots.txt and waits out a site's crawl delay up to 30 seconds, fetches one page at a time and cuts the markdown to 60,000 characters. Strip mode stops, and withholds the page, after five rounds of taking text out or 50 million word comparisons, so a page built to make the search slow costs a bounded amount of work. The markup scan's stylesheet check gets a million selector matches a page and 10 seconds of matching, after which a browser has to judge the rest, so a stylesheet built to be slow to match is bounded too. A selector nested more than 32 brackets deep isn't read.
 
@@ -65,10 +65,6 @@ A page that steers an agent can tell it to fetch `https://attacker.example/?note
 ### Chromium running a hostile page
 
 A rendered scan runs the page's scripts in Chromium. loupe starts local Chromium in its sandbox, so a page that exploited a bug in Chromium's renderer would be held in a process that can't read your files or start programs. Some systems can't give Chromium a sandbox. It won't start one for root, and on Linux it needs unprivileged user namespaces, which Ubuntu 23.10 and later restrict through AppArmor. There loupe starts Chromium without the sandbox, and a page that exploited such a bug would run with your account's rights. Each page rendered that way says so in its notes, and the command line and `loupe mcp` say so once on stderr. To let the sandbox start, run loupe as an ordinary user, on a system that lets Chromium make its namespaces; Chromium's [guide to AppArmor's restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md) says how on Ubuntu. Keep Chromium current with `playwright install chromium`. Where that isn't enough, run loupe in a container, or start the server with `loupe mcp --scan markup`, which never starts Chromium and so gives up the rendered checks. A rendered scan through Bright Data's Browser API runs the page on Bright Data's machines, in whatever sandbox they give it.
-
-### Size on the Bright Data backend
-
-Bright Data's answer is read whole before loupe measures it. `loupe mcp` refuses a page over 10 MB only once it holds the page, and the command line sets no limit on that backend.
 
 ### Calls that keep coming
 

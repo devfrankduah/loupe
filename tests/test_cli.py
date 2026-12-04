@@ -42,7 +42,7 @@ class FakeClient:
 
 def _install_fake_client(monkeypatch: pytest.MonkeyPatch, client: FakeClient) -> None:
     monkeypatch.setenv("BRIGHTDATA_API_TOKEN", TOKEN)
-    monkeypatch.setattr(session, "BrightDataClient", lambda token, unlocker_zone: client)
+    monkeypatch.setattr(session, "BrightDataClient", lambda token, unlocker_zone, max_body_bytes: client)
 
 
 def test_the_brightdata_backend_without_a_token_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:

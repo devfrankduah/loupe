@@ -261,7 +261,7 @@ def checked_session(checked: CheckedAddresses) -> requests.Session:
     return session
 
 
-class _ReadProblem(Exception):
+class ReadProblem(Exception):
     """Why a body couldn't be read in full, worded to follow "failed: "."""
 
 
@@ -269,9 +269,55 @@ class _ReadProblem(Exception):
 # to. Every other coding is refused: Brotli and zstd decode through optional libraries loupe doesn't pin, a stack of
 # codings multiplies how far a small body expands, and a coding urllib3 doesn't know would reach the scan still
 # compressed, read as if it were the page.
-_ACCEPT_ENCODING: Final[str] = "gzip, deflate"
+ACCEPT_ENCODING: Final[str] = "gzip, deflate"
 _READABLE_CODINGS: Final[frozenset[str]] = frozenset({"", "identity", "gzip", "x-gzip", "deflate"})
 _UNREADABLE_CODING: Final[str] = "it's compressed in a way loupe doesn't read"
+
+
+def read_body(
+    response: requests.Response,
+    limit: int,
+    deadline: float,
+    *,
+    clock: Callable[[], float],
+    total_seconds: float,
+    truncate: bool = False,
+) -> bytes:
+    """Up to limit bytes of a streamed response's body, counted as it decodes.
+
+    Past the limit the body is cut short when truncate is set, and a ReadProblem otherwise. A body compressed any way
+    but gzip or deflate is a ReadProblem too. So is one still arriving at deadline on clock's time, or one whose
+    connection breaks. total_seconds is the time the message says the read had.
+    """
+    if response.headers.get("content-encoding", "").strip().lower() not in _READABLE_CODINGS:
+        raise ReadProblem(_UNREADABLE_CODING)
+    too_large = f"it's larger than {limit / 1_000_000:g} MB"
+    declared = response.headers.get("content-length", "").strip()
+    if not truncate and declared.isdigit() and int(declared) > limit:
+        raise ReadProblem(too_large)
+    # read1 returns whatever has arrived, where iter_content would wait
+    # for a whole chunk, so a page sent a few bytes at a time still
+    # meets the deadline. Each read can take up to the read timeout.
+    raw: BaseHTTPResponse = response.raw
+    chunks: list[bytes] = []
+    size = 0
+    try:
+        while True:
+            if clock() > deadline:
+                raise ReadProblem(f"it took more than {total_seconds:g} s")
+            chunk = raw.read1(_CHUNK_BYTES, decode_content=True)
+            if not chunk:
+                break
+            if size + len(chunk) > limit:
+                if truncate:
+                    chunks.append(chunk[: limit - size])
+                    break
+                raise ReadProblem(too_large)
+            size += len(chunk)
+            chunks.append(chunk)
+    except (urllib3.exceptions.HTTPError, OSError):
+        raise ReadProblem("the connection broke while reading it") from None
+    return b"".join(chunks)
 
 
 class _UnreadableRedirect(Exception):
@@ -553,7 +599,7 @@ class LocalFetcher:
         try:
             return self._session.get(
                 url,
-                headers={"user-agent": USER_AGENT, "accept": accept, "accept-encoding": _ACCEPT_ENCODING},
+                headers={"user-agent": USER_AGENT, "accept": accept, "accept-encoding": ACCEPT_ENCODING},
                 timeout=(min(connect, left), min(read, left)),
                 stream=True,
                 allow_redirects=False,
@@ -589,8 +635,14 @@ class LocalFetcher:
             media_type = content_type.split(";", 1)[0].strip()
             raise FetchError(f"Fetching {url} failed: it's {media_type}, not an HTML page")
         try:
-            body = self._read_body(response, self._limits.max_page_bytes, deadline, truncate=False)
-        except _ReadProblem as problem:
+            body = read_body(
+                response,
+                self._limits.max_page_bytes,
+                deadline,
+                clock=self._clock,
+                total_seconds=self._limits.total_seconds,
+            )
+        except ReadProblem as problem:
             raise FetchError(f"Fetching {url} failed: {problem}") from None
         html = decode_html(body, content_type)
         challenge = blocked_by_content(html)
@@ -608,42 +660,16 @@ class LocalFetcher:
         if _media_type(content_type) != "text/css":
             raise FetchError(f"Fetching {url} failed: it isn't served as text/css")
         try:
-            body = self._read_body(response, self._limits.max_stylesheet_bytes, deadline, truncate=False)
-        except _ReadProblem as problem:
+            body = read_body(
+                response,
+                self._limits.max_stylesheet_bytes,
+                deadline,
+                clock=self._clock,
+                total_seconds=self._limits.total_seconds,
+            )
+        except ReadProblem as problem:
             raise FetchError(f"Fetching {url} failed: {problem}") from None
         return decode_css(body, content_type)
-
-    def _read_body(self, response: requests.Response, limit: int, deadline: float, *, truncate: bool) -> bytes:
-        """Up to limit bytes of the body. Past the limit it's cut short when truncate is set, a _ReadProblem otherwise."""
-        if response.headers.get("content-encoding", "").strip().lower() not in _READABLE_CODINGS:
-            raise _ReadProblem(_UNREADABLE_CODING)
-        too_large = f"it's larger than {limit / 1_000_000:g} MB"
-        declared = response.headers.get("content-length", "").strip()
-        if not truncate and declared.isdigit() and int(declared) > limit:
-            raise _ReadProblem(too_large)
-        # read1 returns whatever has arrived, where iter_content would wait
-        # for a whole chunk, so a page sent a few bytes at a time still
-        # meets the deadline. Each read can take up to the read timeout.
-        raw: BaseHTTPResponse = response.raw
-        chunks: list[bytes] = []
-        size = 0
-        try:
-            while True:
-                if self._clock() > deadline:
-                    raise _ReadProblem(f"it took more than {self._limits.total_seconds:g} s")
-                chunk = raw.read1(_CHUNK_BYTES, decode_content=True)
-                if not chunk:
-                    break
-                if size + len(chunk) > limit:
-                    if truncate:
-                        chunks.append(chunk[: limit - size])
-                        break
-                    raise _ReadProblem(too_large)
-                size += len(chunk)
-                chunks.append(chunk)
-        except (urllib3.exceptions.HTTPError, OSError):
-            raise _ReadProblem("the connection broke while reading it") from None
-        return b"".join(chunks)
 
     def _robots_for(self, origin: str) -> _RobotsRules:
         cached = self._robots.get(origin)
@@ -672,12 +698,19 @@ class LocalFetcher:
                 location = response.headers.get("location") if response.is_redirect else None
                 if location is None:
                     if 200 <= status < 300:
-                        body = self._read_body(response, self._limits.max_robots_bytes, deadline, truncate=True)
+                        body = read_body(
+                            response,
+                            self._limits.max_robots_bytes,
+                            deadline,
+                            clock=self._clock,
+                            total_seconds=self._limits.total_seconds,
+                            truncate=True,
+                        )
                         return _RobotsRules(parser=Protego.parse(body.decode("utf-8", errors="replace")))
                     if status == 429 or status >= 500:
                         return _RobotsRules(unreadable_because=f"HTTP {status}")
                     return _RobotsRules()
-            except _ReadProblem as problem:
+            except ReadProblem as problem:
                 return _RobotsRules(unreadable_because=str(problem))
             finally:
                 response.close()

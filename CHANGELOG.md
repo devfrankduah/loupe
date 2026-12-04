@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A rendered scan starts local Chromium in its sandbox, so a page that exploits a bug in Chromium's renderer is held in a process that can't read your files or start programs. Playwright starts Chromium without one unless asked, and loupe didn't ask. Where the sandbox can't start, as for root or on Linux without unprivileged user namespaces, Chromium starts without it. Each page rendered that way says so in its notes, and the command line and `loupe mcp` say so once on stderr. `docs/threat-model.md` says how to let it start. On a Mac, starting Chromium takes about 80 ms longer.
+- The Bright Data backend reads an answer as the local backend reads a page. It stops at 10 MB, counting what a compressed answer expands to, and asks for gzip or deflate only, refusing any other coding. An answer gets as long as the request's two timeouts together to arrive in full, 100 seconds for HTML. It used to read the whole answer into memory before anything measured it, so the command line had no limit on that backend and `loupe mcp` refused an oversized page only once it held all of it. An error's body is read only as far as the message quotes it.
 
 ## 0.4.0 (3 December 2026)
 

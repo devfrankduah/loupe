@@ -435,7 +435,6 @@ class PageScanner:
     ) -> None:
         self.settings = settings
         self.backend = choose_backend(settings.backend, environment)
-        self._limits = limits
         self._on_note = on_note
         self._lock = threading.Lock()
         self._redact = endpoint_redactor(environment)
@@ -445,7 +444,7 @@ class PageScanner:
                 limits=limits, on_wait=on_note, public_only=not settings.allow_private_addresses
             )
         else:
-            self._source = bright_data_client(environment, settings.zone)
+            self._source = bright_data_client(environment, settings.zone, max_body_bytes=limits.max_page_bytes)
 
     def __repr__(self) -> str:
         return (
@@ -471,12 +470,6 @@ class PageScanner:
             html, address = fetch_with_address(self._source, url)
         except PageFetchError as error:
             return FetchedPage(PageReport(url=url, backend=self.backend, mode=mode), _fetch_problem(error))
-        if len(html) > self._limits.max_page_bytes:
-            limit = f"{self._limits.max_page_bytes / 1_000_000:g} MB"
-            return FetchedPage(
-                PageReport(url=url, backend=self.backend, mode=mode),
-                f"the page couldn't be fetched (it's larger than {limit})",
-            )
         if render_first:
             try:
                 report = self._rendered(html, url, address)
