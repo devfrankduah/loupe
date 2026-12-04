@@ -57,6 +57,7 @@ The steps are the same as above. A site with neither can run the scan on a `sche
 | `fail-on` | `instructions` | Which findings fail the step: `instructions` (hidden text worded like an instruction to an AI), `hidden` (any hidden text) or `never`. A page that couldn't be scanned always fails it. |
 | `backend` | `auto` | `local`, `brightdata`, or `auto`, which uses Bright Data when its credentials are set and the runner otherwise. |
 | `artifact-name` | `loupe-results` | The name the JSON results are uploaded under. Give each loupe step in a job its own. |
+| `allow-private-addresses` | `false` | `true` lets loupe scan pages on private, loopback and other non-public addresses, such as a site the job builds and serves on `localhost`. With `false` they're refused, so a page can't send loupe to the runner's own network. |
 
 ## Outputs
 

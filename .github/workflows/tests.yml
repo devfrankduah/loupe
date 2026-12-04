@@ -109,6 +109,7 @@ jobs:
             http://127.0.0.1:8000/animated-page/
           fail-on: never
           artifact-name: loupe-never
+          allow-private-addresses: "true"
       - name: The blender page rendered with the default fail-on, which fails with 1
         id: rendered
         continue-on-error: true
@@ -117,6 +118,7 @@ jobs:
           urls: http://127.0.0.1:8000/test-page/
           render: "true"
           artifact-name: loupe-rendered
+          allow-private-addresses: "true"
       # The second "URL" would run a command if an input ever reached the shell as code.
       - name: A missing page and a hostile input, which fail with 2
         id: missing
@@ -126,6 +128,7 @@ jobs:
           urls: http://127.0.0.1:8000/no-such-page/ $(touch${IFS}injected)
           fail-on: never
           artifact-name: loupe-missing
+          allow-private-addresses: "true"
       - name: An input the action doesn't accept, which fails before loupe runs
         id: invalid
         continue-on-error: true

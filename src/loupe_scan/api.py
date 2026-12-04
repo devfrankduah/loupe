@@ -172,9 +172,12 @@ class Scanner:
                 result = scanner.scan(url)
 
     backend is "local", "brightdata", or None to use Bright Data when its
-    environment variables are set and this machine otherwise. Raises
-    SetupError when loupe can't scan at all: when created for a missing
-    Bright Data token, and on entering the with block for a missing browser.
+    environment variables are set and this machine otherwise. Pages on
+    private, loopback and other non-public addresses, such as this machine or
+    its network, are refused unless allow_private is True, and so is anything
+    local Chromium would load from one. Raises SetupError when loupe can't
+    scan at all: when created for a missing Bright Data token, and on
+    entering the with block for a missing browser.
     """
 
     def __init__(
@@ -184,6 +187,7 @@ class Scanner:
         backend: Backend | BackendName | None = None,
         markdown: bool = True,
         respect_robots: bool = True,
+        allow_private: bool = False,
     ) -> None:
         settings = ScanSettings(
             render=render,
@@ -191,6 +195,7 @@ class Scanner:
             markdown=markdown,
             respect_robots=respect_robots,
             keep_markdown=True,
+            allow_private=allow_private,
         )
         self._session = ScanSession(settings, environment=os.environ)
         self.backend = self._session.backend
@@ -222,6 +227,7 @@ def scan(
     backend: Backend | BackendName | None = None,
     markdown: bool = True,
     respect_robots: bool = True,
+    allow_private: bool = False,
 ) -> ScanResult:
     """Scan one page. For several, use a Scanner, which reads each site's robots.txt once and keeps its Crawl-delay.
 
@@ -229,16 +235,22 @@ def scan(
     playwright install chromium). markdown compares the hidden text with a
     markdown version of the page. respect_robots obeys robots.txt on the
     local backend; turn it off only for pages you own or may scan.
+    allow_private lets loupe fetch a page on a private, loopback or other
+    non-public address, such as your own site served on this machine.
 
     Raises ScanError when the page couldn't be scanned (blocked, kept out by
     robots.txt, or not fetched or loaded) and SetupError when loupe can't
     scan at all.
     """
-    with Scanner(render=render, backend=backend, markdown=markdown, respect_robots=respect_robots) as scanner:
+    with Scanner(
+        render=render, backend=backend, markdown=markdown, respect_robots=respect_robots, allow_private=allow_private
+    ) as scanner:
         return scanner.scan(url)
 
 
-def scan_html(html: str, url: str, *, render: bool = False, markdown: bool = True) -> ScanResult:
+def scan_html(
+    html: str, url: str, *, render: bool = False, markdown: bool = True, allow_private: bool = False
+) -> ScanResult:
     """Scan HTML you already have, as the page at url, without fetching anything.
 
     Scan the HTML you're about to hand to a model, and a site that serves
@@ -250,8 +262,10 @@ def scan_html(html: str, url: str, *, render: bool = False, markdown: bool = Tru
     stylesheet. With
     render, local Chromium is given the HTML as the page at url, so relative
     links resolve against it, and its stylesheets and scripts load from the
-    network; docs/python.md says how that can differ from a live load. It
-    needs the render extra and playwright install chromium.
+    network; docs/python.md says how that can differ from a live load, and
+    anything on a private, loopback or other non-public address is refused
+    unless allow_private is True. It needs the render extra and playwright
+    install chromium.
 
     Raises ScanError when the browser couldn't load it, SetupError when
     rendering can't run here, and ValueError for a url that isn't http(s).
@@ -264,7 +278,7 @@ def scan_html(html: str, url: str, *, render: bool = False, markdown: bool = Tru
         return _result(
             scan_supplied_html(html, url, backend=Backend.LOCAL, markdown=markdown, keep_markdown=True), redact
         )
-    with open_renderer(None) as renderer:
+    with open_renderer(None, public_only=not allow_private) as renderer:
         report = scan_supplied_html(
             html, url, backend=Backend.LOCAL, markdown=markdown, renderer=renderer, keep_markdown=True
         )

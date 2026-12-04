@@ -104,7 +104,7 @@ def test_a_step_allowed_to_fail_has_its_outcome_checked_by_a_later_step() -> Non
 def test_the_action_takes_the_inputs_the_docs_list() -> None:
     action = ACTION.read_text(encoding="utf-8")
     inputs = _section_keys(action, "inputs")
-    assert inputs == ["urls", "render", "fail-on", "backend", "artifact-name"]
+    assert inputs == ["urls", "render", "fail-on", "backend", "artifact-name", "allow-private-addresses"]
     documented = re.findall(r"^\| `([a-z-]+)` \|", CI_DOCS.read_text(encoding="utf-8"), re.MULTILINE)
     assert set(inputs) | set(_section_keys(action, "outputs")) == set(documented)
 
@@ -138,7 +138,7 @@ def test_the_action_adds_its_summary_to_the_job_summary() -> None:
 def _scan_to(path: Path, arguments: list[str], port: int) -> None:
     from loupe_scan import cli
 
-    cli.main([*arguments, "--json-output", str(path)])
+    cli.main([*arguments, "--allow-private-addresses", "--json-output", str(path)])
     # The action's job serves the pages on port 8000; this test serves them wherever it can.
     path.write_text(path.read_text(encoding="utf-8").replace(f"127.0.0.1:{port}/", "127.0.0.1:8000/"), encoding="utf-8")
 

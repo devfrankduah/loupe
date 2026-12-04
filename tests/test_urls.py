@@ -114,7 +114,7 @@ def test_a_urls_file_line_holding_two_urls_is_refused_and_the_others_are_scanned
 ) -> None:
     listed = tmp_path / "urls.txt"
     listed.write_text(f"{site.url('/menu')} {site.url('/menu')}\n{site.url('/menu')}\n", encoding="utf-8")
-    assert cli.main(["--urls-file", str(listed), "--skip-markdown"]) == cli.EXIT_ERROR
+    assert cli.main(["--allow-private-addresses", "--urls-file", str(listed), "--skip-markdown"]) == cli.EXIT_ERROR
     assert "isn't a valid URL" in capsys.readouterr().out
     assert site.requested() == ["/robots.txt", "/menu"]
 

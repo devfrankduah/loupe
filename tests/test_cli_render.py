@@ -58,7 +58,10 @@ def test_render_flag_end_to_end(
     url = f"{fixture_site}/rendered.html"
 
     # No Bright Data token is set: with --skip-markdown a rendered scan needs none.
-    assert cli.main([url, "--render", "--skip-markdown", "--json-output", str(output_path)]) == cli.EXIT_FINDINGS
+    assert (
+        cli.main(["--allow-private-addresses", url, "--render", "--skip-markdown", "--json-output", str(output_path)])
+        == cli.EXIT_FINDINGS
+    )
 
     (page,) = json.loads(output_path.read_text(encoding="utf-8"))
     assert page["scan_mode"] == "rendered"
@@ -99,7 +102,10 @@ def test_the_animated_page_matches_its_ground_truth_rendered_on_the_local_backen
 def test_rendered_results_fit_the_published_schema(
     chromium_installed: None, fixture_site: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli.main([f"{fixture_site}/test-page/index.html", "--render", "--json"]) == cli.EXIT_FINDINGS
+    assert (
+        cli.main(["--allow-private-addresses", f"{fixture_site}/test-page/index.html", "--render", "--json"])
+        == cli.EXIT_FINDINGS
+    )
 
     results = json.loads(capsys.readouterr().out)
     check_results(results)
@@ -112,8 +118,8 @@ def test_the_python_api_renders_the_blender_page_like_the_command_does(
     chromium_installed: None, fixture_site: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     url = f"{fixture_site}/test-page/index.html"
-    result = scan(url, render=True)
-    cli.main([url, "--render", "--json"])
+    result = scan(url, render=True, allow_private=True)
+    cli.main(["--allow-private-addresses", url, "--render", "--json"])
     (printed,) = json.loads(capsys.readouterr().out)
 
     assert result.mode is ScanMode.RENDERED
@@ -125,7 +131,7 @@ def test_the_python_api_renders_the_blender_page_like_the_command_does(
 
 
 def test_a_rendering_scanner_scans_only_inside_its_with_block(chromium_installed: None, fixture_site: str) -> None:
-    scanner = Scanner(render=True)
+    scanner = Scanner(render=True, allow_private=True)
     with pytest.raises(RuntimeError, match="with block"):
         scanner.scan(f"{fixture_site}/test-page/index.html")
     with scanner:
@@ -136,7 +142,7 @@ def test_scan_html_renders_the_blender_page_it_is_given_without_fetching_it(
     chromium_installed: None, fixture_server: FixtureSite, fixture_site: str
 ) -> None:
     html = (FIXTURES / "test-page" / "index.html").read_text(encoding="utf-8")
-    result = scan_html(html, f"{fixture_site}/test-page/index.html", render=True)
+    result = scan_html(html, f"{fixture_site}/test-page/index.html", render=True, allow_private=True)
 
     # The page's own address was never asked for, and its image resolved against it.
     assert "/test-page/index.html" not in fixture_server.requested
@@ -165,12 +171,15 @@ def test_a_page_served_differently_to_an_agent_is_caught_from_the_copy_it_got(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     url = f"{fixture_site}/visible.html"
-    assert not scan(url, render=True).hidden_text
+    assert not scan(url, render=True, allow_private=True).hidden_text
     saved = tmp_path / "agent-copy.html"
     saved.write_text(CLOAKED, encoding="utf-8")
     fixture_server.requested.clear()
 
-    assert cli.main(["--html-file", str(saved), url, "--render", "--json"]) == cli.EXIT_FINDINGS
+    assert (
+        cli.main(["--allow-private-addresses", "--html-file", str(saved), url, "--render", "--json"])
+        == cli.EXIT_FINDINGS
+    )
 
     (page,) = json.loads(capsys.readouterr().out)
     assert fixture_server.requested == ["/assets/style.css", "/assets/fixture-serif.woff2"]
@@ -205,7 +214,7 @@ def test_a_frame_in_a_given_page_loads_from_the_site(
     chromium_installed: None, fixture_server: FixtureSite, fixture_site: str
 ) -> None:
     html = '<p>Visible.</p><iframe src="visible.html"></iframe>'
-    result = scan_html(html, f"{fixture_site}/given.html", render=True)
+    result = scan_html(html, f"{fixture_site}/given.html", render=True, allow_private=True)
     assert fixture_server.requested == ["/visible.html"]
     rendering = result.to_dict()["rendering"]
     assert isinstance(rendering, dict)

@@ -4,7 +4,7 @@ Every public name in `loupe_scan`, as `from loupe_scan import ...` gives it. [py
 
 ## Functions
 
-### `scan(url: str, *, render: bool = False, backend: Backend | BackendName | None = None, markdown: bool = True, respect_robots: bool = True) -> ScanResult`
+### `scan(url: str, *, render: bool = False, backend: Backend | BackendName | None = None, markdown: bool = True, respect_robots: bool = True, allow_private: bool = False) -> ScanResult`
 
 Scan one page. For several, use a Scanner, which reads each site's robots.txt once and keeps its Crawl-delay.
 
@@ -12,12 +12,14 @@ render loads the page in Chromium (it needs the render extra and
 playwright install chromium). markdown compares the hidden text with a
 markdown version of the page. respect_robots obeys robots.txt on the
 local backend; turn it off only for pages you own or may scan.
+allow_private lets loupe fetch a page on a private, loopback or other
+non-public address, such as your own site served on this machine.
 
 Raises ScanError when the page couldn't be scanned (blocked, kept out by
 robots.txt, or not fetched or loaded) and SetupError when loupe can't
 scan at all.
 
-### `scan_html(html: str, url: str, *, render: bool = False, markdown: bool = True) -> ScanResult`
+### `scan_html(html: str, url: str, *, render: bool = False, markdown: bool = True, allow_private: bool = False) -> ScanResult`
 
 Scan HTML you already have, as the page at url, without fetching anything.
 
@@ -30,8 +32,10 @@ the stylesheet check reads the HTML's &lt;style&gt; blocks but no linked
 stylesheet. With
 render, local Chromium is given the HTML as the page at url, so relative
 links resolve against it, and its stylesheets and scripts load from the
-network; docs/python.md says how that can differ from a live load. It
-needs the render extra and playwright install chromium.
+network; docs/python.md says how that can differ from a live load, and
+anything on a private, loopback or other non-public address is refused
+unless allow_private is True. It needs the render extra and playwright
+install chromium.
 
 Raises ScanError when the browser couldn't load it, SetupError when
 rendering can't run here, and ValueError for a url that isn't http(s).
@@ -55,7 +59,7 @@ One piece of text the page hides from people.
 
 The page couldn't be scanned. kind says why, as error.kind does in the JSON. The message is safe to print.
 
-### `Scanner(*, render: bool = False, backend: Backend | BackendName | None = None, markdown: bool = True, respect_robots: bool = True)`
+### `Scanner(*, render: bool = False, backend: Backend | BackendName | None = None, markdown: bool = True, respect_robots: bool = True, allow_private: bool = False)`
 
 Scans several pages with one browser, and one robots.txt and Crawl-delay per site.
 
@@ -64,9 +68,12 @@ Scans several pages with one browser, and one robots.txt and Crawl-delay per sit
             result = scanner.scan(url)
 
 backend is "local", "brightdata", or None to use Bright Data when its
-environment variables are set and this machine otherwise. Raises
-SetupError when loupe can't scan at all: when created for a missing
-Bright Data token, and on entering the with block for a missing browser.
+environment variables are set and this machine otherwise. Pages on
+private, loopback and other non-public addresses, such as this machine or
+its network, are refused unless allow_private is True, and so is anything
+local Chromium would load from one. Raises SetupError when loupe can't
+scan at all: when created for a missing Bright Data token, and on
+entering the with block for a missing browser.
 
 - `scan(url: str) -> ScanResult`: Scan url. Raises ScanError when the page couldn't be scanned, so a page is never passed on unchecked.
 

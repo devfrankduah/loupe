@@ -14,6 +14,7 @@ class LoaderSettings:
     render: bool = False
     backend: Backend | BackendName | None = None
     respect_robots: bool = True
+    allow_private: bool = False
 
 
 def url_list(urls: str | Iterable[str]) -> list[str]:
@@ -38,7 +39,12 @@ def scanned_pages(urls: list[str], settings: LoaderSettings) -> Iterator[tuple[s
 
     Raises ScanError for a page loupe couldn't scan, so no page reaches the model unchecked.
     """
-    with Scanner(render=settings.render, backend=settings.backend, respect_robots=settings.respect_robots) as scanner:
+    with Scanner(
+        render=settings.render,
+        backend=settings.backend,
+        respect_robots=settings.respect_robots,
+        allow_private=settings.allow_private,
+    ) as scanner:
         for url in urls:
             result = scanner.scan(url)
             text = result.markdown_without_hidden_text()

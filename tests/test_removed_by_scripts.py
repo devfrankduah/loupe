@@ -151,9 +151,13 @@ def chromium() -> None:
 def test_a_rendered_scan_reports_text_a_script_removed_when_it_reaches_the_markdown(chromium: None) -> None:
     assert (FIXTURES / "removed.html").is_file()
     with serve_fixtures() as site:
-        with ScanSession(ScanSettings(render=True, backend=Backend.LOCAL), environment={}) as session:
+        with ScanSession(
+            ScanSettings(render=True, backend=Backend.LOCAL, allow_private=True), environment={}
+        ) as session:
             report = session.scan(f"{site.base_url}/removed.html")
-        with ScanSession(ScanSettings(render=True, backend=Backend.LOCAL, markdown=False), environment={}) as session:
+        with ScanSession(
+            ScanSettings(render=True, backend=Backend.LOCAL, markdown=False, allow_private=True), environment={}
+        ) as session:
             without_markdown = session.scan(f"{site.base_url}/removed.html")
     removed = [item for item in report.findings if item.finding.detail == REMOVED_BY_SCRIPT]
     assert [(item.finding.text.split()[0], item.in_markdown) for item in removed] == [

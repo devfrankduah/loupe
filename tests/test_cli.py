@@ -175,6 +175,8 @@ class FakeRenderer:
     urls: list[str] = field(default_factory=list)
     # The endpoint open_renderer was given each time, None for local Chromium.
     opened_with: list[str | None] = field(default_factory=list)
+    # Whether open_renderer was asked to keep the browser to public addresses, each time.
+    public_only: list[bool] = field(default_factory=list)
 
     def render(self, url: str) -> RenderedPage:
         self.urls.append(url)
@@ -191,10 +193,13 @@ class FakeRenderer:
 
 def _install_fake_renderer(monkeypatch: pytest.MonkeyPatch, renderer: FakeRenderer | RenderSetupError) -> None:
     @contextmanager
-    def fake_open_renderer(endpoint: str | None, *, on_note: object = None) -> Iterator[FakeRenderer]:
+    def fake_open_renderer(
+        endpoint: str | None, *, public_only: bool = False, on_note: object = None
+    ) -> Iterator[FakeRenderer]:
         if isinstance(renderer, RenderSetupError):
             raise renderer
         renderer.opened_with.append(endpoint)
+        renderer.public_only.append(public_only)
         yield renderer
 
     monkeypatch.setattr(session, "open_renderer", fake_open_renderer)
@@ -244,13 +249,26 @@ def test_chromium_without_its_sandbox_is_told_on_standard_error(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     @contextmanager
-    def unsandboxed(endpoint: str | None, *, on_note: Callable[[str], None]) -> Iterator[FakeRenderer]:
+    def unsandboxed(
+        endpoint: str | None, *, on_note: Callable[[str], None], **options: object
+    ) -> Iterator[FakeRenderer]:
         on_note(SANDBOX_FAILED_NOTICE)
         yield FakeRenderer()
 
     monkeypatch.setattr(session, "open_renderer", unsandboxed)
     cli.main(["https://example.com/cake", "--render", "--skip-markdown", "--ignore-robots"])
     assert f"loupe: {SANDBOX_FAILED_NOTICE}\n" in capsys.readouterr().err
+
+
+def test_local_chromium_is_kept_to_public_addresses_unless_private_ones_are_allowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    renderer = FakeRenderer()
+    _install_fake_renderer(monkeypatch, renderer)
+    arguments = ["https://example.com/cake", "--render", "--skip-markdown", "--ignore-robots"]
+    cli.main(arguments)
+    cli.main([*arguments, "--allow-private-addresses"])
+    assert renderer.public_only == [True, False]
 
 
 def test_rendered_findings_are_compared_with_the_markdown(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -345,6 +363,8 @@ def test_the_brightdata_backend_renders_through_the_endpoint(
     )
 
     assert renderer.opened_with == [FAKE_ENDPOINT]
+    # A remote browser is on someone else's network, so loupe's guard has nothing of this machine's to keep it from.
+    assert renderer.public_only == [False]
     assert [page["backend"] for page in json.loads(output_path.read_text(encoding="utf-8"))] == ["brightdata"]
     assert "  backend: Bright Data" in capsys.readouterr().out.splitlines()
 
@@ -402,11 +422,23 @@ def test_a_local_render_checks_robots_txt_before_the_browser_loads_the_page(
     _install_fake_renderer(monkeypatch, renderer)
     robots = Route(body=b"User-agent: *\nDisallow: /private\n", headers={"content-type": "text/plain"})
     with serve_routes({"/robots.txt": robots}) as site:
-        assert cli.main([site.url("/private/cake"), "--render", "--skip-markdown"]) == cli.EXIT_ERROR
+        assert (
+            cli.main(["--allow-private-addresses", site.url("/private/cake"), "--render", "--skip-markdown"])
+            == cli.EXIT_ERROR
+        )
         assert "its robots.txt asks loupe not to" in capsys.readouterr().out
         assert renderer.urls == []
         assert (
-            cli.main([site.url("/private/cake"), "--render", "--skip-markdown", "--ignore-robots"]) == cli.EXIT_FINDINGS
+            cli.main(
+                [
+                    "--allow-private-addresses",
+                    site.url("/private/cake"),
+                    "--render",
+                    "--skip-markdown",
+                    "--ignore-robots",
+                ]
+            )
+            == cli.EXIT_FINDINGS
         )
     assert renderer.urls == [site.url("/private/cake")]
     assert site.requested() == ["/robots.txt"]

@@ -141,6 +141,7 @@ loupe --render https://devfrankduah.github.io/loupe/test-page/
 - `--skip-markdown` scans the HTML only and skips the markdown comparison.
 - `--backend local` or `--backend brightdata` picks where pages come from. Without it, loupe uses Bright Data when either of its values is set, and your machine otherwise.
 - `--ignore-robots` fetches pages even where robots.txt asks loupe not to. Use it only for pages you own or have permission to scan.
+- `--allow-private-addresses` lets loupe fetch pages on private, loopback and other non-public addresses, such as your own site served on `localhost`. Without it they're refused, and so is anything a rendered page loads from one, so a page can't send loupe to your machine or your network. While the check is on, loupe connects to each site itself and ignores proxy and CA bundle settings in its environment, since a proxy would look the name up again.
 - `--json` prints the results as JSON instead of text, and `--json-output PATH` writes the same JSON to a file. [docs/json.md](https://github.com/devfrankduah/loupe/blob/main/docs/json.md) describes every field, and each page carries a `schema_version`.
 - `--fail-on instructions`, `hidden` or `never` picks which findings make loupe exit 1 (see [Exit codes](https://github.com/devfrankduah/loupe#exit-codes)).
 - `--markdown-summary PATH` adds the summary table and the exit code to the end of PATH as Markdown. The GitHub Action uses it for the job summary.

@@ -34,7 +34,7 @@ class LoupeReader(BaseReader):
     instructions to an AI; loupe_scan_mode, "static" or "rendered"; and loupe_withheld, True when loupe couldn't take
     all of the hidden text out, when the text is empty.
 
-    render, backend and respect_robots are scan()'s. A page loupe couldn't scan raises ScanError, so none reaches the
+    render, backend, respect_robots and allow_private are scan()'s. A page loupe couldn't scan raises ScanError, so none reaches the
     model unchecked.
     """
 
@@ -44,8 +44,11 @@ class LoupeReader(BaseReader):
         render: bool = False,
         backend: Backend | BackendName | None = None,
         respect_robots: bool = True,
+        allow_private: bool = False,
     ) -> None:
-        self._settings = LoaderSettings(render=render, backend=backend, respect_robots=respect_robots)
+        self._settings = LoaderSettings(
+            render=render, backend=backend, respect_robots=respect_robots, allow_private=allow_private
+        )
 
     def lazy_load_data(self, urls: str | Iterable[str]) -> Iterator[Document]:
         """Each page as a Document, scanned when it's asked for, with one Scanner for them all."""

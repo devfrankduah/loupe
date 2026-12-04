@@ -138,6 +138,14 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--allow-private-addresses",
+        action="store_true",
+        help=(
+            "let the local backend and local Chromium fetch private, loopback and other non-public addresses, "
+            "such as this machine or its network. Only for pages you trust, such as your own site served locally"
+        ),
+    )
+    parser.add_argument(
         "--quote-chars",
         type=_non_negative_int,
         default=DEFAULT_QUOTE_CHARACTERS,
@@ -269,7 +277,7 @@ def _scan_html_file(html: str, url: str, arguments: argparse.Namespace) -> PageR
     markdown = not arguments.skip_markdown
     if not arguments.render:
         return scan_supplied_html(html, url, backend=Backend.LOCAL, markdown=markdown)
-    with open_renderer(None) as renderer:
+    with open_renderer(None, public_only=not arguments.allow_private_addresses) as renderer:
         return scan_supplied_html(html, url, backend=Backend.LOCAL, markdown=markdown, renderer=renderer)
 
 
@@ -314,6 +322,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         markdown=not arguments.skip_markdown,
         respect_robots=not arguments.ignore_robots,
         zone=arguments.zone,
+        allow_private=arguments.allow_private_addresses,
     )
     pages: list[PageReport] = []
 
