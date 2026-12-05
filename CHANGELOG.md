@@ -5,6 +5,7 @@
 - CI's pytest jobs let Chromium's sandbox start too, and `tests/test_sandbox.py` fails there if it doesn't, so the rendered tests run Chromium the way loupe does on a system that allows the sandbox.
 - `docs/ci.md` says how to let Chromium's sandbox start on GitHub's Ubuntu runners, where it doesn't by default, and what a rendered scan does without it.
 - `docs/benchmarks.md` gives how long each of `loupe mcp`'s scan modes takes on the two test pages, about 5 ms for markup and 1.6 to 2.5 s rendered on an Apple M5, and the times from a sweep of 100 public pages in December, without naming any of them. `scripts/benchmark.py` measures both: the test pages on your machine, or a list of your own pages, printing times by outcome without naming a page.
+- `docs/getting-started.md` is a tutorial for someone new to agents. It goes from installing loupe and scanning the test page, through reading the verdict line by line, to adding `loupe mcp` to Claude Code and scanning a site in GitHub Actions, and the README's quickstart links to it. Every command in it was run in order in a fresh virtual environment, and a test checks that its workflow gives only inputs the Action takes and pins the tag `docs/ci.md` does.
 
 ## 0.5.0 (5 December 2026)
 

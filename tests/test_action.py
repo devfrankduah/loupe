@@ -8,6 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent.parent
 ACTION = ROOT / "action.yml"
 CI_DOCS = ROOT / "docs" / "ci.md"
+GETTING_STARTED = ROOT / "docs" / "getting-started.md"
 
 
 def _section_keys(text: str, section: str) -> list[str]:
@@ -107,6 +108,19 @@ def test_the_action_takes_the_inputs_the_docs_list() -> None:
     assert inputs == ["urls", "render", "fail-on", "backend", "artifact-name", "allow-private-addresses"]
     documented = re.findall(r"^\| `([a-z-]+)` \|", CI_DOCS.read_text(encoding="utf-8"), re.MULTILINE)
     assert set(inputs) | set(_section_keys(action, "outputs")) == set(documented)
+
+
+def test_the_tutorials_workflow_gives_only_the_actions_inputs_and_pins_the_tag_the_ci_docs_do() -> None:
+    # The tutorial's workflow can't run in the tests, so they check what it gives the action. A release moves the
+    # pin in docs/ci.md, and this fails until the tutorial's moves too.
+    (workflow,) = re.findall(
+        r"^```yaml\n(.*?)^```$", GETTING_STARTED.read_text(encoding="utf-8"), re.MULTILINE | re.DOTALL
+    )
+    (pin,) = re.findall(r"^      - uses: (devfrankduah/loupe@\S+)$", workflow, re.MULTILINE)
+    assert pin in re.findall(r"uses: (devfrankduah/loupe@\S+)", CI_DOCS.read_text(encoding="utf-8"))
+    given = re.findall(r"^          ([a-z-]+):", workflow, re.MULTILINE)
+    assert given == ["urls", "render"]
+    assert set(given) <= set(_section_keys(ACTION.read_text(encoding="utf-8"), "inputs"))
 
 
 def test_no_script_in_the_action_has_an_expression_pasted_into_it() -> None:

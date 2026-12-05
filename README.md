@@ -32,6 +32,8 @@ The Python package is called `loupe-scan`, its import name is `loupe_scan`, and 
 
 In each new terminal, run `source loupe-env/bin/activate` again before using loupe.
 
+New to agents? [Getting started](https://github.com/devfrankduah/loupe/blob/main/docs/getting-started.md) goes through it a step at a time, from installing loupe to giving an agent its MCP server and scanning your site in GitHub Actions.
+
 ## How to read the results
 
 Here's what that prints when run with `--quote-chars 80`, which cuts quotes to 80 characters:
