@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (5 December 2026)
+
+A job or script that scans pages on `localhost` or its own network needs a change for 0.5.0: the command line and the Python API refuse private addresses unless told otherwise. Add `--allow-private-addresses` on the command line, or `allow_private=True` in Python. The Action takes `allow-private-addresses: "true"`. Without it such a page fails with exit code 2, or `ScanError` in Python. What loupe reports changes a little as well. A page rendered where Chromium's sandbox can't start carries a note saying so, and a font size written with `calc()` or `clamp()` can now hide text the markup scan reports. The Bright Data backend refuses an answer over 10 MB.
 
 - A rendered scan starts local Chromium in its sandbox, so a page that exploits a bug in Chromium's renderer is held in a process that can't read your files or start programs. Playwright starts Chromium without one unless asked, and loupe didn't ask. Where the sandbox can't start, as for root or on Linux without unprivileged user namespaces, Chromium starts without it. Each page rendered that way says so in its notes, and the command line and `loupe mcp` say so once on stderr. `docs/threat-model.md` says how to let it start. On a Mac, starting Chromium takes about 80 ms longer.
 - The Bright Data backend reads an answer as the local backend reads a page. It stops at 10 MB, counting what a compressed answer expands to, and asks for gzip or deflate only, refusing any other coding. An answer gets as long as the request's two timeouts together to arrive in full, 100 seconds for HTML. It used to read the whole answer into memory before anything measured it, so the command line had no limit on that backend and `loupe mcp` refused an oversized page only once it held all of it. An error's body is read only as far as the message quotes it.
