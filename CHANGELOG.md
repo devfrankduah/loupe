@@ -3,6 +3,7 @@
 ## Unreleased
 
 - CI's pytest jobs let Chromium's sandbox start too, and `tests/test_sandbox.py` fails there if it doesn't, so the rendered tests run Chromium the way loupe does on a system that allows the sandbox.
+- `docs/ci.md` says how to let Chromium's sandbox start on GitHub's Ubuntu runners, where it doesn't by default, and what a rendered scan does without it.
 
 ## 0.5.0 (5 December 2026)
 

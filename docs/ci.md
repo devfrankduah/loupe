@@ -83,6 +83,17 @@ Sites behind bot protection turn the runner away, and those pages exit 2 as bloc
 
 loupe never prints or saves the token, and never prints any part of a Browser API endpoint.
 
+## Chromium's sandbox on Ubuntu runners
+
+With `render: true`, loupe starts Chromium in its sandbox, which needs unprivileged user namespaces. GitHub's Ubuntu runners from 24.04 on, `ubuntu-latest` among them, have AppArmor settings that don't let Chromium make them, so there the sandbox doesn't start and loupe renders each page without it. The scan still runs. Its log says once that the sandbox didn't start, and each page's results carry a note saying so. A page that exploited a bug in Chromium would then run with the job's rights on the runner. To let the sandbox start, add this step before loupe's:
+
+```yaml
+      - name: Let Chromium's sandbox start
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+```
+
+On a runner GitHub hosts, the setting lasts until the runner is thrown away at the end of the job. On a self-hosted runner it stays until the machine restarts and holds for every program there, so weigh it as you would any change to that machine. [threat-model.md](threat-model.md) says what the sandbox protects.
+
 ## What the action does
 
 1. Checks the inputs, and stops with an error for a value it doesn't accept.
