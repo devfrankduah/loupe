@@ -135,6 +135,17 @@ def test_the_action_adds_its_summary_to_the_job_summary() -> None:
     assert 'arguments+=(--markdown-summary "$GITHUB_STEP_SUMMARY")' in scan
 
 
+def test_ci_looks_for_the_note_a_page_rendered_without_the_sandbox_gets() -> None:
+    from loupe_scan.render import UNSANDBOXED_NOTE
+
+    # CI fails the action's job when the rendered results hold this phrase. Were the note reworded, the check would
+    # pass whether the sandbox started or not.
+    phrase = "rendered without Chromium's sandbox"
+    tests = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    assert f'grep -qF "{phrase}" "$RENDERED_RESULTS"' in tests
+    assert UNSANDBOXED_NOTE.startswith(phrase)
+
+
 def _scan_to(path: Path, arguments: list[str], port: int) -> None:
     from loupe_scan import cli
 

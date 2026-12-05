@@ -110,6 +110,11 @@ jobs:
           fail-on: never
           artifact-name: loupe-never
           allow-private-addresses: "true"
+      # Chromium's sandbox needs unprivileged user namespaces, which Ubuntu 23.10 and later restrict through AppArmor.
+      # The runner is thrown away after the job, so lifting that touches nothing else. The last step checks the
+      # rendered page has no note saying the sandbox didn't start.
+      - name: Let Chromium's sandbox start
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: The blender page rendered with the default fail-on, which fails with 1
         id: rendered
         continue-on-error: true
@@ -156,6 +161,10 @@ jobs:
           fi
           if [ -e injected ]; then
             echo "An input ran as a shell command."
+            exit 1
+          fi
+          if grep -qF "rendered without Chromium's sandbox" "$RENDERED_RESULTS"; then
+            echo "Chromium's sandbox didn't start for the rendered scan."
             exit 1
           fi
           python3 -I .github/scripts/check_action_results.py "$NEVER_RESULTS" "$RENDERED_RESULTS" "$MISSING_RESULTS"
