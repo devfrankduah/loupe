@@ -1,0 +1,68 @@
+# How long a scan takes
+
+These are the times loupe takes on this repository's two test pages in each of `loupe mcp`'s scan modes, measured on one machine, and the times from a sweep of 100 public pages. `scripts/benchmark.py` measures the first, and measures the second on a list of pages you choose.
+
+## The test pages
+
+The script serves `docs/` on 127.0.0.1 and scans [test-page](test-page/) and [animated-page](animated-page/) five times in each mode, the way `loupe mcp`'s tools do. Each time runs from the request to the result. These come from loupe 0.5.0 and Python 3.13.9 on an Apple M5 with 16 GB of memory running macOS 27.2.1, with Chromium 159 started in its sandbox, on 5 December 2026:
+
+| Page | Scan | Rendered | Median | Fastest | Slowest |
+| --- | --- | --- | ---: | ---: | ---: |
+| test-page | markup | no | 5 ms | 4 ms | 54 ms |
+| test-page | auto | yes | 1.57 s | 1.55 s | 1.92 s |
+| test-page | render | yes | 1.56 s | 1.55 s | 1.58 s |
+| animated-page | markup | no | 5 ms | 4 ms | 6 ms |
+| animated-page | auto | yes | 2.48 s | 2.44 s | 2.50 s |
+| animated-page | render | yes | 2.48 s | 2.45 s | 2.52 s |
+
+The markup scan reads the HTML and its stylesheets in about 5 ms. Its slowest run is the first one on the site, which also fetched robots.txt.
+
+A rendered scan starts Chromium for each page, which takes about 0.2 s on this machine. Most of the rest is waiting: for the page's network to go quiet, then for 250 ms after each step as loupe scrolls the page a viewport at a time, so that lazily loaded content has a chance to appear. test-page takes one step and animated-page four, which is most of the second between them.
+
+Auto mode reads the markup first and loads the page in Chromium only when it holds something the markup alone can't judge, such as scripts or elements placed over text. Both test pages do, so auto renders them and takes as long as render, plus the markup scan's few milliseconds. On a page with nothing like that, auto costs what markup does.
+
+## A sweep of 100 pages
+
+On 2 December 2026, loupe 0.3.0 scanned 100 public pages one at a time from one machine, rendered, on the local backend: 25 each of blogs, documentation, news sites and shops. The list of pages isn't published, and neither is anything found on them. Each time runs from the request to the result, robots.txt included.
+
+| Outcome | Pages | Median | 90th percentile | Slowest |
+| --- | ---: | ---: | ---: | ---: |
+| Scanned | 77 | 16.3 s | 69.2 s | 381.3 s |
+| Turned away by the site | 15 | 1.4 s | 2.5 s | 2.6 s |
+| Kept out by robots.txt | 5 | 1.6 s | 30.4 s | 30.4 s |
+| Couldn't be rendered | 3 | 1.2 s | 1.3 s | 1.3 s |
+
+Eight of the sites that turned loupe away answered with a Cloudflare challenge, and the other seven with HTTP 403 or 429. Two of the robots.txt files never answered, and loupe waited 30 s for each before treating the site as closed to it, as RFC 9309 asks. The three pages Chromium couldn't render failed on an HTTP/2 error or an HTTP 503.
+
+The scanned pages, by kind:
+
+| Pages | Scanned | Median | 90th percentile | Slowest |
+| --- | ---: | ---: | ---: | ---: |
+| Documentation | 25 of 25 | 9.3 s | 20.7 s | 36.1 s |
+| Blogs | 23 of 25 | 14.2 s | 35.7 s | 69.2 s |
+| News | 13 of 25 | 55.9 s | 64.5 s | 68.9 s |
+| Shops | 16 of 25 | 54.1 s | 94.0 s | 381.3 s |
+
+News sites and shops took the longest and turned loupe away the most. They had the most to download, a median of about 22 MB a page against 1 MB for documentation and 5 MB for blogs. They also had the most elements still hidden after the scroll pass, a median of about 26 and 36 against 2, and loupe brings each of those into view to check it. Of the 77 pages scanned, 13 took over a minute and one took over six minutes.
+
+loupe has changed since 0.3.0, so these show roughly what a rendered scan of real pages costs, and 0.5.0's own times will differ.
+
+## Measure them yourself
+
+From a checkout of this repository:
+
+```bash
+pip install -e ".[render,mcp]"
+python -m playwright install chromium
+python scripts/benchmark.py
+```
+
+It prints the table above for your machine, with the versions it used under it. `--repeats N` runs each page N times in place of five. Times move with whatever else the machine is doing, so close what you can, and compare medians.
+
+For a sweep of your own, list one URL a line in a file, with `#` starting a comment, and run:
+
+```bash
+python scripts/benchmark.py --urls-file pages.txt --scan render
+```
+
+It scans each page once, on public addresses only and as robots.txt allows, and prints how many pages were scanned and how long they took, by outcome, naming none of them. A page the fetch or Chromium failed on, or that robots.txt kept loupe out of, counts as not scanned, and a URL loupe won't request at all counts as refused. `--scan render` is the nearest to the sweep above, which rendered every page. `--scan auto`, the default, and `--scan markup` time the other modes.

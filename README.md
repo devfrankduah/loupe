@@ -132,6 +132,7 @@ loupe --render https://devfrankduah.github.io/loupe/test-page/
 - [Use from Python](https://github.com/devfrankduah/loupe/blob/main/docs/python.md): `scan()`, `scan_html()` and `Scanner`, typed, with an example of checking a page before handing it to a model, and [the API reference](https://github.com/devfrankduah/loupe/blob/main/docs/api.md) for every public name.
 - [Use with LangChain or LlamaIndex](https://github.com/devfrankduah/loupe/blob/main/docs/frameworks.md): document loaders that scan each page and hand it on as markdown without its hidden text, with what loupe found in the metadata.
 - [Scan many pages](https://github.com/devfrankduah/loupe/blob/main/docs/many-pages.md): `--urls-file`, the summary table, and how loupe paces its requests to each site.
+- [How long a scan takes](https://github.com/devfrankduah/loupe/blob/main/docs/benchmarks.md): times for each of `loupe mcp`'s scan modes on the test pages, a sweep of 100 public pages, and `scripts/benchmark.py` to measure your own.
 
 ## Options
 

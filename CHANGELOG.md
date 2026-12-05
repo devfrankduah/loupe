@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `docs/benchmarks.md` gives how long each of `loupe mcp`'s scan modes takes on the two test pages, about 5 ms for markup and 1.6 to 2.5 s rendered on an Apple M5, and the times from a sweep of 100 public pages in December, without naming any of them. `scripts/benchmark.py` measures both: the test pages on your machine, or a list of your own pages, printing times by outcome without naming a page.
+
 ## 0.5.0 (5 December 2026)
 
 A job or script that scans pages on `localhost` or its own network needs a change for 0.5.0: the command line and the Python API refuse private addresses unless told otherwise. Add `--allow-private-addresses` on the command line, or `allow_private=True` in Python. The Action takes `allow-private-addresses: "true"`. Without it such a page fails with exit code 2, or `ScanError` in Python. What loupe reports changes a little as well. A page rendered where Chromium's sandbox can't start carries a note saying so, and a font size written with `calc()` or `clamp()` can now hide text the markup scan reports. The Bright Data backend refuses an answer over 10 MB.
