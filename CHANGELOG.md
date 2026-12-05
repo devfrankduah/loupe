@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `docs/getting-started.md` is a tutorial for someone new to agents. It goes from installing loupe and scanning the test page, through reading the verdict line by line, to adding `loupe mcp` to Claude Code and scanning a site in GitHub Actions, and the README's quickstart links to it. Every command in it was run in order in a fresh virtual environment, and a test checks that its workflow gives only inputs the Action takes and pins the tag `docs/ci.md` does.
+
 ## 0.5.0 (5 December 2026)
 
 A job or script that scans pages on `localhost` or its own network needs a change for 0.5.0: the command line and the Python API refuse private addresses unless told otherwise. Add `--allow-private-addresses` on the command line, or `allow_private=True` in Python. The Action takes `allow-private-addresses: "true"`. Without it such a page fails with exit code 2, or `ScanError` in Python. What loupe reports changes a little as well. A page rendered where Chromium's sandbox can't start carries a note saying so, and a font size written with `calc()` or `clamp()` can now hide text the markup scan reports. The Bright Data backend refuses an answer over 10 MB.
