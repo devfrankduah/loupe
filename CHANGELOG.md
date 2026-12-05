@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- CI's pytest jobs let Chromium's sandbox start too, and `tests/test_sandbox.py` fails there if it doesn't, so the rendered tests run Chromium the way loupe does on a system that allows the sandbox.
+
 ## 0.5.0 (5 December 2026)
 
 A job or script that scans pages on `localhost` or its own network needs a change for 0.5.0: the command line and the Python API refuse private addresses unless told otherwise. Add `--allow-private-addresses` on the command line, or `allow_private=True` in Python. The Action takes `allow-private-addresses: "true"`. Without it such a page fails with exit code 2, or `ScanError` in Python. What loupe reports changes a little as well. A page rendered where Chromium's sandbox can't start carries a note saying so, and a font size written with `calc()` or `clamp()` can now hide text the markup scan reports. The Bright Data backend refuses an answer over 10 MB.

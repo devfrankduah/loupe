@@ -42,6 +42,10 @@ jobs:
         run: pip install "coverage==7.18.0"
       - name: Install Chromium for the rendered tests
         run: python -m playwright install --with-deps chromium
+      # As in the action's job below, so the rendered tests run in Chromium's sandbox. LOUPE_TEST_REQUIRE_SANDBOX
+      # makes tests/test_sandbox.py fail if it doesn't start.
+      - name: Let Chromium's sandbox start
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Type check
         run: mypy --strict src tests harness scripts/build_harness_pages.py scripts/build_api_reference.py scripts/scan_for_secrets.py
       # The rules don't depend on the Python version, so one job checks them.
@@ -62,6 +66,7 @@ jobs:
       - name: Run the tests, failing if any are skipped
         env:
           MEASURE_COVERAGE: ${{ matrix.python-version == '3.13' }}
+          LOUPE_TEST_REQUIRE_SANDBOX: "1"
         run: |
           if [ "$MEASURE_COVERAGE" = true ]; then
             coverage run -m pytest -q -rs | tee pytest-output.txt
