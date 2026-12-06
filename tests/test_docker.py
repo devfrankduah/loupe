@@ -21,6 +21,7 @@ DOCKERFILE = ROOT / "Dockerfile"
 DOCKERIGNORE = ROOT / ".dockerignore"
 SECCOMP = ROOT / "docker" / "seccomp.json"
 TESTS_WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
+DOCS = ROOT / "docs" / "docker.md"
 CHECK_RESULTS = ROOT / ".github" / "scripts" / "check_docker_results.py"
 # SHA-256 of seccomp/default.json in moby/profiles at the tag seccomp/v0.3.0, Docker's default profile, which
 # docker/seccomp.json is with one rule added. Taking a newer default means changing this and the rule's comment.
@@ -321,3 +322,58 @@ def test_the_check_ci_runs_fails_on_any_total_but_the_ground_truths_or_on_any_no
     markup_path.write_text(json.dumps(markup), encoding="utf-8")
     rendered_path.write_text(json.dumps(rendered), encoding="utf-8")
     assert (_check_results(markup_path, rendered_path).returncode == 0) is passes
+
+
+# docs/docker.md
+
+_DOCS_TAG = re.compile(r"ghcr\.io/devfrankduah/loupe:([^\s`-]+)")
+_DOCS_PROFILE = re.compile(r"githubusercontent\.com/devfrankduah/loupe/v([^/]+)/docker/seccomp\.json")
+
+
+def _docs_commands() -> list[str]:
+    """Each command in the docs' code blocks, with continued lines joined."""
+    commands: list[str] = []
+    fenced = False
+    pending = ""
+    for line in DOCS.read_text(encoding="utf-8").splitlines():
+        if line.startswith("```"):
+            fenced = not fenced
+        elif fenced and line.endswith("\\"):
+            pending += line[:-1]
+        elif fenced:
+            commands.append(" ".join((pending + line).split()))
+            pending = ""
+    return commands
+
+
+def test_the_docs_name_one_release_throughout_and_none_older_than_this_one() -> None:
+    from packaging.version import Version
+
+    from loupe_scan import __version__
+
+    text = DOCS.read_text(encoding="utf-8")
+    tags, profiles = set(_DOCS_TAG.findall(text)), set(_DOCS_PROFILE.findall(text))
+    assert len(tags) == 1 and profiles == tags, (tags, profiles)
+    assert Version(tags.pop()) >= Version(__version__)
+
+
+def test_every_rendered_scan_in_the_docs_gives_docker_the_seccomp_profile_they_fetch() -> None:
+    commands = _docs_commands()
+    rendered = [command for command in commands if command.startswith("docker run") and "--render" in command]
+    assert len(rendered) == 2
+    assert all("--security-opt seccomp=loupe-seccomp.json" in command for command in rendered), rendered
+    (version,) = set(_DOCS_TAG.findall(DOCS.read_text(encoding="utf-8")))
+    assert [command for command in commands if command.startswith("curl")] == [
+        "curl -fsSL -o loupe-seccomp.json "
+        f"https://raw.githubusercontent.com/devfrankduah/loupe/v{version}/docker/seccomp.json"
+    ]
+
+
+def test_the_docs_build_both_images_and_run_nothing_that_weakens_the_container() -> None:
+    commands = _docs_commands()
+    assert "docker build --target slim --tag loupe:slim ." in commands
+    assert "docker build --tag loupe ." in commands
+    # The docs name what not to do, and no command of theirs does it.
+    for command in commands:
+        for weakening in ("--privileged", "unconfined", "--cap-add", "--ipc", "--pid"):
+            assert weakening not in command, command
