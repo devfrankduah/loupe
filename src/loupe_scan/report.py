@@ -36,6 +36,7 @@ SCHEMA_VERSION: Final[int] = 1
 _UNPRINTABLE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
 )
+_LONE_SURROGATE: Final[re.Pattern[str]] = re.compile(r"[\ud800-\udfff]")
 
 
 class FailureKind(str, Enum):
@@ -296,6 +297,11 @@ def _escape_character(match: re.Match[str]) -> str:
 def printable(text: str) -> str:
     """Return text with every control or direction-changing character shown as an escape."""
     return _UNPRINTABLE.sub(_escape_character, text)
+
+
+def without_lone_surrogates(text: str) -> str:
+    """Return text with any lone surrogate shown as an escape such as \\ud800, since UTF-8 can't carry one."""
+    return _LONE_SURROGATE.sub(_escape_character, text)
 
 
 def _count(number: int, singular: str, plural: str) -> str:

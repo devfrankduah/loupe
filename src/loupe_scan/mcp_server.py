@@ -61,7 +61,15 @@ from loupe_scan.errors import BlockedError, PageFetchError, SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, BrightDataClient
 from loupe_scan.local_fetch import FetchLimits, LocalFetcher, NonPublicAddressError, RobotsDisallowedError
 from loupe_scan.render import PLAYWRIGHT_INSTALL_HINT, open_renderer
-from loupe_scan.report import DEFAULT_QUOTE_CHARACTERS, CheckedFinding, PageReport, page_result, quote, verdict
+from loupe_scan.report import (
+    DEFAULT_QUOTE_CHARACTERS,
+    CheckedFinding,
+    PageReport,
+    page_result,
+    quote,
+    verdict,
+    without_lone_surrogates,
+)
 from loupe_scan.report import scripts_caveat as report_scripts_caveat
 from loupe_scan.scan import Kind, ScanMode
 from loupe_scan.session import bright_data_client, endpoint_redactor, fetch_with_address, scan_html_once
@@ -635,7 +643,8 @@ def build_server(scanner: PageScanner) -> MCPServer:
     reading = ToolAnnotations(read_only_hint=True, open_world_hint=True, idempotent_hint=True)
     quote_with: Callable[[str], str] | None = None
     if settings.quote_hidden_text:
-        quote_with = lambda text: scanner.redact(quote(text, DEFAULT_QUOTE_CHARACTERS))  # noqa: E731
+        # A page's script can leave a lone surrogate in text the browser hands back, and the SDK can't send one.
+        quote_with = lambda text: without_lone_surrogates(scanner.redact(quote(text, DEFAULT_QUOTE_CHARACTERS)))  # noqa: E731
 
     @server.tool(
         name="fetch_page",
