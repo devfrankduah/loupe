@@ -150,6 +150,7 @@ loupe --render https://devfrankduah.github.io/loupe/test-page/
 - `--markdown-summary PATH` adds the summary table and the exit code to the end of PATH as Markdown. The GitHub Action uses it for the job summary.
 - `--quote-chars N` cuts quoted hidden text to N characters (default 160, 0 for no limit).
 - `--zone NAME` picks the Web Unlocker zone on the Bright Data backend (default `mcp_unlocker`).
+- `--baseline PATH` counts only findings that the baseline in PATH doesn't already hold, in the verdict and the exit code. `loupe baseline URL ... -o PATH` scans the pages and writes that file, which holds a fingerprint of each finding and never the hidden text. [docs/baselines.md](https://github.com/devfrankduah/loupe/blob/main/docs/baselines.md) has the rest.
 - `--config PATH` reads settings from PATH. Without it, loupe reads `loupe.toml`, or `[tool.loupe]` in `pyproject.toml`, from the folder it runs in, if there is one: the scan mode, `--fail-on`, private addresses, and rules for findings to leave out. Flags win over the file, and `--no-render` and `--no-allow-private-addresses` undo what it turns on. [docs/config.md](https://github.com/devfrankduah/loupe/blob/main/docs/config.md) lists the settings.
 
 On the local backend loupe asks politely. Its user agent names loupe and this repository, and it obeys robots.txt and any Crawl-delay. It gives up on a page after about 60 seconds in all, its redirects included, or more than 5 redirects. It also stops reading at 10 MB.

@@ -115,6 +115,15 @@ jobs:
           fail-on: never
           artifact-name: loupe-never
           allow-private-addresses: "true"
+      # .github/loupe-baseline-test-page.json holds every finding on the page, so none is new and the step passes.
+      - name: The blender page against a baseline of it, which passes
+        id: known
+        uses: ./
+        with:
+          urls: http://127.0.0.1:8000/test-page/
+          baseline: .github/loupe-baseline-test-page.json
+          artifact-name: loupe-known
+          allow-private-addresses: "true"
       # Chromium's sandbox needs unprivileged user namespaces, which Ubuntu 23.10 and later restrict through AppArmor.
       # The runner is thrown away after the job, so lifting that touches nothing else. The last step checks the
       # rendered page has no note saying the sandbox didn't start.
@@ -152,14 +161,16 @@ jobs:
         env:
           OUTCOMES: >-
             ${{ steps.never.outcome }} ${{ steps.never.outputs.exit-code }}
+            ${{ steps.known.outcome }} ${{ steps.known.outputs.exit-code }}
             ${{ steps.rendered.outcome }} ${{ steps.rendered.outputs.exit-code }}
             ${{ steps.missing.outcome }} ${{ steps.missing.outputs.exit-code }}
             ${{ steps.invalid.outcome }} [${{ steps.invalid.outputs.exit-code }}]
           NEVER_RESULTS: ${{ steps.never.outputs.results }}
           RENDERED_RESULTS: ${{ steps.rendered.outputs.results }}
           MISSING_RESULTS: ${{ steps.missing.outputs.results }}
+          KNOWN_RESULTS: ${{ steps.known.outputs.results }}
         run: |
-          expected="success 0 failure 1 failure 2 failure []"
+          expected="success 0 success 0 failure 1 failure 2 failure []"
           if [ "$OUTCOMES" != "$expected" ]; then
             echo "Expected outcomes and exit codes '$expected', got '$OUTCOMES'."
             exit 1
@@ -173,6 +184,7 @@ jobs:
             exit 1
           fi
           python3 -I .github/scripts/check_action_results.py "$NEVER_RESULTS" "$RENDERED_RESULTS" "$MISSING_RESULTS"
+          python3 -I -c 'import json, sys; (page,) = json.load(open(sys.argv[1])); assert page["findings"] == [] and page["known_findings"] == 10, page' "$KNOWN_RESULTS"
 
   # A separate job, because an artifact can take a moment to be listed after
   # its upload finishes, and a download in the same job can miss it.
@@ -190,8 +202,8 @@ jobs:
       - name: Check one artifact per scan, with the results in it
         run: |
           found="$(cd downloaded && ls | tr '\n' ' ')"
-          if [ "$found" != "loupe-missing loupe-never loupe-rendered " ]; then
-            echo "Expected the loupe-missing, loupe-never and loupe-rendered artifacts, found: $found"
+          if [ "$found" != "loupe-known loupe-missing loupe-never loupe-rendered " ]; then
+            echo "Expected the loupe-known, loupe-missing, loupe-never and loupe-rendered artifacts, found: $found"
             exit 1
           fi
           python3 -I .github/scripts/check_action_results.py \

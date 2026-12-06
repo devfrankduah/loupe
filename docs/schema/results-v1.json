@@ -118,6 +118,10 @@
           "$ref": "#/$defs/count",
           "description": "Findings the settings file's ignore rules took out of findings, so they aren't in the counts above. Absent from files written before it was added: treat it as 0 when it's missing."
         },
+        "known_findings": {
+          "$ref": "#/$defs/count",
+          "description": "Findings the --baseline file already held, taken out of findings so only new ones count. Absent from files written before it was added: treat it as 0 when it's missing."
+        },
         "survival": {
           "type": "object",
           "required": ["survived", "dropped", "not_compared"],

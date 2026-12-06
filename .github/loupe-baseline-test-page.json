@@ -1,0 +1,21 @@
+{
+  "loupe_baseline": 1,
+  "loupe_version": "0.5.0",
+  "pages": {
+    "http://127.0.0.1:8000/test-page/": {
+      "scan_mode": "static",
+      "findings": {
+        "03321e0c1ffa5d51715558a6934d6d36bf1151e789ad546421b9a43db0957908": 1,
+        "43f53dc5f64c009dfb7499e751787eb5ad9a1a529e402775f522fe28dbb77a60": 1,
+        "5a3a70f1f00b74ef438cad259b1a0167f97efd0af2d3bce683059767207c96cd": 1,
+        "6394d97cc947a75107a8d917daf1da18fb0fc080e81ced6c2808642deda44698": 1,
+        "8d2d9a7bd6205af68260ef765087f2e5abadf208ff03d7ff2a9411cddfce2338": 1,
+        "9671693832700729dd9efb3f3c150437b267b3dc8ceafcb703a56980e875a764": 1,
+        "9c8a641e616c164d9e0621d6f671a6097d4251a91773b03bc32668c429c5a719": 1,
+        "ad0475df87189cea104adf41c01a6843d7e0a0ab896cf1daf234de12a98f077e": 1,
+        "d3d5933b10cfba3282df32d2c8ce91c21e1b34e09394ed24808e1ea606a85d96": 1,
+        "ec386525095f05ee2970a7514ed25369b8c9957636feb81ec03e892cfbec6be5": 1
+      }
+    }
+  }
+}

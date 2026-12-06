@@ -12,6 +12,7 @@ from pathlib import Path
 
 from loupe_scan._version import __version__
 from loupe_scan.backend import Backend
+from loupe_scan.baseline import Baseline, BaselineError, apply_baseline, baseline_note, load_baseline, write_baseline
 from loupe_scan.config import Config, ConfigError, apply_ignore_rules, load_config
 from loupe_scan.errors import SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, TOKEN_ENVIRONMENT_VARIABLE
@@ -54,18 +55,25 @@ def _non_negative_int(value: str) -> int:
     return number
 
 
-def _build_parser(config: Config = Config()) -> argparse.ArgumentParser:
+def _build_parser(config: Config = Config(), *, recording: bool = False) -> argparse.ArgumentParser:
+    """The options for loupe's scans, or with recording, for loupe baseline, which scans pages and writes a baseline."""
     parser = argparse.ArgumentParser(
-        prog="loupe",
-        description="Flag text that readers can't see but an AI agent reading the page would.",
+        prog="loupe baseline" if recording else "loupe",
+        description=(
+            "Scan pages and record their findings, as fingerprints, in a baseline file for --baseline."
+            if recording
+            else "Flag text that readers can't see but an AI agent reading the page would."
+        ),
         # Raw, so the report command stays on one line however wide the terminal is.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "To turn results files written with --json-output into one HTML page:\n"
             "  loupe report RESULTS [RESULTS ...] -o PATH\n"
+            "To record the findings now, so --baseline counts only new ones later:\n"
+            "  loupe baseline URL [URL ...] -o loupe-baseline.json\n"
             "To serve loupe's tools to an agent over MCP (needs the mcp extra):\n"
             "  loupe mcp\n"
-            "See loupe report --help and loupe mcp --help."
+            "See loupe report --help, loupe baseline --help and loupe mcp --help."
         ),
     )
     parser.add_argument("urls", nargs="*", metavar="url", help="page to fetch and scan")
@@ -94,23 +102,6 @@ def _build_parser(config: Config = Config()) -> argparse.ArgumentParser:
             "where pages are loaded from: local (this machine, no account needed) or brightdata "
             f"(Bright Data's APIs). Default: brightdata when {TOKEN_ENVIRONMENT_VARIABLE} or "
             f"{BROWSER_ENDPOINT_VARIABLE} is set, local otherwise"
-        ),
-    )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="print the results as a JSON array instead of text, in the format described in docs/json.md",
-    )
-    parser.add_argument(
-        "--json-output", type=Path, metavar="PATH", help="also write the results as JSON to PATH, in the same format"
-    )
-    parser.add_argument(
-        "--markdown-summary",
-        type=Path,
-        metavar="PATH",
-        help=(
-            "also add the summary table and exit code to PATH as Markdown, appending to what's there, "
-            "such as a CI job summary"
         ),
     )
     parser.add_argument(
@@ -150,25 +141,6 @@ def _build_parser(config: Config = Config()) -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--quote-chars",
-        type=_non_negative_int,
-        default=DEFAULT_QUOTE_CHARACTERS,
-        metavar="N",
-        help=f"cut quoted hidden text to N characters, 0 for no limit (default: {DEFAULT_QUOTE_CHARACTERS})",
-    )
-    parser.add_argument(
-        "--fail-on",
-        type=FailOn,
-        choices=list(FailOn),
-        default=FailOn.INSTRUCTIONS if config.fail_on is None else config.fail_on,
-        metavar="{instructions,hidden,never}",
-        help=(
-            "which findings make loupe exit 1: instructions (hidden text worded like an instruction to an AI), "
-            "hidden (any hidden text) or never (default: instructions, unless the settings file says otherwise). "
-            "A page that couldn't be scanned always exits 2"
-        ),
-    )
-    parser.add_argument(
         "--config",
         type=Path,
         metavar="PATH",
@@ -177,6 +149,59 @@ def _build_parser(config: Config = Config()) -> argparse.ArgumentParser:
             "flags given here win over the file. docs/config.md lists the settings"
         ),
     )
+    if recording:
+        parser.add_argument(
+            "-o", "--output", type=Path, required=True, metavar="PATH", help="the baseline file to write"
+        )
+    else:
+        parser.add_argument(
+            "--json",
+            action="store_true",
+            help="print the results as a JSON array instead of text, in the format described in docs/json.md",
+        )
+        parser.add_argument(
+            "--json-output",
+            type=Path,
+            metavar="PATH",
+            help="also write the results as JSON to PATH, in the same format",
+        )
+        parser.add_argument(
+            "--markdown-summary",
+            type=Path,
+            metavar="PATH",
+            help=(
+                "also add the summary table and exit code to PATH as Markdown, appending to what's there, "
+                "such as a CI job summary"
+            ),
+        )
+        parser.add_argument(
+            "--quote-chars",
+            type=_non_negative_int,
+            default=DEFAULT_QUOTE_CHARACTERS,
+            metavar="N",
+            help=f"cut quoted hidden text to N characters, 0 for no limit (default: {DEFAULT_QUOTE_CHARACTERS})",
+        )
+        parser.add_argument(
+            "--fail-on",
+            type=FailOn,
+            choices=list(FailOn),
+            default=FailOn.INSTRUCTIONS if config.fail_on is None else config.fail_on,
+            metavar="{instructions,hidden,never}",
+            help=(
+                "which findings make loupe exit 1: instructions (hidden text worded like an instruction to an AI), "
+                "hidden (any hidden text) or never (default: instructions, unless the settings file says otherwise). "
+                "A page that couldn't be scanned always exits 2"
+            ),
+        )
+        parser.add_argument(
+            "--baseline",
+            type=Path,
+            metavar="PATH",
+            help=(
+                "count only findings the baseline in PATH, written by loupe baseline, doesn't already hold, in the "
+                "verdict and the exit code"
+            ),
+        )
     parser.add_argument("--version", action="version", version=f"loupe {__version__}")
     return parser
 
@@ -329,15 +354,25 @@ def mcp_main(argv: Sequence[str]) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     raw_arguments = list(sys.argv[1:] if argv is None else argv)
-    # A page URL always starts with a scheme, so a bare "report" or "mcp" can only be the subcommand.
+    # A page URL always starts with a scheme, so a bare "report", "mcp" or "baseline" can only be the subcommand.
     if raw_arguments[:1] == ["report"]:
         return report_main(raw_arguments[1:])
     if raw_arguments[:1] == ["mcp"]:
         return mcp_main(raw_arguments[1:])
+    recording = raw_arguments[:1] == ["baseline"]
+    if recording:
+        raw_arguments = raw_arguments[1:]
     config = _load_config(raw_arguments)
     if config is None:
         return EXIT_USAGE
-    arguments = _build_parser(config).parse_args(raw_arguments)
+    arguments = _build_parser(config, recording=recording).parse_args(raw_arguments)
+    baseline: Baseline | None = None
+    if not recording and arguments.baseline is not None:
+        try:
+            baseline = load_baseline(arguments.baseline)
+        except BaselineError as error:
+            _note(str(error))
+            return EXIT_USAGE
     html: str | None = None
     if arguments.html_file is not None:
         urls = _html_file_url(arguments)
@@ -364,8 +399,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     def report(page: PageReport) -> None:
         page = apply_ignore_rules(page, config.ignore)
+        if baseline is not None:
+            note = baseline_note(page, baseline)
+            if note is not None:
+                _note(printable(note))
+            page = apply_baseline(page, baseline)
         pages.append(page)
-        if not arguments.json:
+        if not recording and not arguments.json:
             print(scrub(render_text(page, arguments.quote_chars)), flush=True)
             print()
 
@@ -382,8 +422,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SetupError as error:
         message = scrub(f"loupe couldn't scan: {error}")
         print(scrub(f"loupe: {error}"), file=sys.stderr)
-        _append_markdown(arguments.markdown_summary, f"### loupe\n\n{printable(message)}\n")
+        if not recording:
+            _append_markdown(arguments.markdown_summary, f"### loupe\n\n{printable(message)}\n")
         return EXIT_USAGE
+    if recording:
+        return _record_baseline(arguments.output, pages)
     if len(pages) > 1 and not arguments.json:
         print(scrub(summary_table(pages)), flush=True)
 
@@ -406,6 +449,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not _append_markdown(arguments.markdown_summary, scrub(summary_markdown(pages, f"Exit {code}: {reason}."))):
         return EXIT_USAGE
     return code
+
+
+def _record_baseline(path: Path, pages: Sequence[PageReport]) -> int:
+    """Write the baseline for pages to path, unless a page couldn't be scanned. The exit code, after saying what
+    happened. A page whose markdown couldn't be compared still counts: fingerprints don't depend on the markdown."""
+    unscanned = [page for page in pages if page.html_error is not None]
+    if unscanned:
+        _note(
+            f"not writing {path}: {_count_pages(len(unscanned))} couldn't be scanned, and a baseline without "
+            "their findings would count them all as new later"
+        )
+        return EXIT_ERROR
+    try:
+        write_baseline(path, pages)
+    except OSError as error:
+        _note(f"could not write {path}: {error.strerror or error}")
+        return EXIT_USAGE
+    findings = sum(len(page.findings) for page in pages)
+    print(f"wrote {path}: {findings:,} finding{'' if findings == 1 else 's'} on {_count_pages(len(pages))}")
+    return EXIT_OK
 
 
 def _append_markdown(path: Path | None, markdown: str) -> bool:

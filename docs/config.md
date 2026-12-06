@@ -50,7 +50,7 @@ A rule needs at least one of `kind`, `tag`, `url` or `text`, since a rule with n
 
 A finding a rule leaves out isn't in the verdict, the counts or the JSON's `findings`, and it can't change the exit code. Each page still says how many were left out: the verdict adds a sentence, the text output a line reading `ignored by the settings file`, and the JSON has `ignored_findings`.
 
-Keep rules narrow. A broad one, such as every comment on the site, also hides the next comment that tells an agent to do something. Rules suit hidden text you've decided is fine wherever it turns up, such as your own meta descriptions.
+Keep rules narrow. A broad one, such as every comment on the site, also hides the next comment that tells an agent to do something. Rules suit hidden text you've decided is fine wherever it turns up, such as your own meta descriptions. To accept the findings a page has today and hear only about new ones, record a [baseline](baselines.md) instead.
 
 ## In the GitHub Action
 

@@ -96,6 +96,8 @@ class PageReport:
     needs_browser: tuple[Signal, ...] = ()
     # Findings the settings file's ignore rules took out of findings.
     ignored_findings: int = 0
+    # Findings a --baseline file already held, taken out of findings so only new ones count.
+    known_findings: int = 0
 
     @property
     def instruction_like(self) -> list[CheckedFinding]:
@@ -239,6 +241,7 @@ def page_to_dict(page: PageReport, quote_limit: int = DEFAULT_QUOTE_CHARACTERS) 
         "counts_by_kind": page.count_by_kind(),
         "instruction_like_count": len(page.instruction_like),
         "ignored_findings": page.ignored_findings,
+        "known_findings": page.known_findings,
         "survival": page.survival_counts(),
         "stylesheet_check": None if page.stylesheet_check is None else page.stylesheet_check.to_dict(),
         "rendering": _rendering_to_dict(page, quote_limit),
@@ -326,11 +329,9 @@ def verdict(page: PageReport) -> str:
     if page.html_error is not None:
         failure = FailureKind.FETCH if page.failure is None else page.failure
         return f"Not scanned: {failure.summary}. The details are below."
-    ignored = _count(page.ignored_findings, "piece", "pieces")
+    left_out = _left_out(page)
     if not page.findings:
-        if page.ignored_findings:
-            return f"No hidden text found, apart from {ignored} the settings file's ignore rules leave out."
-        return "No hidden text found."
+        return f"No hidden text found, apart from {' and '.join(left_out)}." if left_out else "No hidden text found."
     characters = sum(len(item.finding.text) for item in page.findings)
     total = (
         f"{_count(len(page.findings), 'piece', 'pieces')} of hidden text in all, "
@@ -340,8 +341,18 @@ def verdict(page: PageReport) -> str:
         total += ". The markdown wasn't checked."
     else:
         total += f", {page.survival_counts()['survived']:,} of them in the markdown."
-    left_out = f" The settings file's ignore rules left out {ignored} more." if page.ignored_findings else ""
-    return f"{_instruction_sentence(page)} {total}{left_out}"
+    more = f" Left out: {' and '.join(left_out)}." if left_out else ""
+    return f"{_instruction_sentence(page)} {total}{more}"
+
+
+def _left_out(page: PageReport) -> list[str]:
+    """What the verdict leaves out of its counts, as phrases: findings a baseline already held, or rules ignored."""
+    phrases = []
+    if page.known_findings:
+        phrases.append(f"{_count(page.known_findings, 'piece', 'pieces')} the baseline already holds")
+    if page.ignored_findings:
+        phrases.append(f"{_count(page.ignored_findings, 'piece', 'pieces')} the settings file's ignore rules leave out")
+    return phrases
 
 
 _UNSCANNED_RESULTS: Final[dict[FailureKind, str]] = {
@@ -443,6 +454,8 @@ def _text_lines(page: PageReport, quote_limit: int) -> list[str]:
 
     kinds = ", ".join(f"{kind} {count}" for kind, count in page.count_by_kind().items()) or "none"
     lines.append(f"  findings: {len(page.findings)} ({kinds})")
+    if page.known_findings:
+        lines.append(f"  already in the baseline: {page.known_findings}")
     if page.ignored_findings:
         lines.append(f"  ignored by the settings file: {page.ignored_findings}")
     survival = page.survival_counts()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -105,7 +106,7 @@ def test_a_step_allowed_to_fail_has_its_outcome_checked_by_a_later_step() -> Non
 def test_the_action_takes_the_inputs_the_docs_list() -> None:
     action = ACTION.read_text(encoding="utf-8")
     inputs = _section_keys(action, "inputs")
-    assert inputs == ["urls", "render", "fail-on", "backend", "artifact-name", "allow-private-addresses"]
+    assert inputs == ["urls", "render", "fail-on", "backend", "artifact-name", "allow-private-addresses", "baseline"]
     documented = re.findall(r"^\| `([a-z-]+)` \|", CI_DOCS.read_text(encoding="utf-8"), re.MULTILINE)
     assert set(inputs) | set(_section_keys(action, "outputs")) == set(documented)
 
@@ -149,6 +150,30 @@ def test_the_action_passes_render_and_private_addresses_both_ways_so_a_settings_
     assert "then arguments+=(--render); else arguments+=(--no-render); fi" in scan
     assert "arguments+=(--allow-private-addresses)" in scan and "arguments+=(--no-allow-private-addresses)" in scan
     assert '--fail-on "$LOUPE_FAIL_ON"' in scan
+
+
+def test_the_action_passes_a_baseline_as_one_argument_only_when_given_one() -> None:
+    (scan,) = [script for script in _run_scripts(ACTION.read_text(encoding="utf-8")) if "--urls-file" in script]
+    assert 'if [ -n "$LOUPE_BASELINE" ]; then arguments+=("--baseline=$LOUPE_BASELINE"); fi' in scan
+
+
+def test_the_baseline_ci_checks_the_action_with_holds_the_test_page_as_it_scans_today() -> None:
+    # If the test page changes, run: loupe baseline http://127.0.0.1:8000/test-page/ --allow-private-addresses
+    # -o .github/loupe-baseline-test-page.json, with docs/ served on that port.
+    from loupe_scan.baseline import baseline_document
+    from loupe_scan.session import ScanSession, ScanSettings
+
+    from .fixture_site import serve_fixtures
+
+    committed = json.loads((ROOT / ".github" / "loupe-baseline-test-page.json").read_text(encoding="utf-8"))
+    with (
+        serve_fixtures(ROOT / "docs") as site,
+        ScanSession(ScanSettings(allow_private=True), environment={}, on_note=lambda note: None) as session,
+    ):
+        page = session.scan(f"{site.base_url}/test-page/")
+    made = baseline_document([page])["pages"]
+    assert isinstance(made, dict)
+    assert committed["pages"] == {"http://127.0.0.1:8000/test-page/": made[f"{site.base_url}/test-page/"]}
 
 
 def test_the_action_adds_its_summary_to_the_job_summary() -> None:

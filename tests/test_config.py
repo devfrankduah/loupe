@@ -133,7 +133,7 @@ def test_ignored_findings_leave_the_results_and_are_counted_in_the_verdict_text_
     ignored = apply_ignore_rules(page, [IgnoreRule(kind=Kind.META)])
     assert [item.finding.kind for item in ignored.findings] == [Kind.COMMENT]
     assert ignored.ignored_findings == 1
-    assert verdict(ignored).endswith("The settings file's ignore rules left out 1 piece more.")
+    assert verdict(ignored).endswith(" Left out: 1 piece the settings file's ignore rules leave out.")
     assert "  ignored by the settings file: 1" in render_text(ignored)
     assert page_to_dict(ignored)["ignored_findings"] == 1
     everything = apply_ignore_rules(page, [IgnoreRule(kind=Kind.META), IgnoreRule(kind=Kind.COMMENT)])

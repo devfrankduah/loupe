@@ -58,6 +58,7 @@ The steps are the same as above. A site with neither can run the scan on a `sche
 | `backend` | `auto` | `local`, `brightdata`, or `auto`, which uses Bright Data when its credentials are set and the runner otherwise. |
 | `artifact-name` | `loupe-results` | The name the JSON results are uploaded under. Give each loupe step in a job its own. |
 | `allow-private-addresses` | `false` | `true` lets loupe scan pages on private, loopback and other non-public addresses, such as a site the job builds and serves on `localhost`. With `false` they're refused, so a page can't send loupe to the runner's own network. |
+| `baseline` | (none) | The path of a baseline file that `loupe baseline` wrote, such as `loupe-baseline.json` in the repository the job checked out. Findings it already holds don't count toward `fail-on`, so the step fails only on new ones. [baselines.md](baselines.md) says how to make one. |
 
 ## Outputs
 

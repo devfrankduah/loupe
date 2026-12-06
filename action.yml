@@ -29,6 +29,11 @@ inputs:
       true to let loupe scan pages on private, loopback and other non-public addresses, such as a site the job
       serves on localhost. false refuses them, so a page can't send loupe to the runner's own network.
     default: "false"
+  baseline:
+    description: >-
+      The path of a baseline file that loupe baseline wrote, such as loupe-baseline.json in the repository the job
+      checked out. Findings it already holds don't count toward fail-on, so the step fails only on new ones.
+    default: ""
 
 outputs:
   exit-code:
@@ -111,6 +116,7 @@ runs:
         LOUPE_FAIL_ON: ${{ inputs.fail-on }}
         LOUPE_BACKEND: ${{ inputs.backend }}
         LOUPE_ALLOW_PRIVATE: ${{ inputs.allow-private-addresses }}
+        LOUPE_BASELINE: ${{ inputs.baseline }}
       run: |
         set -uo pipefail
         python="$RUNNER_TEMP/loupe-venv/bin/python"
@@ -129,6 +135,8 @@ runs:
         else
           arguments+=(--no-allow-private-addresses)
         fi
+        # One argument, so a path that starts with a dash can't be read as an option.
+        if [ -n "$LOUPE_BASELINE" ]; then arguments+=("--baseline=$LOUPE_BASELINE"); fi
         echo "results=$out/results.json" >> "$GITHUB_OUTPUT"
         # The output quotes text from the pages, so the runner stops reading
         # workflow commands in it until loupe is done.
