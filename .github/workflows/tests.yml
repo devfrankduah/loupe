@@ -250,3 +250,55 @@ jobs:
           fi
           python3 -I .github/scripts/check_action_results.py \
             downloaded/loupe-never/results.json downloaded/loupe-rendered/results.json downloaded/loupe-missing/results.json
+
+  # Builds both images from this checkout and scans the blender page with each, served in the job. The rendered scan
+  # runs as docs/docker.md says to, with docker/seccomp.json and nothing else, so the check fails if that stops being
+  # enough for Chromium's sandbox to start.
+  docker:
+    name: Docker images, against the test page served in the job
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check that no Bright Data credentials are set
+        run: |
+          if [ -n "${BRIGHTDATA_API_TOKEN:-}${BRIGHTDATA_BROWSER_WSS:-}" ]; then
+            echo "Bright Data credentials are set, but the image test must run without them."
+            exit 1
+          fi
+      - name: Build both images
+        run: |
+          docker build --target slim --tag loupe:slim .
+          docker build --tag loupe:full .
+      - name: Serve the test page from this job
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory docs > /dev/null 2>&1 &
+          for _ in $(seq 100); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8000/test-page/; then exit 0; fi
+            sleep 0.1
+          done
+          echo "The test page server didn't start."
+          exit 1
+      # --network host lets each container reach the server on the runner's 127.0.0.1.
+      - name: Check each image's version and scans, and that the slim image can't render
+        run: |
+          version="$(python3 -I -c 'import runpy; print(runpy.run_path("src/loupe_scan/_version.py")["__version__"])')"
+          page=http://127.0.0.1:8000/test-page/
+          for image in loupe:slim loupe:full; do
+            if [ "$(docker run --rm "$image" --version)" != "loupe $version" ]; then
+              echo "$image doesn't say it's loupe $version."
+              exit 1
+            fi
+            docker run --rm --network host "$image" --allow-private-addresses --fail-on never --json "$page" > "markup-${image#loupe:}.json"
+          done
+          docker run --rm --network host --security-opt seccomp=docker/seccomp.json loupe:full --render --allow-private-addresses --fail-on never --json "$page" > rendered.json
+          if docker run --rm --network host loupe:slim --render --allow-private-addresses "$page" 2> slim-render.txt; then
+            echo "The slim image rendered a page, but it has no browser."
+            exit 1
+          fi
+          if ! grep -qF "Rendered scans need Playwright" slim-render.txt; then
+            echo "The slim image's attempt to render didn't fail with loupe's message saying what to install:"
+            cat slim-render.txt
+            exit 1
+          fi
+          python3 -I .github/scripts/check_docker_results.py markup-slim.json markup-full.json rendered.json

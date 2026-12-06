@@ -5,14 +5,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import pytest
+
+from loupe_scan.render import UNSANDBOXED_NOTE, RenderSetupError, open_renderer
 
 ROOT = Path(__file__).parent.parent
 DOCKERFILE = ROOT / "Dockerfile"
 DOCKERIGNORE = ROOT / ".dockerignore"
 SECCOMP = ROOT / "docker" / "seccomp.json"
+TESTS_WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
+CHECK_RESULTS = ROOT / ".github" / "scripts" / "check_docker_results.py"
 # SHA-256 of seccomp/default.json in moby/profiles at the tag seccomp/v0.3.0, Docker's default profile, which
 # docker/seccomp.json is with one rule added. Taking a newer default means changing this and the rule's comment.
 DOCKER_DEFAULT_PROFILE_SHA256 = "6416b47770785a41ac59073cdc77d9fe98517df2799dc83ef207e622de3053f6"
@@ -192,3 +201,123 @@ def test_the_added_rule_allows_only_what_chromiums_sandbox_needs() -> None:
     # them. The default profile allows chroot only to a container with CAP_SYS_CHROOT, which --cap-drop ALL removes.
     assert added["names"] == ["chroot", "clone", "unshare"]
     assert "seccomp/v0.3.0" in str(added["comment"])
+
+
+# CI's docker job
+
+
+def _job(workflow: Path, name: str) -> str:
+    text = workflow.read_text(encoding="utf-8")
+    start = text.index(f"\n  {name}:\n")
+    following = re.search(r"\n  [\w-]+:\n", text[start + 1 :])
+    return text[start : start + 1 + following.start()] if following else text[start:]
+
+
+def test_ci_builds_both_images_from_the_checkout_and_checks_the_version_each_reports() -> None:
+    job = _job(TESTS_WORKFLOW, "docker")
+    assert "docker build --target slim --tag loupe:slim .\n" in job
+    assert "docker build --tag loupe:full .\n" in job
+    assert 'runpy.run_path("src/loupe_scan/_version.py")["__version__"]' in job
+    assert 'if [ "$(docker run --rm "$image" --version)" != "loupe $version" ]; then' in job
+
+
+def test_ci_scans_the_test_page_with_each_image_and_renders_it_as_the_docs_say_to() -> None:
+    job = _job(TESTS_WORKFLOW, "docker")
+    assert "for image in loupe:slim loupe:full; do" in job
+    assert (
+        'docker run --rm --network host "$image" --allow-private-addresses --fail-on never --json "$page" '
+        '> "markup-${image#loupe:}.json"'
+    ) in job
+    assert (
+        "docker run --rm --network host --security-opt seccomp=docker/seccomp.json loupe:full --render "
+        '--allow-private-addresses --fail-on never --json "$page" > rendered.json'
+    ) in job
+    assert "python3 -I .github/scripts/check_docker_results.py markup-slim.json markup-full.json rendered.json" in job
+    # Each of these would let the sandbox start, or let the scan pass without it, by giving away far more than the
+    # profile does, or by changing the runner rather than the container.
+    for weakening in (
+        "--privileged",
+        "unconfined",
+        "--cap-add",
+        "--no-sandbox",
+        "--ipc",
+        "--pid",
+        "apparmor",
+        "sysctl",
+    ):
+        assert weakening not in job, weakening
+
+
+def test_ci_expects_the_slim_image_to_refuse_to_render_with_loupes_own_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    phrase = "Rendered scans need Playwright"
+    assert f'if ! grep -qF "{phrase}" slim-render.txt; then' in _job(TESTS_WORKFLOW, "docker")
+    # As in the slim image, where Playwright isn't installed.
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
+    with pytest.raises(RenderSetupError) as raised, open_renderer(None):
+        pass
+    assert str(raised.value).startswith(phrase)
+
+
+def _check_results(*paths: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-I", str(CHECK_RESULTS), *map(str, paths)], capture_output=True, text=True)
+
+
+def test_the_check_ci_runs_on_the_images_results_passes_on_results_made_here(tmp_path: Path) -> None:
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        try:
+            playwright.chromium.launch(headless=True).close()
+        except PlaywrightError as error:
+            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
+
+    from loupe_scan import cli
+
+    from .fixture_site import serve_fixtures
+
+    markup, rendered = tmp_path / "markup.json", tmp_path / "rendered.json"
+    with serve_fixtures(ROOT / "docs") as site:
+        page = f"{site.base_url}/test-page/"
+        for path, mode in ((markup, []), (rendered, ["--render"])):
+            arguments = [page, *mode, "--allow-private-addresses", "--fail-on", "never", "--json-output", str(path)]
+            assert cli.main(arguments) == 0
+    if UNSANDBOXED_NOTE in rendered.read_text(encoding="utf-8") and os.environ.get("LOUPE_TEST_REQUIRE_SANDBOX") != "1":
+        pytest.skip("Chromium's sandbox didn't start here, and the check fails a page rendered without it")
+    result = _check_results(markup, markup, rendered)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "The images' results match the test page.\n"
+
+
+def _page(scan_mode: str, findings: int, instruction_like: int, notes: list[str]) -> list[dict[str, object]]:
+    page: dict[str, object] = {
+        "scan_mode": scan_mode,
+        "findings": [{}] * findings,
+        "instruction_like_count": instruction_like,
+    }
+    if scan_mode == "rendered":
+        page["rendering"] = {"notes": notes}
+    return [page]
+
+
+@pytest.mark.parametrize(
+    ("markup", "rendered", "passes"),
+    [
+        (_page("static", 10, 5, []), _page("rendered", 11, 6, []), True),
+        (_page("static", 10, 5, []), _page("rendered", 11, 6, [UNSANDBOXED_NOTE]), False),
+        (_page("static", 10, 4, []), _page("rendered", 11, 6, []), False),
+        (_page("static", 9, 5, []), _page("rendered", 11, 6, []), False),
+        (_page("static", 10, 5, []), _page("rendered", 11, 5, []), False),
+        (_page("rendered", 10, 5, []), _page("rendered", 11, 6, []), False),
+        (_page("static", 10, 5, []), _page("static", 11, 6, []), False),
+        (_page("static", 10, 5, []) * 2, _page("rendered", 11, 6, []), False),
+    ],
+)
+def test_the_check_ci_runs_fails_on_any_total_but_the_ground_truths_or_on_any_note(
+    tmp_path: Path, markup: list[dict[str, object]], rendered: list[dict[str, object]], passes: bool
+) -> None:
+    markup_path, rendered_path = tmp_path / "markup.json", tmp_path / "rendered.json"
+    markup_path.write_text(json.dumps(markup), encoding="utf-8")
+    rendered_path.write_text(json.dumps(rendered), encoding="utf-8")
+    assert (_check_results(markup_path, rendered_path).returncode == 0) is passes
