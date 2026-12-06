@@ -94,6 +94,8 @@ class PageReport:
     markdown: str | None = field(default=None, repr=False)
     # What on the page only a browser can judge, from a markup scan; empty for a rendered scan.
     needs_browser: tuple[Signal, ...] = ()
+    # Findings the settings file's ignore rules took out of findings.
+    ignored_findings: int = 0
 
     @property
     def instruction_like(self) -> list[CheckedFinding]:
@@ -236,6 +238,7 @@ def page_to_dict(page: PageReport, quote_limit: int = DEFAULT_QUOTE_CHARACTERS) 
         "markdown_error": page.markdown_error,
         "counts_by_kind": page.count_by_kind(),
         "instruction_like_count": len(page.instruction_like),
+        "ignored_findings": page.ignored_findings,
         "survival": page.survival_counts(),
         "stylesheet_check": None if page.stylesheet_check is None else page.stylesheet_check.to_dict(),
         "rendering": _rendering_to_dict(page, quote_limit),
@@ -323,7 +326,10 @@ def verdict(page: PageReport) -> str:
     if page.html_error is not None:
         failure = FailureKind.FETCH if page.failure is None else page.failure
         return f"Not scanned: {failure.summary}. The details are below."
+    ignored = _count(page.ignored_findings, "piece", "pieces")
     if not page.findings:
+        if page.ignored_findings:
+            return f"No hidden text found, apart from {ignored} the settings file's ignore rules leave out."
         return "No hidden text found."
     characters = sum(len(item.finding.text) for item in page.findings)
     total = (
@@ -334,7 +340,8 @@ def verdict(page: PageReport) -> str:
         total += ". The markdown wasn't checked."
     else:
         total += f", {page.survival_counts()['survived']:,} of them in the markdown."
-    return f"{_instruction_sentence(page)} {total}"
+    left_out = f" The settings file's ignore rules left out {ignored} more." if page.ignored_findings else ""
+    return f"{_instruction_sentence(page)} {total}{left_out}"
 
 
 _UNSCANNED_RESULTS: Final[dict[FailureKind, str]] = {
@@ -436,6 +443,8 @@ def _text_lines(page: PageReport, quote_limit: int) -> list[str]:
 
     kinds = ", ".join(f"{kind} {count}" for kind, count in page.count_by_kind().items()) or "none"
     lines.append(f"  findings: {len(page.findings)} ({kinds})")
+    if page.ignored_findings:
+        lines.append(f"  ignored by the settings file: {page.ignored_findings}")
     survival = page.survival_counts()
     lines.append(
         f"  in markdown: {survival['survived']}, not in markdown: {survival['dropped']}, "

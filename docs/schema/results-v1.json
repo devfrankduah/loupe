@@ -114,6 +114,10 @@
           "$ref": "#/$defs/count",
           "description": "Findings worded like instructions to an AI, the ones --fail-on instructions counts."
         },
+        "ignored_findings": {
+          "$ref": "#/$defs/count",
+          "description": "Findings the settings file's ignore rules took out of findings, so they aren't in the counts above. Absent from files written before it was added: treat it as 0 when it's missing."
+        },
         "survival": {
           "type": "object",
           "required": ["survived", "dropped", "not_compared"],

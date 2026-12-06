@@ -144,6 +144,13 @@ def test_every_action_is_pinned_to_a_commit_with_its_release_in_a_comment() -> N
     assert pinned == 12
 
 
+def test_the_action_passes_render_and_private_addresses_both_ways_so_a_settings_file_cant_turn_them_on() -> None:
+    (scan,) = [script for script in _run_scripts(ACTION.read_text(encoding="utf-8")) if "--urls-file" in script]
+    assert "then arguments+=(--render); else arguments+=(--no-render); fi" in scan
+    assert "arguments+=(--allow-private-addresses)" in scan and "arguments+=(--no-allow-private-addresses)" in scan
+    assert '--fail-on "$LOUPE_FAIL_ON"' in scan
+
+
 def test_the_action_adds_its_summary_to_the_job_summary() -> None:
     (scan,) = [script for script in _run_scripts(ACTION.read_text(encoding="utf-8")) if "--urls-file" in script]
     assert 'arguments+=(--markdown-summary "$GITHUB_STEP_SUMMARY")' in scan
@@ -226,7 +233,9 @@ def _requirements(names: list[str]) -> list[tuple[str, str]]:
     from packaging.requirements import Requirement
 
     parsed = [Requirement(text) for text in names]
-    return [(re.sub(r"[-_.]+", "-", requirement.name).lower(), str(requirement.specifier)) for requirement in parsed]
+    # The action runs loupe on Python 3.13, so a requirement only older Pythons install never reaches its locks.
+    applies = [item for item in parsed if item.marker is None or item.marker.evaluate({"python_version": "3.13"})]
+    return [(re.sub(r"[-_.]+", "-", requirement.name).lower(), str(requirement.specifier)) for requirement in applies]
 
 
 def _declared(array: str) -> list[str]:

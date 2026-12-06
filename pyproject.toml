@@ -39,6 +39,8 @@ dependencies = [
     "protego>=0.4",
     # The local backend's markdown, an approximation of what agent tools produce.
     "markdownify>=1.2",
+    # Reads the settings file on Python 3.10. Python 3.11 and later have it built in, as tomllib.
+    "tomli>=1.1; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]

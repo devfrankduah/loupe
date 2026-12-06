@@ -120,9 +120,15 @@ runs:
         arguments=(--urls-file "$out/urls.txt" --json-output "$out/results.json" --fail-on "$LOUPE_FAIL_ON")
         # The job summary gets a table of each page's result and counts, and the exit code.
         arguments+=(--markdown-summary "$GITHUB_STEP_SUMMARY")
-        if [ "$LOUPE_RENDER" = true ]; then arguments+=(--render); fi
+        # Both ways, so a settings file in the workspace can't turn on what the inputs leave off: render needs the
+        # browser this action installs only when its input is true. The file's ignore rules still apply.
+        if [ "$LOUPE_RENDER" = true ]; then arguments+=(--render); else arguments+=(--no-render); fi
         if [ "$LOUPE_BACKEND" != auto ]; then arguments+=(--backend "$LOUPE_BACKEND"); fi
-        if [ "$LOUPE_ALLOW_PRIVATE" = true ]; then arguments+=(--allow-private-addresses); fi
+        if [ "$LOUPE_ALLOW_PRIVATE" = true ]; then
+          arguments+=(--allow-private-addresses)
+        else
+          arguments+=(--no-allow-private-addresses)
+        fi
         echo "results=$out/results.json" >> "$GITHUB_OUTPUT"
         # The output quotes text from the pages, so the runner stops reading
         # workflow commands in it until loupe is done.

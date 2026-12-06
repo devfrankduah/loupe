@@ -12,6 +12,7 @@ from pathlib import Path
 
 from loupe_scan._version import __version__
 from loupe_scan.backend import Backend
+from loupe_scan.config import Config, ConfigError, apply_ignore_rules, load_config
 from loupe_scan.errors import SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, TOKEN_ENVIRONMENT_VARIABLE
 from loupe_scan.local_fetch import decode_html
@@ -53,7 +54,7 @@ def _non_negative_int(value: str) -> int:
     return number
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser(config: Config = Config()) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="loupe",
         description="Flag text that readers can't see but an AI agent reading the page would.",
@@ -122,11 +123,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--render",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=bool(config.render),
         help=(
             "load each page in Chromium and check what actually shows, scrolling to the bottom; the "
             f"brightdata backend uses the Browser API endpoint in {BROWSER_ENDPOINT_VARIABLE} if it's set, "
-            "and local Chromium otherwise"
+            "and local Chromium otherwise. --no-render reads the markup only, whatever the settings file says"
         ),
     )
     parser.add_argument(
@@ -139,10 +141,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--allow-private-addresses",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=bool(config.allow_private_addresses),
         help=(
             "let the local backend and local Chromium fetch private, loopback and other non-public addresses, "
-            "such as this machine or its network. Only for pages you trust, such as your own site served locally"
+            "such as this machine or its network. Only for pages you trust, such as your own site served locally. "
+            "--no-allow-private-addresses refuses them, whatever the settings file says"
         ),
     )
     parser.add_argument(
@@ -156,16 +160,45 @@ def _build_parser() -> argparse.ArgumentParser:
         "--fail-on",
         type=FailOn,
         choices=list(FailOn),
-        default=FailOn.INSTRUCTIONS,
+        default=FailOn.INSTRUCTIONS if config.fail_on is None else config.fail_on,
         metavar="{instructions,hidden,never}",
         help=(
             "which findings make loupe exit 1: instructions (hidden text worded like an instruction to an AI), "
-            "hidden (any hidden text) or never (default: instructions). A page that couldn't be scanned "
-            "always exits 2"
+            "hidden (any hidden text) or never (default: instructions, unless the settings file says otherwise). "
+            "A page that couldn't be scanned always exits 2"
+        ),
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        metavar="PATH",
+        help=(
+            f"read settings from PATH instead of {_settings_files()} in the current folder; "
+            "flags given here win over the file. docs/config.md lists the settings"
         ),
     )
     parser.add_argument("--version", action="version", version=f"loupe {__version__}")
     return parser
+
+
+def _settings_files() -> str:
+    return "loupe.toml or [tool.loupe] in pyproject.toml"
+
+
+def _load_config(raw_arguments: Sequence[str]) -> Config | None:
+    """The settings for this run, from --config or the current folder, or None after saying why they can't be read."""
+    finder = argparse.ArgumentParser(add_help=False)
+    finder.add_argument("--config", type=Path)
+    known, _ = finder.parse_known_args(raw_arguments)
+    try:
+        # Relative, so a file found here is named as the user would name it.
+        config = load_config(known.config, Path())
+    except ConfigError as error:
+        _note(str(error))
+        return None
+    if config.path is not None:
+        _note(f"using settings from {config.path}")
+    return config
 
 
 def _build_report_parser() -> argparse.ArgumentParser:
@@ -301,7 +334,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return report_main(raw_arguments[1:])
     if raw_arguments[:1] == ["mcp"]:
         return mcp_main(raw_arguments[1:])
-    arguments = _build_parser().parse_args(raw_arguments)
+    config = _load_config(raw_arguments)
+    if config is None:
+        return EXIT_USAGE
+    arguments = _build_parser(config).parse_args(raw_arguments)
     html: str | None = None
     if arguments.html_file is not None:
         urls = _html_file_url(arguments)
@@ -327,6 +363,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     pages: list[PageReport] = []
 
     def report(page: PageReport) -> None:
+        page = apply_ignore_rules(page, config.ignore)
         pages.append(page)
         if not arguments.json:
             print(scrub(render_text(page, arguments.quote_chars)), flush=True)

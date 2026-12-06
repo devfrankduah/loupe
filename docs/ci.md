@@ -94,6 +94,10 @@ With `render: true`, loupe starts Chromium in its sandbox, which needs unprivile
 
 On a runner GitHub hosts, the setting lasts until the runner is thrown away at the end of the job. On a self-hosted runner it stays until the machine restarts and holds for every program there, so weigh it as you would any change to that machine. [threat-model.md](threat-model.md) says what the sandbox protects.
 
+## A settings file
+
+The action runs loupe in the job's workspace. Once the job has checked out your repository with `actions/checkout`, a `loupe.toml` or `[tool.loupe]` table in `pyproject.toml` there applies its ignore rules, as [config.md](config.md) describes. The inputs above set `render`, `fail-on` and `allow-private-addresses` whatever the file says.
+
 ## What the action does
 
 1. Checks the inputs, and stops with an error for a value it doesn't accept.
