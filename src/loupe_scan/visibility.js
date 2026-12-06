@@ -1140,6 +1140,10 @@
     return pieces.join(" ");
   }
 
+  // The element each of finish()'s hidden_units was read from, in the same
+  // order. render.py never asks for them; the browser extension outlines them.
+  let hiddenRootElements = [];
+
   const scanner = {
     // Starts watching the static candidates ({tag, text}) for the rest of
     // the scan. Returns how many there are.
@@ -1456,10 +1460,13 @@
 
       const hidden_units = [];
       const revealed_units = [];
+      hiddenRootElements = [];
       for (const [root, unit] of units) {
         const item = { tag: root.localName, text: textOf(root, rootOf), shadow: unit.shadow };
-        if (unit.bucket === "hidden") hidden_units.push({ ...item, reasons: unit.reasons });
-        else revealed_units.push(item);
+        if (unit.bucket === "hidden") {
+          hidden_units.push({ ...item, reasons: unit.reasons });
+          hiddenRootElements.push(root);
+        } else revealed_units.push(item);
       }
       // Images loaded over http(s) are requests a remote run's blocking should have refused.
       const fetched_images = Array.from(document.images).filter((image) =>
@@ -1469,6 +1476,10 @@
       const unjudged_contrast = elements.filter((element) => unjudged.has(element)).length;
       const unjudged_cover = elements.filter((element) => unjudgedCover.has(element)).length;
       return { ...counts, viewport, fetched_images, unjudged_contrast, unjudged_cover, hidden_units, revealed_units };
+    },
+
+    hiddenRoots() {
+      return hiddenRootElements.slice();
     },
   };
 

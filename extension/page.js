@@ -1,0 +1,183 @@
+// Runs in the extension's isolated world on the page, after rules.js,
+// visibility.js and markup.js. It checks the page the way loupe's rendered
+// scan does (_check_document in src/loupe_scan/render.py): wait for it to
+// settle, record what shows, scroll through it one screen at a time, centre
+// what's still hidden, settle again and finish. Then it outlines each piece
+// of hidden text that has a box on the page and returns what it found.
+//
+// It installs one object, loupeExtension, with scan() and clear().
+(() => {
+  "use strict";
+
+  const rules = globalThis.loupeRules;
+  const settings = rules.renderSettings;
+  const superseded = new Set(rules.supersededByRendering);
+  // Enough for any real page; a page with more gets the first ones and a count.
+  const MAX_FINDINGS = 500;
+  const MAX_TEXT = 2000;
+  const HOST_TAG = "loupe-extension-outlines";
+
+  const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+  // Closed shadow roots, which the page's own scripts keep to themselves, so
+  // visibility.js checks their text as render.py's adoption step makes it do.
+  function closedShadowRoots() {
+    const found = [];
+    const pending = [document];
+    while (pending.length > 0) {
+      const root = pending.pop();
+      for (const element of root.querySelectorAll("*")) {
+        const shadow = chrome.dom.openOrClosedShadowRoot(element);
+        if (shadow === null || shadow === undefined) continue;
+        if (shadow.mode === "closed") found.push(shadow);
+        pending.push(shadow);
+      }
+    }
+    return found;
+  }
+
+  function shadowRootOf(element) {
+    return chrome.dom.openOrClosedShadowRoot(element) ?? null;
+  }
+
+  async function checkVisibility(scanner) {
+    await scanner.settle(settings.settleTimeoutMs);
+    scanner.adoptShadowRoots(...closedShadowRoots());
+    scanner.recordLoad();
+    scanner.scrollToTop();
+    await delay(settings.scrollPauseMs);
+    scanner.recheck();
+    let steps = 0;
+    while (steps < settings.maxScrollSteps) {
+      const atBottom = scanner.scrollOneViewport() === true;
+      steps += 1;
+      await delay(settings.scrollPauseMs);
+      scanner.recheck();
+      if (atBottom) {
+        // render.py waits here for the network to go quiet, up to growthTimeoutMs, in case more content loads.
+        // A content script can't see the network, so it waits a scroll pause and looks again.
+        await delay(settings.scrollPauseMs);
+        if (scanner.atBottom() === true) break;
+      }
+    }
+    const started = performance.now();
+    let centred = 0;
+    while (centred < settings.maxCentreSteps && performance.now() - started < settings.centreBudgetMs) {
+      if (scanner.centreNext() !== true) break;
+      centred += 1;
+      await delay(settings.scrollPauseMs);
+      scanner.recheck();
+    }
+    await scanner.settle(settings.settleTimeoutMs);
+    scanner.adoptShadowRoots(...closedShadowRoots());
+    const result = scanner.finish();
+    return { result, roots: scanner.hiddenRoots(), steps };
+  }
+
+  function clear() {
+    for (const host of document.querySelectorAll(HOST_TAG)) host.remove();
+  }
+
+  function boxOf(node) {
+    if (!(node instanceof Element) || !node.isConnected) return null;
+    const rect = node.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return null;
+    const box = { left: rect.left + window.scrollX, top: rect.top + window.scrollY, width: rect.width, height: rect.height };
+    // A box moved off the page, such as 9999px to the left, would get an outline nobody can scroll to.
+    const page = document.documentElement;
+    const outside =
+      box.left + box.width <= 0 ||
+      box.top + box.height <= 0 ||
+      box.left >= page.scrollWidth ||
+      box.top >= page.scrollHeight;
+    return outside ? null : box;
+  }
+
+  // One outline per piece with a box, numbered as the popup lists them. The
+  // outlines sit in a closed shadow root, ignore the pointer and are removed
+  // by clear() or the next scan. Their styles are a constructed stylesheet
+  // and set through the style property, which a page's Content-Security-Policy
+  // doesn't block the way it can block a <style> element or style attribute.
+  function outline(pieces) {
+    const boxed = pieces.filter((piece) => piece.box !== null);
+    if (boxed.length === 0) return;
+    const host = document.createElement(HOST_TAG);
+    host.style.cssText = "position:absolute;left:0;top:0;width:0;height:0;z-index:2147483647;pointer-events:none;";
+    const root = host.attachShadow({ mode: "closed" });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`
+      .box { position: absolute; box-sizing: border-box; border: 2px solid #8f5b00; background: rgb(143 91 0 / 0.08); }
+      .box.instruction { border-color: #b3261e; background: rgb(179 38 30 / 0.1); }
+      .number { position: absolute; top: -2px; left: -2px; transform: translateY(-100%); padding: 1px 5px;
+        font: 600 12px/1.4 system-ui, sans-serif; color: #fff; background: #8f5b00; }
+      .instruction .number { background: #b3261e; }`);
+    root.adoptedStyleSheets = [sheet];
+    for (const piece of boxed) {
+      const box = document.createElement("div");
+      box.className = piece.instruction_phrases.length > 0 ? "box instruction" : "box";
+      box.style.cssText = `left:${piece.box.left}px;top:${piece.box.top}px;width:${piece.box.width}px;height:${piece.box.height}px;`;
+      const number = document.createElement("span");
+      number.className = "number";
+      number.textContent = String(piece.number);
+      box.append(number);
+      root.append(box);
+    }
+    document.documentElement.append(host);
+  }
+
+  async function scan() {
+    clear();
+    const scanner = globalThis.loupeScanner;
+    const startX = window.scrollX;
+    const startY = window.scrollY;
+    let visibility;
+    try {
+      visibility = await checkVisibility(scanner);
+    } finally {
+      window.scrollTo({ left: startX, top: startY, behavior: "instant" });
+    }
+    const { normalize, instructionPhrases } = globalThis.loupeMarkup;
+    const rendered = [];
+    visibility.result.hidden_units.forEach((unit, index) => {
+      const text = normalize(unit.text);
+      if (!text) return;
+      const reasons = unit.reasons.join(", ");
+      rendered.push({
+        kind: rules.kinds.RENDERED_HIDDEN,
+        detail: unit.shadow ? `${reasons} (in a shadow root)` : reasons,
+        tag: unit.tag,
+        text,
+        instruction_phrases: instructionPhrases(text),
+        node: visibility.roots[index] ?? null,
+      });
+    });
+    const markup = globalThis.loupeMarkup.scan(shadowRootOf).filter((finding) => !superseded.has(finding.kind));
+    const all = [...rendered, ...markup];
+    const pieces = all.slice(0, MAX_FINDINGS).map((finding, index) => ({
+      number: index + 1,
+      kind: finding.kind,
+      detail: finding.detail,
+      tag: finding.tag,
+      text: finding.text.slice(0, MAX_TEXT),
+      characters: finding.text.length,
+      instruction_phrases: finding.instruction_phrases,
+      box: boxOf(finding.node),
+    }));
+    outline(pieces);
+    const byKind = {};
+    for (const finding of all) byKind[finding.kind] = (byKind[finding.kind] ?? 0) + 1;
+    return {
+      url: location.href,
+      total: all.length,
+      instruction_like: all.filter((finding) => finding.instruction_phrases.length > 0).length,
+      by_kind: byKind,
+      pieces: pieces.map(({ box, ...piece }) => ({ ...piece, outlined: box !== null })),
+      left_out: all.length - pieces.length,
+      scroll_steps: visibility.steps,
+      viewport: visibility.result.viewport,
+    };
+  }
+
+  globalThis.loupeExtension = { scan, clear };
+  return true;
+})();

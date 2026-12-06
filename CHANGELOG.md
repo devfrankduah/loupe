@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A Chrome extension, in `extension/`, checks the page in front of you for text people can't see but an AI agent would read. It runs render mode's visibility checks from the same file, `src/loupe_scan/visibility.js`, which `scripts/build_extension.py` copies in unchanged, and adds the markup checks a rendered scan keeps. Each piece with a box on the page gets a numbered outline. The popup counts what it found by technique and lists every piece, with the page's text shown as plain text marked untrusted. It asks Chrome only for `activeTab` and `scripting`, makes no network requests and keeps nothing. The instruction phrases, the invisible characters and the kinds come from the Python package at build time, and the tests check its phrase matching, its invisible-character check and its markup checks against the package's on the same input. Loaded unpacked in Playwright's Chromium, it finds what a rendered scan finds on both test pages. `scripts/build_extension.py --zip` writes the zip a store listing takes. `docs/extension.md` describes it, and `docs/extension-privacy.md` says what it does with your data, which is nothing.
+
 ## 0.6.0 (6 December 2026)
 
 0.6.0 is for site owners and for teams running loupe in CI. It adds a settings file, baselines, SARIF for code scanning, sitemap scans and an HTML report, and the GitHub Action takes each of them. It also fixes a crash in 0.5.0. A rendered scan of a page whose script left a lone surrogate in its text exited with a traceback and exit code 1 before writing anything, so a hostile page could keep its findings out of the results, and `loupe mcp --quote-hidden-text` answered `scan_page` on such a page with only an error. Upgrading needs no change, unless a script shortens `--html-file` to `--html`, which is now refused as ambiguous.

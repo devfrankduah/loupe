@@ -47,7 +47,7 @@ jobs:
       - name: Let Chromium's sandbox start
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Type check
-        run: mypy --strict src tests harness scripts/build_harness_pages.py scripts/build_api_reference.py scripts/scan_for_secrets.py scripts/benchmark.py
+        run: mypy --strict src tests harness scripts/build_harness_pages.py scripts/build_api_reference.py scripts/scan_for_secrets.py scripts/benchmark.py scripts/build_extension.py
       # The rules don't depend on the Python version, so one job checks them.
       - name: Lint and check the formatting
         if: matrix.python-version == '3.13'

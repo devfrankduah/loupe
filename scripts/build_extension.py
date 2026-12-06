@@ -1,0 +1,228 @@
+"""Build loupe's Chrome extension from extension/ and the Python package, and optionally zip it.
+
+The extension runs the rendered scan's visibility checks in the page, so it
+copies src/loupe_scan/visibility.js unchanged instead of keeping a copy of its
+own. Everything else it shares with the Python package, such as the
+instruction phrases, the invisible characters and the finding kinds, it reads
+from loupe_scan here and writes into rules.js, so the two can't drift apart.
+
+Run from the repository root:
+  python3 scripts/build_extension.py              # build/extension, to load unpacked
+  python3 scripts/build_extension.py --zip        # and dist/loupe-extension-VERSION.zip
+docs/extension.md describes the extension.
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import shutil
+import sys
+import zipfile
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Final
+
+ROOT: Final[Path] = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
+
+from loupe_scan import invisible, phrases  # noqa: E402
+from loupe_scan._version import __version__  # noqa: E402
+from loupe_scan.render import SUPERSEDED_BY_RENDERING, RenderSettings  # noqa: E402
+from loupe_scan.sarif import KIND_DESCRIPTIONS  # noqa: E402
+
+# loupe_scan.scan by its full name: the package's own scan is the function.
+scan = importlib.import_module("loupe_scan.scan")
+
+SOURCE: Final[Path] = ROOT / "extension"
+SHARED_SCRIPT: Final[Path] = ROOT / "src" / "loupe_scan" / "visibility.js"
+# The files copied from extension/ as they are. manifest.json gets the version written into it.
+STATIC_FILES: Final[tuple[str, ...]] = (
+    "popup.html",
+    "popup.css",
+    "popup.js",
+    "markup.js",
+    "page.js",
+    "icons/icon-16.png",
+    "icons/icon-32.png",
+    "icons/icon-48.png",
+    "icons/icon-128.png",
+)
+# A fixed time for every entry, so the same sources always make the same zip.
+ZIP_TIME: Final[tuple[int, int, int, int, int, int]] = (1980, 1, 1, 0, 0, 0)
+
+# Python's \w, \W and \b are Unicode-aware; JavaScript's are ASCII-only even with the u flag, so they're spelled out.
+_JS_WORD: Final[str] = r"[\p{L}\p{N}_]"
+_JS_NOT_WORD: Final[str] = r"[^\p{L}\p{N}_]"
+_JS_BOUNDARY: Final[str] = rf"(?:(?<!{_JS_WORD})(?={_JS_WORD})|(?<={_JS_WORD})(?!{_JS_WORD}))"
+
+
+def _whitespace_class() -> str:
+    """A JavaScript class of exactly the characters Python's \\s and str.strip() treat as whitespace.
+
+    JavaScript's own \\s and trim() also take U+FEFF, which loupe counts as a zero-width character.
+    """
+    ranges: list[tuple[int, int]] = []
+    for code in range(0x110000):
+        if chr(code).isspace():
+            if ranges and ranges[-1][1] == code - 1:
+                ranges[-1] = (ranges[-1][0], code)
+            else:
+                ranges.append((code, code))
+    return "".join(f"\\u{{{first:X}}}" + (f"-\\u{{{last:X}}}" if last > first else "") for first, last in ranges)
+
+
+_JS_SPACE_CHARACTERS: Final[str] = _whitespace_class()
+_UNICODE_CLASSES: Final[dict[str, str]] = {
+    "w": _JS_WORD,
+    "W": _JS_NOT_WORD,
+    "b": _JS_BOUNDARY,
+    "s": f"[{_JS_SPACE_CHARACTERS}]",
+    "S": f"[^{_JS_SPACE_CHARACTERS}]",
+}
+# Escapes whose meaning is the same in both languages under JavaScript's u flag, which refuses any other.
+_SAME_ESCAPES: Final[frozenset[str]] = frozenset("nrt^$\\.*+?()[]{}|/")
+_SAME_ESCAPES_IN_CLASS: Final[frozenset[str]] = _SAME_ESCAPES | {"-"}
+
+
+def javascript_pattern(pattern: str) -> str:
+    """A Python regular expression's source as JavaScript source for the u flag, or ValueError if it can't be sure."""
+    pieces: list[str] = []
+    in_class = False
+    index = 0
+    while index < len(pattern):
+        character = pattern[index]
+        if character == "\\":
+            if index + 1 == len(pattern):
+                raise ValueError("a pattern can't end in a backslash")
+            escaped = pattern[index + 1]
+            if escaped in _UNICODE_CLASSES and not in_class:
+                pieces.append(_UNICODE_CLASSES[escaped])
+            elif escaped in (_SAME_ESCAPES_IN_CLASS if in_class else _SAME_ESCAPES):
+                pieces.append(character + escaped)
+            else:
+                raise ValueError(f"no JavaScript form for \\{escaped} here")
+            index += 2
+            continue
+        if character == "[" and not in_class:
+            in_class = True
+        elif character == "]" and in_class:
+            in_class = False
+        elif not in_class and pattern.startswith(("(?P", "(?#", "(?i", "(?a", "(?L", "(?m", "(?s", "(?x"), index):
+            raise ValueError("named groups, comments and inline flags aren't translated")
+        code = ord(character)
+        pieces.append(f"\\u{{{code:X}}}" if code < 0x20 or code > 0x7E else character)
+        index += 1
+    return "".join(pieces)
+
+
+def _phrase_pattern(phrase: str) -> str:
+    """The JavaScript source for phrase, matched as loupe_scan.phrases matches it."""
+    if phrase == "you are":
+        return javascript_pattern(phrases.YOU_ARE_FORMS.pattern)
+    words = [
+        "".join(c if c.isascii() and c.isalnum() else f"\\u{{{ord(c):X}}}" for c in word) for word in phrase.split()
+    ]
+    return _JS_BOUNDARY + f"[{_JS_SPACE_CHARACTERS}]+".join(words) + _JS_BOUNDARY
+
+
+def rules() -> dict[str, object]:
+    """What the extension's scripts share with the Python package."""
+    defaults = RenderSettings()
+    return {
+        "version": __version__,
+        "whitespace": _JS_SPACE_CHARACTERS,
+        "phrases": [[phrase, _phrase_pattern(phrase)] for phrase in phrases.INSTRUCTION_PHRASES],
+        "kinds": {kind.name: kind.value for kind in scan.Kind},
+        "kindDescriptions": {kind.value: short for kind, (short, _) in KIND_DESCRIPTIONS.items()},
+        "supersededByRendering": sorted(kind.value for kind in SUPERSEDED_BY_RENDERING),
+        "labelAttributes": list(scan._LABEL_ATTRIBUTES),
+        "metaKeyAttributes": list(scan._META_KEY_ATTRIBUTES),
+        "fallbackContentTags": sorted(scan.FALLBACK_CONTENT_TAGS),
+        "svgLabelTags": sorted(scan.SVG_LABEL_TAGS),
+        "inShadowRoot": scan.IN_SHADOW_ROOT,
+        "perRequestPlaceholder": scan.PER_REQUEST_PLACEHOLDER,
+        "perRequestMetaName": javascript_pattern(scan._PER_REQUEST_META_NAME.pattern),
+        "invisible": {
+            "tagCharacters": invisible.TAG_CHARACTERS,
+            "zeroWidth": invisible.ZERO_WIDTH,
+            "bidiOverride": invisible.BIDI_OVERRIDE,
+            "tagRun": javascript_pattern(invisible._TAG_RUN.pattern),
+            "flagTags": javascript_pattern(invisible._FLAG_TAGS.pattern),
+            "zeroWidthRun": javascript_pattern(invisible._ZERO_WIDTH_RUN.pattern),
+            "override": javascript_pattern(invisible._OVERRIDE.pattern),
+        },
+        # The steps and waits of a local rendered scan, from render.py's RenderSettings.
+        "renderSettings": {
+            "settleTimeoutMs": defaults.settle_timeout_ms,
+            "scrollPauseMs": defaults.scroll_pause_ms,
+            "growthTimeoutMs": defaults.growth_timeout_ms,
+            "maxScrollSteps": defaults.max_scroll_steps,
+            "maxCentreSteps": defaults.max_centre_steps,
+            "centreBudgetMs": defaults.centre_budget_ms,
+        },
+    }
+
+
+def rules_script() -> str:
+    text = json.dumps(rules(), indent=2, ensure_ascii=True, sort_keys=True)
+    return (
+        "// Written by scripts/build_extension.py from the loupe_scan package. Don't edit it: change the package.\n"
+        f"globalThis.loupeRules = Object.freeze({text});\n"
+    )
+
+
+def manifest(test_host_permission: str | None) -> str:
+    data = json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))
+    data["version"] = __version__
+    if test_host_permission is not None:
+        # Only for tests: Playwright can't click the toolbar button that grants activeTab.
+        data["host_permissions"] = [test_host_permission]
+    return json.dumps(data, indent=2) + "\n"
+
+
+def build(out: Path, *, test_host_permission: str | None = None) -> list[str]:
+    """Write the unpacked extension into out, emptied first, and return its files' names in order."""
+    if out.exists():
+        shutil.rmtree(out)
+    (out / "icons").mkdir(parents=True)
+    names: list[str] = []
+    for name in STATIC_FILES:
+        shutil.copyfile(SOURCE / name, out / name)
+        names.append(name)
+    shutil.copyfile(SHARED_SCRIPT, out / "visibility.js")
+    (out / "rules.js").write_text(rules_script(), encoding="utf-8")
+    (out / "manifest.json").write_text(manifest(test_host_permission), encoding="utf-8")
+    return sorted([*names, "visibility.js", "rules.js", "manifest.json"])
+
+
+def write_zip(built: Path, names: Sequence[str], destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name in names:
+            entry = zipfile.ZipInfo(name, date_time=ZIP_TIME)
+            entry.external_attr = 0o644 << 16
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(entry, (built / name).read_bytes())
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build loupe's Chrome extension.")
+    parser.add_argument("--out", type=Path, default=ROOT / "build" / "extension", help="where to write it unpacked")
+    parser.add_argument("--zip", action="store_true", help="also write dist/loupe-extension-VERSION.zip")
+    parser.add_argument("--test-host-permission", metavar="PATTERN", help=argparse.SUPPRESS)
+    options = parser.parse_args(arguments)
+    if options.zip and options.test_host_permission is not None:
+        parser.error("a zip is never built with a test host permission")
+    names = build(options.out, test_host_permission=options.test_host_permission)
+    print(f"built {options.out}")
+    if options.zip:
+        destination = ROOT / "dist" / f"loupe-extension-{__version__}.zip"
+        write_zip(options.out, names, destination)
+        print(f"wrote {destination} ({destination.stat().st_size:,} bytes)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
