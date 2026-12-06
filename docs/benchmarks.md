@@ -45,7 +45,7 @@ The scanned pages, by kind:
 
 News sites and shops took the longest and turned loupe away the most. They had the most to download, a median of about 22 MB a page against 1 MB for documentation and 5 MB for blogs. They also had the most elements still hidden after the scroll pass, a median of about 26 and 36 against 2, and loupe brings each of those into view to check it. Of the 77 pages scanned, 13 took over a minute and one took over six minutes.
 
-loupe has changed since 0.3.0, so these show roughly what a rendered scan of real pages costs, and 0.5.0's own times will differ.
+loupe has changed since 0.3.0, so these show roughly what a rendered scan of real pages costs, and later versions' own times will differ.
 
 ## Measure them yourself
 
