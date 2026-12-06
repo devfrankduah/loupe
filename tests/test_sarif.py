@@ -168,6 +168,11 @@ def test_the_command_line_prints_and_writes_sarif_and_json_still_works(
     assert cli.main([*scan, "--format", "sarif"]) == cli.EXIT_FINDINGS
     printed = _valid(json.loads(capsys.readouterr().out))
     assert {result["ruleId"] for result in _results(printed)} == {"comment", "meta"}
+    comment = next(result for result in _results(printed) if result["ruleId"] == "comment")
+    assert comment["message"]["text"].startswith(  # type: ignore[index]
+        "Hidden text worded like an instruction to an AI (it matched ignore previous, previous instructions) "
+        "in an HTML comment, 49 characters long."
+    )
     assert INSTRUCTION not in json.dumps(printed)
 
     written = tmp_path / "results.sarif"

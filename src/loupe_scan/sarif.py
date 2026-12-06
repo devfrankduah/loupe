@@ -134,9 +134,13 @@ def _message(item: CheckedFinding) -> str:
         if finding.is_instruction_like
         else "Hidden text"
     )
-    hidden = f", hidden by {_detail(finding.detail)}," if finding.detail else ""
     tag = _tag(finding.tag)
-    element = "a custom element" if tag == CUSTOM_ELEMENT else f"a <{tag}> element"
+    if finding.kind is Kind.COMMENT:
+        # A comment's tag and detail are loupe's placeholders, "comment" and "<!-- -->", rather than an element's.
+        hidden, element = "", "an HTML comment"
+    else:
+        hidden = f", hidden by {_detail(finding.detail)}," if finding.detail else ""
+        element = "a custom element" if tag == CUSTOM_ELEMENT else f"a <{tag}> element"
     if item.in_markdown is True:
         reach = "It reaches the markdown an agent would read."
     elif item.in_markdown is False:
