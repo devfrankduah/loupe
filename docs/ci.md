@@ -48,11 +48,26 @@ jobs:
 
 The steps are the same as above. A site with neither can run the scan on a `schedule`.
 
+## Scan the pages a sitemap lists
+
+Rather than list each page, you can give the action your sitemap. loupe scans the pages it lists on its own host, up to `sitemap-limit` of them. With `html-report: true`, the artifact also holds `report.html`, a page you can open in a browser to read each finding:
+
+```yaml
+      # sitemap and html-report arrived in 0.6.0.
+      - uses: devfrankduah/loupe@v0.6.0
+        with:
+          sitemap: https://example.com/sitemap.xml
+          sitemap-limit: 200
+          html-report: true
+```
+
+loupe requests one page at a time and waits as long between them as the site's robots.txt asks with `Crawl-delay`, so a long sitemap can take a while. Set the job's `timeout-minutes` to allow for it. [many-pages.md](many-pages.md#from-a-sitemap) says how loupe reads a sitemap and what it leaves out.
+
 ## Inputs
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `urls` | (required) | The pages to scan, separated by spaces or new lines. |
+| `urls` | (none) | The pages to scan, separated by spaces or new lines. Give `urls`, a `sitemap`, or both. |
 | `render` | `false` | `true` loads each page in Chromium and checks what actually shows. It adds about a minute to install the browser. |
 | `fail-on` | `instructions` | Which findings fail the step: `instructions` (hidden text worded like an instruction to an AI), `hidden` (any hidden text) or `never`. A page that couldn't be scanned always fails it. |
 | `backend` | `auto` | `local`, `brightdata`, or `auto`, which uses Bright Data when its credentials are set and the runner otherwise. |
@@ -60,6 +75,9 @@ The steps are the same as above. A site with neither can run the scan on a `sche
 | `allow-private-addresses` | `false` | `true` lets loupe scan pages on private, loopback and other non-public addresses, such as a site the job builds and serves on `localhost`. With `false` they're refused, so a page can't send loupe to the runner's own network. |
 | `baseline` | (none) | The path of a baseline file that `loupe baseline` wrote, such as `loupe-baseline.json` in the repository the job checked out. Findings it already holds don't count toward `fail-on`, so the step fails only on new ones. [baselines.md](baselines.md) says how to make one. |
 | `upload-sarif` | `false` | `true` writes the results as SARIF and uploads them to GitHub code scanning, so each finding shows as an alert in the repository's Security tab. The job needs `security-events: write`. [sarif.md](sarif.md) has an example. |
+| `sitemap` | (none) | The URL of a sitemap. loupe also scans the pages it lists on its own host, after any in `urls`. |
+| `sitemap-limit` | `50` | The most pages to scan from the sitemap. |
+| `html-report` | `false` | `true` writes the results as a self-contained HTML page too, `report.html`, uploaded in the artifact beside the JSON results. [html-report.md](html-report.md) says what it shows. |
 
 ## Outputs
 
@@ -68,6 +86,7 @@ The steps are the same as above. A site with neither can run the scan on a `sche
 | `exit-code` | loupe's exit code: 0 clean, 1 when a finding `fail-on` counts, 2 when a page couldn't be scanned in full. Empty when loupe didn't run, such as for an input the action doesn't accept. |
 | `results` | The path of the JSON results on the runner, in the format [json.md](json.md) describes. |
 | `sarif` | The path of the SARIF results on the runner, when `upload-sarif` is `true` and loupe wrote them. Empty otherwise. |
+| `html` | The path of the HTML report on the runner, when `html-report` is `true` and loupe wrote it. Empty otherwise. |
 
 To keep the job going when loupe fails the step, so a later step can read the results, add `continue-on-error: true` and an `id`, then check `steps.<id>.outputs.exit-code`.
 
@@ -105,7 +124,7 @@ The action runs loupe in the job's workspace. Once the job has checked out your 
 
 1. Checks the inputs, and stops with an error for a value it doesn't accept.
 2. Sets up Python 3.13 without changing the job's own Python or `PATH`, and installs loupe into its own virtual environment from the action's checkout, so it's the ref the workflow names. loupe's dependencies, and the setuptools that builds it, come only from the locks in the action's `.github/` folder, pinned to exact versions and checked by hash, so a new release of one of them reaches your workflow only when this repository updates its lock. With `render: true` it also installs Playwright, from its own lock, and Chromium.
-3. Runs `loupe --urls-file` on the URLs with `--json-output`, printing the usual report and summary table to the log. Text quoted from the pages can't act as a workflow command, because the runner stops reading commands while loupe runs. The job summary gets a table of each page's result and counts, and the exit code, with nothing quoted from the pages.
-4. Uploads the results file as the artifact, even when the scan failed the step.
+3. Runs `loupe --urls-file` on the URLs with `--json-output`, adding `--sitemap` for a sitemap and `--html-output` for the HTML report, and printing the usual report and summary table to the log. Text quoted from the pages can't act as a workflow command, because the runner stops reading commands while loupe runs. The job summary gets a table of each page's result and counts, and the exit code, with nothing quoted from the pages.
+4. Uploads the results file as the artifact, with the HTML report when there is one, even when the scan failed the step. With `upload-sarif: true` it also uploads the SARIF to code scanning.
 
-The actions it uses, setup-python and upload-artifact, are pinned to commit SHAs with the release in a comment, so they change only when this repository updates them. Inputs reach the action's scripts only as environment variables, so nothing in a URL can run as a shell command. This repository's CI runs the action on every push against the test pages, served inside the job. One of its inputs is a URL built to run a command if that ever stopped being true, and a later job checks the artifacts the action uploaded.
+Every action it uses is pinned to a commit SHA with the release in a comment, so they change only when this repository updates them. Inputs reach the action's scripts only as environment variables, so nothing in a URL can run as a shell command. This repository's CI runs the action on every push against the test pages, served inside the job. One of its inputs is a URL built to run a command if that ever stopped being true, and a later job checks the artifacts the action uploaded.

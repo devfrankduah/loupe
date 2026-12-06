@@ -97,6 +97,8 @@ jobs:
           fi
       - name: Serve the test pages from this job
         run: |
+          # Written here rather than committed, since docs/ is also the published site.
+          printf '%s\n' http://127.0.0.1:8000/test-page/ http://127.0.0.1:8000/animated-page/ > docs/ci-sitemap.txt
           python3 -m http.server 8000 --bind 127.0.0.1 --directory docs > /dev/null 2>&1 &
           for attempt in $(seq 100); do
             if curl -fsS -o /dev/null http://127.0.0.1:8000/test-page/; then exit 0; fi
@@ -114,6 +116,15 @@ jobs:
             http://127.0.0.1:8000/animated-page/
           fail-on: never
           artifact-name: loupe-never
+          allow-private-addresses: "true"
+      - name: Both test pages from a sitemap, with an HTML report, which passes
+        id: sitemap
+        uses: ./
+        with:
+          sitemap: http://127.0.0.1:8000/ci-sitemap.txt
+          fail-on: never
+          html-report: "true"
+          artifact-name: loupe-sitemap
           allow-private-addresses: "true"
       # .github/loupe-baseline-test-page.json holds every finding on the page, so none is new and the step passes.
       - name: The blender page against a baseline of it, which passes
@@ -161,6 +172,7 @@ jobs:
         env:
           OUTCOMES: >-
             ${{ steps.never.outcome }} ${{ steps.never.outputs.exit-code }}
+            ${{ steps.sitemap.outcome }} ${{ steps.sitemap.outputs.exit-code }}
             ${{ steps.known.outcome }} ${{ steps.known.outputs.exit-code }}
             ${{ steps.rendered.outcome }} ${{ steps.rendered.outputs.exit-code }}
             ${{ steps.missing.outcome }} ${{ steps.missing.outputs.exit-code }}
@@ -169,8 +181,10 @@ jobs:
           RENDERED_RESULTS: ${{ steps.rendered.outputs.results }}
           MISSING_RESULTS: ${{ steps.missing.outputs.results }}
           KNOWN_RESULTS: ${{ steps.known.outputs.results }}
+          SITEMAP_RESULTS: ${{ steps.sitemap.outputs.results }}
+          SITEMAP_REPORT: ${{ steps.sitemap.outputs.html }}
         run: |
-          expected="success 0 success 0 failure 1 failure 2 failure []"
+          expected="success 0 success 0 success 0 failure 1 failure 2 failure []"
           if [ "$OUTCOMES" != "$expected" ]; then
             echo "Expected outcomes and exit codes '$expected', got '$OUTCOMES'."
             exit 1
@@ -185,6 +199,11 @@ jobs:
           fi
           python3 -I .github/scripts/check_action_results.py "$NEVER_RESULTS" "$RENDERED_RESULTS" "$MISSING_RESULTS"
           python3 -I -c 'import json, sys; (page,) = json.load(open(sys.argv[1])); assert page["findings"] == [] and page["known_findings"] == 10, page' "$KNOWN_RESULTS"
+          python3 -I -c 'import json, sys; never, listed = ([(page["url"], page["instruction_like_count"]) for page in json.load(open(path))] for path in sys.argv[1:]); assert listed == never, (never, listed)' "$NEVER_RESULTS" "$SITEMAP_RESULTS"
+          if ! grep -qF "What loupe found on 2 pages" "$SITEMAP_REPORT"; then
+            echo "The sitemap scan's HTML report isn't there or doesn't cover both pages."
+            exit 1
+          fi
 
   # A separate job, because an artifact can take a moment to be listed after
   # its upload finishes, and a download in the same job can miss it.
@@ -202,8 +221,16 @@ jobs:
       - name: Check one artifact per scan, with the results in it
         run: |
           found="$(cd downloaded && ls | tr '\n' ' ')"
-          if [ "$found" != "loupe-known loupe-missing loupe-never loupe-rendered " ]; then
-            echo "Expected the loupe-known, loupe-missing, loupe-never and loupe-rendered artifacts, found: $found"
+          if [ "$found" != "loupe-known loupe-missing loupe-never loupe-rendered loupe-sitemap " ]; then
+            echo "Expected the loupe-known, loupe-missing, loupe-never, loupe-rendered and loupe-sitemap artifacts, found: $found"
+            exit 1
+          fi
+          if [ "$(cd downloaded/loupe-sitemap && ls | tr '\n' ' ')" != "report.html results.json " ]; then
+            echo "Expected the loupe-sitemap artifact to hold report.html and results.json."
+            exit 1
+          fi
+          if [ "$(cd downloaded/loupe-never && ls | tr '\n' ' ')" != "results.json " ]; then
+            echo "Expected the loupe-never artifact to hold only results.json."
             exit 1
           fi
           python3 -I .github/scripts/check_action_results.py \

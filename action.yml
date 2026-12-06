@@ -6,8 +6,8 @@ branding:
 
 inputs:
   urls:
-    description: The pages to scan, separated by spaces or new lines.
-    required: true
+    description: The pages to scan, separated by spaces or new lines. Give urls, a sitemap, or both.
+    default: ""
   render:
     description: true to load each page in Chromium and check what actually shows, false to read the markup only.
     default: "false"
@@ -39,6 +39,19 @@ inputs:
       true to write the results as SARIF and upload them to GitHub code scanning, under the artifact-name as their
       category. The job needs the security-events: write permission.
     default: "false"
+  sitemap:
+    description: >-
+      The URL of a sitemap. loupe also scans the pages it lists on its own host, after any in urls, one request at a
+      time and as robots.txt allows.
+    default: ""
+  sitemap-limit:
+    description: The most pages to scan from the sitemap.
+    default: "50"
+  html-report:
+    description: >-
+      true to write the results as a self-contained HTML page too, report.html, uploaded in the artifact beside the
+      JSON results.
+    default: "false"
 
 outputs:
   exit-code:
@@ -50,6 +63,9 @@ outputs:
   sarif:
     description: The path of the SARIF results on the runner, when upload-sarif is true and loupe wrote them.
     value: ${{ steps.scan.outputs.sarif }}
+  html:
+    description: The path of the HTML report on the runner, when html-report is true and loupe wrote it.
+    value: ${{ steps.scan.outputs.html }}
 
 runs:
   using: composite
@@ -64,6 +80,10 @@ runs:
         LOUPE_BACKEND: ${{ inputs.backend }}
         LOUPE_ALLOW_PRIVATE: ${{ inputs.allow-private-addresses }}
         LOUPE_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        LOUPE_URLS: ${{ inputs.urls }}
+        LOUPE_SITEMAP: ${{ inputs.sitemap }}
+        LOUPE_SITEMAP_LIMIT: ${{ inputs.sitemap-limit }}
+        LOUPE_HTML_REPORT: ${{ inputs.html-report }}
       run: |
         problems=0
         case "$RUNNER_OS" in
@@ -90,6 +110,17 @@ runs:
           true | false) ;;
           *) echo "::error title=loupe::upload-sarif must be true or false."; problems=1 ;;
         esac
+        case "$LOUPE_HTML_REPORT" in
+          true | false) ;;
+          *) echo "::error title=loupe::html-report must be true or false."; problems=1 ;;
+        esac
+        case "$LOUPE_SITEMAP_LIMIT" in
+          "" | 0* | *[!0-9]*) echo "::error title=loupe::sitemap-limit must be a whole number above 0."; problems=1 ;;
+        esac
+        if [ -z "${LOUPE_URLS//[[:space:]]/}" ] && [ -z "$LOUPE_SITEMAP" ]; then
+          echo "::error title=loupe::Give the pages to scan in urls, a sitemap, or both."
+          problems=1
+        fi
         exit "$problems"
 
     - name: Set up Python for loupe
@@ -131,6 +162,9 @@ runs:
         LOUPE_ALLOW_PRIVATE: ${{ inputs.allow-private-addresses }}
         LOUPE_BASELINE: ${{ inputs.baseline }}
         LOUPE_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        LOUPE_SITEMAP: ${{ inputs.sitemap }}
+        LOUPE_SITEMAP_LIMIT: ${{ inputs.sitemap-limit }}
+        LOUPE_HTML_REPORT: ${{ inputs.html-report }}
       run: |
         set -uo pipefail
         python="$RUNNER_TEMP/loupe-venv/bin/python"
@@ -152,6 +186,8 @@ runs:
         # One argument, so a path that starts with a dash can't be read as an option.
         if [ -n "$LOUPE_BASELINE" ]; then arguments+=("--baseline=$LOUPE_BASELINE"); fi
         if [ "$LOUPE_UPLOAD_SARIF" = true ]; then arguments+=(--sarif-output "$out/results.sarif"); fi
+        if [ -n "$LOUPE_SITEMAP" ]; then arguments+=("--sitemap=$LOUPE_SITEMAP" --sitemap-limit "$LOUPE_SITEMAP_LIMIT"); fi
+        if [ "$LOUPE_HTML_REPORT" = true ]; then arguments+=(--html-output "$out/report.html"); fi
         echo "results=$out/results.json" >> "$GITHUB_OUTPUT"
         # The output quotes text from the pages, so the runner stops reading
         # workflow commands in it until loupe is done.
@@ -161,8 +197,9 @@ runs:
         "$python" -m loupe_scan "${arguments[@]}" || code=$?
         echo "::$resume::"
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
-        # Only once loupe has written it, so a run loupe couldn't start uploads nothing.
+        # Only once loupe has written them, so a run loupe couldn't start uploads nothing.
         if [ -f "$out/results.sarif" ]; then echo "sarif=$out/results.sarif" >> "$GITHUB_OUTPUT"; fi
+        if [ -f "$out/report.html" ]; then echo "html=$out/report.html" >> "$GITHUB_OUTPUT"; fi
         exit "$code"
 
     - name: Upload the results
@@ -170,7 +207,10 @@ runs:
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: ${{ inputs.artifact-name }}
-        path: ${{ steps.scan.outputs.results }}
+        # Without a report the second line is empty, and upload-artifact skips empty lines.
+        path: |
+          ${{ steps.scan.outputs.results }}
+          ${{ steps.scan.outputs.html }}
         if-no-files-found: warn
 
     # Each loupe step's results go under its own category, so one step's upload doesn't replace another's.
