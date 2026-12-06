@@ -211,6 +211,11 @@ def _scan(extension: LoadedExtension, url: str, *, scroll_to: int = 0) -> tuple[
         page.evaluate("(y) => window.scrollTo(0, y)", scroll_to)
     popup = extension.context.new_page()
     popup.goto(extension.popup_url)
+    # The real popup opens over the tab it checks, which stays in front. Opened as a tab of its own here, it would
+    # push the page behind it, where headless Chromium on Linux holds back the frames and IntersectionObserver
+    # callbacks a page's reveals wait for.
+    page.bring_to_front()
+    assert page.evaluate("document.visibilityState") == "visible"
     tab = popup.evaluate("async (url) => (await chrome.tabs.query({ url }))[0].id", url)
     result: dict[str, Any] = popup.evaluate("(tab) => loupePopup.scanTab(tab)", tab)
     return result, page, popup
