@@ -18,6 +18,7 @@ from loupe_scan.errors import PageFetchError, SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, TOKEN_ENVIRONMENT_VARIABLE
 from loupe_scan.local_fetch import decode_html
 from loupe_scan.render import BROWSER_ENDPOINT_VARIABLE, open_renderer
+from loupe_scan.html_report import render_html_report
 from loupe_scan.sarif import sarif_log
 from loupe_scan.sitemap import DEFAULT_SITEMAP_LIMIT, SitemapError, SitemapPages
 from loupe_scan.report import (
@@ -206,6 +207,15 @@ def _build_parser(config: Config = Config(), *, recording: bool = False) -> argp
             type=Path,
             metavar="PATH",
             help="also write the results as SARIF 2.1.0 to PATH, for GitHub code scanning and the like",
+        )
+        parser.add_argument(
+            "--html-output",
+            type=Path,
+            metavar="PATH",
+            help=(
+                "also write the results to PATH as one HTML page, with each page's verdict and every finding; "
+                "text from the pages is shown escaped, as plain text, and marked untrusted"
+            ),
         )
         parser.add_argument(
             "--markdown-summary",
@@ -492,11 +502,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(results, indent=2, ensure_ascii=True), flush=True)
     elif arguments.format == "sarif":
         print(json.dumps(sarif, indent=2, ensure_ascii=True), flush=True)
-    for path, document in ((arguments.json_output, results), (arguments.sarif_output, sarif)):
+    files: tuple[tuple[Path | None, Callable[[], str]], ...] = (
+        (arguments.json_output, lambda: json.dumps(results, indent=2, ensure_ascii=False) + "\n"),
+        (arguments.sarif_output, lambda: json.dumps(sarif, indent=2, ensure_ascii=False) + "\n"),
+        (arguments.html_output, lambda: render_html_report(pages, quote_limit=arguments.quote_chars, scrub=scrub)),
+    )
+    for path, text in files:
         if path is None:
             continue
         try:
-            path.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            path.write_text(text(), encoding="utf-8")
         except OSError as error:
             print(f"loupe: could not write {path}: {error.strerror}", file=sys.stderr)
             return EXIT_USAGE

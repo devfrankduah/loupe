@@ -24,8 +24,9 @@ _KINDS_URI: Final[str] = "https://github.com/devfrankduah/loupe#how-to-read-the-
 # The name GitHub code scanning tracks a result by across runs, with the baseline's fingerprint as its value.
 FINGERPRINT_NAME: Final[str] = "loupeFindingFingerprint/v1"
 
-# Each kind's rule: a short description, then a longer one saying why an agent gets the text.
-_RULES: Final[dict[Kind, tuple[str, str]]] = {
+# Each kind of finding described: a short description, then a longer one saying why an agent gets the text. The
+# HTML report uses them too.
+KIND_DESCRIPTIONS: Final[dict[Kind, tuple[str, str]]] = {
     Kind.COMMENT: (
         "Text in an HTML comment",
         "A browser never shows an HTML comment, but an agent reading the page's HTML gets it.",
@@ -115,7 +116,7 @@ def _detail(detail: str) -> str:
 
 
 def _rule(kind: Kind) -> dict[str, object]:
-    short, full = _RULES[kind]
+    short, full = KIND_DESCRIPTIONS[kind]
     return {
         "id": kind.value,
         "name": "".join(part.capitalize() for part in kind.value.split("-")),
