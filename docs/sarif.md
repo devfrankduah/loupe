@@ -48,7 +48,7 @@ jobs:
       security-events: write
     steps:
       # upload-sarif arrived in 0.6.0.
-      - uses: devfrankduah/loupe@v0.6.0
+      - uses: devfrankduah/loupe@v0.7.0
         with:
           urls: https://example.com/
           upload-sarif: true
