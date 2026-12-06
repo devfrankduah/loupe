@@ -28,14 +28,10 @@ _HELD_APART: Final[str] = (
 )
 
 
-# Format characters (zero-width ones, Unicode tag characters, bidi marks) draw nothing, so a quote holding them would
-# hide part of itself from a reader while a model reading this page still got it. A lone surrogate, which a page's
-# script can put in the text a browser hands back, can't be written as UTF-8 at all.
-_ESCAPED_CATEGORIES: Final[frozenset[str]] = frozenset({"Cf", "Cs"})
-
-
 def _format_escape(character: str) -> str:
-    if unicodedata.category(character) not in _ESCAPED_CATEGORIES:
+    # Format characters (zero-width ones, Unicode tag characters, bidi marks) draw nothing, so a quote holding them
+    # would hide part of itself from a reader while a model reading this page still got it.
+    if unicodedata.category(character) != "Cf":
         return character
     code = ord(character)
     return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"

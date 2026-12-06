@@ -511,7 +511,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if path is None:
             continue
         try:
-            path.write_text(text(), encoding="utf-8")
+            # A lone surrogate from a page's script can't be written as UTF-8. Inside a JSON string, the escape
+            # backslashreplace writes for it is JSON's own.
+            path.write_text(text(), encoding="utf-8", errors="backslashreplace")
         except OSError as error:
             print(f"loupe: could not write {path}: {error.strerror}", file=sys.stderr)
             return EXIT_USAGE

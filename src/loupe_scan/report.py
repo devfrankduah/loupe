@@ -30,9 +30,12 @@ SCHEMA_VERSION: Final[int] = 1
 # Text from fetched pages reaches the terminal through render_text. Control
 # characters, including the ESC that starts an ANSI sequence and the 8-bit
 # CSI, can move the cursor, clear the screen or rewrite earlier lines, and
-# bidirectional overrides can reorder what is shown. Each is printed as an
-# escape instead.
-_UNPRINTABLE: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# bidirectional overrides can reorder what is shown. A lone surrogate, which a
+# page's script can put in the text a browser hands back, can't be written as
+# UTF-8 at all. Each is printed as an escape instead.
+_UNPRINTABLE: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
+)
 
 
 class FailureKind(str, Enum):

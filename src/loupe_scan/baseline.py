@@ -59,7 +59,8 @@ def fingerprint(finding: Finding) -> str:
             normalize_whitespace(finding.text),
         )
     )
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+    # surrogatepass lets a lone surrogate from a page's script through, and changes nothing for any other text.
+    return hashlib.sha256(material.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 def baseline_document(pages: Sequence[PageReport]) -> dict[str, object]:
