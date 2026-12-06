@@ -68,4 +68,4 @@ Commit the baseline to the repository, check it out in the job, and give its pat
           baseline: loupe-baseline.json
 ```
 
-The step then fails only on hidden text the baseline doesn't hold. [ci.md](ci.md) has the action's other inputs.
+The step then fails only on hidden text the baseline doesn't hold. [ci.md](ci.md) has the action's other inputs, and [monitoring.md](monitoring.md) has a workflow that scans against a baseline every day and opens an issue for what's new.

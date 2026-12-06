@@ -1,0 +1,136 @@
+# Scans your site every day and opens an issue when loupe finds hidden text your baseline doesn't hold.
+# Copy it to .github/workflows/loupe-monitor.yml in your site's repository, with loupe-baseline.json at the
+# repository's root. https://github.com/devfrankduah/loupe/blob/main/docs/monitoring.md says how to set it up.
+name: loupe monitor
+
+on:
+  schedule:
+    # Every day at 06:17 UTC. GitHub delays more runs at the start of an hour.
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+# Each job asks for its own, and the token can do nothing else.
+permissions: {}
+
+# A run waits for the one before it to finish, so two can't each open an issue.
+concurrency:
+  group: loupe-monitor
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    # loupe waits between pages as long as robots.txt asks, so a long sitemap takes a while.
+    timeout-minutes: 30
+    # This job loads the pages, so its token can only read the repository.
+    permissions:
+      contents: read
+    outputs:
+      written: ${{ steps.written.outputs.written }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # To update, change v0.7.0 to a newer tag from https://github.com/devfrankduah/loupe/releases, or to a commit's
+      # full SHA, which can't be moved. The action uploads results.json and report.html as the loupe-results artifact.
+      - id: loupe
+        uses: devfrankduah/loupe@v0.7.0
+        with:
+          sitemap: https://example.com/sitemap.xml
+          baseline: loupe-baseline.json
+          html-report: true
+          # The issue reports new findings, so the run fails only when a page couldn't be scanned.
+          fail-on: never
+      # loupe writes no results when it stops before scanning, such as for a sitemap it can't read. Then this job's
+      # failure says why, and the alert job doesn't run.
+      - id: written
+        if: ${{ !cancelled() && steps.loupe.outputs.results != '' }}
+        env:
+          LOUPE_RESULTS: ${{ steps.loupe.outputs.results }}
+        run: |
+          if [ -f "$LOUPE_RESULTS" ]; then echo "written=true" >> "$GITHUB_OUTPUT"; fi
+
+  alert:
+    needs: scan
+    if: ${{ !cancelled() && needs.scan.outputs.written == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # This job never loads a page. It reads the results and writes the issue.
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: loupe-results
+          path: ${{ runner.temp }}/loupe-results
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LOUPE_RESULTS: ${{ runner.temp }}/loupe-results/results.json
+          # "true" prints the issue or comment the step would write, and writes nothing.
+          LOUPE_ALERT_DRY_RUN: "false"
+        run: |
+          # loupe-alert: begin
+          # Opens one issue for the findings the baseline doesn't hold, or comments on the one this workflow opened.
+          # The issue never quotes the hidden text, since people and agents that act on issues would read it. Each
+          # page's URL is shown as code, with a backtick and anything but visible ASCII percent-encoded, so it can't
+          # end the code early or start a line of its own.
+          set -euo pipefail
+          case "${LOUPE_ALERT_DRY_RUN:-}" in
+            true | false) ;;
+            *) echo "::error title=loupe::LOUPE_ALERT_DRY_RUN must be true or false."; exit 1 ;;
+          esac
+          if [ ! -f "$LOUPE_RESULTS" ]; then
+            echo "::error title=loupe::There are no results to check at $LOUPE_RESULTS."
+            exit 1
+          fi
+          # input fails on an empty file, where jq would otherwise print nothing and the step carry on.
+          new="$(jq -n 'input | [.[].findings | length] | add // 0' "$LOUPE_RESULTS")"
+          if [ "$new" = 0 ]; then
+            echo "loupe found nothing the baseline doesn't hold, so there's no issue to open or update."
+            exit 0
+          fi
+          title="loupe found new hidden text"
+          body="$RUNNER_TEMP/loupe-issue.md"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            # The first 50 pages, each URL cut to 300 characters, keep the issue well under GitHub's limit.
+            jq -r '
+              def plural($word): "\(.) \($word)\(if . == 1 then "" else "s" end)";
+              def code: "`" + . + "`";
+              def shown: explode | map([.] | implode | if . == "`" or (explode[0] | . < 33 or . > 126) then @uri else . end) | add // "";
+              def url: shown | if length > 300 then (.[:300] | sub("%[0-9A-F]?$"; "") | code) + " (cut short)" else code end;
+              [.[] | select(.findings != [])] as $pages
+              | ([$pages[].instruction_like_count] | add) as $instructions
+              | "loupe found \([$pages[].findings[]] | length | plural("new finding")) on \($pages | length | plural("page")), hidden text the baseline does not hold. \(if $instructions == 0 then "None is" elif $instructions == 1 then "1 is" else "\($instructions) are" end) worded like an instruction to an AI.",
+                "",
+                ($pages[:50][] | "- \(.url | url): \(.findings | length | plural("new finding"))\(if .instruction_like_count > 0 then ", \(.instruction_like_count) worded like an instruction to an AI" else "" end) (\([.findings[].kind] | unique | map(shown | code) | join(", ")))"),
+                (if ($pages | length) > 50 then "- and \($pages | length - 50 | plural("more page")), listed in the report" else empty end)
+            ' "$LOUPE_RESULTS"
+            echo
+            echo "The hidden text isn't quoted here, since people and agents that act on issues would read it. The run's loupe-results artifact holds report.html, which shows each finding: $run"
+            echo
+            echo "If the text belongs on the pages, record the baseline again, commit it and close this issue. If it doesn't, take it off the pages. https://github.com/devfrankduah/loupe/blob/main/docs/monitoring.md says how."
+          } > "$body"
+          # Only an open issue with this title that this workflow's token opened, so one anyone else opens with the
+          # same title is left alone. --method GET keeps the request a read.
+          number="$(gh api --method GET --paginate "repos/$GH_REPO/issues?state=open&per_page=100" \
+            | jq -rn --arg title "$title" '[inputs | .[] | select(.pull_request == null and .title == $title and .user.login == "github-actions[bot]") | .number] | min // empty')"
+          if [ "$LOUPE_ALERT_DRY_RUN" = true ]; then
+            if [ -n "$number" ]; then
+              echo "Dry run: would comment on issue #$number:"
+            else
+              echo "Dry run: would open an issue titled \"$title\":"
+            fi
+            # The body holds URLs from the pages, so the runner reads no workflow commands in it.
+            resume="$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
+            echo "::stop-commands::$resume"
+            cat "$body"
+            echo "::$resume::"
+          elif [ -n "$number" ]; then
+            gh issue comment "$number" --body-file "$body"
+          else
+            gh issue create --title "$title" --body-file "$body"
+          fi
+          # loupe-alert: end

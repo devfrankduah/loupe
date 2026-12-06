@@ -63,6 +63,10 @@ Rather than list each page, you can give the action your sitemap. loupe scans th
 
 loupe requests one page at a time and waits as long between them as the site's robots.txt asks with `Crawl-delay`, so a long sitemap can take a while. Set the job's `timeout-minutes` to allow for it. [many-pages.md](many-pages.md#from-a-sitemap) says how loupe reads a sitemap and what it leaves out.
 
+## Watch a site every day
+
+[monitoring.md](monitoring.md) has a workflow to copy that scans your pages once a day against a [baseline](baselines.md) committed to the repository. When loupe finds hidden text the baseline doesn't hold, it opens an issue, or comments on the one it already opened, listing each page with its new findings but never their text.
+
 ## Inputs
 
 | Input | Default | Meaning |

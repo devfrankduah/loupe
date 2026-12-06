@@ -130,6 +130,7 @@ loupe --render https://devfrankduah.github.io/loupe/test-page/
 ## Other ways to run it
 
 - [Use in CI](https://github.com/devfrankduah/loupe/blob/main/docs/ci.md): the GitHub Action, with a workflow that scans your site after each deploy and fails when a page hides instructions.
+- [Watch a site every day](https://github.com/devfrankduah/loupe/blob/main/docs/monitoring.md): a workflow to copy that scans your pages daily against a baseline and opens an issue when they hide something new, without quoting it.
 - [Browser extension](https://github.com/devfrankduah/loupe/blob/main/docs/extension.md): a Chrome extension that outlines the hidden text on the page you're reading, using render mode's checks, and sends nothing anywhere.
 - [Use with an agent](https://github.com/devfrankduah/loupe/blob/main/docs/mcp.md): `loupe mcp`, an MCP server whose `fetch_page` tool hands an agent a page's markdown with its hidden text taken out, set up for Claude Code and Claude Desktop. It reads the markup, and renders the page in Chromium as well when the page holds something only a browser can judge.
 - [Use from Python](https://github.com/devfrankduah/loupe/blob/main/docs/python.md): `scan()`, `scan_html()` and `Scanner`, typed, with an example of checking a page before handing it to a model, and [the API reference](https://github.com/devfrankduah/loupe/blob/main/docs/api.md) for every public name.
