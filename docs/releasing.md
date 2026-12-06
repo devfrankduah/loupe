@@ -2,9 +2,11 @@
 
 loupe is published to PyPI as `loupe-scan` by [`.github/workflows/release.yml`](../.github/workflows/release.yml), and only when a GitHub release is published. The workflow uses PyPI's [trusted publishing](https://docs.pypi.org/trusted-publishers/): PyPI trusts that one workflow, running in this repository's `pypi` environment, to upload the project, so no API token is ever created or stored. It first refuses a release whose tag isn't `v` followed by the package's version, then builds the sdist and the wheel, checks them with `twine check --strict`, and, in a separate job that alone can ask for the upload token, uploads them.
 
+The same release starts [`.github/workflows/docker.yml`](../.github/workflows/docker.yml), which builds the two container images from the release's tag and pushes them to GitHub's container registry as `ghcr.io/devfrankduah/loupe:VERSION` and `VERSION-slim`. It refuses a mismatched tag the same way, and checks each image reports the version before pushing. Its only token is the workflow's own, allowed to read the repository and write packages, and it reaches only the step that pushes. [docker.md](docker.md) says how to run the images.
+
 ## One-time setup
 
-Only the project's owner can do these, and nothing is published until the first release. The first, on pypi.org, is the one required step. The second, on GitHub, is optional.
+Only the project's owner can do these, and nothing is published until the first release. The first, on pypi.org, is the one step required before it. The second, on GitHub, is optional, and the third comes after the first release that pushes the container images.
 
 1. On PyPI, add a pending publisher, which lets the first release create the project. Sign in, open your account's Publishing settings, and add a GitHub publisher with:
    - PyPI project name: `loupe-scan`
@@ -25,14 +27,16 @@ Only the project's owner can do these, and nothing is published until the first 
 
    `gh api repos/devfrankduah/loupe/environments/pypi` shows the result.
 
+3. After the first release that pushes the container images, make them public. GitHub creates the `loupe` package private the first time the Docker workflow pushes to it, linked to this repository by the `org.opencontainers.image.source` label the `Dockerfile` sets. Open the package from the Packages tab of your GitHub profile, and in its Package settings, under Danger Zone, change its visibility to public. Until then, `docker pull` works only for you, signed in to `ghcr.io`.
+
 There's no token or secret to add anywhere.
 
 ## Each release
 
 1. Make sure `main` is green and that `src/loupe_scan/_version.py` holds the version to release.
-2. In `CHANGELOG.md`, rename the `Unreleased` heading to the version and the date, as in `0.2.0 (27 November 2026)`, and check that `CITATION.cff` has the same version and an abstract that still describes loupe. Commit and push, and wait for the tests to pass.
+2. In `CHANGELOG.md`, rename the `Unreleased` heading to the version and the date, as in `0.2.0 (27 November 2026)`, and check that `CITATION.cff` has the same version and an abstract that still describes loupe. Change the release tag that `docs/ci.md`, `docs/getting-started.md` and `docs/docker.md` name to the new one. Commit and push, and wait for the tests to pass.
 3. On GitHub, draft a release with a new tag, `v` followed by the version, such as `v0.2.0`, on `main`, and publish it. A pre-release publishes too, so use one only for a version PyPI should treat as a pre-release, such as `0.3.0rc1`.
-4. The Release workflow runs. If the `pypi` environment has a required reviewer, approve the publish job when it asks.
-5. Check the project at [pypi.org/project/loupe-scan](https://pypi.org/project/loupe-scan/), and install it from PyPI in a fresh virtual environment to try it.
+4. The Release and Docker workflows run. If the `pypi` environment has a required reviewer, approve the publish job when it asks.
+5. Check the project at [pypi.org/project/loupe-scan](https://pypi.org/project/loupe-scan/), and install it from PyPI in a fresh virtual environment to try it. Pull both images and run each with `--version`.
 
 PyPA's guide to this kind of workflow is [Publishing package distribution releases using GitHub Actions](https://packaging.python.org/en/latest/guides/publishing-package-distribution-releases-using-github-actions-ci-cd-workflows/), and [Using a Trusted Publisher](https://docs.pypi.org/trusted-publishers/using-a-publisher/) covers the workflow side.

@@ -1,0 +1,61 @@
+# Builds loupe's two container images from the release's tag and pushes them to GitHub's container registry as
+# ghcr.io/devfrankduah/loupe:VERSION and VERSION-slim, when a GitHub release is published, and at no other time.
+# docs/docker.md says how to run them, and docs/releasing.md has the one-time setup.
+name: Docker
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  packages: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  publish:
+    name: Build and push the images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      IMAGE: ghcr.io/devfrankduah/loupe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the release is tagged with the package's version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version="$(python3 -I -c 'import runpy; print(runpy.run_path("src/loupe_scan/_version.py")["__version__"])')"
+          if [ "$TAG" != "v$version" ]; then
+            echo "The release is tagged $TAG, but the package is version $version. Tag the release v$version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build both images and check the version each reports
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker build --target slim --tag "$IMAGE:$VERSION-slim" .
+          docker build --tag "$IMAGE:$VERSION" .
+          for tag in "$VERSION-slim" "$VERSION"; do
+            if [ "$(docker run --rm "$IMAGE:$tag" --version)" != "loupe $VERSION" ]; then
+              echo "$IMAGE:$tag doesn't say it's loupe $VERSION."
+              exit 1
+            fi
+          done
+      # The token reaches only this step, once the images are built, so nothing the build ran can read it.
+      - name: Push both images
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION-slim"
+          docker push "$IMAGE:$VERSION"
+          docker logout ghcr.io

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -16,11 +17,14 @@ import pytest
 
 from loupe_scan.render import UNSANDBOXED_NOTE, RenderSetupError, open_renderer
 
+from .test_action import _run_scripts
+
 ROOT = Path(__file__).parent.parent
 DOCKERFILE = ROOT / "Dockerfile"
 DOCKERIGNORE = ROOT / ".dockerignore"
 SECCOMP = ROOT / "docker" / "seccomp.json"
 TESTS_WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
+PUBLISH_WORKFLOW = ROOT / ".github" / "workflows" / "docker.yml"
 DOCS = ROOT / "docs" / "docker.md"
 CHECK_RESULTS = ROOT / ".github" / "scripts" / "check_docker_results.py"
 # SHA-256 of seccomp/default.json in moby/profiles at the tag seccomp/v0.3.0, Docker's default profile, which
@@ -377,3 +381,94 @@ def test_the_docs_build_both_images_and_run_nothing_that_weakens_the_container()
     for command in commands:
         for weakening in ("--privileged", "unconfined", "--cap-add", "--ipc", "--pid"):
             assert weakening not in command, command
+
+
+# .github/workflows/docker.yml, which publishes the images
+
+
+def _publish_text() -> str:
+    return PUBLISH_WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_only_a_published_release_publishes_the_images() -> None:
+    text = _publish_text()
+    assert "\non:\n  release:\n    types: [published]\n\n" in text
+    for trigger in (
+        "push:",
+        "pull_request",
+        "workflow_dispatch",
+        "schedule:",
+        "workflow_run",
+        "workflow_call",
+        "_dispatch",
+    ):
+        assert trigger not in text, trigger
+
+
+def test_the_publishing_workflow_may_read_the_repository_and_write_packages_and_nothing_else() -> None:
+    text = _publish_text()
+    assert "\npermissions:\n  contents: read\n  packages: write\n\n" in text
+    assert text.count("permissions:") == 1
+    granted = re.findall(r"^\s*([\w-]+): (?:read|write|read-all|write-all)\s*$", text, re.MULTILINE)
+    assert granted == ["contents", "packages"]
+
+
+def test_it_pushes_the_releases_version_and_its_slim_variant_and_no_other_tag() -> None:
+    text = _publish_text()
+    assert "      IMAGE: ghcr.io/devfrankduah/loupe\n" in text
+    assert re.findall(r"^\s*docker build (.+)$", text, re.MULTILINE) == [
+        '--target slim --tag "$IMAGE:$VERSION-slim" .',
+        '--tag "$IMAGE:$VERSION" .',
+    ]
+    assert re.findall(r"^\s*docker push (.+)$", text, re.MULTILINE) == ['"$IMAGE:$VERSION-slim"', '"$IMAGE:$VERSION"']
+    assert 'if [ "$(docker run --rm "$IMAGE:$tag" --version)" != "loupe $VERSION" ]; then' in text
+    assert ":latest" not in text and "docker tag" not in text and "buildx" not in text
+
+
+def test_the_registry_token_reaches_only_the_step_that_pushes_after_the_build() -> None:
+    text = _publish_text()
+    assert "persist-credentials: false" in text
+    steps = re.split(r"\n      - ", text)
+    given = [step for step in steps if "secrets." in step or "github.token" in step]
+    assert len(given) == 1
+    (push,) = given
+    assert "docker push" in push and "docker build" not in push and "docker run" not in push
+    assert steps.index(push) == len(steps) - 1
+    assert 'printf \'%s\' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin' in push
+
+
+def test_no_script_in_the_publishing_workflow_has_an_expression_pasted_into_it() -> None:
+    scripts = _run_scripts(_publish_text())
+    assert len(scripts) == 3
+    assert all("${{" not in script for script in scripts)
+
+
+@pytest.mark.parametrize(
+    ("tag", "passes"),
+    [("v{version}", True), ("{version}", False), ("v{version}.1", False), ("v{version}; true", False)],
+)
+def test_the_publishing_workflows_tag_check_passes_only_the_packages_own_version(
+    tmp_path: Path, tag: str, passes: bool
+) -> None:
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash isn't installed")
+    from loupe_scan import __version__
+
+    (script,) = [script for script in _run_scripts(_publish_text()) if "$TAG" in script]
+    output = tmp_path / "output"
+    result = subprocess.run(
+        [bash, "-e", "-c", script],
+        cwd=ROOT,
+        env={
+            "TAG": tag.format(version=__version__),
+            "GITHUB_OUTPUT": str(output),
+            "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
+    assert output.exists() is passes
+    if passes:
+        assert output.read_text(encoding="utf-8") == f"version={__version__}\n"
