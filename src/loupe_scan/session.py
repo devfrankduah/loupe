@@ -41,6 +41,7 @@ from loupe_scan.render import (
 )
 from loupe_scan.report import FailureKind, PageReport, check_findings
 from loupe_scan.scan import Finding, Kind, ScanMode, scan_html, scan_markup
+from loupe_scan.sitemap import SitemapPages, sitemap_pages
 from loupe_scan.stylesheets import StylesheetSource
 from loupe_scan.urls import url_problem
 
@@ -365,6 +366,8 @@ class ScanSession:
         if settings.markdown:
             self._markdown = local_markdown() if client is None else bright_data_markdown(client)
         self._fetcher: LocalFetcher | None = None
+        # Reads a sitemap on the Bright Data backend, which loads pages without _fetcher.
+        self._sitemap_fetcher: LocalFetcher | None = None
         if self.backend is Backend.LOCAL:
             self._fetcher = LocalFetcher(
                 respect_robots=settings.respect_robots,
@@ -397,6 +400,27 @@ class ScanSession:
     ) -> None:
         self._renderer = None
         self._resources.close()
+
+    def sitemap_pages(self, url: str, limit: int) -> SitemapPages:
+        """The pages the sitemap at url lists on its own host, up to limit.
+
+        The sitemap is fetched from this machine whatever the backend, with the local backend's rules: robots.txt and
+        its Crawl-delay unless respect_robots is off, and public addresses only unless allow_private is on. On the
+        local backend it's the same fetcher the pages use, so the Crawl-delay holds between the sitemap and the first
+        page. Raises PageFetchError or SitemapError.
+        """
+        fetcher = self._fetcher
+        if fetcher is None:
+            # Its own, since a fetcher in _fetcher would make the pages come from this machine too.
+            if self._sitemap_fetcher is None:
+                self._sitemap_fetcher = LocalFetcher(
+                    respect_robots=self.settings.respect_robots,
+                    on_wait=self._on_note,
+                    public_only=not self.settings.allow_private,
+                    use_environment_proxy=True,
+                )
+            fetcher = self._sitemap_fetcher
+        return sitemap_pages(fetcher.fetch_sitemap, url, limit)
 
     def scan(self, url: str) -> PageReport:
         """Scan url. A page that can't be scanned comes back with html_error and failure set, as does a URL that

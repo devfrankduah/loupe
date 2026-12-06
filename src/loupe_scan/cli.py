@@ -7,18 +7,19 @@ import importlib.util
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from loupe_scan._version import __version__
 from loupe_scan.backend import Backend
 from loupe_scan.baseline import Baseline, BaselineError, apply_baseline, baseline_note, load_baseline, write_baseline
 from loupe_scan.config import Config, ConfigError, apply_ignore_rules, load_config
-from loupe_scan.errors import SetupError
+from loupe_scan.errors import PageFetchError, SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, TOKEN_ENVIRONMENT_VARIABLE
 from loupe_scan.local_fetch import decode_html
 from loupe_scan.render import BROWSER_ENDPOINT_VARIABLE, open_renderer
 from loupe_scan.sarif import sarif_log
+from loupe_scan.sitemap import DEFAULT_SITEMAP_LIMIT, SitemapError, SitemapPages
 from loupe_scan.report import (
     DEFAULT_QUOTE_CHARACTERS,
     FailOn,
@@ -57,6 +58,13 @@ def _non_negative_int(value: str) -> int:
     return number
 
 
+def _positive_int(value: str) -> int:
+    number = _non_negative_int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return number
+
+
 def _build_parser(config: Config = Config(), *, recording: bool = False) -> argparse.ArgumentParser:
     """The options for loupe's scans, or with recording, for loupe baseline, which scans pages and writes a baseline."""
     parser = argparse.ArgumentParser(
@@ -86,6 +94,21 @@ def _build_parser(config: Config = Config(), *, recording: bool = False) -> argp
             "also scan the URLs in PATH, one per line, after any given above; blank lines and lines "
             "starting with # are skipped, and - reads standard input"
         ),
+    )
+    parser.add_argument(
+        "--sitemap",
+        metavar="URL",
+        help=(
+            "also scan the pages the sitemap at URL lists on its own host, after any given above, one request at a "
+            "time and as robots.txt and its Crawl-delay allow. A sitemap index is followed one level down"
+        ),
+    )
+    parser.add_argument(
+        "--sitemap-limit",
+        type=_positive_int,
+        default=DEFAULT_SITEMAP_LIMIT,
+        metavar="N",
+        help=f"scan at most N pages from the sitemap (default: {DEFAULT_SITEMAP_LIMIT})",
     )
     parser.add_argument(
         "--html-file",
@@ -313,8 +336,8 @@ def _urls_to_scan(arguments: argparse.Namespace) -> list[str] | None:
         except UnicodeDecodeError:
             _note(f"could not read {arguments.urls_file}: it isn't UTF-8 text")
             return None
-    if not urls:
-        _note("give at least one URL to scan, or a file of them with --urls-file")
+    if not urls and arguments.sitemap is None:
+        _note("give at least one URL to scan, a file of them with --urls-file, or a sitemap with --sitemap")
         return None
     unique = list(dict.fromkeys(urls))
     if len(unique) < len(urls):
@@ -325,8 +348,8 @@ def _urls_to_scan(arguments: argparse.Namespace) -> list[str] | None:
 
 def _html_file_url(arguments: argparse.Namespace) -> list[str] | None:
     """The one URL a saved HTML file is scanned as, or None after explaining why the arguments don't give one."""
-    if arguments.urls_file is not None or len(arguments.urls) != 1:
-        _note("--html-file scans one page: give the one URL its HTML came from, and no --urls-file")
+    if arguments.urls_file is not None or arguments.sitemap is not None or len(arguments.urls) != 1:
+        _note("--html-file scans one page: give the one URL its HTML came from, and no --urls-file or --sitemap")
         return None
     (url,) = arguments.urls
     problem = url_problem(url)
@@ -436,6 +459,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             if session.backend is Backend.BRIGHTDATA and arguments.ignore_robots:
                 _note("--ignore-robots only changes the local backend, so it has no effect here")
             with session:
+                if arguments.sitemap is not None:
+                    listed = _sitemap_urls(session, arguments.sitemap, arguments.sitemap_limit, scrub)
+                    if listed is None:
+                        if not recording:
+                            _append_markdown(
+                                arguments.markdown_summary, "### loupe\n\nloupe couldn't read the sitemap.\n"
+                            )
+                        return EXIT_ERROR
+                    urls = list(dict.fromkeys([*urls, *listed]))
+                    if not urls:
+                        _note("nothing to scan: the sitemap lists no pages on its host")
+                        return EXIT_ERROR
                 for url in urls:
                     report(session.scan(url))
     except SetupError as error:
@@ -472,6 +507,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not _append_markdown(arguments.markdown_summary, scrub(summary_markdown(pages, f"Exit {code}: {reason}."))):
         return EXIT_USAGE
     return code
+
+
+def _sitemap_urls(session: ScanSession, url: str, limit: int, scrub: Callable[[str], str]) -> list[str] | None:
+    """The pages to scan from the sitemap at url, after saying what was left out, or None after saying why it couldn't
+    be read."""
+    try:
+        found = session.sitemap_pages(url, limit)
+    except SitemapError as error:
+        _note(printable(scrub(f"couldn't use the sitemap: {url} {error}")))
+        return None
+    except PageFetchError as error:
+        _note(printable(scrub(f"couldn't read the sitemap: {error}")))
+        return None
+    _note(printable(_sitemap_summary(found, limit)))
+    return list(found.pages)
+
+
+def _sitemap_summary(found: SitemapPages, limit: int) -> str:
+    left_out = []
+    if found.over_limit:
+        left_out.append(f"{found.over_limit:,} more past --sitemap-limit {limit}")
+    if found.unread_sitemaps:
+        unread = found.unread_sitemaps
+        left_out.append(f"{unread:,} sitemap{' it lists' if unread == 1 else 's it lists'} unread")
+    if found.other_hosts:
+        left_out.append(f"{found.other_hosts:,} on other hosts")
+    if found.not_urls:
+        left_out.append(f"{found.not_urls:,} that aren't URLs loupe would request")
+    said = f"scanning {_count_pages(len(found.pages))} from the sitemap"
+    return said + (f", leaving out {'; '.join(left_out)}" if left_out else "")
 
 
 def _record_baseline(path: Path, pages: Sequence[PageReport]) -> int:

@@ -24,6 +24,21 @@ loupe: exit 1: 1 page with hidden text worded like instructions to an AI (--fail
 
 With `--json`, loupe prints a JSON array with one object per page in the same order, and no table. [json.md](json.md) describes it. To keep the text output and save the JSON too, use `--json-output results.json`.
 
+## From a sitemap
+
+`--sitemap URL` scans the pages a site's sitemap lists:
+
+```
+loupe --sitemap https://example.com/sitemap.xml
+loupe --sitemap https://example.com/sitemap.xml --sitemap-limit 200 --render
+```
+
+loupe reads the sitemap as [the sitemaps protocol](https://www.sitemaps.org/protocol.html) describes it: XML listing pages, XML listing further sitemaps, which loupe follows one level down, or plain text with one URL a line. It keeps only the pages on the sitemap's own host, the same name and port, each once, in the order listed, and scans up to `--sitemap-limit` of them, 50 unless you say otherwise. It reads at most 20 sitemap files a run. A line on stderr says how many pages it's scanning and what it left out: pages past the limit, sitemaps it didn't get to, and entries on other hosts or that aren't URLs it would request. URLs given on the command line or in `--urls-file` come first, and a page listed twice is scanned once.
+
+The sitemap is fetched under the same rules as a page: robots.txt and its Crawl-delay, public addresses only unless you add `--allow-private-addresses`, a 10 MB and 60-second limit, and redirects only on its own host. loupe fetches it from your machine whatever the backend, then scans the pages with the backend you chose. Pages are scanned one at a time, so a site never has two requests from loupe open at once, and on the local backend the Crawl-delay holds between the sitemap and the first page too.
+
+A sitemap that declares a document type is refused, since a sitemap has no use for one, and so is XML that isn't well-formed, a root element other than `<urlset>` or `<sitemapindex>`, and a sitemap compressed as a `.gz` file. When loupe can't read the sitemap, it says why on stderr and exits 2 without scanning anything.
+
 ## Exit codes
 
 One exit code covers the whole run. It's 2 if any page couldn't be scanned in full, 1 if every page was scanned and at least one had a finding `--fail-on` counts, and 0 otherwise. The README's [exit codes](https://github.com/devfrankduah/loupe#exit-codes) section has the details.

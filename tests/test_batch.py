@@ -72,9 +72,12 @@ def test_a_dash_reads_the_urls_from_standard_input(
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        ([], "give at least one URL to scan, or a file of them with --urls-file"),
+        ([], "give at least one URL to scan, a file of them with --urls-file, or a sitemap with --sitemap"),
         (["--urls-file", "{missing}"], "could not read {missing}: No such file or directory"),
-        (["--urls-file", "{empty}"], "give at least one URL to scan, or a file of them with --urls-file"),
+        (
+            ["--urls-file", "{empty}"],
+            "give at least one URL to scan, a file of them with --urls-file, or a sitemap with --sitemap",
+        ),
         (["--urls-file", "{latin1}"], "could not read {latin1}: it isn't UTF-8 text"),
     ],
 )

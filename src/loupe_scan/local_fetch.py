@@ -55,7 +55,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, Protocol
+from typing import Any, Final, Protocol, TypeVar
 from urllib.parse import urljoin, urlsplit
 
 import requests
@@ -461,6 +461,11 @@ class FetchedHtml:
 _HTML_MEDIA_TYPES: Final[frozenset[str]] = frozenset({"", "text/html", "application/xhtml+xml"})
 
 
+# The sitemaps protocol allows XML and plain text, one URL a line. A gzip-compressed sitemap file isn't read.
+_SITEMAP_MEDIA_TYPES: Final[frozenset[str]] = frozenset({"", "application/xml", "text/xml", "text/plain"})
+_Body = TypeVar("_Body", str, bytes)
+
+
 def _is_html(content_type: str) -> bool:
     return _media_type(content_type) in _HTML_MEDIA_TYPES
 
@@ -592,6 +597,19 @@ class LocalFetcher:
         Raises FetchError when it can't be read, isn't served as text/css or
         is larger than max_stylesheet_bytes.
         """
+        return self._fetch_on_host(url, "text/css,*/*;q=0.1", self._read_stylesheet)
+
+    def fetch_sitemap(self, url: str) -> bytes:
+        """A sitemap's body, under the same rules as a page: robots.txt, Crawl-delay, the address check and the size
+        and time limits. Its redirects must stay on its host.
+
+        Raises FetchError when it can't be read or isn't served as XML or plain text, and BlockedError when the site
+        turns the request away.
+        """
+        return self._fetch_on_host(url, "application/xml,text/xml;q=0.9,text/plain;q=0.5,*/*;q=0.1", self._read_sitemap)
+
+    def _fetch_on_host(self, url: str, accept: str, read: Callable[[str, requests.Response, float], _Body]) -> _Body:
+        """What read makes of url's response, following redirects only on url's host. Raises FetchError."""
         host = urlsplit(url).hostname
         current = url
         deadline: float | None = None
@@ -599,7 +617,7 @@ class LocalFetcher:
             self.admit(current)
             deadline = self._deadline(deadline, url)
             try:
-                response = self._get(current, "text/css,*/*;q=0.1", deadline)
+                response = self._get(current, accept, deadline)
             except requests.RequestException as error:
                 raise FetchError(f"Fetching {url} failed: {self._network_problem(error, deadline)}") from None
             except _UnreadableRedirect:
@@ -607,7 +625,7 @@ class LocalFetcher:
             try:
                 location = response.headers.get("location") if response.is_redirect else None
                 if location is None:
-                    return self._read_stylesheet(url, response, deadline)
+                    return read(url, response, deadline)
             finally:
                 response.close()
             current = _redirect_target(url, current, location)
@@ -714,6 +732,26 @@ class LocalFetcher:
         except ReadProblem as problem:
             raise FetchError(f"Fetching {url} failed: {problem}") from None
         return decode_css(body, content_type)
+
+    def _read_sitemap(self, url: str, response: requests.Response, deadline: float) -> bytes:
+        blocked = blocked_by_answer(response.status_code, response.headers)
+        if blocked is not None:
+            raise BlockedError(f"Fetching {url} failed: the site turned loupe away ({blocked})")
+        if response.status_code >= 300:
+            raise FetchError(f"Fetching {url} failed: HTTP {response.status_code}")
+        media_type = _media_type(response.headers.get("content-type", ""))
+        if media_type not in _SITEMAP_MEDIA_TYPES:
+            raise FetchError(f"Fetching {url} failed: it's {media_type}, not a sitemap in XML or plain text")
+        try:
+            return read_body(
+                response,
+                self._limits.max_page_bytes,
+                deadline,
+                clock=self._clock,
+                total_seconds=self._limits.total_seconds,
+            )
+        except ReadProblem as problem:
+            raise FetchError(f"Fetching {url} failed: {problem}") from None
 
     def _robots_for(self, origin: str) -> _RobotsRules:
         cached = self._robots.get(origin)

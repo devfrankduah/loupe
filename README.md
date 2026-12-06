@@ -140,6 +140,7 @@ loupe --render https://devfrankduah.github.io/loupe/test-page/
 
 - `--render` loads each page in a browser and checks what actually shows.
 - `--urls-file PATH` scans the URLs listed in PATH too, one per line, and `-` reads them from standard input. Several pages end with a summary table, and [docs/many-pages.md](https://github.com/devfrankduah/loupe/blob/main/docs/many-pages.md) has the rest.
+- `--sitemap URL` scans the pages the sitemap at URL lists on its own host too, up to `--sitemap-limit N` of them (50 unless set), one request at a time and as robots.txt and its Crawl-delay allow. [docs/many-pages.md](https://github.com/devfrankduah/loupe/blob/main/docs/many-pages.md#from-a-sitemap) says how it reads one.
 - `--html-file PATH URL` scans the HTML saved in PATH as the page at URL and fetches nothing, so it checks the exact copy an agent got. `-` reads it from standard input. [docs/python.md](https://github.com/devfrankduah/loupe/blob/main/docs/python.md#scan-html-you-already-have) says how a rendered scan of it can differ from a live load.
 - `--skip-markdown` scans the HTML only and skips the markdown comparison.
 - `--backend local` or `--backend brightdata` picks where pages come from. Without it, loupe uses Bright Data when either of its values is set, and your machine otherwise.
