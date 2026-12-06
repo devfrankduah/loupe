@@ -1,0 +1,10 @@
+# Only what builds loupe and the locks it installs from. Everything else stays out of the build, .env among it, and a
+# change to the docs or the tests doesn't rebuild the images.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!src
+!.github/action-requirements.txt
+!.github/action-render-requirements.txt
+**/__pycache__

@@ -16,3 +16,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  # The Dockerfile's base image, pinned by digest, so the images get Debian's and Python's fixes.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
