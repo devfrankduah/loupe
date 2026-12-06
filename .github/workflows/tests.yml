@@ -204,6 +204,21 @@ jobs:
             echo "The sitemap scan's HTML report isn't there or doesn't cover both pages."
             exit 1
           fi
+      # The alert in docs/examples/loupe-monitor.yml, in a dry run on the never step's results, which had no baseline,
+      # so every finding is new. The stand-in gh answers the read for open issues with none and fails any other call,
+      # so this step fails if the alert ever tries to write.
+      - name: The monitoring example's alert in a dry run, which would open an issue
+        env:
+          LOUPE_RESULTS: ${{ steps.never.outputs.results }}
+          LOUPE_ALERT_DRY_RUN: "true"
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir "$RUNNER_TEMP/stand-in"
+          printf '%s\n' '#!/bin/sh' '[ "$1 $2 $3" = "api --method GET" ] || exit 1' 'echo "[]"' > "$RUNNER_TEMP/stand-in/gh"
+          chmod +x "$RUNNER_TEMP/stand-in/gh"
+          sed -n '/# loupe-alert: begin$/,/# loupe-alert: end$/p' docs/examples/loupe-monitor.yml > "$RUNNER_TEMP/alert.sh"
+          PATH="$RUNNER_TEMP/stand-in:$PATH" bash "$RUNNER_TEMP/alert.sh" | tee "$RUNNER_TEMP/alert.txt"
+          grep -q '^Dry run: would open an issue titled' "$RUNNER_TEMP/alert.txt"
 
   # A separate job, because an artifact can take a moment to be listed after
   # its upload finishes, and a download in the same job can miss it.

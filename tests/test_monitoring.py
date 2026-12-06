@@ -503,3 +503,52 @@ def test_the_docs_record_the_baseline_from_the_sitemap_the_workflow_scans() -> N
     assert f"loupe baseline --sitemap {sitemap} -o loupe-baseline.json" in docs
     assert f"`{TITLE}`" in docs
     assert "(examples/loupe-monitor.yml)" in docs
+
+
+# The dry run in CI
+
+
+def _ci_step() -> str:
+    tests = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
+    (step,) = [step for step in _steps(_job(tests, "action")) if step.startswith("name: The monitoring example's")]
+    assert "docs/examples/loupe-monitor.yml" in step
+    return step
+
+
+def test_ci_runs_the_alert_in_a_dry_run_on_results_whose_findings_are_all_new() -> None:
+    step = _ci_step()
+    # CI must never write an issue: the alert runs as a dry run, and its stand-in gh fails any call but the read.
+    assert '          LOUPE_ALERT_DRY_RUN: "true"\n' in step
+    assert """'[ "$1 $2 $3" = "api --method GET" ] || exit 1'""" in step
+    # The never step scans both test pages with no baseline.
+    assert "          LOUPE_RESULTS: ${{ steps.never.outputs.results }}\n" in step
+
+
+@needs_jq
+def test_cis_dry_run_passes_on_new_findings_and_fails_without_them(tmp_path: Path) -> None:
+    (script,) = _run_scripts(_ci_step())
+    for pages, passes in (
+        ([_page("https://example.com/", ["comment"], instruction_like=1)], True),
+        ([_page("https://example.com/", [], known=3)], False),
+    ):
+        runner = tmp_path / ("passes" if passes else "fails")
+        runner.mkdir()
+        results = runner / "results.json"
+        results.write_text(_results(*pages), encoding="utf-8")
+        environment = {
+            "PATH": os.environ["PATH"],
+            "RUNNER_TEMP": str(runner),
+            "LOUPE_RESULTS": str(results),
+            "LOUPE_ALERT_DRY_RUN": "true",
+            "GH_REPO": "owner/site",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_REPOSITORY": "owner/site",
+            "GITHUB_RUN_ID": "4242",
+        }
+        # As GitHub runs a step with shell: bash, from the checkout's root.
+        result = subprocess.run(
+            ["bash", "-eo", "pipefail", "-c", script], env=environment, capture_output=True, text=True, cwd=ROOT
+        )
+        assert (result.returncode == 0) is passes, (passes, result.stdout, result.stderr)
+        # sed keeps the YAML's indent, which bash ignores, and takes the same lines these tests run.
+        assert textwrap.dedent((runner / "alert.sh").read_text(encoding="utf-8")) == _alert_script()
