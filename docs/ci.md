@@ -59,6 +59,7 @@ The steps are the same as above. A site with neither can run the scan on a `sche
 | `artifact-name` | `loupe-results` | The name the JSON results are uploaded under. Give each loupe step in a job its own. |
 | `allow-private-addresses` | `false` | `true` lets loupe scan pages on private, loopback and other non-public addresses, such as a site the job builds and serves on `localhost`. With `false` they're refused, so a page can't send loupe to the runner's own network. |
 | `baseline` | (none) | The path of a baseline file that `loupe baseline` wrote, such as `loupe-baseline.json` in the repository the job checked out. Findings it already holds don't count toward `fail-on`, so the step fails only on new ones. [baselines.md](baselines.md) says how to make one. |
+| `upload-sarif` | `false` | `true` writes the results as SARIF and uploads them to GitHub code scanning, so each finding shows as an alert in the repository's Security tab. The job needs `security-events: write`. [sarif.md](sarif.md) has an example. |
 
 ## Outputs
 
@@ -66,6 +67,7 @@ The steps are the same as above. A site with neither can run the scan on a `sche
 | --- | --- |
 | `exit-code` | loupe's exit code: 0 clean, 1 when a finding `fail-on` counts, 2 when a page couldn't be scanned in full. Empty when loupe didn't run, such as for an input the action doesn't accept. |
 | `results` | The path of the JSON results on the runner, in the format [json.md](json.md) describes. |
+| `sarif` | The path of the SARIF results on the runner, when `upload-sarif` is `true` and loupe wrote them. Empty otherwise. |
 
 To keep the job going when loupe fails the step, so a later step can read the results, add `continue-on-error: true` and an `id`, then check `steps.<id>.outputs.exit-code`.
 

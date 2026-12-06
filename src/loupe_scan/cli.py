@@ -18,6 +18,7 @@ from loupe_scan.errors import SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, TOKEN_ENVIRONMENT_VARIABLE
 from loupe_scan.local_fetch import decode_html
 from loupe_scan.render import BROWSER_ENDPOINT_VARIABLE, open_renderer
+from loupe_scan.sarif import sarif_log
 from loupe_scan.report import (
     DEFAULT_QUOTE_CHARACTERS,
     FailOn,
@@ -43,6 +44,7 @@ EXIT_FINDINGS = 1
 # It wins over EXIT_FINDINGS, since the results are incomplete.
 EXIT_ERROR = 2
 EXIT_USAGE = EXIT_ERROR
+OUTPUT_FORMATS = ("text", "json", "sarif")
 
 
 def _non_negative_int(value: str) -> int:
@@ -155,15 +157,32 @@ def _build_parser(config: Config = Config(), *, recording: bool = False) -> argp
         )
     else:
         parser.add_argument(
+            "--format",
+            choices=OUTPUT_FORMATS,
+            default="text",
+            help=(
+                "print the results as text (the default), as a JSON array in the format docs/json.md describes, "
+                "or as SARIF 2.1.0, as docs/sarif.md describes"
+            ),
+        )
+        parser.add_argument(
             "--json",
-            action="store_true",
-            help="print the results as a JSON array instead of text, in the format described in docs/json.md",
+            dest="format",
+            action="store_const",
+            const="json",
+            help="the same as --format json",
         )
         parser.add_argument(
             "--json-output",
             type=Path,
             metavar="PATH",
             help="also write the results as JSON to PATH, in the same format",
+        )
+        parser.add_argument(
+            "--sarif-output",
+            type=Path,
+            metavar="PATH",
+            help="also write the results as SARIF 2.1.0 to PATH, for GitHub code scanning and the like",
         )
         parser.add_argument(
             "--markdown-summary",
@@ -405,7 +424,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _note(printable(note))
             page = apply_baseline(page, baseline)
         pages.append(page)
-        if not recording and not arguments.json:
+        if not recording and arguments.format == "text":
             print(scrub(render_text(page, arguments.quote_chars)), flush=True)
             print()
 
@@ -427,20 +446,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
     if recording:
         return _record_baseline(arguments.output, pages)
-    if len(pages) > 1 and not arguments.json:
+    if len(pages) > 1 and arguments.format == "text":
         print(scrub(summary_table(pages)), flush=True)
 
     results = scrub_strings([page_to_dict(page, arguments.quote_chars) for page in pages], scrub)
-    if arguments.json:
-        # Escaped to ASCII, so text from a page can't reach the terminal as a
-        # control or direction-changing character; any JSON reader decodes it.
+    sarif = scrub_strings(sarif_log(pages, baseline_used=baseline is not None), scrub)
+    # Escaped to ASCII, so text from a page can't reach the terminal as a
+    # control or direction-changing character; any JSON reader decodes it.
+    if arguments.format == "json":
         print(json.dumps(results, indent=2, ensure_ascii=True), flush=True)
-    if arguments.json_output is not None:
+    elif arguments.format == "sarif":
+        print(json.dumps(sarif, indent=2, ensure_ascii=True), flush=True)
+    for path, document in ((arguments.json_output, results), (arguments.sarif_output, sarif)):
+        if path is None:
+            continue
         try:
-            text = json.dumps(results, indent=2, ensure_ascii=False) + "\n"
-            arguments.json_output.write_text(text, encoding="utf-8")
+            path.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         except OSError as error:
-            print(f"loupe: could not write {arguments.json_output}: {error.strerror}", file=sys.stderr)
+            print(f"loupe: could not write {path}: {error.strerror}", file=sys.stderr)
             return EXIT_USAGE
 
     code, reason = _outcome(pages, arguments.fail_on)

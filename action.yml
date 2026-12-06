@@ -34,6 +34,11 @@ inputs:
       The path of a baseline file that loupe baseline wrote, such as loupe-baseline.json in the repository the job
       checked out. Findings it already holds don't count toward fail-on, so the step fails only on new ones.
     default: ""
+  upload-sarif:
+    description: >-
+      true to write the results as SARIF and upload them to GitHub code scanning, under the artifact-name as their
+      category. The job needs the security-events: write permission.
+    default: "false"
 
 outputs:
   exit-code:
@@ -42,6 +47,9 @@ outputs:
   results:
     description: The path of the JSON results on the runner.
     value: ${{ steps.scan.outputs.results }}
+  sarif:
+    description: The path of the SARIF results on the runner, when upload-sarif is true and loupe wrote them.
+    value: ${{ steps.scan.outputs.sarif }}
 
 runs:
   using: composite
@@ -55,6 +63,7 @@ runs:
         LOUPE_FAIL_ON: ${{ inputs.fail-on }}
         LOUPE_BACKEND: ${{ inputs.backend }}
         LOUPE_ALLOW_PRIVATE: ${{ inputs.allow-private-addresses }}
+        LOUPE_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
       run: |
         problems=0
         case "$RUNNER_OS" in
@@ -76,6 +85,10 @@ runs:
         case "$LOUPE_ALLOW_PRIVATE" in
           true | false) ;;
           *) echo "::error title=loupe::allow-private-addresses must be true or false."; problems=1 ;;
+        esac
+        case "$LOUPE_UPLOAD_SARIF" in
+          true | false) ;;
+          *) echo "::error title=loupe::upload-sarif must be true or false."; problems=1 ;;
         esac
         exit "$problems"
 
@@ -117,6 +130,7 @@ runs:
         LOUPE_BACKEND: ${{ inputs.backend }}
         LOUPE_ALLOW_PRIVATE: ${{ inputs.allow-private-addresses }}
         LOUPE_BASELINE: ${{ inputs.baseline }}
+        LOUPE_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
       run: |
         set -uo pipefail
         python="$RUNNER_TEMP/loupe-venv/bin/python"
@@ -137,6 +151,7 @@ runs:
         fi
         # One argument, so a path that starts with a dash can't be read as an option.
         if [ -n "$LOUPE_BASELINE" ]; then arguments+=("--baseline=$LOUPE_BASELINE"); fi
+        if [ "$LOUPE_UPLOAD_SARIF" = true ]; then arguments+=(--sarif-output "$out/results.sarif"); fi
         echo "results=$out/results.json" >> "$GITHUB_OUTPUT"
         # The output quotes text from the pages, so the runner stops reading
         # workflow commands in it until loupe is done.
@@ -146,6 +161,8 @@ runs:
         "$python" -m loupe_scan "${arguments[@]}" || code=$?
         echo "::$resume::"
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        # Only once loupe has written it, so a run loupe couldn't start uploads nothing.
+        if [ -f "$out/results.sarif" ]; then echo "sarif=$out/results.sarif" >> "$GITHUB_OUTPUT"; fi
         exit "$code"
 
     - name: Upload the results
@@ -155,3 +172,11 @@ runs:
         name: ${{ inputs.artifact-name }}
         path: ${{ steps.scan.outputs.results }}
         if-no-files-found: warn
+
+    # Each loupe step's results go under its own category, so one step's upload doesn't replace another's.
+    - name: Upload the SARIF to code scanning
+      if: ${{ !cancelled() && steps.scan.outputs.sarif != '' }}
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: ${{ inputs.artifact-name }}

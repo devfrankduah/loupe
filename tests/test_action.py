@@ -106,7 +106,16 @@ def test_a_step_allowed_to_fail_has_its_outcome_checked_by_a_later_step() -> Non
 def test_the_action_takes_the_inputs_the_docs_list() -> None:
     action = ACTION.read_text(encoding="utf-8")
     inputs = _section_keys(action, "inputs")
-    assert inputs == ["urls", "render", "fail-on", "backend", "artifact-name", "allow-private-addresses", "baseline"]
+    assert inputs == [
+        "urls",
+        "render",
+        "fail-on",
+        "backend",
+        "artifact-name",
+        "allow-private-addresses",
+        "baseline",
+        "upload-sarif",
+    ]
     documented = re.findall(r"^\| `([a-z-]+)` \|", CI_DOCS.read_text(encoding="utf-8"), re.MULTILINE)
     assert set(inputs) | set(_section_keys(action, "outputs")) == set(documented)
 
@@ -139,10 +148,11 @@ def test_every_action_is_pinned_to_a_commit_with_its_release_in_a_comment() -> N
             match = re.match(r"^\s*(?:- )?uses: (\S+)(.*)$", line)
             if match is None or match.group(1) == "./":
                 continue
-            assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", match.group(1)), line
+            # owner/repository, then any folder the action is in, such as github/codeql-action/upload-sarif.
+            assert re.fullmatch(r"[\w.-]+/[\w.-]+(?:/[\w.-]+)*@[0-9a-f]{40}", match.group(1)), line
             assert re.fullmatch(r" # v\d+\.\d+\.\d+", match.group(2)), line
             pinned += 1
-    assert pinned == 12
+    assert pinned == 13
 
 
 def test_the_action_passes_render_and_private_addresses_both_ways_so_a_settings_file_cant_turn_them_on() -> None:
@@ -174,6 +184,17 @@ def test_the_baseline_ci_checks_the_action_with_holds_the_test_page_as_it_scans_
     made = baseline_document([page])["pages"]
     assert isinstance(made, dict)
     assert committed["pages"] == {"http://127.0.0.1:8000/test-page/": made[f"{site.base_url}/test-page/"]}
+
+
+def test_the_action_writes_sarif_only_when_asked_and_uploads_only_what_loupe_wrote() -> None:
+    text = ACTION.read_text(encoding="utf-8")
+    (scan,) = [script for script in _run_scripts(text) if "--urls-file" in script]
+    assert 'if [ "$LOUPE_UPLOAD_SARIF" = true ]; then arguments+=(--sarif-output "$out/results.sarif"); fi' in scan
+    assert 'if [ -f "$out/results.sarif" ]; then echo "sarif=$out/results.sarif" >> "$GITHUB_OUTPUT"; fi' in scan
+    (upload,) = [step for step in _steps(text) if "upload-sarif@" in step]
+    assert "if: ${{ !cancelled() && steps.scan.outputs.sarif != '' }}" in upload
+    assert "sarif_file: ${{ steps.scan.outputs.sarif }}" in upload
+    assert "category: ${{ inputs.artifact-name }}" in upload
 
 
 def test_the_action_adds_its_summary_to_the_job_summary() -> None:
