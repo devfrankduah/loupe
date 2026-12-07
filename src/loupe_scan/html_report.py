@@ -21,6 +21,12 @@ from loupe_scan.scan import Finding, Kind, ScanMode
 # Turns a string that may have come from a page into HTML that shows it as plain text.
 _Shown = Callable[[str], str]
 
+# The page's own inline styles and nothing else: no scripts, nothing loaded, no form to send anywhere. The browser
+# extension's saved report uses it too.
+CONTENT_SECURITY_POLICY: Final[str] = (
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+)
+
 # Corner brackets around a line: text held apart and quoted, never run.
 _HELD_APART: Final[str] = (
     '<svg class="icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">'
@@ -253,7 +259,7 @@ def render_html_report(pages: Sequence[PageReport], *, quote_limit: int, scrub: 
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="{CONTENT_SECURITY_POLICY}">
 <meta name="referrer" content="no-referrer">
 <title>loupe: {title}</title>
 <style>{_STYLE}</style>

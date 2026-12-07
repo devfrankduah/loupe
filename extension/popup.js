@@ -7,6 +7,10 @@ const PAGE_SCRIPTS = ["rules.js", "visibility.js", "markup.js", "page.js"];
 const rules = globalThis.loupeRules;
 let latestScan = 0;
 let scannedTab = null;
+let latestResult = null;
+// Set while a scan runs. The button stays enabled and keeps the keyboard focus, which a disabled button would drop,
+// and says it's busy with aria-disabled.
+let scanning = false;
 
 const element = (id) => document.getElementById(id);
 
@@ -83,6 +87,7 @@ function showResult(result) {
   leftOut.hidden = result.left_out === 0;
   leftOut.textContent = `${result.left_out.toLocaleString()} more not listed.`;
 
+  latestResult = result;
   element("summary").hidden = false;
   element("panel").hidden = result.total === 0;
   setStatus(result.total === 0 ? "loupe found no hidden text on this page." : "");
@@ -92,7 +97,8 @@ function showResult(result) {
 async function scanTab(tabId) {
   const scan = ++latestScan;
   scannedTab = tabId;
-  element("scan").disabled = true;
+  scanning = true;
+  element("scan").setAttribute("aria-disabled", "true");
   setStatus("Checking this page. It scrolls while loupe looks, then goes back to where it was.");
   try {
     await chrome.scripting.executeScript({ target: { tabId }, files: PAGE_SCRIPTS });
@@ -104,13 +110,17 @@ async function scanTab(tabId) {
     return injection.result;
   } catch (error) {
     if (scan === latestScan) {
+      latestResult = null;
       element("summary").hidden = true;
       element("panel").hidden = true;
       setStatus(`loupe can't check this page: ${error instanceof Error ? error.message : String(error)}`);
     }
     throw error;
   } finally {
-    if (scan === latestScan) element("scan").disabled = false;
+    if (scan === latestScan) {
+      scanning = false;
+      element("scan").removeAttribute("aria-disabled");
+    }
   }
 }
 
@@ -120,8 +130,25 @@ async function activeTabId() {
 }
 
 element("scan").addEventListener("click", async () => {
+  if (scanning) return;
   const tabId = scannedTab ?? (await activeTabId());
   if (tabId !== null) scanTab(tabId).catch(() => {});
+});
+
+// Saves the scan shown as an HTML file in the browser's downloads. The file is made here, from what the popup holds,
+// and goes nowhere else.
+element("save").addEventListener("click", () => {
+  if (latestResult === null) return;
+  const savedAt = new Date();
+  const { build, fileName } = globalThis.loupeReport;
+  const page = build(latestResult, { version: chrome.runtime.getManifest().version, savedAt });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([page], { type: "text/html" }));
+  link.download = fileName(latestResult.url, savedAt);
+  link.click();
+  // The download has the file once it starts, and the popup lets go of everything when it closes anyway.
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  setStatus(`Saved the report as ${link.download}.`);
 });
 
 element("clear").addEventListener("click", async () => {

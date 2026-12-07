@@ -5,6 +5,7 @@
     <title>loupe</title>
     <link rel="stylesheet" href="popup.css" />
     <script src="rules.js" defer></script>
+    <script src="report.js" defer></script>
     <script src="popup.js" defer></script>
   </head>
   <body>
@@ -12,24 +13,27 @@
       <h1>loupe</h1>
       <button type="button" id="scan">Scan again</button>
     </header>
-    <p id="status" role="status" aria-live="polite">Checking this page. It scrolls while loupe looks, then goes back to where it was.</p>
-    <section id="summary" aria-labelledby="summary-heading" hidden>
-      <h2 id="summary-heading" class="visually-hidden">Summary</h2>
-      <p class="counts"><span id="total" class="count"></span> <span id="total-label"></span></p>
-      <p class="counts instruction"><span id="instruction" class="count"></span> <span id="instruction-label"></span></p>
-      <table id="kinds">
-        <caption>By technique</caption>
-        <thead><tr><th scope="col">Technique</th><th scope="col">Pieces</th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </section>
-    <section id="panel" aria-labelledby="panel-heading" hidden>
-      <h2 id="panel-heading">Each piece</h2>
-      <p class="note">Numbers match the outlines on the page. Text with no box on the page, such as a comment, has no outline.</p>
-      <ol id="pieces"></ol>
-      <p id="left-out" class="note" hidden></p>
-      <button type="button" id="clear">Remove the outlines</button>
-    </section>
+    <main>
+      <p id="status" role="status" aria-live="polite">Checking this page. It scrolls while loupe looks, then goes back to where it was.</p>
+      <section id="summary" aria-labelledby="summary-heading" hidden>
+        <h2 id="summary-heading" class="visually-hidden">Summary</h2>
+        <p class="counts"><span id="total" class="count"></span> <span id="total-label"></span></p>
+        <p class="counts instruction"><span id="instruction" class="count"></span> <span id="instruction-label"></span></p>
+        <table id="kinds">
+          <caption>By technique</caption>
+          <thead><tr><th scope="col">Technique</th><th scope="col">Pieces</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <button type="button" id="save">Save the report</button>
+      </section>
+      <section id="panel" aria-labelledby="panel-heading" hidden>
+        <h2 id="panel-heading">Each piece</h2>
+        <p class="note">Numbers match the outlines on the page. Text with no box on the page, such as a comment, has no outline.</p>
+        <ol id="pieces"></ol>
+        <p id="left-out" class="note" hidden></p>
+        <button type="button" id="clear">Remove the outlines</button>
+      </section>
+    </main>
     <footer>
       <p>loupe reads the page in your browser and sends nothing anywhere.</p>
     </footer>

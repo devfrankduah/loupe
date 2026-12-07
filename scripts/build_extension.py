@@ -1,14 +1,17 @@
-"""Build loupe's Chrome extension from extension/ and the Python package, and optionally zip it.
+"""Build loupe's browser extension from extension/ and the Python package, and optionally zip it.
 
 The extension runs the rendered scan's visibility checks in the page, so it
 copies src/loupe_scan/visibility.js unchanged instead of keeping a copy of its
 own. Everything else it shares with the Python package, such as the
 instruction phrases, the invisible characters and the finding kinds, it reads
 from loupe_scan here and writes into rules.js, so the two can't drift apart.
+The report the popup saves takes the HTML report's styles and its
+Content-Security-Policy from the package the same way.
 
 Run from the repository root:
   python3 scripts/build_extension.py              # build/extension, to load unpacked
   python3 scripts/build_extension.py --zip        # and dist/loupe-extension-VERSION.zip
+  python3 scripts/build_extension.py --browser firefox --zip   # Firefox's, untested in Firefox
 docs/extension.md describes the extension.
 """
 
@@ -17,20 +20,22 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import re
 import shutil
 import sys
+import unicodedata
 import zipfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 ROOT: Final[Path] = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from loupe_scan import invisible, phrases  # noqa: E402
+from loupe_scan import html_report, invisible, phrases, report  # noqa: E402
 from loupe_scan._version import __version__  # noqa: E402
 from loupe_scan.render import SUPERSEDED_BY_RENDERING, RenderSettings  # noqa: E402
-from loupe_scan.sarif import KIND_DESCRIPTIONS  # noqa: E402
+from loupe_scan.sarif import INFORMATION_URI, KIND_DESCRIPTIONS  # noqa: E402
 
 # loupe_scan.scan by its full name: the package's own scan is the function.
 scan = importlib.import_module("loupe_scan.scan")
@@ -44,11 +49,22 @@ STATIC_FILES: Final[tuple[str, ...]] = (
     "popup.js",
     "markup.js",
     "page.js",
+    "report.js",
     "icons/icon-16.png",
     "icons/icon-32.png",
     "icons/icon-48.png",
     "icons/icon-128.png",
 )
+Browser = Literal["chrome", "firefox"]
+# Firefox's own keys. Firefox wants an id for a Manifest V3 extension, and asks a new one to declare what data it
+# collects: none. 140 is the first release that reads data_collection_permissions.
+FIREFOX_SETTINGS: Final[dict[str, object]] = {
+    "gecko": {
+        "id": "loupe@devfrankduah.github.io",
+        "strict_min_version": "140.0",
+        "data_collection_permissions": {"required": ["none"]},
+    }
+}
 # A fixed time for every entry, so the same sources always make the same zip.
 ZIP_TIME: Final[tuple[int, int, int, int, int, int]] = (1980, 1, 1, 0, 0, 0)
 
@@ -58,14 +74,11 @@ _JS_NOT_WORD: Final[str] = r"[^\p{L}\p{N}_]"
 _JS_BOUNDARY: Final[str] = rf"(?:(?<!{_JS_WORD})(?={_JS_WORD})|(?<={_JS_WORD})(?!{_JS_WORD}))"
 
 
-def _whitespace_class() -> str:
-    """A JavaScript class of exactly the characters Python's \\s and str.strip() treat as whitespace.
-
-    JavaScript's own \\s and trim() also take U+FEFF, which loupe counts as a zero-width character.
-    """
+def _character_class(belongs: Callable[[str], bool]) -> str:
+    """The inside of a JavaScript character class, for the u flag, holding exactly the characters belongs accepts."""
     ranges: list[tuple[int, int]] = []
     for code in range(0x110000):
-        if chr(code).isspace():
+        if belongs(chr(code)):
             if ranges and ranges[-1][1] == code - 1:
                 ranges[-1] = (ranges[-1][0], code)
             else:
@@ -73,7 +86,9 @@ def _whitespace_class() -> str:
     return "".join(f"\\u{{{first:X}}}" + (f"-\\u{{{last:X}}}" if last > first else "") for first, last in ranges)
 
 
-_JS_SPACE_CHARACTERS: Final[str] = _whitespace_class()
+# Exactly what Python's \s and str.strip() treat as whitespace. JavaScript's own \s and trim() also take U+FEFF, which
+# loupe counts as a zero-width character.
+_JS_SPACE_CHARACTERS: Final[str] = _character_class(str.isspace)
 _UNICODE_CLASSES: Final[dict[str, str]] = {
     "w": _JS_WORD,
     "W": _JS_NOT_WORD,
@@ -136,6 +151,7 @@ def rules() -> dict[str, object]:
         "phrases": [[phrase, _phrase_pattern(phrase)] for phrase in phrases.INSTRUCTION_PHRASES],
         "kinds": {kind.name: kind.value for kind in scan.Kind},
         "kindDescriptions": {kind.value: short for kind, (short, _) in KIND_DESCRIPTIONS.items()},
+        "kindTechniques": {kind.value: full for kind, (_, full) in KIND_DESCRIPTIONS.items()},
         "supersededByRendering": sorted(kind.value for kind in SUPERSEDED_BY_RENDERING),
         "labelAttributes": list(scan._LABEL_ATTRIBUTES),
         "metaKeyAttributes": list(scan._META_KEY_ATTRIBUTES),
@@ -152,6 +168,16 @@ def rules() -> dict[str, object]:
             "flagTags": javascript_pattern(invisible._FLAG_TAGS.pattern),
             "zeroWidthRun": javascript_pattern(invisible._ZERO_WIDTH_RUN.pattern),
             "override": javascript_pattern(invisible._OVERRIDE.pattern),
+        },
+        # What the saved report shares with loupe_scan.html_report: its look, its policy and how it shows text.
+        "report": {
+            "style": html_report._STYLE,
+            "contentSecurityPolicy": html_report.CONTENT_SECURITY_POLICY,
+            "heldApartPaths": re.findall(r'<path d="([^"]+)"/>', html_report._HELD_APART),
+            "informationUri": INFORMATION_URI,
+            # html_report.visible writes these as escapes: report.printable's characters first, then format characters.
+            "unprintable": _character_class(lambda character: report._UNPRINTABLE.fullmatch(character) is not None),
+            "format": _character_class(lambda character: unicodedata.category(character) == "Cf"),
         },
         # The steps and waits of a local rendered scan, from render.py's RenderSettings.
         "renderSettings": {
@@ -173,16 +199,19 @@ def rules_script() -> str:
     )
 
 
-def manifest(test_host_permission: str | None) -> str:
+def manifest(test_host_permission: str | None, browser: Browser = "chrome") -> str:
     data = json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))
     data["version"] = __version__
+    if browser == "firefox":
+        del data["minimum_chrome_version"]
+        data["browser_specific_settings"] = FIREFOX_SETTINGS
     if test_host_permission is not None:
         # Only for tests: Playwright can't click the toolbar button that grants activeTab.
         data["host_permissions"] = [test_host_permission]
     return json.dumps(data, indent=2) + "\n"
 
 
-def build(out: Path, *, test_host_permission: str | None = None) -> list[str]:
+def build(out: Path, *, test_host_permission: str | None = None, browser: Browser = "chrome") -> list[str]:
     """Write the unpacked extension into out, emptied first, and return its files' names in order."""
     if out.exists():
         shutil.rmtree(out)
@@ -193,7 +222,7 @@ def build(out: Path, *, test_host_permission: str | None = None) -> list[str]:
         names.append(name)
     shutil.copyfile(SHARED_SCRIPT, out / "visibility.js")
     (out / "rules.js").write_text(rules_script(), encoding="utf-8")
-    (out / "manifest.json").write_text(manifest(test_host_permission), encoding="utf-8")
+    (out / "manifest.json").write_text(manifest(test_host_permission, browser), encoding="utf-8")
     return sorted([*names, "visibility.js", "rules.js", "manifest.json"])
 
 
@@ -208,18 +237,21 @@ def write_zip(built: Path, names: Sequence[str], destination: Path) -> None:
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build loupe's Chrome extension.")
-    parser.add_argument("--out", type=Path, default=ROOT / "build" / "extension", help="where to write it unpacked")
-    parser.add_argument("--zip", action="store_true", help="also write dist/loupe-extension-VERSION.zip")
+    parser = argparse.ArgumentParser(description="Build loupe's browser extension.")
+    parser.add_argument("--browser", choices=["chrome", "firefox"], default="chrome", help="untested in Firefox")
+    parser.add_argument("--out", type=Path, help="where to write it unpacked: build/extension, or extension-firefox")
+    parser.add_argument("--zip", action="store_true", help="also write the zip a store listing takes, in dist/")
     parser.add_argument("--test-host-permission", metavar="PATTERN", help=argparse.SUPPRESS)
     options = parser.parse_args(arguments)
     if options.zip and options.test_host_permission is not None:
         parser.error("a zip is never built with a test host permission")
-    names = build(options.out, test_host_permission=options.test_host_permission)
-    print(f"built {options.out}")
+    suffix = "" if options.browser == "chrome" else f"-{options.browser}"
+    out = options.out if options.out is not None else ROOT / "build" / f"extension{suffix}"
+    names = build(out, test_host_permission=options.test_host_permission, browser=options.browser)
+    print(f"built {out}")
     if options.zip:
-        destination = ROOT / "dist" / f"loupe-extension-{__version__}.zip"
-        write_zip(options.out, names, destination)
+        destination = ROOT / "dist" / f"loupe-extension{suffix}-{__version__}.zip"
+        write_zip(out, names, destination)
         print(f"wrote {destination} ({destination.stat().st_size:,} bytes)")
     return 0
 

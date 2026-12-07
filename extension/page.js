@@ -18,6 +18,14 @@
   const HOST_TAG = "loupe-extension-outlines";
 
   const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+  // Python counts a string's characters by code point, so a Unicode tag character counts once, not twice.
+  const characters = (text) => [...text];
+
+  // Chrome gives an extension any shadow root through chrome.dom. Firefox gives a content script the same as the
+  // element's openOrClosedShadowRoot property instead, and has no chrome.dom.
+  const openOrClosedShadowRoot = globalThis.chrome?.dom?.openOrClosedShadowRoot
+    ? (element) => chrome.dom.openOrClosedShadowRoot(element) ?? null
+    : (element) => element.openOrClosedShadowRoot ?? null;
 
   // Closed shadow roots, which the page's own scripts keep to themselves, so
   // visibility.js checks their text as render.py's adoption step makes it do.
@@ -27,8 +35,8 @@
     while (pending.length > 0) {
       const root = pending.pop();
       for (const element of root.querySelectorAll("*")) {
-        const shadow = chrome.dom.openOrClosedShadowRoot(element);
-        if (shadow === null || shadow === undefined) continue;
+        const shadow = openOrClosedShadowRoot(element);
+        if (shadow === null) continue;
         if (shadow.mode === "closed") found.push(shadow);
         pending.push(shadow);
       }
@@ -37,7 +45,7 @@
   }
 
   function shadowRootOf(element) {
-    return chrome.dom.openOrClosedShadowRoot(element) ?? null;
+    return openOrClosedShadowRoot(element);
   }
 
   async function checkVisibility(scanner) {
@@ -158,8 +166,8 @@
       kind: finding.kind,
       detail: finding.detail,
       tag: finding.tag,
-      text: finding.text.slice(0, MAX_TEXT),
-      characters: finding.text.length,
+      text: characters(finding.text).slice(0, MAX_TEXT).join(""),
+      characters: characters(finding.text).length,
       instruction_phrases: finding.instruction_phrases,
       box: boxOf(finding.node),
     }));
@@ -170,6 +178,7 @@
       url: location.href,
       total: all.length,
       instruction_like: all.filter((finding) => finding.instruction_phrases.length > 0).length,
+      characters: all.reduce((sum, finding) => sum + characters(finding.text).length, 0),
       by_kind: byKind,
       pieces: pieces.map(({ box, ...piece }) => ({ ...piece, outlined: box !== null })),
       left_out: all.length - pieces.length,

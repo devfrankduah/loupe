@@ -26,6 +26,20 @@ The popup opens with the counts: how many pieces of hidden text it found and how
 
 The numbers match the outlines on the page. Text with no box on the page, such as a comment, a meta tag or an element with `display:none`, gets an entry and no outline. Remove the outlines takes them off the page, and Scan again checks it again.
 
+Everything in the popup works from the keyboard. Tab moves through its buttons from the top down, and Enter or Space presses the one in focus. While a scan runs, Scan again keeps the focus and says it's busy, so pressing it again doesn't start a second scan over the first, and the focus is still there when the results come in.
+
+## Saving the report
+
+Save the report puts the scan in your browser's downloads as one HTML file, named for the page's host and the time, such as `loupe-report-example.com-2026-12-07T09-05.html`. It's laid out the way [`loupe --html-output`](html-report.md) lays out a page, with that report's styles and its Content-Security-Policy, which the build takes from the Python package. The file runs no scripts and loads nothing. Text from the page is written as plain text in boxes marked untrusted, with zero-width characters, bidi controls and Unicode tag characters shown as escapes such as `\u200b`, so a quote can't hide part of itself. Each piece's text is cut to the first 2,000 characters, as in the popup, and the box says so when it was.
+
+The report has the same verdict sentence loupe gives a rendered scan whose markdown wasn't checked, and says the extension didn't make the markdown, so it can't tell whether a piece reaches an agent. The tests save it from the popup, parse it to check that markup in hidden text adds no element, and compare its escapes and its verdict with the Python package's. They also run [axe-core](https://github.com/dequelabs/axe-core) on the saved report in light and dark colours, and on the popup with and without the list of pieces, and expect no violations.
+
+## Firefox
+
+`python3 scripts/build_extension.py --browser firefox` builds a copy for Firefox in `build/extension-firefox`, and with `--zip`, `dist/loupe-extension-firefox-VERSION.zip`. It's the same extension with Firefox's own keys added. They give it an id and make Firefox 140 the oldest it installs in, the first to read `data_collection_permissions`, which says it collects nothing. Where Chrome gives the extension closed shadow roots through `chrome.dom`, it reads Firefox's `openOrClosedShadowRoot` instead.
+
+It hasn't been tested in Firefox. The tests check what the build writes for Firefox but run only the Chrome build, in Chromium, so nothing yet shows the extension working in Firefox.
+
 ## How it differs from a rendered scan
 
 - It reads the page in your browser, at your window's size and signed in as you are, so it sees what you see. A rendered scan loads the page fresh at 1280 by 800.
@@ -37,4 +51,4 @@ The numbers match the outlines on the page. Text with no box on the page, such a
 
 ## Permissions and privacy
 
-It asks Chrome for `activeTab` and `scripting` and nothing else: no host permissions, no background script and no storage. It reads only the tab you clicked its button on, sends nothing anywhere and keeps nothing. [Extension privacy](extension-privacy.md) has the details.
+It asks Chrome for `activeTab` and `scripting` and nothing else: no host permissions, no background script, no storage and no downloads permission, since the saved report is a file the popup makes and hands to the browser. It reads only the tab you clicked its button on, sends nothing anywhere and keeps nothing. [Extension privacy](extension-privacy.md) has the details.
