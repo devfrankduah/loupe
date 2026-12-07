@@ -92,6 +92,9 @@ jobs:
             exit 0
           fi
           title="loupe found new hidden text"
+          # Written at the end of each issue and comment. GitHub doesn't show an HTML comment, and the lookup below finds
+          # the issue by it.
+          marker="<!-- loupe-monitor-alert -->"
           body="$RUNNER_TEMP/loupe-issue.md"
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           {
@@ -112,11 +115,20 @@ jobs:
             echo "The hidden text isn't quoted here, since people and agents that act on issues would read it. The run's loupe-results artifact holds report.html, which shows each finding: $run"
             echo
             echo "If the text belongs on the pages, record the baseline again, commit it and close this issue. If it doesn't, take it off the pages. https://github.com/devfrankduah/loupe/blob/main/docs/monitoring.md says how."
+            echo
+            echo "$marker"
           } > "$body"
-          # Only an open issue with this title that this workflow's token opened, so one anyone else opens with the
-          # same title is left alone. --method GET keeps the request a read.
+          # The oldest open issue this workflow's token opened. GITHUB_TOKEN is the installation token of the GitHub App
+          # that GitHub Actions installs (https://docs.github.com/en/actions/concepts/security/github_token), and an
+          # installation token attributes what it does to the app
+          # (https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/about-authentication-with-a-github-app).
+          # Neither page names the app's login, which GitHub's API gives as github-actions[bot], so the lookup takes an
+          # issue with that login and this title, or one any bot opened with the marker in its body, which also finds
+          # it once retitled or opened with another GitHub App's token. An issue a person opened is left alone, marker
+          # or not, since anyone can type the marker and the step's comments would sit under their text. --method GET
+          # keeps the request a read.
           number="$(gh api --method GET --paginate "repos/$GH_REPO/issues?state=open&per_page=100" \
-            | jq -rn --arg title "$title" '[inputs | .[] | select(.pull_request == null and .title == $title and .user.login == "github-actions[bot]") | .number] | min // empty')"
+            | jq -rn --arg title "$title" --arg marker "$marker" '[inputs | .[] | select(.pull_request == null) | select((.title == $title and .user.login == "github-actions[bot]") or (.user.type == "Bot" and ((.body // "") | contains($marker)))) | .number] | min // empty')"
           if [ "$LOUPE_ALERT_DRY_RUN" = true ]; then
             if [ -n "$number" ]; then
               echo "Dry run: would comment on issue #$number:"

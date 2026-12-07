@@ -205,20 +205,36 @@ jobs:
             exit 1
           fi
       # The alert in docs/examples/loupe-monitor.yml, in a dry run on the never step's results, which had no baseline,
-      # so every finding is new. The stand-in gh answers the read for open issues with none and fails any other call,
-      # so this step fails if the alert ever tries to write.
-      - name: The monitoring example's alert in a dry run, which would open an issue
+      # so every finding is new. The stand-in gh answers the read for open issues with the list in LOUPE_OPEN_ISSUES and
+      # fails any other call, so this step fails if the alert ever tries to write. With no issue open it would open one.
+      # It would comment on the one this workflow opened, found by its title and github-actions[bot], or by the marker
+      # when any bot opened it, and never on an issue a person opened with the marker.
+      - name: The monitoring example's alert in a dry run, which would open an issue or comment on its own
         env:
           LOUPE_RESULTS: ${{ steps.never.outputs.results }}
           LOUPE_ALERT_DRY_RUN: "true"
           GH_REPO: ${{ github.repository }}
         run: |
           mkdir "$RUNNER_TEMP/stand-in"
-          printf '%s\n' '#!/bin/sh' '[ "$1 $2 $3" = "api --method GET" ] || exit 1' 'echo "[]"' > "$RUNNER_TEMP/stand-in/gh"
+          # The stand-in's own lines, which expand their variables when it runs, not here.
+          # shellcheck disable=SC2016
+          printf '%s\n' '#!/bin/sh' '[ "$1 $2 $3" = "api --method GET" ] || exit 1' 'cat "$LOUPE_OPEN_ISSUES"' > "$RUNNER_TEMP/stand-in/gh"
           chmod +x "$RUNNER_TEMP/stand-in/gh"
           sed -n '/# loupe-alert: begin$/,/# loupe-alert: end$/p' docs/examples/loupe-monitor.yml > "$RUNNER_TEMP/alert.sh"
-          PATH="$RUNNER_TEMP/stand-in:$PATH" bash "$RUNNER_TEMP/alert.sh" | tee "$RUNNER_TEMP/alert.txt"
-          grep -q '^Dry run: would open an issue titled' "$RUNNER_TEMP/alert.txt"
+          issue() { jq -n --argjson number "$1" --arg title "$2" --arg login "$3" --arg type "$4" --arg body "$5" '{number: $number, title: $title, user: {login: $login, type: $type}, body: $body}'; }
+          marker='<!-- loupe-monitor-alert -->'
+          rehearse() {
+            jq -s . > "$RUNNER_TEMP/open-issues.json"
+            LOUPE_OPEN_ISSUES="$RUNNER_TEMP/open-issues.json" PATH="$RUNNER_TEMP/stand-in:$PATH" bash "$RUNNER_TEMP/alert.sh" | tee "$RUNNER_TEMP/alert.txt"
+            if ! grep -qxF "$1" "$RUNNER_TEMP/alert.txt"; then
+              echo "The dry run didn't say: $1"
+              exit 1
+            fi
+          }
+          rehearse 'Dry run: would open an issue titled "loupe found new hidden text":' < /dev/null
+          issue 7 "loupe found new hidden text" "github-actions[bot]" Bot "Opened before the marker." | rehearse "Dry run: would comment on issue #7:"
+          issue 8 "Hidden text on the site" "site-alerts[bot]" Bot "Retitled. $marker" | rehearse "Dry run: would comment on issue #8:"
+          issue 9 "loupe found new hidden text" "someone" User "Copied. $marker" | rehearse 'Dry run: would open an issue titled "loupe found new hidden text":'
 
   # A separate job, because an artifact can take a moment to be listed after
   # its upload finishes, and a download in the same job can miss it.

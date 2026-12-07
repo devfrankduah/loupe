@@ -33,7 +33,9 @@ FOOTER = (
     "loupe-results artifact holds report.html, which shows each finding: https://github.com/owner/site/actions/runs/4242"
     "\n\nIf the text belongs on the pages, record the baseline again, commit it and close this issue. If it doesn't, "
     "take it off the pages. https://github.com/devfrankduah/loupe/blob/main/docs/monitoring.md says how.\n"
+    "\n<!-- loupe-monitor-alert -->\n"
 )
+MARKER = "<!-- loupe-monitor-alert -->"
 
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="the alert reads the results with jq, as runners do")
 
@@ -116,10 +118,16 @@ def _page(url: str, kinds: list[str], *, instruction_like: int = 0, known: int =
 
 
 def _issue(
-    number: int, *, title: str = TITLE, login: str = "github-actions[bot]", pull_request: bool = False
+    number: int,
+    *,
+    title: str = TITLE,
+    login: str = "github-actions[bot]",
+    body: str | None = "An issue's text.",
+    pull_request: bool = False,
 ) -> dict[str, object]:
-    """An issue as GitHub's REST API lists it, with only the fields the alert reads."""
-    issue: dict[str, object] = {"number": number, "title": title, "user": {"login": login}}
+    """An issue as GitHub's REST API lists it, with only the fields the alert reads. A login ending [bot] is a bot's."""
+    user = {"login": login, "type": "Bot" if login.endswith("[bot]") else "User"}
+    issue: dict[str, object] = {"number": number, "title": title, "user": user, "body": body}
     if pull_request:
         issue["pull_request"] = {"url": f"https://api.github.com/repos/owner/site/pulls/{number}"}
     return issue
@@ -256,6 +264,34 @@ def test_an_open_issue_anyone_else_could_have_made_isnt_the_one_to_comment_on(tm
 
 
 @needs_jq
+def test_a_bot_opened_issue_with_the_marker_is_found_whatever_its_title_and_login(tmp_path: Path) -> None:
+    # As one opened with GitHub Enterprise Server's or another app's token, then retitled by hand. The oldest still wins.
+    open_issues = [
+        [
+            _issue(12),
+            _issue(8, title="Hidden text on the shop", login="shop-alerts[bot]", body=f"Found.\n\n{MARKER}\n"),
+        ],
+        # Older, but with no body, or with something like the marker that isn't it.
+        [_issue(5, login="other[bot]", body=None), _issue(6, login="other[bot]", body="<!-- loupe-monitor -->")],
+    ]
+    alert = _run_alert(tmp_path, _results(_page("https://example.com/", ["comment"])), open_issues=open_issues)
+    assert alert.code == 0, alert.stderr
+    lookup, comment = alert.calls
+    assert lookup == GhCall(LOOKUP, None)
+    assert comment.arguments[:3] == ["issue", "comment", "8"]
+    assert comment.body is not None and comment.body.endswith(f"\n\n{MARKER}\n")
+
+
+@needs_jq
+def test_the_marker_in_an_issue_a_person_opened_doesnt_make_it_the_one_to_comment_on(tmp_path: Path) -> None:
+    # Anyone can type the marker, and the alert's comments would then sit under their text for agents to read.
+    open_issues = [[_issue(3, login="someone", body=MARKER), _issue(4, login="someone", title=TITLE, body=MARKER)]]
+    alert = _run_alert(tmp_path, _results(_page("https://example.com/", ["comment"])), open_issues=open_issues)
+    assert [call.arguments[:2] for call in alert.calls] == [LOOKUP[:2], ["issue", "create"]]
+    assert alert.calls[1].body is not None and alert.calls[1].body.endswith(f"\n\n{MARKER}\n")
+
+
+@needs_jq
 def test_a_failed_read_of_the_open_issues_stops_the_step_before_it_writes(tmp_path: Path) -> None:
     # Read as no issue open, it would open another every day GitHub's API failed.
     alert = _run_alert(tmp_path, _results(_page("https://example.com/", ["comment"])), api_fails=True)
@@ -268,9 +304,12 @@ def test_a_failed_read_of_the_open_issues_stops_the_step_before_it_writes(tmp_pa
 def test_a_dry_run_reads_the_open_issues_and_writes_nothing(tmp_path: Path) -> None:
     results = _results(_page("https://example.com/", ["comment"], instruction_like=1))
     none_open: list[list[dict[str, object]]] = [[]]
+    marked = _issue(8, title="Retitled", login="shop-alerts[bot]", body=MARKER)
     for open_issues, said in (
         (none_open, f'Dry run: would open an issue titled "{TITLE}":'),
-        ([[_issue(9)]], "Dry run: would comment on issue #9:"),
+        ([[_issue(9, body=None)]], "Dry run: would comment on issue #9:"),
+        ([[marked]], "Dry run: would comment on issue #8:"),
+        ([[_issue(7, login="someone", body=MARKER)]], f'Dry run: would open an issue titled "{TITLE}":'),
     ):
         alert = _run_alert(tmp_path, results, dry_run="true", open_issues=open_issues)
         assert alert.code == 0, alert.stderr
@@ -326,7 +365,7 @@ def test_a_page_url_stays_inside_its_code_span(tmp_path: Path) -> None:
         "[x]%20done%0D%E2%80%A8::error::x%E2%80%AEgnp.exe%E2%80%8B%7F%F3%A0%81%81%EF%BB%BF`: 1 new finding (`comment`)"
     )
     # Nothing the URL held started a line of its own, and every character left is printable ASCII.
-    assert len(lines) == 8 and lines[3] == ""
+    assert len(lines) == 10 and lines[3] == "" and lines[-2:] == [MARKER, ""]
     assert create.body.isascii()
 
 
@@ -522,6 +561,8 @@ def test_ci_runs_the_alert_in_a_dry_run_on_results_whose_findings_are_all_new() 
     assert """'[ "$1 $2 $3" = "api --method GET" ] || exit 1'""" in step
     # The never step scans both test pages with no baseline.
     assert "          LOUPE_RESULTS: ${{ steps.never.outputs.results }}\n" in step
+    # Its marker is the alert's own, so a change to one without the other fails here.
+    assert f"          marker='{MARKER}'\n" in step and f'marker="{MARKER}"' in _alert_script()
 
 
 @needs_jq
@@ -550,5 +591,11 @@ def test_cis_dry_run_passes_on_new_findings_and_fails_without_them(tmp_path: Pat
             ["bash", "-eo", "pipefail", "-c", script], env=environment, capture_output=True, text=True, cwd=ROOT
         )
         assert (result.returncode == 0) is passes, (passes, result.stdout, result.stderr)
+        if passes:
+            # No issue open, then one found by its title and login, one a bot opened with the marker, and one a person
+            # opened with the marker, which isn't the alert's.
+            said = [line for line in result.stdout.splitlines() if line.startswith("Dry run:")]
+            opens = f'Dry run: would open an issue titled "{TITLE}":'
+            assert said == [opens, "Dry run: would comment on issue #7:", "Dry run: would comment on issue #8:", opens]
         # sed keeps the YAML's indent, which bash ignores, and takes the same lines these tests run.
         assert textwrap.dedent((runner / "alert.sh").read_text(encoding="utf-8")) == _alert_script()
