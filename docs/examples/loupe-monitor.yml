@@ -31,10 +31,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # To update, change v0.7.0 to a newer tag from https://github.com/devfrankduah/loupe/releases, or to a commit's
+      # To update, change v0.8.0 to a newer tag from https://github.com/devfrankduah/loupe/releases, or to a commit's
       # full SHA, which can't be moved. The action uploads results.json and report.html as the loupe-results artifact.
       - id: loupe
-        uses: devfrankduah/loupe@v0.7.0
+        uses: devfrankduah/loupe@v0.8.0
         with:
           sitemap: https://example.com/sitemap.xml
           baseline: loupe-baseline.json

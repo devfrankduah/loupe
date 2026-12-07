@@ -1,3 +1,3 @@
 """The installed loupe-scan version, kept apart so every module can import it without a cycle."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
