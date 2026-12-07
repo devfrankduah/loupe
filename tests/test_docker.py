@@ -405,41 +405,210 @@ def test_only_a_published_release_publishes_the_images() -> None:
         assert trigger not in text, trigger
 
 
-def test_the_publishing_workflow_may_read_the_repository_and_write_packages_and_nothing_else() -> None:
+def _publish_job(name: str) -> str:
+    return _job(PUBLISH_WORKFLOW, name)
+
+
+def _steps(job: str) -> list[str]:
+    return re.split(r"\n      - ", job)[1:]
+
+
+def test_the_build_can_read_the_repository_and_write_packages_and_only_signing_can_ask_for_an_id_token() -> None:
     text = _publish_text()
-    assert "\npermissions:\n  contents: read\n  packages: write\n\n" in text
-    assert text.count("permissions:") == 1
+    assert "\npermissions: {}\n" in text
     granted = re.findall(r"^\s*([\w-]+): (?:read|write|read-all|write-all)\s*$", text, re.MULTILINE)
-    assert granted == ["contents", "packages"]
+    assert granted == ["contents", "packages", "packages", "id-token"]
+    publish = _publish_job("publish")
+    assert "    permissions:\n      contents: read\n      packages: write\n" in publish
+    assert "id-token" not in publish
+    sign = _publish_job("sign")
+    assert "    needs: publish\n" in sign
+    assert re.search(r"    permissions:\n      packages: write\n(?:\s*#.*\n)*      id-token: write\n", sign)
 
 
-def test_it_pushes_the_releases_version_and_its_slim_variant_and_no_other_tag() -> None:
+def test_it_checks_each_image_without_attestations_then_pushes_it_with_an_sbom_and_max_provenance() -> None:
     text = _publish_text()
     assert "      IMAGE: ghcr.io/devfrankduah/loupe\n" in text
-    assert re.findall(r"^\s*docker build (.+)$", text, re.MULTILINE) == [
-        '--target slim --tag "$IMAGE:$VERSION-slim" .',
-        '--tag "$IMAGE:$VERSION" .',
+    assert re.findall(r"^\s*docker buildx build (.+)$", text, re.MULTILINE) == [
+        '--target slim --tag "$IMAGE:$VERSION-slim" --provenance=false --sbom=false --load .',
+        '--tag "$IMAGE:$VERSION" --provenance=false --sbom=false --load .',
+        '--target slim --tag "$IMAGE:$VERSION-slim" --attest "$SBOM" --provenance=mode=max'
+        ' --metadata-file "$RUNNER_TEMP/slim.json" --push .',
+        '--tag "$IMAGE:$VERSION" --attest "$SBOM" --provenance=mode=max --metadata-file "$RUNNER_TEMP/full.json" --push .',
     ]
-    assert re.findall(r"^\s*docker push (.+)$", text, re.MULTILINE) == ['"$IMAGE:$VERSION-slim"', '"$IMAGE:$VERSION"']
     assert 'if [ "$(docker run --rm "$IMAGE:$tag" --version)" != "loupe $VERSION" ]; then' in text
-    assert ":latest" not in text and "docker tag" not in text and "buildx" not in text
+    assert re.search(r"^\s*docker (?:build|push|tag) ", text, re.MULTILINE) is None
+    assert ":latest" not in text and "build-arg" not in text
 
 
-def test_the_registry_token_reaches_only_the_step_that_pushes_after_the_build() -> None:
+def test_the_builder_and_the_sbom_scanner_are_pinned_by_digest() -> None:
+    text = _publish_text()
+    (builder,) = re.findall(r"--driver-opt image=(\S+)", text)
+    assert builder.startswith("moby/buildkit:v") and _pinned(builder), builder
+    assert "docker buildx create --name loupe --driver docker-container --use" in text
+    (generator,) = re.findall(r"SBOM: type=sbom,generator=(\S+)", text)
+    assert generator.startswith("docker/buildkit-syft-scanner:") and _pinned(generator), generator
+
+
+def test_the_registry_token_reaches_only_the_step_that_pushes_after_the_build_and_the_step_that_signs() -> None:
     text = _publish_text()
     assert "persist-credentials: false" in text
-    steps = re.split(r"\n      - ", text)
-    given = [step for step in steps if "secrets." in step or "github.token" in step]
+    assert text.count("secrets.GITHUB_TOKEN") == 2 and "github.token" not in text
+    publish = _steps(_publish_job("publish"))
+    given = [step for step in publish if "secrets." in step]
     assert len(given) == 1
     (push,) = given
-    assert "docker push" in push and "docker build" not in push and "docker run" not in push
-    assert steps.index(push) == len(steps) - 1
-    assert 'printf \'%s\' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin' in push
+    assert publish.index(push) == len(publish) - 1
+    assert "--push ." in push and "--load" not in push and "docker run" not in push and "cosign" not in push
+    sign = _steps(_publish_job("sign"))
+    assert [step for step in sign if "secrets." in step] == [sign[-1]]
+    for step in (push, sign[-1]):
+        assert (
+            'printf \'%s\' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin' in step
+        )
+        assert step.rstrip().endswith("docker logout ghcr.io") or "docker logout ghcr.io\n" in step
+
+
+def test_the_sign_job_signs_by_digest_only_what_the_publish_job_pushed() -> None:
+    publish = _publish_job("publish")
+    assert "      slim: ${{ steps.push.outputs.slim }}\n      full: ${{ steps.push.outputs.full }}\n" in publish
+    assert "        id: push\n" in publish
+    sign = _publish_job("sign")
+    assert "SLIM_DIGEST: ${{ needs.publish.outputs.slim }}" in sign
+    assert "FULL_DIGEST: ${{ needs.publish.outputs.full }}" in sign
+    assert re.findall(r"^\s*cosign (.+)$", sign, re.MULTILINE) == [
+        'sign --yes "$IMAGE@$SLIM_DIGEST"',
+        'sign --yes "$IMAGE@$FULL_DIGEST"',
+    ]
+    assert "--key" not in sign and "sigstore/cosign-installer@" in sign
+
+
+def _stubs(directory: Path, log: Path, metadata: dict[str, str]) -> dict[str, str]:
+    """A docker and a cosign that log their arguments, and a docker build that writes the metadata file it's given."""
+    directory.mkdir()
+    for name in ("docker", "cosign"):
+        stub = directory / name
+        stub.write_text(
+            "#!/bin/bash\n"
+            f'echo "{name} $*" >> "{log}"\n'
+            'previous=""\n'
+            'for argument in "$@"; do\n'
+            '  if [ "$previous" = "--metadata-file" ]; then\n'
+            '    case "$argument" in\n'
+            + "".join(
+                f"      */{variant}.json) printf '%s' '{content}' > \"$argument\" ;;\n"
+                for variant, content in metadata.items()
+            )
+            + "    esac\n"
+            "  fi\n"
+            '  previous="$argument"\n'
+            "done\n"
+            # docker login reads the token from its input.
+            'if [ "$1" = login ]; then cat > /dev/null; fi\n',
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+    return {"PATH": f"{directory}:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"}
+
+
+DIGEST = "sha256:" + "ab" * 32
+
+
+@pytest.mark.parametrize(
+    ("slim", "full", "passes"),
+    [
+        (
+            json.dumps({"containerimage.digest": DIGEST}),
+            json.dumps({"containerimage.digest": "sha256:" + "cd" * 32}),
+            True,
+        ),
+        (json.dumps({}), json.dumps({"containerimage.digest": DIGEST}), False),
+        (json.dumps({"containerimage.digest": DIGEST}), json.dumps({"containerimage.digest": "sha256:abc"}), False),
+        (json.dumps({"containerimage.digest": DIGEST + "\nfull=sha256:" + "0" * 64}), json.dumps({}), False),
+    ],
+)
+def test_the_push_passes_on_each_images_digest_and_fails_without_one(
+    tmp_path: Path, slim: str, full: str, passes: bool
+) -> None:
+    bash, jq = shutil.which("bash"), shutil.which("jq", path="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
+    if bash is None or jq is None:
+        pytest.skip("bash or jq isn't installed")
+    (script,) = [script for script in _run_scripts(_publish_text()) if "--push" in script]
+    log, output = tmp_path / "log", tmp_path / "output"
+    result = subprocess.run(
+        [bash, "-e", "-o", "pipefail", "-c", script],
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        env={
+            **_stubs(tmp_path / "bin", log, {"slim": slim, "full": full}),
+            "IMAGE": "ghcr.io/devfrankduah/loupe",
+            "VERSION": "1.2.3",
+            "SBOM": "type=sbom",
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_ACTOR": "someone",
+            "REGISTRY_TOKEN": "not-a-real-token",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
+    if passes:
+        assert output.read_text(encoding="utf-8") == f"slim={DIGEST}\nfull=sha256:{'cd' * 32}\n"
+    else:
+        assert "didn't report a digest" in result.stdout
+        assert not output.exists() or "full=" not in output.read_text(encoding="utf-8")
+    assert "not-a-real-token" not in log.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("slim", "full", "passes"),
+    [
+        (DIGEST, "sha256:" + "cd" * 32, True),
+        ("", DIGEST, False),
+        (DIGEST, "sha256:" + "CD" * 32, False),
+        (DIGEST, DIGEST + " --key=evil", False),
+        ("latest", DIGEST, False),
+    ],
+)
+def test_signing_refuses_anything_but_two_digests_and_signs_nothing_then(
+    tmp_path: Path, slim: str, full: str, passes: bool
+) -> None:
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash isn't installed")
+    (script,) = [script for script in _run_scripts(_publish_text()) if "cosign sign" in script]
+    log = tmp_path / "log"
+    log.touch()
+    result = subprocess.run(
+        [bash, "-e", "-o", "pipefail", "-c", script],
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        env={
+            **_stubs(tmp_path / "bin", log, {}),
+            "IMAGE": "ghcr.io/devfrankduah/loupe",
+            "SLIM_DIGEST": slim,
+            "FULL_DIGEST": full,
+            "GITHUB_ACTOR": "someone",
+            "REGISTRY_TOKEN": "not-a-real-token",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
+    signed = [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("cosign ")]
+    if passes:
+        assert signed == [
+            f"cosign sign --yes ghcr.io/devfrankduah/loupe@{slim}",
+            f"cosign sign --yes ghcr.io/devfrankduah/loupe@{full}",
+        ]
+    else:
+        assert signed == [] and "docker login" not in log.read_text(encoding="utf-8")
 
 
 def test_no_script_in_the_publishing_workflow_has_an_expression_pasted_into_it() -> None:
     scripts = _run_scripts(_publish_text())
-    assert len(scripts) == 3
+    assert len(scripts) == 5
     assert all("${{" not in script for script in scripts)
 
 

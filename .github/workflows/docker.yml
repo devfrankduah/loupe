@@ -1,15 +1,14 @@
 # Builds loupe's two container images from the release's tag and pushes them to GitHub's container registry as
-# ghcr.io/devfrankduah/loupe:VERSION and VERSION-slim, when a GitHub release is published, and at no other time.
-# docs/docker.md says how to run them, and docs/releasing.md has the one-time setup.
+# ghcr.io/devfrankduah/loupe:VERSION and VERSION-slim, each with an SBOM and build provenance attached, then signs each
+# with Sigstore's keyless signing, when a GitHub release is published, and at no other time. docs/docker.md says how to
+# run them, docs/verifying-releases.md how to check them, and docs/releasing.md has the one-time setup.
 name: Docker
 
 on:
   release:
     types: [published]
 
-permissions:
-  contents: read
-  packages: write
+permissions: {}
 
 defaults:
   run:
@@ -19,9 +18,15 @@ jobs:
   publish:
     name: Build and push the images
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
     env:
       IMAGE: ghcr.io/devfrankduah/loupe
+    outputs:
+      slim: ${{ steps.push.outputs.slim }}
+      full: ${{ steps.push.outputs.full }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,25 +42,77 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Docker's own builder attaches attestations only when the daemon uses the containerd image store, so the builds
+      # run in a BuildKit container, which attaches them either way, pinned like every other image the release pulls.
+      - name: Start a builder that can attach an SBOM and provenance
+        run: |
+          docker buildx create --name loupe --driver docker-container --use \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+      # Loading an image into the daemon would drop its attestations, so these builds leave them off; the push below
+      # adds them.
       - name: Build both images and check the version each reports
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          docker build --target slim --tag "$IMAGE:$VERSION-slim" .
-          docker build --tag "$IMAGE:$VERSION" .
+          docker buildx build --target slim --tag "$IMAGE:$VERSION-slim" --provenance=false --sbom=false --load .
+          docker buildx build --tag "$IMAGE:$VERSION" --provenance=false --sbom=false --load .
           for tag in "$VERSION-slim" "$VERSION"; do
             if [ "$(docker run --rm "$IMAGE:$tag" --version)" != "loupe $VERSION" ]; then
               echo "$IMAGE:$tag doesn't say it's loupe $VERSION."
               exit 1
             fi
           done
-      # The token reaches only this step, once the images are built, so nothing the build ran can read it.
-      - name: Push both images
+      # The token reaches only this step, once the images are built and checked, so nothing the build ran can read it.
+      # Each push builds from the same builder's cache, so it pushes the layers just checked, with an SBOM of the image
+      # and provenance at max level, which names the release's commit and records every build step.
+      - name: Push both images with an SBOM and provenance
+        id: push
         env:
           VERSION: ${{ steps.version.outputs.version }}
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SBOM: type=sbom,generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
         run: |
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE:$VERSION-slim"
-          docker push "$IMAGE:$VERSION"
+          docker buildx build --target slim --tag "$IMAGE:$VERSION-slim" --attest "$SBOM" --provenance=mode=max --metadata-file "$RUNNER_TEMP/slim.json" --push .
+          docker buildx build --tag "$IMAGE:$VERSION" --attest "$SBOM" --provenance=mode=max --metadata-file "$RUNNER_TEMP/full.json" --push .
+          docker logout ghcr.io
+          for variant in slim full; do
+            digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/$variant.json")"
+            if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "The $variant image's push didn't report a digest."
+              exit 1
+            fi
+            echo "$variant=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+  # A job of its own, so the OpenID Connect token that signing needs is never in reach of the build.
+  sign:
+    name: Sign both images
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      # The OpenID Connect token Sigstore exchanges for a short-lived certificate naming this workflow and the tag.
+      id-token: write
+    env:
+      IMAGE: ghcr.io/devfrankduah/loupe
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      # Signing by digest signs exactly what was pushed, its SBOM and provenance with it, which a tag can't promise.
+      - name: Sign each image by its digest
+        env:
+          SLIM_DIGEST: ${{ needs.publish.outputs.slim }}
+          FULL_DIGEST: ${{ needs.publish.outputs.full }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for digest in "$SLIM_DIGEST" "$FULL_DIGEST"; do
+            if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "The publish job didn't pass on a digest to sign."
+              exit 1
+            fi
+          done
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          cosign sign --yes "$IMAGE@$SLIM_DIGEST"
+          cosign sign --yes "$IMAGE@$FULL_DIGEST"
           docker logout ghcr.io

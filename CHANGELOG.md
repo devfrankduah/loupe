@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A release's files and images can now be traced to this repository, and `docs/verifying-releases.md` gives the commands that check them. `.github/workflows/release.yml` names the PEP 740 attestations that PyPI's publishing action makes by default, so a change to the default can't drop them. Every file loupe has on PyPI, back to 0.2.0, has one. `.github/workflows/docker.yml` now builds the images in a BuildKit container pinned by digest and checks each one's version with no attestations loaded. It then pushes each from the same cache with an SPDX SBOM, made by a scanner pinned by digest, and provenance at BuildKit's max level, which records the build steps and the commit. A second job, the only one that can ask for an OpenID Connect token, signs each image by its digest with cosign's keyless signing. `.github/workflows/scorecard.yml` runs OpenSSF Scorecard every Monday, on each push to `main` and by hand, and uploads the results to code scanning and as an artifact, with `publish_results` off. Tests run the push and the signing steps in bash with stand-in `docker` and `cosign`, and signing goes ahead only with two well-formed digests. Others check which job can ask for which token.
+
 ## 0.7.0 (6 December 2026)
 
 0.7.0 adds a Chrome extension that checks the page you're reading with a rendered scan's checks and outlines what's hidden on it. Site owners get a workflow to copy that scans their pages every day against a baseline and opens an issue when something new turns up, without quoting it. loupe also comes as container images now, one with Chromium for rendered scans and a slim one without, and from now on each release publishes them to GitHub's container registry. Upgrading needs no change.

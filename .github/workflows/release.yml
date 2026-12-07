@@ -1,7 +1,8 @@
 # Publishes loupe-scan to PyPI when a GitHub release is published, and at no
 # other time. It uses PyPI's trusted publishing: PyPI trusts this workflow,
 # running in this repository's "pypi" environment, to upload the project, so
-# no token is stored anywhere. docs/releasing.md has the one-time setup.
+# no token is stored anywhere. docs/releasing.md has the one-time setup, and docs/verifying-releases.md says how to
+# check a published file's attestation.
 name: Release
 
 on:
@@ -53,11 +54,16 @@ jobs:
       name: pypi
       url: https://pypi.org/project/loupe-scan/
     permissions:
-      # The OpenID Connect token trusted publishing exchanges for a short-lived upload token.
+      # The OpenID Connect token trusted publishing exchanges for a short-lived upload token, and the attestations' signing
+      # uses for a short-lived certificate.
       id-token: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: distributions
           path: dist/
+      # Attestations are on by default, and named here so a change to that default can't turn them off. Each is a PEP 740
+      # attestation, signed through Sigstore with this workflow's identity, that PyPI keeps beside the file it covers.
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          attestations: true

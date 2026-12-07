@@ -1,0 +1,63 @@
+# Check a release before you run it
+
+Every file on PyPI and every container image a loupe release publishes can be traced to this repository's release workflows and the tag they built. Here's how to check each one yourself, and where to read the repository's OpenSSF Scorecard results.
+
+## The package on PyPI
+
+[`.github/workflows/release.yml`](../.github/workflows/release.yml) uploads the wheel and the sdist with a [PEP 740](https://peps.python.org/pep-0740/) attestation for each. The attestation is signed through Sigstore with the workflow's own identity, and PyPI keeps it beside the file. Every release on PyPI has one, back to 0.2.0.
+
+[pypi-attestations](https://github.com/trailofbits/pypi-attestations) downloads a file and its attestation from PyPI, checks the file against it, and checks it was signed by a workflow in this repository:
+
+```
+python -m pip install pypi-attestations
+pypi-attestations verify pypi --repository https://github.com/devfrankduah/loupe pypi:loupe_scan-0.8.0-py3-none-any.whl
+pypi-attestations verify pypi --repository https://github.com/devfrankduah/loupe pypi:loupe_scan-0.8.0.tar.gz
+```
+
+Each prints `OK:` and the file's name. If a different repository signed the file, it fails with the name of the one that did:
+
+```
+Verification failed: provenance was signed by repository "someone-else/loupe", expected "devfrankduah/loupe"
+```
+
+## The container images
+
+[`.github/workflows/docker.yml`](../.github/workflows/docker.yml) pushes `ghcr.io/devfrankduah/loupe:VERSION` and `VERSION-slim` with two attestations attached to each: an SPDX SBOM listing the image's packages, and SLSA provenance recording how it was built, from which commit. Then a separate job signs each image by its digest with [cosign](https://github.com/sigstore/cosign)'s keyless signing, so the signature covers the attestations too. Images from 0.8.0 on have all three. 0.7.0's images have only the provenance BuildKit adds by default, at its min level, which leaves out the build steps, and no SBOM or signature.
+
+### The signature
+
+The certificate in a keyless signature names the workflow that signed and the tag it ran for, so check both. With cosign 3 installed:
+
+```
+cosign verify ghcr.io/devfrankduah/loupe:0.8.0 \
+  --certificate-identity https://github.com/devfrankduah/loupe/.github/workflows/docker.yml@refs/tags/v0.8.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+and the same again for `0.8.0-slim`. cosign looks the tag up, then checks the signature of the digest it points to. To run exactly what you checked, run the image by that digest, as in `ghcr.io/devfrankduah/loupe@sha256:...`, since a tag can be moved and a digest can't.
+
+### The SBOM
+
+`docker buildx imagetools inspect` reads attestations from the registry without pulling the image. This lists every package in the image with its version, loupe's dependencies and Debian's packages alike:
+
+```
+docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.8.0 \
+  --format "{{ range .SBOM.SPDX.packages }}{{ .name }}@{{ .versionInfo }}{{ println }}{{ end }}"
+```
+
+`--format "{{ json .SBOM.SPDX }}"` prints the whole SPDX document, for a scanner that reads one.
+
+### The provenance
+
+The provenance is at BuildKit's max level. It holds the Dockerfile, every build step, the digest of each image the build pulled and the commit it built from. This prints the commit:
+
+```
+docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.8.0 \
+  --format "{{ .Provenance.SLSA.runDetails.metadata.buildkit_metadata.vcs.revision }}"
+```
+
+It should be the commit the release's tag names, which `git rev-list -n 1 v0.8.0` prints in a clone. `--format "{{ json .Provenance.SLSA }}"` prints all of it.
+
+## OpenSSF Scorecard
+
+[`.github/workflows/scorecard.yml`](../.github/workflows/scorecard.yml) runs [OpenSSF Scorecard](https://github.com/ossf/scorecard)'s checks of this repository's practices every Monday, on each push to `main`, and when it's run by hand. It doesn't publish them to the Scorecard API, so there's no badge. Anyone signed in to GitHub can download a run's results as a SARIF file from the run's artifacts, for five days. People with write access to the repository also see them in its Security tab, under Code scanning.

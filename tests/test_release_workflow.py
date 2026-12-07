@@ -58,6 +58,12 @@ def test_only_the_publish_job_can_ask_for_an_id_token_and_it_runs_in_the_pypi_en
     assert "    environment:\n      name: pypi\n" in publish
     assert "pypa/gh-action-pypi-publish@" in publish
     assert "needs: build" in publish
+    assert "id-token" not in _job("build")
+
+
+def test_the_publish_names_its_pep_740_attestations_so_a_new_default_cant_drop_them() -> None:
+    (publish_step,) = [step for step in _job("publish").split("\n      - ") if "pypa/gh-action-pypi-publish@" in step]
+    assert publish_step.rstrip().endswith("with:\n          attestations: true")
     build = _job("build")
     assert "    permissions:\n      contents: read\n" in build
     assert "persist-credentials: false" in build
