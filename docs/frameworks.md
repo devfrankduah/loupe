@@ -43,4 +43,6 @@ The text, LangChain's `page_content` or LlamaIndex's `text`, is `ScanResult.mark
 
 Both take `scan()`'s `render`, `backend`, `respect_robots` and `allow_private`. The pages are scanned one at a time, as the framework asks for them, with one `Scanner`, so each site's robots.txt is read once. A page loupe couldn't scan, such as one the site blocked, raises `ScanError` instead of reaching the model unchecked.
 
+Without `render=True` a loader reads the markup alone, which can't see text drawn over other text, among the things only a browser can judge. On loupe's [covered canary page](harness/covered/), `LoupeLoader`'s default hands on the page's hidden instruction, and with `render=True` it doesn't. [hijack-rates.md](hijack-rates.md#through-a-langchain-agent) measures a LangChain agent reading the canary pages through `LoupeLoader` with `render=True`.
+
 What strip mode can't promise holds here too, and [mcp.md](mcp.md#what-strip-cant-promise) lists it: loupe's markdown is its own conversion, and a page also fetched some other way wasn't checked.
