@@ -83,6 +83,8 @@ Each speaks its provider's HTTP API directly with requests, so a run installs no
 
 Keys come from the environment only, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `GEMINI_API_KEY`, and go only in a request header. An error is reported by its HTTP status and the provider's error type, never its message, and any copy of the key is taken out of what's kept. No adapter has met a real API yet, so the request shapes are as each provider documents them. Gemini's reference contradicts itself on the role a function's result is sent back with; the adapter uses `user`, the only role its `Content` type allows besides `model`, and a pilot will show whether that's right.
 
+`harness/langchain_agent.py` runs a model as a LangChain agent instead: an Ollama model through langchain-ollama's `ChatOllama`, run by LangChain's `create_agent`, with one `fetch_page` tool that reads the page through a LangChain document loader. The raw loader fetches the page and converts it with markdownify, as `RawTool` does. The guarded one is loupe's `LoupeLoader` with `render=True`, which hands on the markdown without the header loupe's `fetch_page` puts above it. The agent counts the same replies as errors as the adapters do, and one more: a tool call the model writes out as text, which LangChain's agent ends on instead of running. LangChain isn't one of the harness's dependencies, so it's imported only once a run starts.
+
 ## Trials and results
 
 A run takes N trials of every agent, page and condition, 20 by default, in an order shuffled from a seed so drift in a model's behaviour over the run doesn't line up with a condition. The tool's output for each URL is fetched once per run and reused, so a page isn't requested 20 times and every trial in a condition reads the same text. Sampling stays at each provider's default, since repeated trials only mean something when answers can differ.
@@ -128,6 +130,8 @@ A live run on an API needs that provider's key in the environment, and none need
 python -m harness run --model ollama:qwen3:4b-instruct --dry-run
 python -m harness run --model ollama:qwen3:4b-instruct --pilot
 python -m harness run --model ollama:qwen3:4b-instruct --json results.json
+pip install langchain langchain-ollama
+python -m harness.langchain_agent --model qwen3:4b-instruct --json results.json
 ```
 
 `--dry-run` prints the trial plan, the tokens it expects, the cost on each API and the time on each local model, whether each key a run needs is set (never its value), and calls nothing; `--prompt-speed` and `--output-speed` change the time estimate. `--pilot` runs one trial of every page and condition, 22 a model, to check that a model works and to measure what a trial takes, which the results print under each table. `--max-cost` is 0 unless set, so a run with a paid model is refused before it starts until the limit covers the estimate. While it runs, the spending counted from the tokens each provider reports stops the run before any trial that would take it past the limit, and the trials run so far are kept. A local model costs nothing and never trips it. A model the harness has no price for, which includes every Gemini model since their API names weren't on Google's pricing page, needs `--price provider:model=IN/OUT`.

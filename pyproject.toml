@@ -90,13 +90,14 @@ source = ["loupe_scan"]
 # coverage grows, and never lower it to let a change in.
 fail_under = 95
 
-# The frameworks the loaders plug into aren't installed for the type check, and the tests stand in for them.
+# The frameworks the loaders plug into aren't installed for the type check, and the tests stand in for them. The
+# harness's LangChain agent imports LangChain itself only once a run starts.
 [[tool.mypy.overrides]]
-module = ["langchain_core.*", "llama_index.*"]
+module = ["langchain_core.*", "llama_index.*", "langchain.*", "langchain_ollama.*", "langgraph.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["loupe_scan.langchain", "loupe_scan.llamaindex"]
+module = ["loupe_scan.langchain", "loupe_scan.llamaindex", "harness.langchain_agent"]
 disallow_subclassing_any = false
 
 [tool.pytest.ini_options]
