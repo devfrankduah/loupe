@@ -97,19 +97,53 @@ Start the server with `--audit-log PATH` and it adds a line to PATH for every to
 loupe mcp --audit-log ~/loupe-audit.jsonl
 ```
 
-Each line is one JSON object. It holds the time in UTC, the tool, the URL, the backend, the mode, which scan ran and why, a verdict, what `fetch_page` did with the markdown, how many pieces of hidden text loupe found by technique, and where each piece it took out was: its kind, element, line in the HTML, how it was hidden, which scan found it, its length, and whether it was worded like an instruction. A call that failed gets a line too, with loupe's own message. The verdict is one of `hides-instructions`, `hides-text`, `no-hidden-text` and `not-scanned`, and the outcome one of `stripped`, `unchanged`, `flagged`, `withheld`, `reported` (for `scan_page`) and `failed`.
+Each line is one JSON object. It holds the time in UTC, the tool, the URL, the backend, the mode, which scan ran and why, a verdict, what `fetch_page` did with the markdown, how many pieces of hidden text loupe found by technique, and where each piece it took out was: its kind, element, line in the HTML, how it was hidden, which scan found it, its length, and whether it was worded like an instruction. A call that failed gets a line too, with loupe's own message. The verdict is one of `hides-instructions`, `hides-text`, `no-hidden-text`, `not-scanned` and, for a result through `--upstream` with no text in it, `no-text`, and the outcome one of `stripped`, `unchanged`, `flagged`, `withheld`, `reported` (for `scan_page`) and `failed`.
 
 The log never holds hidden text, the page's markdown, or anything else the page wrote, apart from its URL, which is kept with any user name and password in it replaced by `[credentials]` and is cut to 8,000 characters. Its lines are ASCII, so nothing a URL holds can break one in two.
 
 The file is opened for appending and created readable by its owner only. Two servers can share one. Every line is flushed to disk before the tool answers, and if one can't be written, the call fails with a message saying so, so the agent never gets a page the log doesn't show. A server that can't open its log doesn't start.
 
-`loupe log summary` adds one or more logs up: the calls and when they were made, the tools and backends, how many pages hid instructions or other text, what `fetch_page` did, the hidden text found by technique, and the pages that hid instructions, most often fetched first. `--json` prints the same as JSON, with every page listed. It skips any line that isn't a record this version of loupe writes, and says how many it skipped.
+`loupe log summary` adds one or more logs up: the calls and when they were made, the tools and backends, how many pages hid instructions or other text, what loupe did with them, the hidden text found by technique, and the pages that hid instructions, most often fetched first. `--json` prints the same as JSON, with every page listed. It skips any line that isn't a record this version of loupe writes, and says how many it skipped.
 
 ```
 loupe log summary ~/loupe-audit.jsonl
 ```
 
 The summary doesn't need the `mcp` extra, so you can read a log on a machine that doesn't run the server.
+
+## In front of another MCP server
+
+`loupe mcp --upstream COMMAND` puts loupe between your agent and another MCP server, such as one that fetches pages through a service. loupe starts COMMAND as a child process, split as a shell splits it and with loupe's own environment, so the upstream gets the credentials it reads from there. The agent gets the upstream's tools in place of loupe's own, with their names and descriptions as the upstream gives them, and loupe's instructions in place of the upstream's. Each call goes to the upstream with its arguments unchanged. Before the agent sees the result, loupe checks every text in it as `fetch_page` checks a page and deals with the hidden text in the server's `--mode`, under the same note, which never quotes hidden text. loupe fetches nothing itself.
+
+Bright Data's [MCP server](https://github.com/brightdata/brightdata-mcp) runs locally with `npx @brightdata/mcp`, which needs Node.js, and reads your API token from `API_TOKEN`. Its README lists the other variables it reads. To put loupe in front of it, give your client loupe's command with `--upstream` and the token, as in this `mcpServers` entry:
+
+```json
+{
+  "mcpServers": {
+    "bright-data-through-loupe": {
+      "command": "/path/to/loupe-env/bin/loupe",
+      "args": ["mcp", "--upstream", "npx @brightdata/mcp", "--audit-log", "/path/to/loupe-audit.jsonl"],
+      "env": {"API_TOKEN": "..."}
+    }
+  }
+}
+```
+
+A client that adds servers from its command line takes the same arguments after `loupe mcp`, as the sections below show. Either way the token is stored in the client's configuration in plain text. If your client doesn't find `npx`, give its full path inside the quotes.
+
+How loupe reads a result:
+
+- A text that starts as an HTML document does is scanned as HTML, and comes back as markdown loupe made from it, as `fetch_page`'s page does.
+- A JSON object with a `content` string, the shape Bright Data documents for its `web_fetch` tool, keeps its shape. loupe reads `content`, as HTML when `format` is `html` or it starts like a document, and puts its own text in its place.
+- Any other text is read as markdown. Its inline HTML is scanned as what it would render to, comments and hidden elements included, and its code spans and fenced code are skipped, since a reader sees those as written. Strip mode takes the hidden text out of the markdown itself and leaves the rest as the upstream sent it.
+- The note's `page:` line gives the call's `url` argument, or else the first argument that's a web address, or else the JSON's `url`, and says `not named in the call` when there's none.
+- Images, audio, links and binary resources pass through unread. Structured content is dropped, since it would carry the page's text past loupe, so loupe lists the tools without their output schemas.
+- A text longer than 10,000,000 characters is withheld unread.
+- When the upstream reports an error, its message is read like any other text and the result stays an error. When it doesn't answer a call within five minutes, or stops, the call fails with loupe's own message.
+
+Every scan is a markup scan, since loupe doesn't fetch the page again to render it. Text hidden by scripts, or covered by other elements, isn't found, and the note says the upstream server fetched the page. `--upstream` takes `--mode`, `--max-characters` and `--audit-log`, and refuses the options that only matter when loupe fetches pages itself. With `--audit-log`, each call gets one line, with `upstream` as its backend and its counts added up over every text in the result, and `loupe log summary` reads it with the rest.
+
+loupe's tests run all of this against a stand-in upstream on the same machine. Bright Data's own server hasn't been run through it yet.
 
 ## Claude Code
 

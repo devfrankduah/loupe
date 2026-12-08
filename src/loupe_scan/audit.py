@@ -36,12 +36,15 @@ LISTED_PAGES: Final[int] = 20
 EXIT_OK: Final[int] = 0
 EXIT_USAGE: Final[int] = 2
 _CREDENTIALS: Final[str] = "[credentials]"
+# How the summary names a proxied call's page when the call named none.
+NO_URL: Final[str] = "(no URL in the call)"
 
 VERDICTS: Final[dict[str, str]] = {
     "hides-instructions": "hid text worded like instructions to an AI",
     "hides-text": "hid text, none of it worded like instructions",
     "no-hidden-text": "hid nothing loupe found",
     "not-scanned": "couldn't be scanned",
+    "no-text": "gave loupe no text to read",
 }
 
 
@@ -206,7 +209,7 @@ def summarize(paths: Sequence[Path]) -> Summary:
             if isinstance(stripped, list):
                 summary.stripped += len(stripped)
             if record["verdict"] == "hides-instructions":
-                summary.instruction_pages[str(record["url"])] += 1
+                summary.instruction_pages[str(record["url"]) or NO_URL] += 1
     return summary
 
 
@@ -227,7 +230,7 @@ def summary_text(summary: Summary) -> str:
                 f"  {count:,} {VERDICTS[verdict]}"
                 for verdict, count in sorted(summary.verdicts.items(), key=lambda item: list(VERDICTS).index(item[0]))
             ),
-            f"What fetch_page did: {_listed(summary.outcomes)}",
+            f"What loupe did: {_listed(summary.outcomes)}",
             f"Pieces of hidden text taken out: {summary.stripped:,}",
         ]
         if summary.techniques:
