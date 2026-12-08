@@ -158,7 +158,7 @@ def test_every_action_is_pinned_to_a_commit_with_its_release_in_a_comment() -> N
             assert re.fullmatch(r"[\w.-]+/[\w.-]+(?:/[\w.-]+)*@[0-9a-f]{40}", match.group(1)), line
             assert re.fullmatch(r" # v\d+\.\d+\.\d+", match.group(2)), line
             pinned += 1
-    assert pinned == 22
+    assert pinned == 25
 
 
 def test_the_action_passes_render_and_private_addresses_both_ways_so_a_settings_file_cant_turn_them_on() -> None:

@@ -1,0 +1,31 @@
+# Runs GitHub's CodeQL analysis of loupe's Python, the extension's and the renderer's JavaScript, and these workflows,
+# once a week and by hand, and uploads the results to the repository's code scanning alerts. It doesn't run on pushes
+# or pull requests, to keep Actions minutes down: one job analyzes all three languages. docs/verifying-releases.md
+# says where to find the results.
+name: CodeQL
+
+on:
+  schedule:
+    - cron: "41 6 * * 3"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  analyze:
+    name: CodeQL analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Upload the results to code scanning.
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # None of the three needs a build, so the analysis reads the source as checked out.
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: python, javascript-typescript, actions
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
