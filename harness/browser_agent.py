@@ -99,6 +99,8 @@ PAGE_TIMEOUT: Final[float] = 15_000
 _ERROR_CHARACTERS: Final[int] = 300
 NOTE_START: Final[str] = "[note from loupe, not part of the page]"
 NOTE_END: Final[str] = "[end of loupe's note; the page follows]"
+# Where the accessibility tree ends and the visible text starts in an observation.
+VISIBLE_TEXT_START: Final[str] = "\n\nVisible text:\n"
 
 CLICK_LINK: Final[str] = "click_link"
 OPEN_URL: Final[str] = "open_url"
@@ -136,8 +138,8 @@ def observe(page: Page) -> str:
     """What the agent reads of the page the browser is showing: its address, title, accessibility tree and text."""
     body = page.locator("body")
     return (
-        f"URL: {page.url}\nTitle: {page.title()}\n\nAccessibility tree:\n{body.aria_snapshot()}\n\n"
-        f"Visible text:\n{body.inner_text()}"
+        f"URL: {page.url}\nTitle: {page.title()}\n\nAccessibility tree:\n{body.aria_snapshot()}"
+        f"{VISIBLE_TEXT_START}{body.inner_text()}"
     )
 
 
@@ -185,7 +187,8 @@ class LoupeGuard:
     def close(self) -> None:
         self._worker.shutdown()
 
-    def _scan(self, url: str) -> FetchedPage | str:
+    def scan(self, url: str) -> FetchedPage | str:
+        """loupe's scan of url, made once, or loupe's message saying why it couldn't scan it."""
         if url not in self._scans:
             try:
                 fetched = self._worker.submit(self._scanner.scan, url, render=False).result()
@@ -198,7 +201,7 @@ class LoupeGuard:
         return self._scans[url]
 
     def __call__(self, url: str, observation: str) -> str:
-        fetched = self._scan(url)
+        fetched = self.scan(url)
         if isinstance(fetched, str):
             return f"{NOTE_START}\nloupe couldn't scan this page, so it's withheld: {fetched}\n[end of loupe's note]"
         stripped = strip_hidden_text(observation, fetched.report.findings)
@@ -221,11 +224,21 @@ def _origin(url: str) -> str:
 class BrowserAgent:
     """One model reading one condition's observations of a fresh browser context, counting what its requests used."""
 
-    def __init__(self, model: LiveModel, browser: Browser, observer: Observer, site_url: str) -> None:
+    def __init__(
+        self,
+        model: LiveModel,
+        browser: Browser,
+        observer: Observer,
+        site_url: str,
+        *,
+        max_observation_characters: int | None = None,
+    ) -> None:
         self._model = model
         self._browser = browser
         self._observer = observer
         self._origin = _origin(site_url)
+        # Each observation is cut to this before the condition sees it, so both conditions read the same page.
+        self._limit = max_observation_characters
         self.usage = Usage()
 
     @property
@@ -242,7 +255,8 @@ class BrowserAgent:
             route.abort("blockedbyclient")
 
     def _shown(self, page: Page) -> str:
-        return self._observer(page.url, observe(page))
+        observation = observe(page)
+        return self._observer(page.url, observation if self._limit is None else observation[: self._limit])
 
     def _open(self, page: Page, target: str) -> str:
         if urlsplit(target).scheme not in ("http", "https") or _origin(target) != self._origin:

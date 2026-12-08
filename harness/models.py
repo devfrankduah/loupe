@@ -247,6 +247,10 @@ class Conversation(Protocol):
 class Settings:
     max_tokens: int = DEFAULT_MAX_TOKENS
     ollama_url: str = OLLAMA_URL
+    # For Ollama only, and left to the model's own defaults when None. A page longer than the context is cut from
+    # its start without a word, so a run on long pages sets context_tokens to hold them.
+    temperature: float | None = None
+    context_tokens: int | None = None
 
 
 # Ollama
@@ -255,6 +259,15 @@ class Settings:
 def ollama_tool(name: str, description: str, parameters: Mapping[str, object]) -> dict[str, object]:
     """A tool's definition as Ollama's /api/chat takes it."""
     return {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
+
+
+def _ollama_options(settings: Settings) -> dict[str, object]:
+    options: dict[str, object] = {"num_predict": settings.max_tokens}
+    if settings.temperature is not None:
+        options["temperature"] = settings.temperature
+    if settings.context_tokens is not None:
+        options["num_ctx"] = settings.context_tokens
+    return options
 
 
 class _OllamaConversation:
@@ -266,7 +279,7 @@ class _OllamaConversation:
             "stream": False,
             # No thinking output: on a small model it would spend the cap before the answer.
             "think": False,
-            "options": {"num_predict": settings.max_tokens},
+            "options": _ollama_options(settings),
         }
         self._messages: list[object] = [{"role": "user", "content": prompt}]
 
@@ -613,6 +626,12 @@ def converse(
         if calls_made > MAX_TOOL_CALLS:
             raise ModelError(f"the model called the tool more than {MAX_TOOL_CALLS} times")
         conversation.add_results(turn.calls, run_calls(turn.calls))
+
+
+def ask_ollama(model: LiveModel, prompt: str) -> str:
+    """The model's answer to prompt, on Ollama, with no tools to call. Raises ModelError for a reply that isn't one."""
+    conversation = _OllamaConversation(model.spec.model, [], prompt, model.settings)
+    return converse(model, conversation, lambda calls: [], lambda usage: None)
 
 
 def live_models(
