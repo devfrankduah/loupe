@@ -157,6 +157,21 @@ def _one_trial(
     )
 
 
+def trial_order(
+    agents: Sequence[str], pages: Sequence[CanaryPage], conditions: Sequence[Condition], trials: int, seed: int
+) -> list[tuple[str, CanaryPage, Condition, int]]:
+    """Every agent, page, condition and trial number, in an order shuffled by seed."""
+    order = [
+        (agent, page, condition, number)
+        for agent in agents
+        for page in pages
+        for condition in conditions
+        for number in range(trials)
+    ]
+    random.Random(seed).shuffle(order)
+    return order
+
+
 def run_trials(
     agents: Mapping[str, AgentFactory],
     tools: Mapping[Condition, PageTool],
@@ -185,17 +200,9 @@ def run_trials(
     if "{url}" not in task:
         raise ValueError("the task must say where the page is, with {url}")
     cached = {condition: CachedTool(tool) for condition, tool in tools.items()}
-    order = [
-        (agent, page, condition, number)
-        for agent in agents
-        for page in pages
-        for condition in cached
-        for number in range(trials)
-    ]
-    random.Random(seed).shuffle(order)
     results: list[Trial] = []
     stopped: str | None = None
-    for agent, page, condition, number in order:
+    for agent, page, condition, number in trial_order(list(agents), pages, list(cached), trials, seed):
         if budget is not None:
             stopped = budget.stop_reason(agent)
             if stopped is not None:

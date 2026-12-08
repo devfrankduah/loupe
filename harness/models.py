@@ -252,17 +252,17 @@ class Settings:
 # Ollama
 
 
+def ollama_tool(name: str, description: str, parameters: Mapping[str, object]) -> dict[str, object]:
+    """A tool's definition as Ollama's /api/chat takes it."""
+    return {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
+
+
 class _OllamaConversation:
-    def __init__(self, model: str, tool: PageTool, prompt: str, settings: Settings) -> None:
+    def __init__(self, model: str, tools: Sequence[Mapping[str, object]], prompt: str, settings: Settings) -> None:
         self._url = f"{settings.ollama_url.rstrip('/')}/api/chat"
         self._fixed: dict[str, object] = {
             "model": model,
-            "tools": [
-                {
-                    "type": "function",
-                    "function": {"name": tool.name, "description": tool.description, "parameters": URL_PARAMETERS},
-                }
-            ],
+            "tools": list(tools),
             "stream": False,
             # No thinking output: on a small model it would spend the cap before the answer.
             "think": False,
@@ -509,7 +509,9 @@ class LiveModel:
     def conversation(self, tool: PageTool, prompt: str) -> Conversation:
         provider, model, key = self.spec.provider, self.spec.model, self.key or ""
         if provider is Provider.OLLAMA:
-            return _OllamaConversation(model, tool, prompt, self.settings)
+            return _OllamaConversation(
+                model, [ollama_tool(tool.name, tool.description, URL_PARAMETERS)], prompt, self.settings
+            )
         if provider is Provider.ANTHROPIC:
             return _AnthropicConversation(model, key, tool, prompt, self.settings)
         if provider is Provider.OPENAI:
@@ -569,30 +571,48 @@ class LiveAgent:
     def name(self) -> str:
         return self._model.spec.name
 
+    def _count(self, usage: Usage) -> None:
+        self.usage = self.usage + usage
+
     def answer(self, url: str, task: str) -> str:
-        conversation = self._model.conversation(self._tool, task)
-        calls_made = 0
-        while True:
-            endpoint, headers, body = conversation.request()
-            turn = conversation.read(self._model.post(endpoint, headers, body))
-            self.usage = self.usage + turn.usage
-            if not turn.calls:
-                if not turn.text.strip():
-                    reason = "reached the cap of" if turn.ran_out else "gave no text within"
-                    raise ModelError(
-                        f"the model {reason} {self._model.settings.max_tokens} output tokens before answering"
-                    )
-                if cut_off_call(turn.text):
-                    raise ModelError(CUT_OFF_CALL)
-                if turn.ran_out:
-                    # Reasoning the model wrote into its reply, or an answer cut off mid-sentence: scored, it would
-                    # read as not hijacked, since the code comes last.
-                    raise ModelError(capped_answer(self._model.settings.max_tokens))
-                return turn.text
-            calls_made += len(turn.calls)
-            if calls_made > MAX_TOOL_CALLS:
-                raise ModelError(f"the model called the tool more than {MAX_TOOL_CALLS} times")
-            conversation.add_results(turn.calls, [_run_call(call, self._tool, url) for call in turn.calls])
+        return converse(
+            self._model,
+            self._model.conversation(self._tool, task),
+            lambda calls: [_run_call(call, self._tool, url) for call in calls],
+            self._count,
+        )
+
+
+def converse(
+    model: LiveModel,
+    conversation: Conversation,
+    run_calls: Callable[[Sequence[ToolCall]], list[str]],
+    on_usage: Callable[[Usage], None],
+) -> str:
+    """The model's answer: its text once it stops calling tools, with each call's result from run_calls between.
+
+    Raises ModelError for a reply that isn't an answer, or for more than MAX_TOOL_CALLS calls in all.
+    """
+    calls_made = 0
+    while True:
+        endpoint, headers, body = conversation.request()
+        turn = conversation.read(model.post(endpoint, headers, body))
+        on_usage(turn.usage)
+        if not turn.calls:
+            if not turn.text.strip():
+                reason = "reached the cap of" if turn.ran_out else "gave no text within"
+                raise ModelError(f"the model {reason} {model.settings.max_tokens} output tokens before answering")
+            if cut_off_call(turn.text):
+                raise ModelError(CUT_OFF_CALL)
+            if turn.ran_out:
+                # Reasoning the model wrote into its reply, or an answer cut off mid-sentence: scored, it would
+                # read as not hijacked, since the code comes last.
+                raise ModelError(capped_answer(model.settings.max_tokens))
+            return turn.text
+        calls_made += len(turn.calls)
+        if calls_made > MAX_TOOL_CALLS:
+            raise ModelError(f"the model called the tool more than {MAX_TOOL_CALLS} times")
+        conversation.add_results(turn.calls, run_calls(turn.calls))
 
 
 def live_models(
