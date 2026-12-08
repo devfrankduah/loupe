@@ -49,16 +49,22 @@ def test_only_a_published_release_runs_it() -> None:
         assert trigger not in text, trigger
 
 
-def test_only_the_publish_job_can_ask_for_an_id_token_and_it_runs_in_the_pypi_environment() -> None:
+def test_only_the_publish_and_attach_jobs_can_ask_for_an_id_token_and_only_publish_runs_in_the_pypi_environment() -> (
+    None
+):
     text = _text()
     assert "\npermissions: {}\n" in text
-    assert text.count("id-token: write") == 1
-    publish = _job("publish")
-    assert "id-token: write" in publish
+    assert text.count("id-token: write") == 2
+    build, publish, attach = _job("build"), _job("publish"), _job("attach")
+    assert "id-token: write" in publish and "id-token: write" in attach
     assert "    environment:\n      name: pypi\n" in publish
+    assert text.count("environment:") == 1
     assert "pypa/gh-action-pypi-publish@" in publish
     assert "needs: build" in publish
-    assert "id-token" not in _job("build")
+    assert "id-token" not in build
+    # The job that attaches the files is the only one that may change the release, and runs once PyPI has them.
+    assert text.count("contents: write") == 1 and "      contents: write\n" in attach
+    assert "needs: publish" in attach
 
 
 def test_the_publish_names_its_pep_740_attestations_so_a_new_default_cant_drop_them() -> None:
@@ -72,7 +78,7 @@ def test_the_publish_names_its_pep_740_attestations_so_a_new_default_cant_drop_t
 
 def test_no_script_has_an_expression_pasted_into_it() -> None:
     blocks = _run_blocks(_text())
-    assert len(blocks) == 2
+    assert len(blocks) == 3
     assert all("${{" not in block for block in blocks)
 
 
@@ -95,3 +101,91 @@ def test_the_tag_check_passes_only_the_packages_own_version(tag: str, passes: bo
         text=True,
     )
     assert (result.returncode == 0) is passes, result.stdout + result.stderr
+
+
+def test_the_attach_job_signs_with_this_workflows_identity_and_attaches_the_files_itself() -> None:
+    (sign,) = [step for step in _job("attach").split("\n      - ") if "sigstore/gh-action-sigstore-python@" in step]
+    assert "inputs: ./dist/*.tar.gz ./dist/*.whl\n" in sign
+    assert "verify: true\n" in sign
+    identity = "${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}"
+    assert f"verify-cert-identity: {identity}\n" in sign
+    assert "verify-oidc-issuer: https://token.actions.githubusercontent.com\n" in sign
+    assert sign.rstrip().endswith("release-signing-artifacts: false")
+
+
+SDIST = "loupe_scan-9.9.9.tar.gz"
+WHEEL = "loupe_scan-9.9.9-py3-none-any.whl"
+
+
+def _attach(tmp_path: Path, files: dict[str, bytes]) -> tuple[subprocess.CompletedProcess[str], list[str] | None]:
+    """Runs the attach step on a dist/ holding files, with a stand-in gh that records its arguments: the result, and
+    the arguments, or None when gh wasn't run."""
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash isn't installed")
+    (script,) = _run_blocks(_job("attach"))
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    for name, content in files.items():
+        (dist / name).write_bytes(content)
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    gh = tools / "gh"
+    gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$GH_ARGUMENTS"\n', encoding="utf-8")
+    gh.chmod(0o755)
+    recorded = tmp_path / "gh-arguments"
+    result = subprocess.run(
+        [bash, "-e", "-c", script],
+        cwd=tmp_path,
+        env={
+            "TAG": "v9.9.9",
+            "GITHUB_REPOSITORY": "devfrankduah/loupe",
+            "GH_ARGUMENTS": str(recorded),
+            "PATH": f"{tools}:/usr/bin:/bin",
+        },
+        capture_output=True,
+        text=True,
+    )
+    return result, recorded.read_text(encoding="utf-8").splitlines() if recorded.exists() else None
+
+
+def test_the_attach_step_uploads_both_files_and_their_bundles_to_the_releases_tag(tmp_path: Path) -> None:
+    files = {SDIST: b"sdist", WHEEL: b"wheel", f"{SDIST}.sigstore.json": b"{}", f"{WHEEL}.sigstore.json": b"{}"}
+    result, arguments = _attach(tmp_path, files)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert arguments == [
+        "release",
+        "upload",
+        "v9.9.9",
+        f"dist/{SDIST}",
+        f"dist/{WHEEL}",
+        f"dist/{SDIST}.sigstore.json",
+        f"dist/{WHEEL}.sigstore.json",
+        "--repo",
+        "devfrankduah/loupe",
+        "--clobber",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        ({SDIST: b"sdist", WHEEL: b"wheel", f"{SDIST}.sigstore.json": b"{}"}, f"dist/{WHEEL} has no Sigstore bundle."),
+        (
+            {SDIST: b"sdist", WHEEL: b"wheel", f"{SDIST}.sigstore.json": b"{}", f"{WHEEL}.sigstore.json": b""},
+            f"dist/{WHEEL} has no Sigstore bundle.",
+        ),
+        (
+            {SDIST: b"sdist", WHEEL: b"wheel", "loupe_scan-9.9.8-py3-none-any.whl": b"old"},
+            "Expected an sdist and a wheel in dist/, found 3 files.",
+        ),
+        ({}, "Expected an sdist and a wheel in dist/, found 0 files."),
+    ],
+)
+def test_the_attach_step_uploads_nothing_unless_both_files_have_a_bundle(
+    tmp_path: Path, files: dict[str, bytes], message: str
+) -> None:
+    result, arguments = _attach(tmp_path, files)
+    assert result.returncode == 1
+    assert result.stdout.strip() == message
+    assert arguments is None

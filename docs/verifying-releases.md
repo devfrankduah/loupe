@@ -1,6 +1,6 @@
 # Check a release before you run it
 
-Every file on PyPI and every container image a loupe release publishes can be traced to this repository's release workflows and the tag they built. Here's how to check each one yourself, and where to read the repository's OpenSSF Scorecard results.
+Every file on PyPI, every file attached to a GitHub release and every container image a loupe release publishes can be traced to this repository's release workflows and the tag they built. Here's how to check each one yourself, and where to read the repository's OpenSSF Scorecard results.
 
 ## The package on PyPI
 
@@ -19,6 +19,20 @@ Each prints `OK:` and the file's name. If a different repository signed the file
 ```
 Verification failed: provenance was signed by repository "someone-else/loupe", expected "devfrankduah/loupe"
 ```
+
+## The files on the GitHub release
+
+From 0.10.0 on, once PyPI has the wheel and the sdist, the release workflow signs each one with Sigstore and attaches both to the GitHub release, each with its Sigstore bundle beside it as `FILE.sigstore.json`. The bundle holds the signature and a short-lived certificate naming the workflow and the tag it ran for, so a file from the release page can be checked without PyPI. With cosign 3 installed, in an empty folder:
+
+```
+gh release download v0.10.0 --repo devfrankduah/loupe
+cosign verify-blob loupe_scan-0.10.0-py3-none-any.whl \
+  --bundle loupe_scan-0.10.0-py3-none-any.whl.sigstore.json \
+  --certificate-identity https://github.com/devfrankduah/loupe/.github/workflows/release.yml@refs/tags/v0.10.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+and the same for `loupe_scan-0.10.0.tar.gz`. Each prints `Verified OK`. A file with a single byte changed fails with `invalid signature when validating ASN.1 encoded signature`, and one signed by any other workflow or tag fails on the identity. Releases before 0.10.0 have no files attached.
 
 ## The container images
 
