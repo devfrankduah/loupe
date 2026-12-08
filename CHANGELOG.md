@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The GitHub Action's core lock pins soupsieve 4.1.4 and idna 3.21, as its render lock has since Dependabot updated that one alone.
+
 ## 0.8.0 (7 December 2026)
 
 0.8.0 lets you check a release before you run it. Each file on PyPI carries a PEP 740 attestation, as every release's has since 0.2.0, and from now on each container image carries an SBOM, build provenance and a Sigstore signature, with `docs/verifying-releases.md` giving the commands that check them. The browser extension saves its scan as an HTML report, works from the keyboard alone, and builds for Firefox, though it's untested there. The monitoring example finds its alert issue by a hidden line as well as by who opened it. And the harness now runs a LangChain agent, which obeyed no hidden instruction it read through `LoupeLoader`. Upgrading needs no change.
