@@ -396,6 +396,10 @@ def test_blanking_code_takes_one_pass_however_the_backticks_fall() -> None:
         ("<!DOCTYPE html><html><body>x</body></html>", True),
         ("\ufeff\n  <html lang=en><p>x</p></html>", True),
         ("<!-- built 2026 -->\n<!doctype html>", True),
+        ("<!-- one --> <!---->\n<!-- three -->\t<HTML>", True),
+        ("<!-- never closed <html>", False),
+        ("<!-- built --> by hand --> <html>", False),
+        ("<!-- built -->\ufeff<html>", False),
         ("<body><p>x</p></body>", True),
         ("<div hidden>x</div>\n\n# Heading", False),
         ("# Heading\n\n<html>", False),
@@ -404,6 +408,15 @@ def test_blanking_code_takes_one_pass_however_the_backticks_fall() -> None:
 )
 def test_a_block_is_read_as_html_only_when_it_starts_as_a_document(text: str, html: bool) -> None:
     assert looks_like_html(text) is html
+
+
+def test_telling_html_takes_one_pass_however_the_comments_fall() -> None:
+    # Each "--><!--" could end one comment and start the next, or sit inside a longer one; a pattern that tried
+    # both would take twice as long with each repeat.
+    runs = ["<!--" + "--><!--" * 584 + "x", "<!--" + " --> <!--" * 450 + "x", "\ufeff " * 2000 + "<!--" * 500]
+    started = time.monotonic()
+    assert not any(looks_like_html(text) for text in runs)
+    assert time.monotonic() - started < 1
 
 
 def test_page_content_reads_a_json_objects_content_and_nothing_else() -> None:

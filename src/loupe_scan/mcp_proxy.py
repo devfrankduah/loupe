@@ -89,9 +89,9 @@ DECISION: Final[ScanDecision] = ScanDecision(
     False, "markup only, as the upstream server fetched the page and loupe fetches nothing itself"
 )
 
-_HTML_DOCUMENT: Final[re.Pattern[str]] = re.compile(
-    r"\A[\ufeff\s]*(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE | re.DOTALL
-)
+_DOCUMENT_START: Final[re.Pattern[str]] = re.compile(r"<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE)
+# How far into a text block looks_like_html reads.
+_DOCUMENT_START_CHARACTERS: Final[int] = 4096
 _FENCE: Final[re.Pattern[str]] = re.compile(r"(`{3,}|~{3,})")
 _BLANK_LINE: Final[re.Pattern[str]] = re.compile(r"(\n[ \t]*\n)")
 _BACKTICKS: Final[re.Pattern[str]] = re.compile(r"`+")
@@ -132,8 +132,24 @@ def call_url(arguments: Mapping[str, object]) -> str | None:
 
 
 def looks_like_html(text: str) -> bool:
-    """Whether text starts as an HTML document does, after any byte order mark, white space and comments."""
-    return _HTML_DOCUMENT.match(text[:4096]) is not None
+    """Whether text starts as an HTML document does, after any byte order mark, white space and comments.
+
+    Each comment ends at the first --> after it, as in a browser, found in
+    one pass. A pattern that let a comment run on past one would try every
+    way of splitting a run of comments, which a page can make take forever.
+    """
+    start = text[:_DOCUMENT_START_CHARACTERS]
+    position = 0
+    while position < len(start) and (start[position].isspace() or start[position] == "\ufeff"):
+        position += 1
+    while start.startswith("<!--", position):
+        end = start.find("-->", position + 4)
+        if end < 0:
+            return False
+        position = end + 3
+        while position < len(start) and start[position].isspace():
+            position += 1
+    return _DOCUMENT_START.match(start, position) is not None
 
 
 @dataclass(frozen=True)

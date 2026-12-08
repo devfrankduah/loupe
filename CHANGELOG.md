@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `loupe mcp --upstream` no longer hangs on a result that starts with a run of HTML comments. Telling whether a text block starts as an HTML document used a pattern that let each comment end at any later `-->`, so a block that a page could start with `<!--` and a few dozen `--><!--` took exponentially long to check, and held up every call while it did. It now ends each comment at the first `-->` after it, as a browser does, in one pass, so a block that only an extended comment would make a document is read as markdown. GitHub's CodeQL analysis found it on its first run.
+
 ## 0.10.0 (8 December 2026)
 
 0.10.0 puts loupe in front of other MCP servers. `loupe mcp --upstream COMMAND` passes another server's tools through and checks the page content in each result as `fetch_page` checks a page, under the same note. `docs/mcp.md` shows Bright Data's server as the upstream, though it hasn't been run through loupe yet. The harness measured what guarding costs on 84 ordinary public pages: strip took 31% of the words out of `fetch_page`'s markdown and 13% out of a browser agent's observation, mostly attribute text and text the browser hides, with every copy of it the page shows, and the guarded agent still named the raw one's topic on 74 to 85% of pages. Each GitHub release now carries the wheel and the sdist with their Sigstore bundles, every install in CI, the release and the `Dockerfile` is pinned by hash, and CodeQL runs every week. Upgrading needs no change.
