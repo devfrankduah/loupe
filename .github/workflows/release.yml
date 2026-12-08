@@ -34,10 +34,12 @@ jobs:
             echo "The release is tagged $TAG, but the package is version $version. Tag the release v$version."
             exit 1
           fi
+      # The tools and the build backend come from the lock, pinned and checked by hash, and the build runs without
+      # isolation so it uses that backend.
       - name: Build the sdist and wheel and check them
         run: |
-          python -m pip install build==1.6.1 twine==7.0.0
-          python -m build
+          python -m pip install --require-hashes -r .github/release-requirements.txt
+          python -m build --no-isolation
           python -m twine check --strict dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

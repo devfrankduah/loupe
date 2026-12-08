@@ -45,6 +45,15 @@ uv pip compile pyproject.toml .github/action-requirements.in --extra render --co
 
 `tests/test_action.py` fails if either lock misses a dependency, pins one outside `pyproject.toml`'s range, has a package without a hash, or disagrees with the other.
 
+CI's test jobs and the release workflow install from locks pinned by hash too: `.github/test-requirements.txt` holds the test, render and mcp extras with the type checker, the linter and coverage, and `.github/release-requirements.txt` holds build, twine and the setuptools the release builds with. Compile them again the same way:
+
+```
+uv pip compile pyproject.toml .github/test-requirements.in --extra test --extra render --extra mcp --generate-hashes --universal --python-version 3.10 -o .github/test-requirements.txt
+uv pip compile .github/release-requirements.in --generate-hashes --universal --python-version 3.13 -o .github/release-requirements.txt
+```
+
+`tests/test_pinned_installs.py` fails if a workflow or the `Dockerfile` runs a `pip install` that OpenSSF Scorecard wouldn't count as pinned, or if either lock misses what CI installs or a hash.
+
 ## Add a fixture
 
 Fixtures are small HTML pages in `tests/fixtures/`. To add a case:

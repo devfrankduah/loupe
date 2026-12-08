@@ -147,8 +147,9 @@ def test_the_images_install_only_what_a_lock_pins_by_hash_and_loupe_from_the_che
     base, slim, full = _dockerfile_stages()
     assert _pip_installs(base) == [
         "pip install --require-hashes --only-binary :all: -r /src/.github/action-requirements.txt",
-        "pip install --no-deps --no-build-isolation /src",
+        "pip install --no-deps /tmp/loupe-wheel/*.whl",
     ]
+    assert "pip wheel --no-deps --no-build-isolation --wheel-dir /tmp/loupe-wheel /src" in _commands(base)
     assert "--mount=type=bind,source=.,target=/src,rw" in base.arguments("RUN")[-1]
     assert _pip_installs(slim) == []
     assert _pip_installs(full) == [

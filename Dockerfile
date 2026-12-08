@@ -27,10 +27,14 @@ RUN apt-get update \
 RUN useradd --uid 10001 --user-group --create-home --shell /usr/sbin/nologin loupe
 
 # As the GitHub Action does: loupe's dependencies, and the setuptools that builds it, come only from the lock, pinned
-# and checked by hash, and loupe itself from this checkout, so the image is the commit it's built from.
+# and checked by hash, and loupe itself from this checkout, so the image is the commit it's built from. loupe is built
+# into a wheel and the wheel installed, since OpenSSF Scorecard counts an install from a local wheel as pinned and
+# one from a source directory as not.
 RUN --mount=type=bind,source=.,target=/src,rw \
     pip install --require-hashes --only-binary :all: -r /src/.github/action-requirements.txt \
-    && pip install --no-deps --no-build-isolation /src
+    && pip wheel --no-deps --no-build-isolation --wheel-dir /tmp/loupe-wheel /src \
+    && pip install --no-deps /tmp/loupe-wheel/*.whl \
+    && rm -rf /tmp/loupe-wheel
 
 WORKDIR /home/loupe
 ENTRYPOINT ["/usr/bin/tini", "--", "loupe"]

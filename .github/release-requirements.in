@@ -1,0 +1,7 @@
+# The release workflow builds and checks the distributions with these, installed from
+# .github/release-requirements.txt, pinned and checked by hash. setuptools is here so the build runs without
+# isolation, from the lock, instead of fetching whatever setuptools PyPI serves on the day. CONTRIBUTING.md has the
+# command that compiles the lock from this file.
+build==1.6.1
+twine==7.0.0
+setuptools>=77

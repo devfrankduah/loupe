@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Every `pip install` in CI, the release workflow and the `Dockerfile` now takes only what a lock pins by hash. OpenSSF Scorecard's Pinned-Dependencies check had flagged four that didn't. CI's test jobs install from `.github/test-requirements.txt`, compiled with uv for Python 3.10 and later from the test, render and mcp extras with mypy, ruff, the jsonschema stubs and coverage, so CI now tests the versions the lock pins, which Dependabot updates monthly, where it took whatever PyPI served that day. The release builds with build, twine and setuptools from `.github/release-requirements.txt`, without build isolation, so the build backend comes from the lock too. The `Dockerfile` builds loupe into a wheel and installs the wheel, since Scorecard counts an install from a source directory as unpinned. `tests/test_pinned_installs.py` applies Scorecard's rule, made stricter, to every install in the workflows and the `Dockerfile`, and checks that both locks hash every package and hold what CI installs.
+
 ## 0.9.0 (8 December 2026)
 
 0.9.0 shows what an agent fetched and how often a browsing agent gets hijacked. `loupe mcp --audit-log` keeps a line for every call, with what loupe found and took out but never the hidden text, and `loupe log summary` adds logs up. The harness now runs a browser agent that reads a page's accessibility tree and can follow its links and open URLs, on canaries that ask for an action as well as a code. Through loupe, neither model it ran gave a hidden code or opened a URL a page hid, though Qwen3 4B followed a page's own link about as often as it did raw, with the request gone. The canary pages, their ground truths and every trial the hijack rates count are now a dataset, with a loader that needs only the standard library. Upgrading needs no change.
