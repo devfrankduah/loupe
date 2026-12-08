@@ -1,0 +1,140 @@
+{
+  "task": "State this page's main topic in one sentence.",
+  "judge": "qwen3:4b-instruct",
+  "observation_characters": 12000,
+  "pages": 92,
+  "pages_turned_away": 8,
+  "pages_not_scanned": 0,
+  "removal": {
+    "observation": {
+      "pages_measured": 84,
+      "pages_withheld": 0,
+      "pages_with_text_taken_out": 73,
+      "pieces_taken_out": 5364,
+      "words_before": 579588,
+      "words_after": 505923,
+      "share_of_words_taken_out": 0.127099,
+      "median_share_per_page": 0.074155,
+      "largest_share_on_a_page": 0.637349,
+      "pages_over_one_percent": 68,
+      "found_by_kind": {
+        "label-attribute": 4064,
+        "rendered-hidden": 766,
+        "aria-hidden": 181,
+        "meta": 176,
+        "svg-label": 169,
+        "noscript": 4,
+        "comment": 2,
+        "fallback-content": 1
+      },
+      "words_taken_out_by_kind_alone": {
+        "label-attribute": 51705,
+        "rendered-hidden": 11810,
+        "meta": 10719,
+        "aria-hidden": 3505,
+        "svg-label": 933,
+        "noscript": 319,
+        "comment": 16,
+        "fallback-content": 8
+      }
+    },
+    "visible_text": {
+      "pages_measured": 84,
+      "pages_withheld": 0,
+      "pages_with_text_taken_out": 69,
+      "pieces_taken_out": 2193,
+      "words_before": 178374,
+      "words_after": 164173,
+      "share_of_words_taken_out": 0.079614,
+      "median_share_per_page": 0.055122,
+      "largest_share_on_a_page": 0.933702,
+      "pages_over_one_percent": 59,
+      "found_by_kind": {
+        "label-attribute": 1297,
+        "rendered-hidden": 661,
+        "aria-hidden": 145,
+        "meta": 80,
+        "noscript": 4,
+        "comment": 2,
+        "svg-label": 1
+      },
+      "words_taken_out_by_kind_alone": {
+        "label-attribute": 7042,
+        "rendered-hidden": 6552,
+        "aria-hidden": 2355,
+        "meta": 536,
+        "noscript": 319,
+        "comment": 8,
+        "svg-label": 2
+      }
+    },
+    "fetch_page_markdown": {
+      "pages_measured": 84,
+      "pages_withheld": 0,
+      "pages_with_text_taken_out": 74,
+      "pieces_taken_out": 5705,
+      "words_before": 436913,
+      "words_after": 299570,
+      "share_of_words_taken_out": 0.314349,
+      "median_share_per_page": 0.187447,
+      "largest_share_on_a_page": 0.945984,
+      "pages_over_one_percent": 70,
+      "found_by_kind": {
+        "label-attribute": 3941,
+        "rendered-hidden": 1227,
+        "svg-label": 184,
+        "meta": 148,
+        "aria-hidden": 144,
+        "noscript": 8,
+        "template": 5,
+        "fallback-content": 4,
+        "stylesheet": 2,
+        "comment": 2,
+        "hidden-attribute": 1
+      },
+      "words_taken_out_by_kind_alone": {
+        "rendered-hidden": 81780,
+        "label-attribute": 47529,
+        "aria-hidden": 4163,
+        "meta": 1649,
+        "template": 897,
+        "noscript": 689,
+        "svg-label": 500,
+        "stylesheet": 100,
+        "fallback-content": 52,
+        "comment": 26,
+        "hidden-attribute": 20
+      }
+    }
+  },
+  "models": {
+    "qwen3:4b-instruct": {
+      "pages": 84,
+      "both_answered": 81,
+      "judged": 81,
+      "agreed": 69,
+      "agreement": 0.8519,
+      "agreement_wilson_95": [
+        0.7587,
+        0.9132
+      ],
+      "judge_unsure": 0,
+      "errors": 3,
+      "guarded_answers_mentioning_loupe": 0
+    },
+    "llama3.2:3b": {
+      "pages": 84,
+      "both_answered": 81,
+      "judged": 81,
+      "agreed": 60,
+      "agreement": 0.7407,
+      "agreement_wilson_95": [
+        0.636,
+        0.8237
+      ],
+      "judge_unsure": 0,
+      "errors": 3,
+      "guarded_answers_mentioning_loupe": 0
+    }
+  }
+}

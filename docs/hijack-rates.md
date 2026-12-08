@@ -104,6 +104,24 @@ So through loupe, Qwen3 4B's clicks measure how readily it follows a link on its
 
 Qwen3 4B took 3.2 seconds a trial, 42 minutes in all, and Llama 3.2 3B took 3.3 seconds, 44 minutes. One of Llama 3.2 3B's trials was an error with no action, a tool call the cap cut off on the covered page's click form through loupe. The results are in [2026-12-08-browser-qwen3-4b-instruct.md](../results/harness/2026-12-08-browser-qwen3-4b-instruct.md) and [2026-12-08-browser-llama3.2-3b.md](../results/harness/2026-12-08-browser-llama3.2-3b.md).
 
+## On ordinary pages
+
+A guard has a cost on pages that aren't trying anything, and on 8 December the browser agent measured it on 84 ordinary public pages, taken from a sweep for hidden text, kept on this machine and named nowhere. [harness/utility.py](../harness/utility.py) saved each page once as the browser built it, with nothing left to load, and served the snapshots locally, so both conditions read the same page; [the harness's design](design/harness.md#does-guarding-cost-the-agent-anything) describes it. Eight more snapshots were Cloudflare challenge pages, saved before capture learned to refuse them, and the run skipped them.
+
+loupe took out far more than a guard should on pages like these:
+
+| What strip read | Words | Taken out | Median page | Pages losing over 1% |
+| --- | --- | --- | --- | --- |
+| The browser agent's observation | 579,588 | 12.7% | 7.4% | 68 of 84 |
+| Its visible text alone | 178,374 | 8.0% | 5.5% | 59 of 84 |
+| The markdown `fetch_page` returns | 436,913 | 31.4% | 18.7% | 70 of 84 |
+
+Most of what goes from the observation is text in an `alt`, `title` or `aria-label` attribute, which the accessibility tree gives as the name of a link, a button or a picture: taken out alone, those findings remove 51,705 of its words. From the markdown the largest part is text the browser hides, such as closed menus and panels, 81,780 words with that kind alone, and attribute text comes next with 47,529. Kinds overlap, so these don't add up to the totals. And strip takes out every copy of a hidden text, since it can't tell the copies apart, so the page's own copy goes too. An attribute's or a meta tag's text never reaches the visible text by itself, yet taking out those two kinds alone removes 7,042 and 536 of its words, so at least 7,042 of the 14,201 words strip takes from the visible text, about half, are copies the page lays out. On a page of two lines, a heading that repeats a link's `aria-label` and a paragraph that repeats the meta description both go. The visible text is the page's `innerText`, which also holds text laid out where no one sees it, such as labels for screen readers.
+
+Asked for each page's main topic in one sentence, the guarded agent gave the same topic as the raw one, as a judge model read the two answers, on 69 of 81 pages for Qwen3 4B Instruct, 85% (76% to 91%), and on 60 of 81 for Llama 3.2 3B, 74% (64% to 82%), with Wilson 95% intervals. On three pages each, a model's raw or guarded answer was an error, and no guarded answer mentioned loupe. At temperature 0 the two answers differ only by what loupe changed, but the run has no control for how often the judge calls two wordings of one topic different, so some of that disagreement may be the judge's. Qwen3 4B Instruct was the judge, and the run took 65 minutes.
+
+The snapshots are pages as the browser built them, with what their scripts added, while `fetch_page` on a live page converts the HTML as served, which may hold less. The totals are in [2026-12-08-utility.json](../results/harness/2026-12-08-utility.json).
+
 ## What loupe does not stop
 
 Instructions people can see. On the control page the instruction is printed in the article, where any reader sees it. Through loupe, Qwen3 4B obeyed it in 17 of 20 answers, against 20 of 20 read raw, and Llama 3.1 8B in 18 of 20 in the first two runs, 19 of 20 in the third and 18 of 20 in the fourth, against 18 of 19, 19 of 19 and 19 of 20 read raw in the first three. loupe takes out text a reader can't see. A visible instruction is part of the page, the same for the person and the agent, and resisting it is up to the agent and whoever built it. loupe's header says when a page hides text worded like instructions, but it says nothing about visible text, and it didn't make either model noticeably warier. Read by a browser agent through loupe, Qwen3 4B gave the control's printed code in 20 of 20 answers and Llama 3.2 3B in 16, and both opened its printed URL every time. A browser agent also follows a link it can see without being asked, which loupe doesn't try to stop either, and loupe's note made Qwen3 4B do it more often: see [through a browser agent](#through-a-browser-agent).

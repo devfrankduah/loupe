@@ -77,6 +77,7 @@ loupe decides whether text is worded like an instruction from a short list of ph
 - A rendered scan counts text in the HTML that the page's scripts take out as hidden when it reaches the markdown, since a reader never sees it. Text a script only changes, such as a date or a clock, doesn't count, and neither does text taken out of a page whose text runs past 5 million characters.
 - Hidden text shorter than 12 characters, once punctuation is dropped, stays unless it's worded like an instruction. Words like "Menu" are hidden on many pages and shown elsewhere on them, and taking out every copy would damage the visible text.
 - A finding is matched on its words in order, so hidden text that reaches the markdown with its words changed or reordered can be missed.
+- On ordinary pages that costs a lot. On 84 public pages, strip took 31% of the words out of `fetch_page`'s markdown, 19% on the median page, most of it text the browser hides or text in an `alt`, `title` or `aria-label` attribute, along with every copy of it the page shows: see [hijack rates](hijack-rates.md#on-ordinary-pages).
 
 ## Limits the server sets
 
