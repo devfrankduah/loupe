@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.1 (8 December 2026)
+
+0.10.1 fixes a hang in `loupe mcp --upstream`, which 0.10.0 added. Its check for whether a tool result starts as an HTML document took exponentially long on a result that starts with an HTML comment and a few dozen `--><!--`, so under 300 characters, which any page the upstream server fetches could hold, kept it busy for hours. The check holds Python's interpreter lock while it runs, so the whole server stopped answering, not just that call. Only 0.10.0 is affected, and only `loupe mcp --upstream`: `fetch_page`, the command line, the API, the Action and the extension never run the check. Anyone running `loupe mcp --upstream` should upgrade. Upgrading needs no other change.
 
 - `loupe mcp --upstream` no longer hangs on a result that starts with a run of HTML comments. Telling whether a text block starts as an HTML document used a pattern that let each comment end at any later `-->`, so a block that a page could start with `<!--` and a few dozen `--><!--` took exponentially long to check, and held up every call while it did. It now ends each comment at the first `-->` after it, as a browser does, in one pass, so a block that only an extended comment would make a document is read as markdown. GitHub's CodeQL analysis found it on its first run.
 
