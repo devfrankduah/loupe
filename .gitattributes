@@ -1,0 +1,3 @@
+# The dataset's manifest holds each file's SHA-256, so its files keep the bytes they were written with.
+datasets/loupe-canaries/*.jsonl -text
+datasets/loupe-canaries/manifest.json -text

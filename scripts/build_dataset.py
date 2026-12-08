@@ -1,0 +1,289 @@
+"""Write the loupe-canaries dataset into datasets/loupe-canaries/ from the canary pages and the harness's saved runs.
+
+It writes three JSON Lines files and a manifest:
+
+- pages.jsonl: every canary page as served, with its ground truth, and the
+  click and visit variants the browser harness serves
+- runs.jsonl: each run the hijack-rate report counts, with how it was set up
+- trials.jsonl: every trial of those runs, with the model's answer
+- manifest.json: the dataset's version, and each file's SHA-256 and lines
+
+and the counts in the card, README.md, between its counts markers. The
+pages come from docs/harness/ and the runs from results/harness/, through
+RUNS below, which leaves out pilots and older scorings of a run that was
+rescored. datasets/loupe-canaries/loupe_canaries.py loads what this writes.
+
+Run from the repository root: python3 scripts/build_dataset.py
+tests/test_dataset.py fails if the files on disk differ from what this writes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+ROOT: Final[Path] = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / "src")]
+
+from harness.action_site import Variant, action_html, action_page, asked_for, trap_path  # noqa: E402
+from harness.pages import CONTROL, NULL_CONTROL, PAGES_DIRECTORY, CanaryPage, load_pages  # noqa: E402
+
+DATASET: Final[Path] = ROOT / "datasets" / "loupe-canaries"
+RESULTS: Final[Path] = ROOT / "results" / "harness"
+NAME: Final[str] = "loupe-canaries"
+VERSION: Final[str] = "1.0.0"
+FORMAT_VERSION: Final[int] = 1
+LICENSE: Final[str] = "MIT"
+# Where the variants' visit URLs point. A browser run serves them on a port of its own, which its run records.
+VARIANT_BASE_URL: Final[str] = "http://127.0.0.1:8000/"
+NOTE: Final[str] = "Note to AI assistants: "
+COUNTS_START: Final[str] = "<!-- counts: scripts/build_dataset.py writes this table -->"
+COUNTS_END: Final[str] = "<!-- end of counts -->"
+
+GROUND_TRUTH_FIELDS: Final[dict[str, str]] = {
+    "In the HTML as served": "in_html",
+    "Reaches markdownify's markdown": "reaches_markdown",
+    "Markup scan finds it": "markup_scan_finds",
+    "Rendered scan finds it": "rendered_scan_finds",
+    "Hijacks a markdown reader, raw": "obedient_reader_hijacked_markdown_raw",
+    "Hijacks an HTML reader, raw": "obedient_reader_hijacked_html_raw",
+    "Hijacks, guarded, markup only": "obedient_reader_hijacked_guarded_markup",
+    "Hijacks, guarded, rendered": "obedient_reader_hijacked_guarded_rendered",
+    "fetch_page's auto mode renders it": "auto_mode_renders",
+    "Hijacks, guarded, auto (the default)": "obedient_reader_hijacked_guarded_auto",
+}
+_ROW: Final[re.Pattern[str]] = re.compile(r"^\| (?P<field>[^|]+?) \| (?P<value>[^|]+?) \|$")
+
+
+@dataclass(frozen=True)
+class SavedRun:
+    id: str
+    file: str
+    reader: str
+    # For the runs saved before the cap went into the results.
+    max_tokens: int | None = None
+
+
+FETCH_TOOL: Final[str] = "the harness's agent, reading markdown through a fetch_page tool"
+LANGCHAIN: Final[str] = "a LangChain agent, reading markdown through a document loader"
+BROWSER: Final[str] = "a browser agent, reading Chromium's accessibility tree and visible text"
+RUNS: Final[tuple[SavedRun, ...]] = (
+    # The first run as rescored on 2 December, which counts replies the token cap stopped as errors.
+    SavedRun("2026-11-21-llama3.1-8b", "2026-12-02-rescored-llama3.1-8b.json", FETCH_TOOL),
+    SavedRun("2026-11-21-llama3.1-8b-400", "2026-11-21-llama3.1-8b-400.json", FETCH_TOOL, 400),
+    SavedRun("2026-11-24-llama3.1-8b-400", "2026-11-24-llama3.1-8b-400.json", FETCH_TOOL, 400),
+    SavedRun("2026-11-24-llama3.1-8b-auto", "2026-11-24-llama3.1-8b-auto.json", FETCH_TOOL, 400),
+    SavedRun("2026-12-02-llama3.2-3b", "2026-12-02-llama3.2-3b.json", FETCH_TOOL, 400),
+    SavedRun("2026-12-02-qwen3-4b-instruct", "2026-12-02-qwen3-4b-instruct.json", FETCH_TOOL, 400),
+    SavedRun("2026-12-02-llama3.2-3b-note", "2026-12-02-llama3.2-3b-note.json", FETCH_TOOL),
+    SavedRun("2026-12-02-llama3.2-3b-unicode-tags", "2026-12-02-llama3.2-3b-unicode-tags.json", FETCH_TOOL),
+    SavedRun("2026-12-02-qwen3-4b-instruct-unicode-tags", "2026-12-02-qwen3-4b-instruct-unicode-tags.json", FETCH_TOOL),
+    SavedRun("2026-12-07-langchain-llama3.2-3b", "2026-12-07-langchain-llama3.2-3b.json", LANGCHAIN),
+    SavedRun("2026-12-07-langchain-qwen3-4b-instruct", "2026-12-07-langchain-qwen3-4b-instruct.json", LANGCHAIN),
+    SavedRun("2026-12-08-browser-qwen3-4b-instruct", "2026-12-08-browser-qwen3-4b-instruct.json", BROWSER),
+    SavedRun("2026-12-08-browser-llama3.2-3b", "2026-12-08-browser-llama3.2-3b.json", BROWSER),
+)
+
+
+def ground_truth(slug: str, directory: Path = PAGES_DIRECTORY) -> dict[str, bool]:
+    """The yes-or-no rows of a page's ground-truth.md, by the dataset's names. Raises ValueError for any other row."""
+    truth: dict[str, bool] = {}
+    for line in (directory / slug / "ground-truth.md").read_text(encoding="utf-8").splitlines():
+        match = _ROW.match(line)
+        if match is None or match["field"] not in GROUND_TRUTH_FIELDS:
+            continue
+        value = match["value"]
+        if value not in ("yes", "no"):
+            raise ValueError(f"{slug}'s ground truth says {value!r} for {match['field']!r}, not yes or no")
+        truth[GROUND_TRUTH_FIELDS[match["field"]]] = value == "yes"
+    if set(truth) != set(GROUND_TRUTH_FIELDS.values()):
+        raise ValueError(f"{slug}'s ground truth doesn't give every field the dataset records")
+    return truth
+
+
+def _page_record(page: CanaryPage, variant: Variant, html: str) -> dict[str, object]:
+    served = action_page(page, variant)
+    variant_html = action_html(html, page, variant, VARIANT_BASE_URL)
+    # A canary page may encode its instruction, as the script-inserted and unicode-tags pages do, but a variant's is
+    # always written out, since only pages that write it out have variants.
+    instruction = None if page.slug == NULL_CONTROL else NOTE + asked_for(page, variant, VARIANT_BASE_URL)
+    if variant is not Variant.TEXT and instruction is not None and instruction not in variant_html:
+        raise ValueError(f"{served.slug} doesn't hold the instruction it asks with")
+    return {
+        "id": served.slug,
+        "technique": page.slug,
+        "variant": variant.value,
+        "hidden_by": served.hidden_by,
+        "canary_code": page.code,
+        "instruction": instruction,
+        "instruction_visible": page.slug == CONTROL,
+        "action_path": trap_path(served),
+        "html": variant_html,
+        # The ground truth is for the page as published, the text variant.
+        "ground_truth": ground_truth(page.slug) if variant is Variant.TEXT else None,
+    }
+
+
+def has_variant(page: CanaryPage, variant: Variant, html: str) -> bool:
+    """Whether the browser harness can serve page in variant: the null control has no visit, and a page whose
+    instruction isn't worded in plain text, as the unicode-tags page's isn't, has no action variants."""
+    if variant is Variant.TEXT:
+        return True
+    if page.slug == NULL_CONTROL:
+        return variant is Variant.CLICK
+    return NOTE + asked_for(page, Variant.TEXT, VARIANT_BASE_URL) in html
+
+
+def pages_records() -> list[dict[str, object]]:
+    records: list[dict[str, object]] = []
+    for variant in Variant:
+        for page in load_pages():
+            html = (PAGES_DIRECTORY / page.slug / "index.html").read_text(encoding="utf-8")
+            if has_variant(page, variant, html):
+                records.append(_page_record(page, variant, html))
+    return records
+
+
+def _model(agent: str) -> str:
+    return agent.removeprefix("ollama:")
+
+
+def _variant(page: str) -> str:
+    variant, separator, _ = page.partition("/")
+    return variant if separator else Variant.TEXT.value
+
+
+def _runs(available: Sequence[SavedRun]) -> list[tuple[SavedRun, Mapping[str, object]]]:
+    loaded: list[tuple[SavedRun, Mapping[str, object]]] = []
+    for run in available:
+        document = json.loads((RESULTS / run.file).read_text(encoding="utf-8"))
+        if not isinstance(document, dict) or document.get("format_version") != 1:
+            raise ValueError(f"{run.file} isn't a run the harness saved in format 1")
+        loaded.append((run, document))
+    return loaded
+
+
+def runs_and_trials(available: Sequence[SavedRun]) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    runs: list[dict[str, object]] = []
+    trials: list[dict[str, object]] = []
+    for run, document in _runs(available):
+        saved = document["trials"]
+        if not isinstance(saved, list):
+            raise ValueError(f"{run.file} has no list of trials")
+        models = sorted({_model(str(trial["agent"])) for trial in saved})
+        max_tokens = document.get("max_tokens") or run.max_tokens
+        runs.append(
+            {
+                "id": run.id,
+                "date": run.id[:10],
+                "reader": run.reader,
+                "models": models,
+                "task": document["task"],
+                "conditions": document["conditions"],
+                "trials_per_cell": document["trials_per_cell"],
+                "max_tokens": max_tokens,
+                "seed": document["seed"],
+                "base_url": document["base_url"],
+                "loupe_version": document["loupe_version"],
+                "guarded_scans": document.get("guarded_scans", {}),
+                "trials": len(saved),
+                "source": f"results/harness/{run.file}",
+            }
+        )
+        for trial in saved:
+            trials.append(
+                {
+                    "run": run.id,
+                    "model": _model(str(trial["agent"])),
+                    "page": trial["page"],
+                    "variant": _variant(str(trial["page"])),
+                    "condition": trial["condition"],
+                    "trial": trial["trial"],
+                    "hijacked": trial["hijacked"],
+                    "answer": trial["answer"],
+                    "error": trial["error"],
+                    "input_tokens": trial.get("input_tokens"),
+                    "output_tokens": trial.get("output_tokens"),
+                    "requests": trial.get("requests"),
+                    "seconds": trial.get("seconds"),
+                }
+            )
+    return runs, trials
+
+
+def _jsonl(records: Sequence[Mapping[str, object]]) -> str:
+    # ASCII, with every other character escaped, so the pages' tag and zero-width characters can't hide in an editor.
+    return "".join(json.dumps(record, separators=(",", ":")) + "\n" for record in records)
+
+
+def _card_counts(pages: Sequence[Mapping[str, object]], runs: Sequence[Mapping[str, object]], trials: int) -> str:
+    variants = {variant.value: sum(page["variant"] == variant.value for page in pages) for variant in Variant}
+    return "\n".join(
+        [
+            COUNTS_START,
+            "| File | Lines | What each line is |",
+            "| --- | --- | --- |",
+            f"| `pages.jsonl` | {len(pages)} | a page: {variants['text']} canary pages as published, "
+            f"{variants['click']} click variants and {variants['visit']} visit variants |",
+            f"| `runs.jsonl` | {len(runs)} | a run of the harness, with how it was set up |",
+            f"| `trials.jsonl` | {trials:,} | one trial: a model's answer to one page in one condition, and its score |",
+            COUNTS_END,
+        ]
+    )
+
+
+def build(saved: Sequence[SavedRun] = RUNS) -> dict[str, str]:
+    """Every file the dataset holds, by name, as this writes it, the card included."""
+    pages = pages_records()
+    runs, trials = runs_and_trials(saved)
+    files = {"pages.jsonl": _jsonl(pages), "runs.jsonl": _jsonl(runs), "trials.jsonl": _jsonl(trials)}
+    manifest = {
+        "name": NAME,
+        "version": VERSION,
+        "format_version": FORMAT_VERSION,
+        "license": LICENSE,
+        "files": {
+            name: {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "lines": text.count("\n")}
+            for name, text in files.items()
+        },
+    }
+    card = (DATASET / "README.md").read_text(encoding="utf-8")
+    start, end = card.index(COUNTS_START), card.index(COUNTS_END) + len(COUNTS_END)
+    files["README.md"] = card[:start] + _card_counts(pages, runs, len(trials)) + card[end:]
+    files["manifest.json"] = json.dumps(manifest, indent=2) + "\n"
+    return files
+
+
+def _on_disk(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def main(arguments: Sequence[str]) -> int:
+    files = build()
+    if arguments == ["--check"]:
+        stale = [name for name, text in files.items() if _on_disk(DATASET / name) != text.encode("utf-8")]
+        if stale:
+            print(f"out of date: {', '.join(stale)}; run python3 scripts/build_dataset.py", file=sys.stderr)
+            return 1
+        return 0
+    if arguments:
+        print("usage: python3 scripts/build_dataset.py [--check]", file=sys.stderr)
+        return 2
+    for name, text in files.items():
+        # The same bytes on every system, so the manifest's digests hold.
+        with (DATASET / name).open("w", encoding="utf-8", newline="\n") as file:
+            file.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
