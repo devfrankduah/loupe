@@ -89,6 +89,28 @@ These hold for every call. A tool call gives only a URL and `render`, and a call
 
 The local backend fetches from your machine with loupe's own user agent. `--backend brightdata` fetches through Bright Data's Web Unlocker instead, for sites that turn loupe away, and reads the token from `BRIGHTDATA_API_TOKEN` in the server's environment, as the command line does. Without `--backend`, the server uses Bright Data when that variable is set. The markdown is made from the fetched HTML on this machine either way, so the server never fetches a page twice.
 
+## Audit log
+
+Start the server with `--audit-log PATH` and it adds a line to PATH for every tool call, so you can see afterwards what your agent read and what loupe did about it:
+
+```
+loupe mcp --audit-log ~/loupe-audit.jsonl
+```
+
+Each line is one JSON object. It holds the time in UTC, the tool, the URL, the backend, the mode, which scan ran and why, a verdict, what `fetch_page` did with the markdown, how many pieces of hidden text loupe found by technique, and where each piece it took out was: its kind, element, line in the HTML, how it was hidden, which scan found it, its length, and whether it was worded like an instruction. A call that failed gets a line too, with loupe's own message. The verdict is one of `hides-instructions`, `hides-text`, `no-hidden-text` and `not-scanned`, and the outcome one of `stripped`, `unchanged`, `flagged`, `withheld`, `reported` (for `scan_page`) and `failed`.
+
+The log never holds hidden text, the page's markdown, or anything else the page wrote, apart from its URL, which is kept with any user name and password in it replaced by `[credentials]` and is cut to 8,000 characters. Its lines are ASCII, so nothing a URL holds can break one in two.
+
+The file is opened for appending and created readable by its owner only. Two servers can share one. Every line is flushed to disk before the tool answers, and if one can't be written, the call fails with a message saying so, so the agent never gets a page the log doesn't show. A server that can't open its log doesn't start.
+
+`loupe log summary` adds one or more logs up: the calls and when they were made, the tools and backends, how many pages hid instructions or other text, what `fetch_page` did, the hidden text found by technique, and the pages that hid instructions, most often fetched first. `--json` prints the same as JSON, with every page listed. It skips any line that isn't a record this version of loupe writes, and says how many it skipped.
+
+```
+loupe log summary ~/loupe-audit.jsonl
+```
+
+The summary doesn't need the `mcp` extra, so you can read a log on a machine that doesn't run the server.
+
 ## Claude Code
 
 Add the server with the full path to `loupe` in loupe's virtual environment. Options for Claude Code go before `--`, and everything after it starts the server:

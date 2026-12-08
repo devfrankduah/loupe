@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `loupe mcp --audit-log PATH` adds a JSON line to PATH for every tool call. Each line records the time, the tool, the URL, the backend, the scan and why it ran, a verdict, and what `fetch_page` did with the markdown. It also counts the hidden text loupe found by technique, and says where each piece it took out was by kind, element, line, how it was hidden and its length. It never holds hidden text or anything else the page wrote, apart from its URL, with any user name and password replaced. The file is appended to, created readable by its owner only, and flushed to disk before each tool answers. A call whose line can't be written fails, and a server that can't open its log doesn't start. `loupe log summary LOG ...` adds logs up: the calls, the verdicts and outcomes, the hidden text by technique, and the pages that hid instructions, most often fetched first, as text or with `--json`. It skips lines it didn't write, a line over a million characters included, and says how many. `docs/mcp.md` describes both.
 - The GitHub Action's core lock pins soupsieve 4.1.4 and idna 3.21, as its render lock has since Dependabot updated that one alone.
 
 ## 0.8.0 (7 December 2026)

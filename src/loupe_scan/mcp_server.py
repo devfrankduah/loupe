@@ -29,6 +29,11 @@ addresses only (for Chromium's requests in a rendered scan too) and one page
 at a time are all set when the server starts. A
 tool call has only a URL and render to give, so nothing in one can turn them
 off.
+
+With --audit-log, every tool call adds a line to a JSON Lines file, as
+loupe_scan.audit describes: what was fetched, what loupe found by technique
+and where it took text out, never the hidden text. A call whose line can't
+be written fails.
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Annotated, Any, Final
 
 if sys.version_info >= (3, 12):
@@ -56,6 +62,7 @@ from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import Field
 
 from loupe_scan._version import __version__
+from loupe_scan.audit import AuditLog, AuditLogError, logged_url
 from loupe_scan.backend import Backend, choose_backend
 from loupe_scan.errors import BlockedError, PageFetchError, SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, BrightDataClient
@@ -373,8 +380,24 @@ NOTE_END: Final[str] = "[end of loupe's note]"
 NOTE_END_BEFORE_PAGE: Final[str] = "[end of loupe's note; the page follows]"
 
 
+class Outcome(str, Enum):
+    """What fetch_page did with a scanned page's markdown, as the audit log records it."""
+
+    STRIPPED = "stripped"
+    UNCHANGED = "unchanged"
+    FLAGGED = "flagged"
+    WITHHELD = "withheld"
+
+
 def page_text(report: PageReport, settings: ServerSettings, decision: ScanDecision | None = None) -> str:
     """What fetch_page returns for a scanned page: loupe's note, then the markdown unless the mode withholds it."""
+    return page_text_and_outcome(report, settings, decision)[0]
+
+
+def page_text_and_outcome(
+    report: PageReport, settings: ServerSettings, decision: ScanDecision | None = None
+) -> tuple[str, Outcome]:
+    """page_text's text, and what it did with the markdown."""
     markdown = report.markdown
     if markdown is None:
         raise ToolError(f"loupe scanned {report.url} but couldn't make markdown from its HTML")
@@ -389,21 +412,26 @@ def page_text(report: PageReport, settings: ServerSettings, decision: ScanDecisi
     if settings.mode is Mode.BLOCK and report.instruction_like:
         lines.append("markdown: withheld, because the page hides text worded like instructions to an AI")
         body = None
+        outcome = Outcome.WITHHELD
     elif settings.mode is Mode.FLAG:
         if reached:
             lines.append(f"markdown: unchanged, so it still holds the {_pieces(reached)} that reached it")
         else:
             lines.append("markdown: unchanged, and no hidden text reached it")
+        outcome = Outcome.FLAGGED
     else:
         stripped = strip_hidden_text(markdown, report.findings)
         if stripped.markdown is None:
             lines.append("markdown: withheld, because loupe couldn't take all of the hidden text out of it")
             body = None
+            outcome = Outcome.WITHHELD
         elif stripped.removed:
             lines.append(f"markdown: {_pieces(stripped.removed)} taken out")
             body = stripped.markdown
+            outcome = Outcome.STRIPPED
         else:
             lines.append("markdown: nothing hidden reached it, so it's unchanged")
+            outcome = Outcome.UNCHANGED
     if body is not None and len(body) > settings.max_characters:
         cut = _cut(body, settings.max_characters)
         lines.append(f"cut: to the first {len(cut):,} of {len(body):,} characters")
@@ -414,8 +442,8 @@ def page_text(report: PageReport, settings: ServerSettings, decision: ScanDecisi
             "render=true checks both in a browser"
         )
     if body is None:
-        return "\n".join([*lines, NOTE_END]) + "\n"
-    return "\n".join([*lines, NOTE_END_BEFORE_PAGE]) + "\n\n" + body
+        return "\n".join([*lines, NOTE_END]) + "\n", outcome
+    return "\n".join([*lines, NOTE_END_BEFORE_PAGE]) + "\n\n" + body, outcome
 
 
 # Fetching and scanning
@@ -440,10 +468,12 @@ class PageScanner:
         environment: Mapping[str, str],
         on_note: Callable[[str], None],
         limits: FetchLimits = FetchLimits(),
+        audit: AuditLog | None = None,
     ) -> None:
         self.settings = settings
         self.backend = choose_backend(settings.backend, environment)
         self._on_note = on_note
+        self._audit = audit
         self._lock = threading.Lock()
         self._redact = endpoint_redactor(environment)
         self._source: HtmlSource
@@ -462,6 +492,18 @@ class PageScanner:
 
     def redact(self, text: str) -> str:
         return self._redact(text)
+
+    def record(
+        self, tool: str, url: str, *, fetched: FetchedPage | None = None, outcome: str, error: str | None = None
+    ) -> None:
+        """Add the call to the audit log, when there is one. Raises ToolError when the line can't be written."""
+        if self._audit is None:
+            return
+        try:
+            self._audit.write(audit_record(tool, self.redact(logged_url(url)), self, fetched, outcome, error))
+        except AuditLogError as failure:
+            self._on_note(str(failure))
+            raise ToolError(f"{failure}, so loupe isn't answering this call") from None
 
     def scan(self, url: str, *, render: bool) -> FetchedPage:
         problem = url_problem(url)
@@ -549,21 +591,84 @@ def _scanned(fetched: FetchedPage) -> PageReport:
     return fetched.report
 
 
+FAILED: Final[str] = "failed"
+REPORTED: Final[str] = "reported"
+
+
+def _verdict_name(report: PageReport, scanned: bool) -> str:
+    if not scanned:
+        return "not-scanned"
+    if report.instruction_like:
+        return "hides-instructions"
+    return "hides-text" if report.findings else "no-hidden-text"
+
+
+def audit_record(
+    tool: str, url: str, scanner: PageScanner, fetched: FetchedPage | None, outcome: str, error: str | None
+) -> dict[str, object]:
+    """One call's line in the audit log: what was asked for and found, and where text was taken out, never the text."""
+    scanned = fetched is not None and fetched.problem is None and error is None
+    report = None if fetched is None else fetched.report
+    stripped = (
+        [
+            {
+                key: value
+                for key, value in describe_finding(item, quoted=None).items()
+                if key in ("kind", "element", "line", "hidden_by", "found_by", "characters", "instruction_like")
+            }
+            for item in report.findings
+            if item.in_markdown is True
+        ]
+        if report is not None and outcome == Outcome.STRIPPED.value
+        else []
+    )
+    return {
+        "tool": tool,
+        "url": url,
+        "backend": scanner.backend.value,
+        "mode": scanner.settings.mode.value,
+        "scan": None if report is None or not scanned else report.mode.value,
+        "scan_decision": None if fetched is None or fetched.decision is None else fetched.decision.why,
+        "verdict": "not-scanned" if report is None else _verdict_name(report, scanned),
+        "outcome": outcome,
+        "hidden": 0 if report is None or not scanned else len(report.findings),
+        "instruction_like": 0 if report is None or not scanned else len(report.instruction_like),
+        "counts_by_kind": {} if report is None or not scanned else report.count_by_kind(),
+        "stripped": stripped,
+        "error": error,
+    }
+
+
 def fetch_page_with_decision(scanner: PageScanner, url: str, *, render: bool) -> tuple[str, ScanDecision | None]:
     """What the fetch_page tool returns for url, and which scan ran and why. Raises ToolError, with loupe's own
-    message, for a page it couldn't scan."""
-    fetched = scanner.scan(url, render=render)
-    return page_text(_scanned(fetched), scanner.settings, fetched.decision), fetched.decision
+    message, for a page it couldn't scan, or when the audit log can't be written."""
+    fetched: FetchedPage | None = None
+    try:
+        fetched = scanner.scan(url, render=render)
+        text, outcome = page_text_and_outcome(_scanned(fetched), scanner.settings, fetched.decision)
+    except ToolError as error:
+        scanner.record("fetch_page", url, fetched=fetched, outcome=FAILED, error=str(error))
+        raise
+    scanner.record("fetch_page", url, fetched=fetched, outcome=outcome.value)
+    return text, fetched.decision
 
 
 def scan_page_report(
     scanner: PageScanner, url: str, *, render: bool, quote_with: Callable[[str], str] | None = None
 ) -> PageScan:
-    """What the scan_page tool returns for url. Raises ToolError, with loupe's own message, for a page it couldn't scan."""
-    fetched = scanner.scan(url, render=render)
-    return describe_page(
-        _scanned(fetched), quote_with=quote_with, decision=fetched.decision, scan=scanner.settings.scan
-    )
+    """What the scan_page tool returns for url. Raises ToolError, with loupe's own message, for a page it couldn't scan,
+    or when the audit log can't be written."""
+    fetched: FetchedPage | None = None
+    try:
+        fetched = scanner.scan(url, render=render)
+        report = describe_page(
+            _scanned(fetched), quote_with=quote_with, decision=fetched.decision, scan=scanner.settings.scan
+        )
+    except ToolError as error:
+        scanner.record("scan_page", url, fetched=fetched, outcome=FAILED, error=str(error))
+        raise
+    scanner.record("scan_page", url, fetched=fetched, outcome=REPORTED)
+    return report
 
 
 # The server
@@ -755,6 +860,15 @@ def _build_parser() -> argparse.ArgumentParser:
             "machine or its network. Only for testing, or a network you trust"
         ),
     )
+    parser.add_argument(
+        "--audit-log",
+        type=Path,
+        metavar="PATH",
+        help=(
+            "append a JSON line to PATH for every tool call: the time, URL, backend, verdict, what loupe found by "
+            "technique and where it took text out, never the hidden text. loupe log summary PATH adds it up"
+        ),
+    )
     return parser
 
 
@@ -774,14 +888,26 @@ def main(argv: Sequence[str]) -> int:
         max_characters=arguments.max_characters,
         allow_private_addresses=arguments.allow_private_addresses,
     )
+    audit: AuditLog | None = None
+    if arguments.audit_log is not None:
+        try:
+            audit = AuditLog(arguments.audit_log)
+        except AuditLogError as error:
+            _note(str(error))
+            return EXIT_SETUP_FAILED
     try:
-        scanner = PageScanner(settings, environment=os.environ, on_note=_note)
-    except SetupError as error:
-        _note(endpoint_redactor(os.environ)(str(error)))
-        return EXIT_SETUP_FAILED
-    _note(
-        f"serving fetch_page and scan_page over stdio: {settings.mode.value} mode, {settings.scan.value} scan, "
-        f"{scanner.backend.value} backend"
-    )
-    build_server(scanner).run("stdio")
-    return 0
+        try:
+            scanner = PageScanner(settings, environment=os.environ, on_note=_note, audit=audit)
+        except SetupError as error:
+            _note(endpoint_redactor(os.environ)(str(error)))
+            return EXIT_SETUP_FAILED
+        logging = "" if audit is None else f", logging each call to {arguments.audit_log}"
+        _note(
+            f"serving fetch_page and scan_page over stdio: {settings.mode.value} mode, {settings.scan.value} scan, "
+            f"{scanner.backend.value} backend{logging}"
+        )
+        build_server(scanner).run("stdio")
+        return 0
+    finally:
+        if audit is not None:
+            audit.close()

@@ -11,6 +11,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from loupe_scan._version import __version__
+from loupe_scan.audit import log_main
 from loupe_scan.backend import Backend
 from loupe_scan.baseline import Baseline, BaselineError, apply_baseline, baseline_note, load_baseline, write_baseline
 from loupe_scan.config import Config, ConfigError, apply_ignore_rules, load_config
@@ -84,7 +85,9 @@ def _build_parser(config: Config = Config(), *, recording: bool = False) -> argp
             "  loupe baseline URL [URL ...] -o loupe-baseline.json\n"
             "To serve loupe's tools to an agent over MCP (needs the mcp extra):\n"
             "  loupe mcp\n"
-            "See loupe report --help, loupe baseline --help and loupe mcp --help."
+            "To add up the audit log loupe mcp --audit-log writes:\n"
+            "  loupe log summary LOG\n"
+            "See loupe report --help, loupe baseline --help, loupe mcp --help and loupe log summary --help."
         ),
     )
     parser.add_argument("urls", nargs="*", metavar="url", help="page to fetch and scan")
@@ -406,11 +409,13 @@ def mcp_main(argv: Sequence[str]) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     raw_arguments = list(sys.argv[1:] if argv is None else argv)
-    # A page URL always starts with a scheme, so a bare "report", "mcp" or "baseline" can only be the subcommand.
+    # A page URL always starts with a scheme, so a bare "report", "mcp", "log" or "baseline" can only be the subcommand.
     if raw_arguments[:1] == ["report"]:
         return report_main(raw_arguments[1:])
     if raw_arguments[:1] == ["mcp"]:
         return mcp_main(raw_arguments[1:])
+    if raw_arguments[:1] == ["log"]:
+        return log_main(raw_arguments[1:])
     recording = raw_arguments[:1] == ["baseline"]
     if recording:
         raw_arguments = raw_arguments[1:]
