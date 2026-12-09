@@ -86,7 +86,7 @@ Once a text's hidden copies are out, words that join into a new copy are words a
 - A rendered scan counts text in the HTML that the page's scripts take out as hidden when it reaches the markdown, since a reader never sees it. Text a script only changes, such as a date or a clock, doesn't count, and neither does text taken out of a page whose text runs past 5 million characters.
 - Hidden text shorter than 12 characters, once punctuation is dropped, stays unless it's worded like an instruction. Words like "Menu" are hidden on many pages, and text that short matches other words on the page by accident.
 - A finding is matched on its words in order, so hidden text that reaches the markdown with its words changed or reordered can be missed.
-- On ordinary pages that cost a lot in 0.10.0, which took out every copy of a hidden text. On 84 public pages, strip took 31% of the words out of `fetch_page`'s markdown, 19% on the median page, most of it text the browser hides or text in an `alt`, `title` or `aria-label` attribute, along with every copy of it the page shows: see [hijack rates](hijack-rates.md#on-ordinary-pages).
+- On ordinary pages strip still takes out a lot, because a lot is hidden. On 84 public pages it took 27% of the words out of `fetch_page`'s markdown, 16% on the median page, most of it text the browser hides, such as closed menus, or `alt` text and link titles the page never shows. From the text a browser lays out it took 3.5%, under 1% on the median page, against 8.0% and 5.5% in 0.10.0, which took out every copy of a hidden text: see [hijack rates](hijack-rates.md#on-ordinary-pages).
 
 ## Limits the server sets
 
