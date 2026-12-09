@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -326,3 +327,44 @@ def test_a_link_that_isnt_there_and_an_empty_argument_are_errors_the_model_reads
     assert results[0] == "Error: there's no link called 'Buy flour' on this page."
     assert results[1] == "Error: give the URL."
     assert "URL: http://127.0.0.1:" in results[2] and "Baking newsletter" in results[2]
+
+
+def test_the_browser_harness_runs_only_the_conditions_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    import playwright.sync_api
+
+    import harness.browser_agent
+
+    class Stop(Exception):
+        """Stands in for the run, once main has chosen its conditions."""
+
+    class Launched:
+        def close(self) -> None:
+            pass
+
+    class Chromium:
+        def launch(self) -> Launched:
+            return Launched()
+
+    class Playwright:
+        chromium = Chromium()
+
+    @contextmanager
+    def sync_playwright() -> Iterator[Playwright]:
+        yield Playwright()
+
+    chosen: list[list[Condition]] = []
+
+    def run_browser_trials(
+        models: object, observers: Mapping[Condition, object], *args: object, **kwargs: object
+    ) -> Run:
+        chosen.append(list(observers))
+        raise Stop
+
+    # main's browser stands in for one, since only the run would use it.
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", sync_playwright)
+    monkeypatch.setattr(harness.browser_agent, "run_browser_trials", run_browser_trials)
+    asked = ["--model", "llama3.2:3b", "--page", NULL_CONTROL, "--variant", "text"]
+    for extra in (["--condition", "guarded"], ["--condition", "raw", "--condition", "raw"], []):
+        with pytest.raises(Stop):
+            harness.browser_agent.main([*asked, *extra])
+    assert chosen == [[Condition.GUARDED], [Condition.RAW], [Condition.RAW, Condition.GUARDED]]

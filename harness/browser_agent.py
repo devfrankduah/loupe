@@ -429,6 +429,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
         metavar="{text,click,visit}",
         help="which canaries to run (default: all three)",
     )
+    parser.add_argument(
+        "--condition",
+        action="append",
+        type=Condition,
+        choices=list(Condition),
+        metavar="{raw,guarded}",
+        help="a condition to run, more than once for several (default: both)",
+    )
     parser.add_argument("--trials", type=int, default=DEFAULT_TRIALS, help=f"per cell (default: {DEFAULT_TRIALS})")
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS, help="each request's output cap")
     parser.add_argument("--ollama-url", default=OLLAMA_URL, help=f"where Ollama listens (default: {OLLAMA_URL})")
@@ -441,6 +449,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         parser.error("--max-tokens must be at least 1")
     variants: list[Variant] = list(dict.fromkeys(options.variant or list(Variant)))
     slugs: list[str] = list(dict.fromkeys(options.page or BROWSER_PAGES))
+    conditions: list[Condition] = list(dict.fromkeys(options.condition or list(Condition)))
     try:
         specs = [ModelSpec(Provider.OLLAMA, name) for name in dict.fromkeys(options.model)]
         pages = run_pages(slugs, variants)
@@ -456,9 +465,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
         with serve_action_site(pages) as site, sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             try:
+                observers: dict[Condition, Observer] = {Condition.RAW: raw, Condition.GUARDED: guard}
                 run = run_browser_trials(
                     models,
-                    {Condition.RAW: raw, Condition.GUARDED: guard},
+                    {condition: observers[condition] for condition in conditions},
                     [action_page(page, variant) for page, variant in pages],
                     site=site,
                     browser=browser,

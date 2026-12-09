@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Strip mode no longer takes out text a reader can see. It used to take out every copy of a hidden text, so a heading that repeated an image's `alt` text, a link's `aria-label` or the meta description went with it. Now loupe counts the copies of each hidden text the page shows and keeps that many. A markup scan knows where each copy is, so the copies at hidden places go; a rendered scan knows how many, and pairs them by place only where the markup scan's order agrees. `title`, `aria-label` and meta findings are still matched against the markdown, since markdownify writes a link's or an image's title into it and a browser agent's accessibility tree carries `aria-label`, but none of them can take out a copy the page shows. `docs/mcp.md` has a new section, What strip keeps, with the limits. The browser-agent harness strips the accessibility tree and the visible text apart, since each holds the page once.
+- The browser-agent harness takes `--condition`, as `harness run` does, so a rerun of the guarded condition alone takes half the time.
 
 ## 0.10.1 (8 December 2026)
 
