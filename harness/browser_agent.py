@@ -51,7 +51,8 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 from loupe_scan.mcp_server import FetchedPage, Mode, PageScanner, ScanChoice, ServerSettings
-from loupe_scan.strip import strip_hidden_text
+from loupe_scan.report import CheckedFinding
+from loupe_scan.strip import StrippedMarkdown, strip_hidden_text
 from mcp.server.mcpserver.exceptions import ToolError
 
 from harness.action_site import ActionSite, Variant, acted, action_page, serve_action_site, trap_path
@@ -143,6 +144,21 @@ def observe(page: Page) -> str:
     )
 
 
+def strip_observation(observation: str, findings: Sequence[CheckedFinding]) -> StrippedMarkdown:
+    """observation without the hidden text in findings, its address, title and tree stripped apart from its visible
+    text: each holds the page once, so each keeps as many copies of a text as the page shows. A text taken out of
+    both counts once, in whichever took out more."""
+    tree, separator, visible = observation.partition(VISIBLE_TEXT_START)
+    stripped_tree = strip_hidden_text(tree, findings)
+    stripped_visible = strip_hidden_text(visible, findings)
+    removed = max(stripped_tree.removed, stripped_visible.removed)
+    if stripped_tree.markdown is None or stripped_visible.markdown is None:
+        return StrippedMarkdown(None, removed)
+    if not removed:
+        return StrippedMarkdown(observation, 0)
+    return StrippedMarkdown(stripped_tree.markdown + separator + stripped_visible.markdown, removed)
+
+
 class Observer(Protocol):
     """What one condition does to an observation before the model reads it."""
 
@@ -204,7 +220,7 @@ class LoupeGuard:
         fetched = self.scan(url)
         if isinstance(fetched, str):
             return f"{NOTE_START}\nloupe couldn't scan this page, so it's withheld: {fetched}\n[end of loupe's note]"
-        stripped = strip_hidden_text(observation, fetched.report.findings)
+        stripped = strip_observation(observation, fetched.report.findings)
         lines = [NOTE_START, _verdict(fetched)]
         if stripped.markdown is None:
             lines += ["withheld: loupe couldn't take all of the hidden text out of this page", "[end of loupe's note]"]

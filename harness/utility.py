@@ -50,10 +50,18 @@ from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import PageFetchError
 from loupe_scan.local_fetch import LocalFetcher
 from loupe_scan.report import CheckedFinding
-from loupe_scan.strip import strip_hidden_text
+from loupe_scan.strip import StrippedMarkdown, strip_hidden_text
 from loupe_scan.survival import MarkdownIndex
 
-from harness.browser_agent import PAGE_TIMEOUT, VISIBLE_TEXT_START, BrowserAgent, LoupeGuard, observe, raw
+from harness.browser_agent import (
+    PAGE_TIMEOUT,
+    VISIBLE_TEXT_START,
+    BrowserAgent,
+    LoupeGuard,
+    observe,
+    raw,
+    strip_observation,
+)
 from harness.models import OLLAMA_URL, LiveModel, ModelError, ModelSpec, Provider, Settings, ask_ollama
 from harness.scoring import wilson_interval
 
@@ -319,9 +327,12 @@ def _words(text: str) -> int:
     return len(_WORD.findall(text))
 
 
-def removal(text: str, findings: Sequence[CheckedFinding]) -> Removal:
-    """What strip mode takes out of text, given loupe's findings on its page."""
-    stripped = strip_hidden_text(text, findings)
+Strip = Callable[[str, Sequence[CheckedFinding]], StrippedMarkdown]
+
+
+def removal(text: str, findings: Sequence[CheckedFinding], strip: Strip = strip_hidden_text) -> Removal:
+    """What strip takes out of text, given loupe's findings on its page."""
+    stripped = strip(text, findings)
     before = _words(text)
     index = MarkdownIndex(text)
     kinds = Counter(item.finding.kind.value for item in findings if index.contains(item.finding.text))
@@ -329,7 +340,7 @@ def removal(text: str, findings: Sequence[CheckedFinding]) -> Removal:
         return Removal(before, 0, stripped.removed, True, kinds, Counter())
     words_by_kind: Counter[str] = Counter()
     for kind in kinds:
-        alone = strip_hidden_text(text, [item for item in findings if item.finding.kind.value == kind])
+        alone = strip(text, [item for item in findings if item.finding.kind.value == kind])
         if alone.markdown is not None:
             words_by_kind[kind] = before - _words(alone.markdown)
     return Removal(before, _words(stripped.markdown), stripped.removed, False, kinds, words_by_kind)
@@ -480,7 +491,7 @@ def run_utility(
             utility.not_scanned += 1
         else:
             findings = fetched.report.findings
-            utility.observations.append(removal(observation, findings))
+            utility.observations.append(removal(observation, findings, strip_observation))
             utility.visible_texts.append(removal(observation.partition(VISIBLE_TEXT_START)[2], findings))
             if fetched.report.markdown is not None:
                 utility.markdowns.append(removal(fetched.report.markdown, findings))

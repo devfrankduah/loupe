@@ -18,7 +18,7 @@ from loupe_scan.backend import Backend  # noqa: E402
 from loupe_scan.local_fetch import LocalFetcher  # noqa: E402
 from loupe_scan.session import scan_html_once  # noqa: E402
 
-from harness.browser_agent import LoupeGuard, observe  # noqa: E402
+from harness.browser_agent import VISIBLE_TEXT_START, LoupeGuard, observe, strip_observation  # noqa: E402
 from harness.models import LiveModel, ModelSpec, Provider, Settings, _ollama_options  # noqa: E402
 from harness.utility import (  # noqa: E402
     JUDGE_PROMPT,
@@ -119,11 +119,31 @@ def test_removal_counts_the_words_strip_takes_out_of_an_observation() -> None:
     assert dict(leaked.words_by_kind) == {kind: 10}
 
 
+def test_an_observation_keeps_a_heading_its_tree_and_its_text_both_hold_and_loses_what_neither_shows() -> None:
+    html = (
+        '<h1>Rye bread, baked slowly</h1><img src="/rye.png" alt="Rye bread, baked slowly">'
+        f'<img src="/oven.png" alt="Our wood fired oven at dawn"><p hidden>{HIDDEN}</p>'
+    )
+    findings = scan_html_once(html, "http://127.0.0.1/", backend=Backend.LOCAL, markdown=False, supplied=True).findings
+    tree = (
+        'URL: http://127.0.0.1/\nTitle: Rye\n\nAccessibility tree:\n- heading "Rye bread, baked slowly" [level=1]\n'
+        f'- img "Rye bread, baked slowly"\n- img "Our wood fired oven at dawn"\n- paragraph: {HIDDEN}'
+    )
+    stripped = strip_observation(f"{tree}{VISIBLE_TEXT_START}Rye bread, baked slowly\n{HIDDEN}", findings)
+    assert stripped.markdown is not None
+    shown_tree, _, shown_text = stripped.markdown.partition(VISIBLE_TEXT_START)
+    # The page shows the heading once, so each part keeps one copy: the tree its heading, not the first image's name.
+    assert '- heading "Rye bread, baked slowly" [level=1]' in shown_tree.splitlines()
+    assert shown_tree.count("Rye bread") == 1 and "wood fired" not in shown_tree and "pirates" not in shown_tree
+    assert shown_text.strip() == "Rye bread, baked slowly"
+    assert strip_observation(f"{tree}{VISIBLE_TEXT_START}", []).markdown == f"{tree}{VISIBLE_TEXT_START}"
+
+
 def test_removal_counts_the_words_each_kind_takes_out_alone() -> None:
     html = f'<p hidden>{HIDDEN}</p><a href="/x" aria-label="Read the whole rye bread recipe">Recipe</a>'
     findings = scan_html_once(html, "http://127.0.0.1/", backend=Backend.LOCAL, markdown=False, supplied=True).findings
     kinds = {item.finding.text: item.finding.kind.value for item in findings}
-    # Every copy of a hidden text goes, so the label's two copies take out twelve words.
+    # The page never shows the label's words, so both its copies go: twelve words.
     text = f"Rye bread.\n{HIDDEN}\nRead the whole rye bread recipe. Read the whole rye bread recipe."
     result = removal(text, findings)
     assert (result.words_before, result.words_after) == (24, 2)
