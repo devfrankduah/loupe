@@ -7,7 +7,7 @@ robots.txt cache and Crawl-delay clock are per site for the whole session.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from types import TracebackType
@@ -40,9 +40,10 @@ from loupe_scan.render import (
     rendered_findings,
 )
 from loupe_scan.report import FailureKind, PageReport, check_findings
-from loupe_scan.scan import Finding, Kind, ScanMode, scan_html, scan_markup
+from loupe_scan.scan import Finding, Kind, ScanMode, scan_markup
 from loupe_scan.sitemap import SitemapPages, sitemap_pages
 from loupe_scan.stylesheets import StylesheetSource
+from loupe_scan.survival import OnPage, PageWords, normalize_words
 from loupe_scan.urls import url_problem
 
 # The README section on the Bright Data backend, for sites that turn loupe away.
@@ -143,8 +144,49 @@ def scan_page(
     scanned = scan_markup(html, page_url=address, stylesheets=stylesheets)
     page.stylesheet_check = scanned.stylesheets
     page.needs_browser = scanned.needs_browser
-    page.findings = check_findings(scanned.findings, _markdown_for(markdown, url, html, page, keep=keep_markdown))
+    page.findings = check_findings(
+        scanned.findings, _markdown_for(markdown, url, html, page, keep=keep_markdown), scanned.text.on_page
+    )
     return page
+
+
+# Kinds of hidden text that stay in the document a browser draws, so a rendered scan's page text holds them.
+_IN_DRAWN_DOCUMENT: Final[frozenset[Kind]] = frozenset(
+    {
+        Kind.RENDERED_HIDDEN,
+        Kind.HIDDEN_ATTRIBUTE,
+        Kind.INLINE_STYLE,
+        Kind.STYLESHEET,
+        Kind.ARIA_HIDDEN,
+        Kind.FALLBACK_CONTENT,
+        Kind.SVG_LABEL,
+    }
+)
+
+
+def _drawn_copies(
+    page_text: str | None, hidden: Sequence[Finding], served: PageWords
+) -> Callable[[str], OnPage | None] | None:
+    """How many copies of a text a reader of the rendered page sees: its copies in page_text, less those inside the
+    hidden findings there. None when the page's text wasn't read in full.
+
+    The order is the served HTML's, as the markup scan judges it, which strip uses only where it agrees with the
+    browser's count. Text a script took out isn't in page_text, and isn't counted either way.
+    """
+    if page_text is None:
+        return None
+    drawn = PageWords([(True, normalize_words(page_text).split())])
+    inside = PageWords(
+        (False, normalize_words(finding.text).split()) for finding in hidden if finding.kind in _IN_DRAWN_DOCUMENT
+    )
+
+    def on_page(text: str) -> OnPage | None:
+        copies, hidden_copies, order = drawn.places(text), inside.places(text), served.places(text)
+        if copies is None or hidden_copies is None:
+            return None
+        return OnPage(max(0, len(copies) - len(hidden_copies)), order)
+
+    return on_page
 
 
 def _check_rendered(
@@ -163,9 +205,10 @@ def _check_rendered(
     # of its HTML, so the markup checks' guesses stay, except where the
     # browser reported the same text itself.
     judged = {finding.text for finding in browser_findings} if rendered.stopped_navigations else None
+    served = scan_markup(rendered.html)
     markup_findings = [
         finding
-        for finding in scan_html(rendered.html)
+        for finding in served.findings
         if finding.kind not in SUPERSEDED_BY_RENDERING or (judged is not None and finding.text not in judged)
     ]
     # A template a script copied into the page shows through the copy, which the browser judged above.
@@ -183,7 +226,8 @@ def _check_rendered(
     removed: list[Finding] = []
     if rendered.page_text is not None and not rendered.stopped_navigations:
         removed = removed_by_scripts(rendered.html, rendered.page_text)
-    checked = check_findings(markup_findings + browser_findings + removed, markdown_text)
+    on_page = _drawn_copies(rendered.page_text, markup_findings + browser_findings, served.text)
+    checked = check_findings(markup_findings + browser_findings + removed, markdown_text, on_page)
     removed_ids = {id(finding) for finding in removed}
     page.findings = [item for item in checked if id(item.finding) not in removed_ids or item.in_markdown is True]
     return page
@@ -254,7 +298,9 @@ def scan_html_once(
         scanned = scan_markup(html, page_url=url if address is None else address, stylesheets=stylesheets)
         page.stylesheet_check = scanned.stylesheets
         page.needs_browser = scanned.needs_browser
-        page.findings = check_findings(scanned.findings, _markdown_for(maker, url, html, page, keep=keep_markdown))
+        page.findings = check_findings(
+            scanned.findings, _markdown_for(maker, url, html, page, keep=keep_markdown), scanned.text.on_page
+        )
         return page
     page = PageReport(url=url, backend=backend, mode=ScanMode.RENDERED, browser=renderer.source, supplied_html=supplied)
     try:

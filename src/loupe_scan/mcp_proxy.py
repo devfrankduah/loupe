@@ -252,7 +252,7 @@ def scan_content(content: str, *, html: bool, label: str, url: str | None) -> Pa
     report.html_characters = len(content)
     scanned = scan_markup(without_code(content), page_url=url)
     report.needs_browser = scanned.needs_browser
-    report.findings = check_findings(scanned.findings, content)
+    report.findings = check_findings(scanned.findings, content, scanned.text.on_page)
     report.markdown = content
     report.markdown_characters = len(content)
     return report

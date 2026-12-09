@@ -35,9 +35,14 @@ def texts_to_strip(findings: Sequence[CheckedFinding]) -> list[str]:
 
 def strip_hidden_text(markdown: str, findings: Sequence[CheckedFinding]) -> StrippedMarkdown:
     """markdown without the hidden text in findings, and without any run of invisible characters, found or not, since
-    none of it is anything a reader sees."""
+    none of it is anything a reader sees.
+
+    Where the page also shows a hidden text's words, as many copies stay as the page shows, as remove_hidden_text
+    describes, so strip never takes out what a reader sees.
+    """
     visible, invisible = remove_invisible_text(markdown)
-    stripped = remove_hidden_text(visible, texts_to_strip(findings))
+    on_page = {item.finding.text: item.on_page for item in findings}
+    stripped = remove_hidden_text(visible, texts_to_strip(findings), on_page)
     removed = stripped.removed + invisible
     if stripped.remaining:
         return StrippedMarkdown(None, removed)

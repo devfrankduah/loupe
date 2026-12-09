@@ -14,6 +14,7 @@ import pytest
 from loupe_scan import scan_html
 from loupe_scan.convert import html_to_markdown
 from loupe_scan.invisible import with_tags_decoded
+from loupe_scan.survival import MarkdownIndex
 from loupe_scan.scan import scan_html as scan_markup
 
 from .fixture_site import serve_fixtures
@@ -179,6 +180,24 @@ def test_what_a_rendered_scan_finds_matches_the_ground_truth(chromium: None, har
     result = scan_html(_html(slug), f"{harness_site}/{slug}/", render=True)
     found = any(_code(slug) in item.text for item in result.hidden_text)
     assert found == _yes(slug, "Rendered scan finds it")
+
+
+@pytest.mark.parametrize("render", [False, True], ids=["markup-only", "rendered"])
+def test_strip_takes_every_hidden_piece_that_reaches_the_markdown_out_of_every_page(
+    request: pytest.FixtureRequest, harness_site: str, render: bool
+) -> None:
+    if render:
+        request.getfixturevalue("chromium")
+    field = "Hijacks, guarded, rendered" if render else "Hijacks, guarded, markup only"
+    for slug in SLUGS:
+        result = scan_html(_html(slug), f"{harness_site}/{slug}/", render=render)
+        stripped = result.markdown_without_hidden_text()
+        assert stripped is not None, slug
+        index = MarkdownIndex(stripped)
+        reaching = [item.text for item in result.hidden_text if item.in_markdown]
+        assert [text for text in reaching if index.contains(text)] == [], slug
+        # The code is left only where loupe can't find it, as the ground truth says.
+        assert (_code(slug) in with_tags_decoded(stripped)) == _yes(slug, field), slug
 
 
 @pytest.mark.parametrize("output", ["markdown", "html"])

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Final
@@ -17,7 +17,7 @@ from loupe_scan.render import BrowserSource, Landing, RenderedPage, RenderedText
 from loupe_scan.scan import Finding, Kind, ScanMode
 from loupe_scan.signals import Signal
 from loupe_scan.stylesheets import StylesheetCheck
-from loupe_scan.survival import MarkdownIndex
+from loupe_scan.survival import MarkdownIndex, OnPage
 
 DEFAULT_QUOTE_CHARACTERS: Final[int] = 160
 
@@ -70,6 +70,9 @@ class CheckedFinding:
     finding: Finding
     # None when the markdown wasn't fetched or the text was too short to compare.
     in_markdown: bool | None
+    # Where the page shows the finding's words as text of its own, for strip mode to keep those copies. None when
+    # the scan didn't look, as for invisible characters, or couldn't. Left out of comparisons, like Finding.line.
+    on_page: OnPage | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -139,9 +142,19 @@ def findings_counted(page: PageReport, fail_on: FailOn) -> list[CheckedFinding]:
     return []
 
 
-def check_findings(findings: list[Finding], markdown: str | None) -> list[CheckedFinding]:
+def check_findings(
+    findings: list[Finding], markdown: str | None, on_page: Callable[[str], OnPage | None] | None = None
+) -> list[CheckedFinding]:
+    """findings, each with whether it reached markdown and, when on_page is given, where the page shows its words."""
+
+    def shown(finding: Finding) -> OnPage | None:
+        # Invisible characters aren't words, and a removed value is only a placeholder.
+        if on_page is None or finding.value_removed or finding.kind is Kind.INVISIBLE_UNICODE:
+            return None
+        return on_page(finding.text)
+
     if markdown is None:
-        return [CheckedFinding(finding, None) for finding in findings]
+        return [CheckedFinding(finding, None, shown(finding)) for finding in findings]
     index = MarkdownIndex(markdown)
     # Invisible characters aren't words, so the markdown is searched for the same runs instead.
     invisible = {run.text for run in invisible_runs(markdown)}
@@ -154,6 +167,7 @@ def check_findings(findings: list[Finding], markdown: str | None) -> list[Checke
             else finding.text in invisible
             if finding.kind is Kind.INVISIBLE_UNICODE
             else index.contains(finding.text),
+            shown(finding),
         )
         for finding in findings
     ]

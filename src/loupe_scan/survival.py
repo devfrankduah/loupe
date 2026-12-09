@@ -11,6 +11,7 @@ markdown, in order and contiguous.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -48,8 +49,21 @@ class MarkdownIndex:
 
 # Removing hidden text from the markdown, for loupe mcp's strip mode.
 
-# Each round removes every copy found, and taking words out can join others
-# into a new copy, so the check runs again. Past this many rounds the
+
+@dataclass(frozen=True)
+class OnPage:
+    """Where a page shows a hidden text's words as text of its own, so strip can keep the copies a reader sees."""
+
+    # How many copies a reader sees.
+    shown: int
+    # Each place the page holds the words, in document order, and whether a reader sees them there. None when only
+    # the number a reader sees is known.
+    order: tuple[bool, ...] | None = None
+
+
+# Each round removes every copy found of a text whose shown copies aren't
+# known, and taking words out can join others into a new copy, so the check
+# runs again. Past this many rounds the
 # markdown is given up on.
 _MAX_REMOVAL_ROUNDS: Final[int] = 5
 # Each text is looked for only where its rarest word is, so an ordinary page
@@ -171,14 +185,116 @@ def _copies(words: _Words, needle: list[str], budget: _Budget) -> list[tuple[int
     return copies
 
 
-def remove_hidden_text(markdown: str, texts: list[str]) -> Stripped:
-    """markdown with every copy of each text's word sequence taken out, matched as MarkdownIndex matches.
+class PageWords:
+    """A page's text as runs of words in document order, each run one a reader sees or one a reader doesn't, for
+    finding the places it holds a hidden text's words.
+
+    A copy counts only within one run, so words that run on from shown text into hidden text are no copy of
+    either. Looking is bounded as stripping is: once _MAX_WORD_COMPARISONS are spent, places says None.
+    """
+
+    def __init__(self, runs: Iterable[tuple[bool, Sequence[str]]]) -> None:
+        self._tokens: list[str] = []
+        # For each word, whether a reader sees it, and where its run ends.
+        self._seen: list[bool] = []
+        self._run_ends: list[int] = []
+        for seen, words in runs:
+            end = len(self._tokens) + len(words)
+            self._tokens.extend(words)
+            self._seen.extend([seen] * len(words))
+            self._run_ends.extend([end] * len(words))
+        self._places: dict[str, list[int]] = {}
+        for index, word in enumerate(self._tokens):
+            self._places.setdefault(word, []).append(index)
+        self._budget = _Budget(_MAX_WORD_COMPARISONS)
+        self._found: dict[str, tuple[bool, ...] | None] = {}
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, PageWords):
+            return NotImplemented
+        return (self._tokens, self._seen, self._run_ends) == (other._tokens, other._seen, other._run_ends)
+
+    def __repr__(self) -> str:
+        return f"PageWords({len(self._tokens)} words, {self._seen.count(True)} shown)"
+
+    def places(self, text: str) -> tuple[bool, ...] | None:
+        """Each place text's words are, in order, and whether a reader sees them there, or None once looking has
+        taken too long."""
+        if text not in self._found:
+            self._found[text] = self._look(normalize_words(text).split())
+        return self._found[text]
+
+    def on_page(self, text: str) -> OnPage | None:
+        """Where these words, as a page's own, show text's words, for strip mode."""
+        order = self.places(text)
+        return None if order is None else OnPage(order.count(True), order)
+
+    def _look(self, needle: list[str]) -> tuple[bool, ...] | None:
+        if not needle:
+            return ()
+        size = len(needle)
+        try:
+            self._budget.spend(size)
+            offset, starts = min(
+                ((index, self._places.get(word, [])) for index, word in enumerate(needle)),
+                key=lambda item: len(item[1]),
+            )
+            self._budget.spend(len(starts) * size)
+        except _TooMuchWork:
+            return None
+        found: list[bool] = []
+        for place in starts:
+            start = place - offset
+            if start >= 0 and self._run_ends[start] >= start + size and self._tokens[start : start + size] == needle:
+                found.append(self._seen[start])
+        return tuple(found)
+
+
+class PageWordsBuilder:
+    """Collects a page's text in document order into PageWords."""
+
+    def __init__(self) -> None:
+        self._runs: list[tuple[bool, list[str]]] = []
+        # Whether the next text a reader sees as the last one is joins its run.
+        self._open = False
+
+    def add_text(self, text: str, *, seen: bool) -> None:
+        words = normalize_words(text).split()
+        if not words:
+            return
+        if self._open and self._runs[-1][0] is seen:
+            self._runs[-1][1].extend(words)
+        else:
+            self._runs.append((seen, words))
+            self._open = True
+
+    def add_place(self, text: str) -> None:
+        """A place of its own a reader doesn't see, such as an image's alt text, which no run of text joins."""
+        words = normalize_words(text).split()
+        if words:
+            self._runs.append((False, words))
+            self._open = False
+
+    def build(self) -> PageWords:
+        return PageWords(self._runs)
+
+
+def remove_hidden_text(markdown: str, texts: list[str], on_page: Mapping[str, OnPage | None] | None = None) -> Stripped:
+    """markdown with the hidden copies of each text's word sequence taken out, matched as MarkdownIndex matches.
 
     A copy is matched on its words alone, so markdown punctuation, escapes
     and line breaks between them don't hide it, and it goes with the
     punctuation the text itself has around its words, where the markdown has
-    it too. Every copy goes, including one the page also shows, since there's
-    no telling them apart.
+    it too.
+
+    on_page says, for a text, where its page shows the same words, and the
+    copies a reader sees stay: as many as the page shows. When the markdown
+    has exactly one copy for each place the page holds the words, and that
+    agrees with how many a reader sees, the copies are matched to those
+    places in order, and only the ones at hidden places go. Otherwise the
+    first copies stay, as many as the page shows. Copies that join once the
+    hidden ones are out are words a reader sees side by side, so they stay
+    too. A text on_page doesn't name loses every copy, joined ones included.
 
     A page that would take more than _MAX_WORD_COMPARISONS to search comes
     back with every text counted as remaining, so the markdown isn't used.
@@ -186,18 +302,25 @@ def remove_hidden_text(markdown: str, texts: list[str]) -> Stripped:
     ends_with_newline = markdown.endswith("\n")
     # Texts with the same words and punctuation are looked for once, and each is counted.
     numbers_by_needle: dict[tuple[tuple[str, ...], tuple[str, str]], list[int]] = {}
+    # Texts with the same words have the same places on the page, so the first one's stand for all.
+    shown_by_needle: dict[tuple[tuple[str, ...], tuple[str, str]], OnPage | None] = {}
     for number, text in enumerate(texts):
         sequence = tuple(normalize_words(text).split())
         if sequence:
-            numbers_by_needle.setdefault((sequence, _surrounding_punctuation(text)), []).append(number)
-    needles = [(list(sequence), punctuation, numbers) for (sequence, punctuation), numbers in numbers_by_needle.items()]
+            key = (sequence, _surrounding_punctuation(text))
+            numbers_by_needle.setdefault(key, []).append(number)
+            shown_by_needle.setdefault(key, None if on_page is None else on_page.get(text))
+    needles = [
+        _Needle(list(sequence), punctuation, numbers, shown_by_needle[(sequence, punctuation)])
+        for (sequence, punctuation), numbers in numbers_by_needle.items()
+    ]
     budget = _Budget(_MAX_WORD_COMPARISONS)
     removed: set[int] = set()
     try:
         markdown, remaining = _remove_copies(markdown, needles, removed, budget)
     except _TooMuchWork:
         return Stripped(
-            markdown=markdown, removed=len(removed), remaining=sum(len(numbers) for _, _, numbers in needles)
+            markdown=markdown, removed=len(removed), remaining=sum(len(needle.numbers) for needle in needles)
         )
     tidied = _EXTRA_BLANK_LINES.sub("\n\n", _TRAILING_SPACE.sub("", _tidy_cuts(markdown))).strip("\n")
     if tidied and ends_with_newline:
@@ -205,19 +328,53 @@ def remove_hidden_text(markdown: str, texts: list[str]) -> Stripped:
     return Stripped(markdown=tidied, removed=len(removed), remaining=remaining)
 
 
-def _remove_copies(
-    markdown: str, needles: list[tuple[list[str], tuple[str, str], list[int]]], removed: set[int], budget: _Budget
-) -> tuple[str, int]:
-    """markdown with the needles' copies cut out, round by round, and how many texts could still be found.
+@dataclass(frozen=True)
+class _Needle:
+    """The words of one or more texts to take out, the punctuation around them, their numbers, and where the page
+    shows them."""
+
+    words: list[str]
+    punctuation: tuple[str, str]
+    numbers: list[int]
+    on_page: OnPage | None
+
+    def kept(self, copies: int) -> set[int]:
+        """Which of copies, by number in order, a reader sees, so they stay."""
+        on_page = self.on_page
+        if on_page is None or on_page.shown == 0:
+            return set()
+        order = on_page.order
+        if order is not None and len(order) == copies and order.count(True) == on_page.shown:
+            return {number for number, seen in enumerate(order) if seen}
+        return set(range(min(copies, on_page.shown)))
+
+
+def _remove_copies(markdown: str, needles: list[_Needle], removed: set[int], budget: _Budget) -> tuple[str, int]:
+    """markdown with the needles' copies cut out, but for the ones a reader sees, and how many texts could still be
+    found.
+
+    A text whose page shows it nowhere known is looked for round by round, as
+    cutting can join words into a new copy, and counts as found while any
+    copy is left. One whose page's copies are known is cut once: whatever
+    copies are left then are the ones a reader sees, or words a reader sees
+    side by side once the hidden text between them is out.
 
     Adds the number of each text with a copy taken out to removed. Raises _TooMuchWork when budget runs out.
     """
-    for _ in range(_MAX_REMOVAL_ROUNDS):
+    for round_number in range(_MAX_REMOVAL_ROUNDS):
         words = _Words.of(markdown)
         spans: list[tuple[int, int]] = []
-        for needle, (before, after), numbers in needles:
-            for start, end in _copies(words, needle, budget):
-                removed.update(numbers)
+        for needle in needles:
+            # Once a text's hidden copies are out, any copy that joins is words a reader sees side by side.
+            if round_number and needle.on_page is not None:
+                continue
+            before, after = needle.punctuation
+            copies = _copies(words, needle.words, budget)
+            kept = needle.kept(len(copies))
+            for number, (start, end) in enumerate(copies):
+                if number in kept:
+                    continue
+                removed.update(needle.numbers)
                 if before and markdown[max(0, start - len(before)) : start] == before:
                     start -= len(before)
                 if after and markdown[end : end + len(after)] == after:
@@ -235,7 +392,9 @@ def _remove_copies(
         pieces.append(markdown[position:])
         markdown = "".join(pieces)
     words = _Words.of(markdown)
-    return markdown, sum(len(numbers) for needle, _, numbers in needles if _copies(words, needle, budget))
+    return markdown, sum(
+        len(needle.numbers) for needle in needles if needle.on_page is None and _copies(words, needle.words, budget)
+    )
 
 
 def _tidy_line(line: str) -> str | None:

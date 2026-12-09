@@ -123,8 +123,9 @@ class ScanResult:
         """The page's markdown with its hidden text taken out, as loupe mcp's fetch_page gives it in strip mode.
 
         Every piece of hidden text the scan found goes from the markdown, wherever it reaches it, and so does every
-        run of invisible characters. None when there's no markdown to give: the scan ran with markdown=False, the
-        markdown couldn't be made, or some of the hidden text couldn't be taken out of it.
+        run of invisible characters. Where the page also shows a hidden text's words, as many copies stay as the
+        page shows, so nothing a reader sees goes. None when there's no markdown to give: the scan ran with
+        markdown=False, the markdown couldn't be made, or some of the hidden text couldn't be taken out of it.
         """
         markdown = self._report.markdown
         if markdown is None:

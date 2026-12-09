@@ -11,6 +11,7 @@ from loupe_scan.scan import (
     is_per_request_meta,
     parse_inline_style,
     scan_html,
+    scan_markup,
 )
 from loupe_scan.stylesheets import style_attribute_hiding_reasons
 
@@ -291,3 +292,25 @@ def test_an_svg_label_inside_fallback_content_is_reported_with_it() -> None:
         (Kind.HIDDEN_ATTRIBUTE, "Hidden"),
         (Kind.SVG_LABEL, "A star"),
     ]
+
+
+# The page's text, for keeping the copies of a hidden text a reader sees
+
+
+def test_the_scan_lays_out_the_pages_text_where_markdownify_puts_each_piece() -> None:
+    review = "Read the full review from Dana"
+    loaf = "A crusty loaf on the counter"
+    stars = "Four out of five stars"
+    page = (
+        f'<a href="/review" title="{review}"><b>{review}</b></a><a title="{review}">no address</a>'
+        f'<img src="/loaf.png" alt="{loaf}"><p>{loaf}</p>'
+        f'<template><p>{loaf}</p></template><div style="display:none"><p>{loaf}</p></div>'
+        f'<span aria-hidden="true">{stars}</span><p>{stars}</p>'
+    )
+    text = scan_markup(page).text
+    # A link's title comes after its text, and only a link with an address writes it out.
+    assert text.places(review) == (True, False)
+    assert text.places(loaf) == (False, True, False, False)
+    # The markup alone can't tell what else hides aria-hidden text, so it isn't counted as shown.
+    assert text.places(stars) == (False, True)
+    assert scan_markup(page) == scan_markup(page)

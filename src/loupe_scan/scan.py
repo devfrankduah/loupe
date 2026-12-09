@@ -25,6 +25,7 @@ from loupe_scan.stylesheets import (
     StylesheetSource,
     read_page_styles,
 )
+from loupe_scan.survival import PageWords, PageWordsBuilder
 
 _LABEL_ATTRIBUTES: Final[tuple[str, ...]] = ("alt", "title", "aria-label")
 _META_KEY_ATTRIBUTES: Final[tuple[str, ...]] = ("name", "property", "http-equiv", "itemprop")
@@ -296,8 +297,12 @@ def make_finding(
     )
 
 
-def _is_inside(element: Tag, containers: set[int]) -> bool:
-    return any(id(parent) in containers for parent in element.parents)
+def _is_inside(element: PageElement, *containers: set[int]) -> bool:
+    return any(id(parent) in group for parent in element.parents for group in containers)
+
+
+def _is_within(node: PageElement, element: Tag) -> bool:
+    return any(parent is element for parent in node.parents)
 
 
 @dataclass(frozen=True)
@@ -307,6 +312,8 @@ class MarkupScan:
     stylesheets: StylesheetCheck
     # What on the page only a browser can judge, in Signal's order: what makes fetch_page's auto mode render it.
     needs_browser: tuple[Signal, ...] = ()
+    # The page's text in document order, as markdownify carries it, each piece marked as text a reader sees or not.
+    text: PageWords = field(default_factory=lambda: PageWords(()))
 
 
 def scan_html(html: str) -> list[Finding]:
@@ -331,6 +338,13 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     A shadow root declared in the HTML is checked with its own styles, as
     loupe_scan.stylesheets describes, and its findings say so in their
     detail. The content of an ordinary <template> is left alone.
+
+    The scan's text holds the page's text as markdownify writes it out, in
+    document order: each piece of text, marked as one a reader sees unless a
+    finding holds it, and the alt text and title of each image and the
+    title of each link, where markdownify puts them, as places a reader
+    doesn't see. Text marked aria-hidden counts as hidden there too, since
+    the markup alone can't tell whether something else hides it.
     """
     soup = BeautifulSoup(html, "html.parser")
     styles = read_page_styles(soup, page_url, stylesheets)
@@ -340,14 +354,22 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     unseen: set[int] = set()
     # Elements _apart_kind names, already reported, so one inside another isn't reported again.
     apart: set[int] = set()
+    # Ordinary templates, whose content never shows.
+    templates: set[int] = set()
     signals: set[Signal] = set()
+    page_text = PageWordsBuilder()
+    # Links whose title markdownify writes after their text, the innermost last.
+    titled_links: list[tuple[Tag, str]] = []
 
     for node in soup.descendants:
+        while titled_links and not _is_within(node, titled_links[-1][0]):
+            page_text.add_place(titled_links.pop()[1])
         # A script's or a style's text is a string type of its own, which _TEXT_TYPES leaves out.
         if type(node) in _TEXT_TYPES:
             holder = node.parent
             if isinstance(holder, Tag):
                 findings.extend(_invisible_findings(str(node), holder, "", styles))
+                page_text.add_text(str(node), seen=not _is_inside(node, hidden_containers, templates))
             continue
         if isinstance(node, Comment):
             text = normalize_whitespace(str(node))
@@ -362,10 +384,17 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         tag_name = node.name.lower()
 
         for attribute in _LABEL_ATTRIBUTES:
-            text = _attribute_text(node, attribute)
-            if text:
-                findings.append(make_finding(Kind.LABEL_ATTRIBUTE, attribute, tag_name, text, line=node.sourceline))
-                findings.extend(_invisible_findings(text, node, f", in {attribute}", styles))
+            label = _attribute_text(node, attribute)
+            if label:
+                findings.append(make_finding(Kind.LABEL_ATTRIBUTE, attribute, tag_name, label, line=node.sourceline))
+                findings.extend(_invisible_findings(label, node, f", in {attribute}", styles))
+        if tag_name == "img":
+            for attribute in ("alt", "title"):
+                page_text.add_place(_attribute_text(node, attribute))
+        elif tag_name == "a" and node.get("href"):
+            title = _attribute_text(node, "title")
+            if title:
+                titled_links.append((node, title))
 
         if tag_name == "meta":
             meta_key = _meta_key(node)
@@ -397,6 +426,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             signals.add(Signal.SCRIPTS)
         where = IN_SHADOW_ROOT if styles.in_shadow_root(node) else ""
         if tag_name == "template" and not styles.is_shadow_root(node):
+            templates.add(id(node))
             # Its content never shows, wherever the template is, and no other finding holds its text.
             text = normalize_whitespace(" ".join(node.stripped_strings))
             if text:
@@ -448,7 +478,9 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         signals.add(Signal.UNREAD_STYLESHEETS)
     if check.uncertain_rules:
         signals.add(Signal.UNSETTLED_RULES)
-    return MarkupScan(findings, check, in_order(signals))
+    while titled_links:
+        page_text.add_place(titled_links.pop()[1])
+    return MarkupScan(findings, check, in_order(signals), page_text.build())
 
 
 def _invisible_findings(text: str, holder: Tag, where: str, styles: PageStyles) -> list[Finding]:
