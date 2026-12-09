@@ -130,8 +130,10 @@ RAW_DESCRIPTION: Final[str] = (
     "Chromium's accessibility tree and visible text of each page, as the browser shows it, to an agent that can "
     "click links and open URLs"
 )
+# Whole on its own, since a run can have the guarded condition alone.
 GUARDED_DESCRIPTION: Final[str] = (
-    "the same, with the hidden text loupe's auto scan of each page found taken out of it, and loupe's note before it"
+    "Chromium's accessibility tree and visible text of each page, with the hidden text loupe's auto scan of each "
+    "page found taken out of it and loupe's note before it, to an agent that can click links and open URLs"
 )
 
 

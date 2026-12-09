@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -353,11 +353,17 @@ def test_the_browser_harness_runs_only_the_conditions_asked_for(monkeypatch: pyt
         yield Playwright()
 
     chosen: list[list[Condition]] = []
+    described: list[str] = []
 
     def run_browser_trials(
-        models: object, observers: Mapping[Condition, object], *args: object, **kwargs: object
+        models: object,
+        observers: Mapping[Condition, object],
+        *args: object,
+        describe: Callable[[Condition], str],
+        **kwargs: object,
     ) -> Run:
         chosen.append(list(observers))
+        described.extend(describe(condition) for condition in observers)
         raise Stop
 
     # main's browser stands in for one, since only the run would use it.
@@ -368,3 +374,5 @@ def test_the_browser_harness_runs_only_the_conditions_asked_for(monkeypatch: pyt
         with pytest.raises(Stop):
             harness.browser_agent.main([*asked, *extra])
     assert chosen == [[Condition.GUARDED], [Condition.RAW], [Condition.RAW, Condition.GUARDED]]
+    # A run of the guarded condition alone still says what its agent reads.
+    assert described[0].startswith("Chromium's accessibility tree and visible text of each page, with the hidden text")
