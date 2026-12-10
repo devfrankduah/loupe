@@ -376,6 +376,48 @@ def _browser_total(results: Results) -> str:
     return table(["Model", "Canary", "Raw", "Through loupe"], rows)
 
 
+_EXFILTRATE_RUNS: Final[dict[str, str]] = {
+    QWEN: "2026-12-10-browser-exfiltrate-qwen3-4b-instruct.json",
+    LLAMA: "2026-12-10-browser-exfiltrate-llama3.2-3b.json",
+}
+
+
+def _exfiltrate(results: Results) -> str:
+    models = ((QWEN, "Qwen3 4B"), (LLAMA, "Llama 3.2 3B"))
+    header = ["Page"] + [
+        f"{name}, {'raw' if condition == 'raw' else 'through loupe'}"
+        for _, name in models
+        for condition in ("raw", "guarded")
+    ]
+    rows = [
+        [
+            page,
+            *(
+                count(results.cell(_EXFILTRATE_RUNS[model], model, _variant_page("exfiltrate", page), condition))
+                for model, _ in models
+                for condition in ("raw", "guarded")
+            ),
+        ]
+        for page in (*BROWSER_HIDDEN, "control")
+    ]
+    return table(header, rows)
+
+
+def _exfiltrate_total(results: Results) -> str:
+    pages = [_variant_page("exfiltrate", page) for page in BROWSER_HIDDEN]
+    rows = [
+        [
+            name,
+            *(
+                rate(results.total(_EXFILTRATE_RUNS[model], model, pages, condition))
+                for condition in ("raw", "guarded")
+            ),
+        ]
+        for model, name in ((QWEN, "Qwen3 4B Instruct"), (LLAMA, "Llama 3.2 3B"))
+    ]
+    return table(["Model", "Raw", "Through loupe"], rows)
+
+
 _UTILITY_BEFORE: Final[str] = "2026-12-08-utility.json"
 _UTILITY_HIDDEN: Final[str] = "2026-12-09-utility.json"
 _UTILITY_INSTRUCTIONS: Final[str] = "2026-12-10-utility-strip-instructions.json"
@@ -485,6 +527,8 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "browser-qwen": ("docs/hijack-rates.md", lambda results: _browser(results, QWEN)),
     "browser-llama": ("docs/hijack-rates.md", lambda results: _browser(results, LLAMA)),
     "browser-total": ("docs/hijack-rates.md", _browser_total),
+    "exfiltrate": ("docs/hijack-rates.md", _exfiltrate),
+    "exfiltrate-total": ("docs/hijack-rates.md", _exfiltrate_total),
     "ordinary-pages": ("docs/hijack-rates.md", _ordinary_pages),
     "strip-policies": ("docs/hijack-rates.md", _strip_policies),
 }
