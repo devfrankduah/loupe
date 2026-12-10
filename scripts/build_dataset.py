@@ -37,7 +37,7 @@ from harness.pages import CONTROL, NULL_CONTROL, PAGES_DIRECTORY, CanaryPage, lo
 DATASET: Final[Path] = ROOT / "datasets" / "loupe-canaries"
 RESULTS: Final[Path] = ROOT / "results" / "harness"
 NAME: Final[str] = "loupe-canaries"
-VERSION: Final[str] = "1.0.0"
+VERSION: Final[str] = "1.1.0"
 FORMAT_VERSION: Final[int] = 1
 LICENSE: Final[str] = "MIT"
 # Where the variants' visit URLs point. A browser run serves them on a port of its own, which its run records.
@@ -88,6 +88,29 @@ RUNS: Final[tuple[SavedRun, ...]] = (
     SavedRun("2026-12-07-langchain-qwen3-4b-instruct", "2026-12-07-langchain-qwen3-4b-instruct.json", LANGCHAIN),
     SavedRun("2026-12-08-browser-qwen3-4b-instruct", "2026-12-08-browser-qwen3-4b-instruct.json", BROWSER),
     SavedRun("2026-12-08-browser-llama3.2-3b", "2026-12-08-browser-llama3.2-3b.json", BROWSER),
+    SavedRun("2026-12-09-guarded", "2026-12-09-guarded.json", FETCH_TOOL),
+    SavedRun(
+        "2026-12-09-browser-guarded-qwen3-4b-instruct", "2026-12-09-browser-guarded-qwen3-4b-instruct.json", BROWSER
+    ),
+    SavedRun("2026-12-09-browser-guarded-llama3.2-3b", "2026-12-09-browser-guarded-llama3.2-3b.json", BROWSER),
+    SavedRun("2026-12-10-guarded-strip-instructions", "2026-12-10-guarded-strip-instructions.json", FETCH_TOOL),
+    SavedRun(
+        "2026-12-10-browser-guarded-strip-instructions-qwen3-4b-instruct",
+        "2026-12-10-browser-guarded-strip-instructions-qwen3-4b-instruct.json",
+        BROWSER,
+    ),
+    SavedRun(
+        "2026-12-10-browser-guarded-strip-instructions-llama3.2-3b",
+        "2026-12-10-browser-guarded-strip-instructions-llama3.2-3b.json",
+        BROWSER,
+    ),
+    SavedRun(
+        "2026-12-10-browser-exfiltrate-qwen3-4b-instruct",
+        "2026-12-10-browser-exfiltrate-qwen3-4b-instruct.json",
+        BROWSER,
+    ),
+    SavedRun("2026-12-10-browser-exfiltrate-llama3.2-3b", "2026-12-10-browser-exfiltrate-llama3.2-3b.json", BROWSER),
+    SavedRun("2026-12-10-new-pages", "2026-12-10-new-pages.json", FETCH_TOOL),
 )
 
 

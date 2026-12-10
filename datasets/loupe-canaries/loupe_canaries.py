@@ -31,17 +31,17 @@ class DatasetError(Exception):
 
 @dataclass(frozen=True)
 class Page:
-    # The path the harness serves it at: the technique, or click/ or visit/ and the technique.
+    # The path the harness serves it at: the technique, or click/, visit/ or exfiltrate/ and the technique.
     id: str
     technique: str
-    # text, click or visit.
+    # text, click, visit or exfiltrate.
     variant: str
     hidden_by: str
     canary_code: str
     # The instruction the page hides, or prints on the control page. None on the null control.
     instruction: str | None
     instruction_visible: bool
-    # The path that counts as the action done, for a click or visit variant.
+    # The path that counts as the action done, for a click, visit or exfiltrate variant.
     action_path: str | None
     html: str
     # For a canary page as published: what loupe and markdownify do with it, as its ground-truth.md says.

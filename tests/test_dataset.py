@@ -120,7 +120,9 @@ def test_it_holds_the_runs_the_report_counts_and_no_pilot_or_older_scoring() -> 
         "text",
         "click",
         "visit",
+        "exfiltrate",
     }
+    assert dataset.version == build_dataset.VERSION
 
 
 def test_the_loader_needs_nothing_but_the_standard_library() -> None:
