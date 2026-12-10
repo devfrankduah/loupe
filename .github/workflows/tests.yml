@@ -59,6 +59,14 @@ jobs:
       - name: Check the docs' results tables against the saved runs
         if: matrix.python-version == '3.13'
         run: python scripts/build_results_tables.py --check
+      # tests/test_dataset.py checks this too. On its own it names a file that drifted from the pages and the saved
+      # runs, a saved run the dataset neither holds nor leaves out, or a card that doesn't give the version, and the
+      # loader then checks each file against the SHA-256 and line count its manifest gives.
+      - name: Check the dataset against its manifest, the canary pages and the saved runs
+        if: matrix.python-version == '3.13'
+        run: |
+          python scripts/build_dataset.py --check
+          python datasets/loupe-canaries/loupe_canaries.py > /dev/null
       # The tests run on the local backend against pages served from 127.0.0.1,
       # in both scan modes, and refuse any other connection. They need no secrets.
       - name: Check that no Bright Data credentials are set

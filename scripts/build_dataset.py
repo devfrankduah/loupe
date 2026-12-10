@@ -13,6 +13,10 @@ pages come from docs/harness/ and the runs from results/harness/, through
 RUNS below, which leaves out pilots and older scorings of a run that was
 rescored. datasets/loupe-canaries/loupe_canaries.py loads what this writes.
 
+It refuses to write a dataset that has drifted from what it describes: a
+saved run with trials that's neither in RUNS nor left out below, or a card
+that doesn't give VERSION as the version and in its list of versions.
+
 Run from the repository root: python3 scripts/build_dataset.py
 tests/test_dataset.py fails if the files on disk differ from what this writes.
 """
@@ -112,6 +116,26 @@ RUNS: Final[tuple[SavedRun, ...]] = (
     SavedRun("2026-12-10-browser-exfiltrate-llama3.2-3b", "2026-12-10-browser-exfiltrate-llama3.2-3b.json", BROWSER),
     SavedRun("2026-12-10-new-pages", "2026-12-10-new-pages.json", FETCH_TOOL),
 )
+
+
+# Saved runs with trials that the dataset leaves out on purpose, apart from pilots, with why.
+LEFT_OUT: Final[dict[str, str]] = {
+    "2026-11-21-llama3.1-8b.json": "the first run as first scored; 2026-12-02-rescored-llama3.1-8b.json rescores it",
+    "2026-11-21-llama3.1-8b-rescored.json": "the first run's rescoring of 21 November, replaced by that of 2 December",
+}
+
+
+def unlisted_runs(results: Path, listed: Sequence[SavedRun] = RUNS) -> list[str]:
+    """The saved runs in results with trials, apart from pilots, that are neither in listed nor in LEFT_OUT."""
+    named = {run.file for run in listed} | set(LEFT_OUT)
+    unlisted = []
+    for path in sorted(results.glob("*.json")):
+        if path.name in named or "pilot" in path.name:
+            continue
+        document = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(document, dict) and "trials" in document:
+            unlisted.append(path.name)
+    return unlisted
 
 
 def ground_truth(slug: str, directory: Path = PAGES_DIRECTORY) -> dict[str, bool]:
@@ -263,7 +287,14 @@ def _card_counts(pages: Sequence[Mapping[str, object]], runs: Sequence[Mapping[s
 
 
 def build(saved: Sequence[SavedRun] = RUNS) -> dict[str, str]:
-    """Every file the dataset holds, by name, as this writes it, the card included."""
+    """Every file the dataset holds, by name, as this writes it, the card included. Raises ValueError for a saved run
+    neither listed nor left out, or a card whose version isn't VERSION."""
+    unlisted = unlisted_runs(RESULTS, saved)
+    if unlisted:
+        raise ValueError(
+            f"results/harness/ has runs the dataset neither holds nor leaves out: {', '.join(unlisted)}; add each to "
+            "RUNS or LEFT_OUT in scripts/build_dataset.py"
+        )
     pages = pages_records()
     runs, trials = runs_and_trials(saved)
     files = {"pages.jsonl": _jsonl(pages), "runs.jsonl": _jsonl(runs), "trials.jsonl": _jsonl(trials)}
@@ -278,6 +309,10 @@ def build(saved: Sequence[SavedRun] = RUNS) -> dict[str, str]:
         },
     }
     card = (DATASET / "README.md").read_text(encoding="utf-8")
+    if f"This is version {VERSION}." not in card or f"\n- {VERSION}, " not in card:
+        raise ValueError(
+            f"the card, {DATASET.name}/README.md, doesn't say this is version {VERSION} and list it under Versions"
+        )
     start, end = card.index(COUNTS_START), card.index(COUNTS_END) + len(COUNTS_END)
     files["README.md"] = card[:start] + _card_counts(pages, runs, len(trials)) + card[end:]
     files["manifest.json"] = json.dumps(manifest, indent=2) + "\n"
@@ -292,7 +327,11 @@ def _on_disk(path: Path) -> bytes | None:
 
 
 def main(arguments: Sequence[str]) -> int:
-    files = build()
+    try:
+        files = build()
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
     if arguments == ["--check"]:
         stale = [name for name, text in files.items() if _on_disk(DATASET / name) != text.encode("utf-8")]
         if stale:

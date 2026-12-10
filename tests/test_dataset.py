@@ -125,6 +125,45 @@ def test_it_holds_the_runs_the_report_counts_and_no_pilot_or_older_scoring() -> 
     assert dataset.version == build_dataset.VERSION
 
 
+def test_a_saved_run_the_dataset_neither_holds_nor_leaves_out_stops_the_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert build_dataset.unlisted_runs(ROOT / "results" / "harness") == []
+    results = tmp_path / "results"
+    shutil.copytree(ROOT / "results" / "harness", results)
+    for name, document in [
+        ("2026-12-11-new-run.json", '{"format_version": 1, "trials": []}'),
+        ("2026-12-11-new-run-pilot.json", '{"format_version": 1, "trials": []}'),
+        ("2026-12-11-utility.json", '{"format_version": 1, "pages": []}'),
+    ]:
+        (results / name).write_text(document, encoding="utf-8")
+    monkeypatch.setattr(build_dataset, "RESULTS", results)
+    assert build_dataset.unlisted_runs(results) == ["2026-12-11-new-run.json"]
+    assert build_dataset.main(["--check"]) == 1
+    assert "neither holds nor leaves out: 2026-12-11-new-run.json; add each to RUNS or LEFT_OUT" in (
+        capsys.readouterr().err
+    )
+
+
+def test_a_card_that_doesnt_give_the_version_stops_the_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    copied = _copy(tmp_path)
+    monkeypatch.setattr(build_dataset, "DATASET", copied)
+    card = (copied / "README.md").read_text(encoding="utf-8")
+    current, newer = build_dataset.VERSION, "9.9.9"
+    monkeypatch.setattr(build_dataset, "VERSION", newer)
+    stated = card.replace(f"This is version {current}.", f"This is version {newer}.")
+    listed = f"- {newer}, 11 December 2026: a test.\n"
+    for written in (card, stated, card + listed):
+        (copied / "README.md").write_text(written, encoding="utf-8")
+        assert build_dataset.main(["--check"]) == 1
+        assert f"doesn't say this is version {newer} and list it under Versions" in capsys.readouterr().err
+    (copied / "README.md").write_text(stated + listed, encoding="utf-8")
+    assert build_dataset.main(["--check"]) == 1
+    assert "out of date: manifest.json" in capsys.readouterr().err
+
+
 def test_the_loader_needs_nothing_but_the_standard_library() -> None:
     tree = ast.parse((DATASET / "loupe_canaries.py").read_text(encoding="utf-8"))
     imported = {
