@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `loupe mcp --strip instructions` takes out only the hidden text worded like an instruction to an AI, and any run of invisible characters, and leaves the rest of the hidden text in the markdown. `--strip hidden`, the default, takes out every piece, as before. The policy holds for `fetch_page`, block mode and `--upstream`, the header counts what it left in, and the server's instructions and `fetch_page`'s description tell the model. A tool call can't change it. `loupe mcp --config PATH` reads it from a settings file's new `strip` key, and the server reads no settings file it isn't given, so a project's own file can't loosen what it takes out. Each audit log line now records the policy, and lists only the pieces it took out.
+- `harness run`, `harness.browser_agent` and `harness.utility run` take `--strip`, so the hijack rates and the cost on ordinary pages can be measured under each policy. A guarded browser agent's note says how many pieces the policy left in.
 
 ## 0.11.0 (9 December 2026)
 

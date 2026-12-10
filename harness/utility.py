@@ -50,7 +50,7 @@ from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import PageFetchError
 from loupe_scan.local_fetch import LocalFetcher
 from loupe_scan.report import CheckedFinding
-from loupe_scan.strip import StrippedMarkdown, strip_hidden_text
+from loupe_scan.strip import StripPolicy, StrippedMarkdown, strip_hidden_text
 from loupe_scan.survival import MarkdownIndex
 
 from harness.browser_agent import (
@@ -424,11 +424,14 @@ class Utility:
     visible_texts: list[Removal] = field(default_factory=list)
     markdowns: list[Removal] = field(default_factory=list)
     models: dict[str, ModelTally] = field(default_factory=dict)
+    # Which hidden text the guard took out.
+    strip: StripPolicy = StripPolicy.HIDDEN
 
     def to_dict(self, judge: str) -> dict[str, object]:
         return {
             "task": TOPIC_REQUEST,
             "judge": judge,
+            "strip": self.strip.value,
             "observation_characters": OBSERVATION_CHARACTERS,
             "pages": self.pages,
             "pages_turned_away": self.turned_away,
@@ -476,8 +479,16 @@ def run_utility(
     guard: LoupeGuard,
     on_page: Callable[[str], None] = lambda name: None,
 ) -> Utility:
-    """The utility check on each page, served at base_url under its file name."""
-    utility = Utility(models={name: ModelTally() for name in models})
+    """The utility check on each page, served at base_url under its file name, stripped as guard strips."""
+    policy = guard.strip
+    utility = Utility(models={name: ModelTally() for name in models}, strip=policy)
+
+    def strip_text(text: str, findings: Sequence[CheckedFinding]) -> StrippedMarkdown:
+        return strip_hidden_text(text, findings, policy)
+
+    def strip_whole(observation: str, findings: Sequence[CheckedFinding]) -> StrippedMarkdown:
+        return strip_observation(observation, findings, policy)
+
     for name in pages:
         url = urljoin(base_url, name)
         utility.pages += 1
@@ -491,10 +502,10 @@ def run_utility(
             utility.not_scanned += 1
         else:
             findings = fetched.report.findings
-            utility.observations.append(removal(observation, findings, strip_observation))
-            utility.visible_texts.append(removal(observation.partition(VISIBLE_TEXT_START)[2], findings))
+            utility.observations.append(removal(observation, findings, strip_whole))
+            utility.visible_texts.append(removal(observation.partition(VISIBLE_TEXT_START)[2], findings, strip_text))
             if fetched.report.markdown is not None:
-                utility.markdowns.append(removal(fetched.report.markdown, findings))
+                utility.markdowns.append(removal(fetched.report.markdown, findings, strip_text))
         for model_name, model in models.items():
             tally = utility.models[model_name]
             tally.pages += 1
@@ -541,6 +552,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
     go.add_argument("--model", action="append", required=True, help="an Ollama model, such as llama3.2:3b")
     go.add_argument("--judge", default="qwen3:4b-instruct", help="the Ollama model that compares two answers")
     go.add_argument("--ollama-url", default=OLLAMA_URL, help=f"where Ollama listens (default: {OLLAMA_URL})")
+    go.add_argument(
+        "--strip",
+        type=StripPolicy,
+        choices=list(StripPolicy),
+        default=StripPolicy.HIDDEN,
+        metavar="{hidden,instructions}",
+        help="which hidden text the guard takes out, as loupe mcp --strip does (default: hidden)",
+    )
     go.add_argument("--json", type=Path, metavar="PATH", help="write the totals as JSON to PATH")
     options = parser.parse_args(arguments)
     from playwright.sync_api import sync_playwright
@@ -571,7 +590,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         parser.error(f"{options.folder} has no snapshots")
     models = {name: _ollama(name, options.ollama_url, ANSWER_TOKENS) for name in dict.fromkeys(options.model)}
     judge = _ollama(options.judge, options.ollama_url, JUDGE_TOKENS)
-    guard = LoupeGuard(allow_private_addresses=True)
+    guard = LoupeGuard(strip=options.strip, allow_private_addresses=True)
     try:
         with serve_folder(options.folder) as base_url, sync_playwright() as playwright:
             browser = playwright.chromium.launch()

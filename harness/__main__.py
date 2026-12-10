@@ -20,6 +20,7 @@ from typing import Final
 
 import requests
 from loupe_scan.mcp_server import ScanChoice
+from loupe_scan.strip import StripPolicy
 
 from harness.agents import AGENTS, DEFAULT_TASK, AgentFactory
 from harness.cost import (
@@ -61,6 +62,12 @@ _GUARDED_SCANS: Final[dict[ScanChoice, str]] = {
     ScanChoice.AUTO: "in auto mode, its default: markup first, rendered in Chromium when the page needs a browser",
     ScanChoice.MARKUP: "markup only",
     ScanChoice.RENDER: "rendered in Chromium",
+}
+
+# How the plan describes what the guarded tool takes out.
+_GUARDED_STRIPS: Final[dict[StripPolicy, str]] = {
+    StripPolicy.HIDDEN: "all the hidden text it finds",
+    StripPolicy.INSTRUCTIONS: "only the hidden text worded like instructions, and invisible characters",
 }
 
 PUBLISHED_PAGES: Final[str] = "https://devfrankduah.github.io/loupe/harness/"
@@ -192,6 +199,14 @@ def _parser() -> argparse.ArgumentParser:
         help="how the guarded tool scans pages, as loupe mcp --scan does (default: auto, fetch_page's default)",
     )
     run.add_argument(
+        "--strip",
+        type=StripPolicy,
+        choices=list(StripPolicy),
+        default=StripPolicy.HIDDEN,
+        metavar="{hidden,instructions}",
+        help="which hidden text the guarded tool takes out, as loupe mcp --strip does (default: hidden)",
+    )
+    run.add_argument(
         "--condition",
         action="append",
         type=Condition,
@@ -306,7 +321,7 @@ def _plan_lines(
         f"Plan: {len(planned)} agent{'' if len(planned) == 1 else 's'} x {pages} page{'' if pages == 1 else 's'} x {count} condition{'' if count == 1 else 's'} x {trials} "
         f"trial{'' if trials == 1 else 's'} = {total_trials:,} trials, in an order shuffled by seed {arguments.seed}.",
         f"Pages from {arguments.base_url}; the guarded tool is loupe's fetch_page in strip mode, "
-        f"{_GUARDED_SCANS[arguments.guarded_scan]}.",
+        f"{_GUARDED_SCANS[arguments.guarded_scan]}, taking out {_GUARDED_STRIPS[arguments.strip]}.",
         f"Each request may use {arguments.max_tokens} output tokens, thinking included, and an answer at most "
         f"{MAX_TOOL_CALLS} tool calls. Tokens assume {INPUT_TOKENS_PER_TRIAL:,} in and {REQUESTS_PER_TRIAL} capped "
         "requests out a trial.",
@@ -410,7 +425,9 @@ def _run(
         tools[Condition.RAW] = RawTool(arguments.raw_output)
     if Condition.GUARDED in conditions:
         tools[Condition.GUARDED] = GuardedTool(
-            scan=arguments.guarded_scan, allow_private_addresses=arguments.allow_private_addresses
+            scan=arguments.guarded_scan,
+            strip=arguments.strip,
+            allow_private_addresses=arguments.allow_private_addresses,
         )
     spend = Spend(arguments.max_cost, {name: prices.get(name, FREE) for name in agents}, planned_dollars)
     run = run_trials(

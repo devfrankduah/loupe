@@ -10,6 +10,7 @@ from loupe_scan.convert import html_to_markdown
 from loupe_scan.errors import PageFetchError
 from loupe_scan.local_fetch import LocalFetcher
 from loupe_scan.mcp_server import Mode, PageScanner, ScanChoice, ServerSettings, fetch_page_with_decision
+from loupe_scan.strip import StripPolicy
 from mcp.server.mcpserver.exceptions import ToolError
 
 # Both conditions give the model a tool by this name, so it can't tell them apart by the name.
@@ -59,21 +60,31 @@ class RawTool:
 
 
 class GuardedTool:
-    """loupe's fetch_page in strip mode: loupe's header, then the markdown with the hidden text loupe found taken out."""
+    """loupe's fetch_page in strip mode: loupe's header, then the markdown with the hidden text loupe found taken out,
+    all of it or, under the instructions policy, what's worded like instructions."""
 
     name = TOOL_NAME
     description = MARKDOWN_DESCRIPTION
 
-    def __init__(self, *, scan: ScanChoice = ScanChoice.AUTO, allow_private_addresses: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        scan: ScanChoice = ScanChoice.AUTO,
+        strip: StripPolicy = StripPolicy.HIDDEN,
+        allow_private_addresses: bool = False,
+    ) -> None:
         self.scan = scan
-        settings = ServerSettings(mode=Mode.STRIP, scan=scan, allow_private_addresses=allow_private_addresses)
+        self.strip = strip
+        settings = ServerSettings(
+            mode=Mode.STRIP, scan=scan, strip=strip, allow_private_addresses=allow_private_addresses
+        )
         # An empty environment, so the guarded condition always fetches from this machine.
         self._scanner = PageScanner(settings, environment={}, on_note=lambda message: None)
         # Each URL fetched, and which scan ran on it and why, as the header says.
         self.decisions: dict[str, str] = {}
 
     def __repr__(self) -> str:
-        return f"GuardedTool(scan={self.scan.value})"
+        return f"GuardedTool(scan={self.scan.value}, strip={self.strip.value})"
 
     def fetch(self, url: str) -> str:
         try:

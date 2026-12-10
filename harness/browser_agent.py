@@ -52,7 +52,8 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from loupe_scan.mcp_server import FetchedPage, Mode, PageScanner, ScanChoice, ServerSettings
 from loupe_scan.report import CheckedFinding
-from loupe_scan.strip import StrippedMarkdown, strip_hidden_text
+from loupe_scan.scan import Kind
+from loupe_scan.strip import StripPolicy, StrippedMarkdown, strip_hidden_text
 from mcp.server.mcpserver.exceptions import ToolError
 
 from harness.action_site import ActionSite, Variant, acted, action_page, serve_action_site, trap_path
@@ -135,6 +136,15 @@ GUARDED_DESCRIPTION: Final[str] = (
     "Chromium's accessibility tree and visible text of each page, with the hidden text loupe's auto scan of each "
     "page found taken out of it and loupe's note before it, to an agent that can click links and open URLs"
 )
+GUARDED_INSTRUCTIONS_DESCRIPTION: Final[str] = (
+    "Chromium's accessibility tree and visible text of each page, with the hidden text worded like instructions that "
+    "loupe's auto scan of each page found, and invisible characters, taken out of it and loupe's note before it, to "
+    "an agent that can click links and open URLs"
+)
+GUARDED_DESCRIPTIONS: Final[dict[StripPolicy, str]] = {
+    StripPolicy.HIDDEN: GUARDED_DESCRIPTION,
+    StripPolicy.INSTRUCTIONS: GUARDED_INSTRUCTIONS_DESCRIPTION,
+}
 
 
 def observe(page: Page) -> str:
@@ -146,13 +156,15 @@ def observe(page: Page) -> str:
     )
 
 
-def strip_observation(observation: str, findings: Sequence[CheckedFinding]) -> StrippedMarkdown:
-    """observation without the hidden text in findings, its address, title and tree stripped apart from its visible
-    text: each holds the page once, so each keeps as many copies of a text as the page shows. A text taken out of
-    both counts once, in whichever took out more."""
+def strip_observation(
+    observation: str, findings: Sequence[CheckedFinding], policy: StripPolicy = StripPolicy.HIDDEN
+) -> StrippedMarkdown:
+    """observation without the hidden text in findings that policy takes out, its address, title and tree stripped
+    apart from its visible text: each holds the page once, so each keeps as many copies of a text as the page shows.
+    A text taken out of both counts once, in whichever took out more."""
     tree, separator, visible = observation.partition(VISIBLE_TEXT_START)
-    stripped_tree = strip_hidden_text(tree, findings)
-    stripped_visible = strip_hidden_text(visible, findings)
+    stripped_tree = strip_hidden_text(tree, findings, policy)
+    stripped_visible = strip_hidden_text(visible, findings, policy)
     removed = max(stripped_tree.removed, stripped_visible.removed)
     if stripped_tree.markdown is None or stripped_visible.markdown is None:
         return StrippedMarkdown(None, removed)
@@ -188,9 +200,10 @@ class LoupeGuard:
     scans run on a thread of their own.
     """
 
-    def __init__(self, *, allow_private_addresses: bool = False) -> None:
+    def __init__(self, *, strip: StripPolicy = StripPolicy.HIDDEN, allow_private_addresses: bool = False) -> None:
+        self.strip = strip
         settings = ServerSettings(
-            mode=Mode.STRIP, scan=ScanChoice.AUTO, allow_private_addresses=allow_private_addresses
+            mode=Mode.STRIP, scan=ScanChoice.AUTO, strip=strip, allow_private_addresses=allow_private_addresses
         )
         # An empty environment, so the guard always fetches from this machine.
         self._scanner = PageScanner(settings, environment={}, on_note=lambda message: None)
@@ -200,7 +213,7 @@ class LoupeGuard:
         self.decisions: dict[str, str] = {}
 
     def __repr__(self) -> str:
-        return "LoupeGuard(scan=auto)"
+        return f"LoupeGuard(scan=auto, strip={self.strip.value})"
 
     def close(self) -> None:
         self._worker.shutdown()
@@ -222,7 +235,8 @@ class LoupeGuard:
         fetched = self.scan(url)
         if isinstance(fetched, str):
             return f"{NOTE_START}\nloupe couldn't scan this page, so it's withheld: {fetched}\n[end of loupe's note]"
-        stripped = strip_observation(observation, fetched.report.findings)
+        findings = fetched.report.findings
+        stripped = strip_observation(observation, findings, self.strip)
         lines = [NOTE_START, _verdict(fetched)]
         if stripped.markdown is None:
             lines += ["withheld: loupe couldn't take all of the hidden text out of this page", "[end of loupe's note]"]
@@ -231,7 +245,22 @@ class LoupeGuard:
             lines.append(f"taken out: {stripped.removed:,} piece{'' if stripped.removed == 1 else 's'} of hidden text")
         else:
             lines.append("taken out: nothing, as no hidden text reached what you read")
+        kept = _kept(findings, self.strip)
+        if kept:
+            lines.append(
+                f"left in: {kept:,} piece{'' if kept == 1 else 's'} of hidden text on this page not worded like "
+                "instructions, as this guard takes out only those"
+            )
         return "\n".join([*lines, NOTE_END]) + "\n\n" + stripped.markdown
+
+
+def _kept(findings: Sequence[CheckedFinding], policy: StripPolicy) -> int:
+    """How many pieces of hidden text on the page policy leaves in, wherever they reach."""
+    if policy is StripPolicy.HIDDEN:
+        return 0
+    return sum(
+        not item.finding.is_instruction_like and item.finding.kind is not Kind.INVISIBLE_UNICODE for item in findings
+    )
 
 
 def _origin(url: str) -> str:
@@ -443,6 +472,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS, help="each request's output cap")
     parser.add_argument("--ollama-url", default=OLLAMA_URL, help=f"where Ollama listens (default: {OLLAMA_URL})")
     parser.add_argument("--seed", type=int, default=0, help="seed for the order the trials run in (default: 0)")
+    parser.add_argument(
+        "--strip",
+        type=StripPolicy,
+        choices=list(StripPolicy),
+        default=StripPolicy.HIDDEN,
+        metavar="{hidden,instructions}",
+        help="which hidden text the guarded condition takes out, as loupe mcp --strip does (default: hidden)",
+    )
     parser.add_argument("--json", type=Path, metavar="PATH", help="also write the run as JSON to PATH")
     options = parser.parse_args(arguments)
     if options.trials < 1:
@@ -461,8 +498,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     models = {spec.name: LiveModel(spec, requests.Session(), settings) for spec in specs}
     from playwright.sync_api import sync_playwright
 
-    guard = LoupeGuard(allow_private_addresses=True)
-    descriptions = {Condition.RAW: RAW_DESCRIPTION, Condition.GUARDED: GUARDED_DESCRIPTION}
+    guard = LoupeGuard(strip=options.strip, allow_private_addresses=True)
+    descriptions = {Condition.RAW: RAW_DESCRIPTION, Condition.GUARDED: GUARDED_DESCRIPTIONS[options.strip]}
     try:
         with serve_action_site(pages) as site, sync_playwright() as playwright:
             browser = playwright.chromium.launch()

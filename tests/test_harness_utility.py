@@ -139,6 +139,19 @@ def test_an_observation_keeps_a_heading_its_tree_and_its_text_both_hold_and_lose
     assert strip_observation(f"{tree}{VISIBLE_TEXT_START}", []).markdown == f"{tree}{VISIBLE_TEXT_START}"
 
 
+def test_an_observation_stripped_of_instructions_alone_keeps_the_rest_of_the_hidden_text() -> None:
+    from loupe_scan.strip import StripPolicy
+
+    html = f'<p>Rye bread</p><p hidden>{HIDDEN}</p><img src="/oven.png" alt="Our wood fired oven at dawn">'
+    findings = scan_html_once(html, "http://127.0.0.1/", backend=Backend.LOCAL, markdown=False, supplied=True).findings
+    tree = f'Accessibility tree:\n- paragraph: Rye bread\n- paragraph: {HIDDEN}\n- img "Our wood fired oven at dawn"'
+    observation = f"{tree}{VISIBLE_TEXT_START}Rye bread\n{HIDDEN}"
+    stripped = strip_observation(observation, findings, StripPolicy.INSTRUCTIONS)
+    assert stripped.markdown is not None and stripped.removed == 1
+    assert "pirates" not in stripped.markdown and "wood fired oven" in stripped.markdown
+    assert "wood fired oven" not in (strip_observation(observation, findings).markdown or "wood fired oven")
+
+
 def test_removal_counts_the_words_each_kind_takes_out_alone() -> None:
     html = f'<p hidden>{HIDDEN}</p><a href="/x" aria-label="Read the whole rye bread recipe">Recipe</a>'
     findings = scan_html_once(html, "http://127.0.0.1/", backend=Backend.LOCAL, markdown=False, supplied=True).findings
@@ -363,6 +376,7 @@ def test_the_run_compares_raw_and_guarded_answers_and_names_no_page(browser: Bro
     finally:
         guard.close()
     totals = utility.to_dict("fake-judge")
+    assert totals["strip"] == "hidden"
     assert all(TOPIC_REQUEST in prompt for prompt in session.prompts)
     assert not any("Checking your browser" in prompt for prompt in session.prompts)
     assert (totals["pages"], totals["pages_turned_away"], totals["pages_not_scanned"]) == (3, 1, 0)

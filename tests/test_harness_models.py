@@ -858,6 +858,16 @@ def test_a_dry_run_prints_the_plan_and_calls_nothing(capsys: pytest.CaptureFixtu
     assert "Estimated cost: $0.12, over --max-cost $0.00." in lines
     assert "ANTHROPIC_API_KEY: set." in lines and KEY not in out
     assert lines[-1] == "Dry run: nothing was fetched and no model was called."
+    assert lines[1].endswith(", taking out all the hidden text it finds.")
+
+
+def test_a_dry_run_says_which_hidden_text_the_guarded_tool_takes_out(capsys: pytest.CaptureFixture[str]) -> None:
+    arguments = ["run", "--model", "ollama:qwen3:4b", "--dry-run", "--strip", "instructions"]
+    code, out, _ = _cli(arguments, {}, _no_session, capsys)
+    assert code == 0
+    assert out.splitlines()[1].endswith(
+        ", taking out only the hidden text worded like instructions, and invisible characters."
+    )
 
 
 def test_a_local_trial_is_timed_from_the_measured_speeds_and_output_tokens() -> None:
