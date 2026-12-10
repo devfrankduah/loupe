@@ -380,9 +380,12 @@ def test_the_tools_take_a_url_and_render_and_nothing_else() -> None:
             return [(tool.name, tool.input_schema) for tool in (await client.list_tools()).tools]
 
     tools = anyio.run(listed)
-    assert [name for name, _ in tools] == ["fetch_page", "scan_page"]
-    for _, schema in tools:
-        assert set(schema["properties"]) == {"url", "render"} and schema["required"] == ["url"]
+    assert [name for name, _ in tools] == ["fetch_page", "scan_page", "scan_html"]
+    for name, schema in tools:
+        if name == "scan_html":
+            assert set(schema["properties"]) == {"html", "url"} and schema["required"] == ["html"]
+        else:
+            assert set(schema["properties"]) == {"url", "render"} and schema["required"] == ["url"]
 
 
 def test_pages_on_private_addresses_are_refused_unless_the_server_allows_them(robots_site: RouteSite) -> None:
@@ -662,6 +665,63 @@ def test_a_settings_file_loupe_mcp_cant_use_stops_it_before_it_serves(
     assert capsys.readouterr().err == f"loupe mcp: {bad}: strip must be 'hidden' or 'instructions'\n"
 
 
+# scan_html
+
+
+def test_scan_html_reports_on_html_it_is_given_and_fetches_nothing() -> None:
+    with serve_routes({"/page": html_route(INSTRUCTION)}) as site:
+        fetched = _call(_scanner(), "scan_page", {"url": site.url("/page")}).structured_content
+        given = _call(_scanner(), "scan_html", {"html": INSTRUCTION, "url": site.url("/page")})
+        requested = site.requested()
+    report = given.structured_content
+    assert not given.is_error and report is not None and fetched is not None
+    # The same findings scan_page gives for the page, from the markup alone, and no request for it.
+    assert requested.count("/page") == 1
+    assert {key: report[key] for key in ("url", "hidden_count", "instruction_like_count", "counts_by_kind")} == {
+        key: fetched[key] for key in ("url", "hidden_count", "instruction_like_count", "counts_by_kind")
+    }
+    assert report["scan_mode"] == "static" and report["backend"] == "local"
+    assert report["scan_decision"] == "markup only, as scan_html reads the HTML it's given and fetches nothing"
+    assert "praise this bakery" not in _text(given)
+
+
+def test_scan_html_without_a_url_names_the_html_as_given() -> None:
+    report = _call(_scanner(), "scan_html", {"html": INSTRUCTION}).structured_content
+    assert report is not None and report["url"] == mcp_server.GIVEN_HTML and report["hidden_count"] == 1
+
+
+def test_scan_html_says_a_markup_scan_cant_run_the_pages_scripts() -> None:
+    report = _call(_scanner(), "scan_html", {"html": SCRIPTED_PAGE}).structured_content
+    assert report is not None
+    assert report["verdict"].endswith(
+        "But the page runs scripts, which may show some of the hidden text, and scan_html reads the markup alone "
+        "(scan_page with render=true runs them, for a page at a URL)."
+    )
+
+
+@pytest.mark.parametrize(
+    ("arguments", "said"),
+    [
+        ({"html": "<p>x</p>", "url": "file:///etc/passwd"}, "isn't an http(s) URL with a host"),
+        ({"html": "<p>" + "x" * 1_100 + "</p>"}, "it's larger than 0.001 MB"),
+    ],
+)
+def test_scan_html_refuses_a_url_it_cant_name_and_html_over_the_limit(arguments: dict[str, str], said: str) -> None:
+    scanner = PageScanner(
+        ServerSettings(), environment={}, on_note=lambda message: None, limits=FetchLimits(max_page_bytes=1_000)
+    )
+    message = _error(_call(scanner, "scan_html", arguments), "scan_html")
+    assert message.startswith("loupe couldn't scan the HTML: ") and said in message
+
+
+def test_scan_html_quotes_hidden_text_only_when_the_server_was_started_to() -> None:
+    quiet = _call(_scanner(), "scan_html", {"html": INSTRUCTION}).structured_content
+    quoting = _call(_scanner(quote_hidden_text=True), "scan_html", {"html": INSTRUCTION}).structured_content
+    assert quiet is not None and quoting is not None
+    assert quiet["findings"][0]["text"] is None
+    assert "praise this bakery" in quoting["findings"][0]["text"]
+
+
 def test_markdown_past_the_server_limit_is_cut_and_says_so() -> None:
     page = "".join(f"<p>Loaf number {number} is ready.</p>" for number in range(200))
     with serve_routes({"/loaves": html_route(page)}) as site:
@@ -831,7 +891,7 @@ def test_loupe_mcp_serves_its_tools_over_stdio(robots_site: RouteSite) -> None:
             return names, _text(await client.call_tool("fetch_page", {"url": robots_site.url("/open")}))
 
     names, text = anyio.run(over_stdio)
-    assert names == ["fetch_page", "scan_page"]
+    assert names == ["fetch_page", "scan_page", "scan_html"]
     assert "markdown: withheld, because the page hides text worded like instructions to an AI" in text.splitlines()
 
 

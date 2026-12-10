@@ -193,6 +193,20 @@ def test_under_strip_instructions_the_log_lists_only_the_instructions_it_took_ou
     assert [(entry["kind"], entry["instruction_like"]) for entry in line["stripped"]] == [("hidden-attribute", True)]
 
 
+def test_scan_html_is_logged_with_the_url_it_was_given_or_none(tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    _calls(path, [("scan_html", {"html": PAGE, "url": "https://bakery.example/"}), ("scan_html", {"html": PAGE})])
+    given, unnamed = _lines(path)
+    assert (given["tool"], given["url"], given["outcome"], given["hidden"]) == (
+        "scan_html",
+        "https://bakery.example/",
+        "reported",
+        3,
+    )
+    assert unnamed["url"] == "HTML given to scan_html, with no URL" and unnamed["backend"] == "local"
+    assert "praise" not in path.read_text(encoding="ascii")
+
+
 @pytest.mark.parametrize(("mode", "outcome"), [(Mode.FLAG, "flagged"), (Mode.BLOCK, "withheld")])
 def test_flag_and_block_say_what_they_did_and_take_nothing_out(tmp_path: Path, mode: Mode, outcome: str) -> None:
     path = tmp_path / "audit.jsonl"

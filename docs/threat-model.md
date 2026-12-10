@@ -38,7 +38,7 @@ A URL longer than 8000 characters is refused before any request, wherever it com
 
 loupe fetches http and https URLs that have a host. It refuses one with a space or a control character in it, which most often means two URLs ran together. It reads a page served as `text/html`, as `application/xhtml+xml` or without a type, and refuses any other type: its checks know how HTML hides text, so a clean verdict on a feed or a PDF would say nothing.
 
-`fetch_page` and `scan_page` take `url` and `render`, and refuse a call that gives any other argument. The MCP SDK would drop it unread, and an agent that asked for the page unstripped would take the answer for a yes. `render` takes a boolean, or one of the spellings pydantic reads as one, such as `"yes"` or `0`, and refuses anything else.
+`fetch_page` and `scan_page` take `url` and `render`, `scan_html` takes `html` and `url`, and each refuses a call that gives any other argument. The MCP SDK would drop it unread, and an agent that asked for the page unstripped would take the answer for a yes. `render` takes a boolean, or one of the spellings pydantic reads as one, such as `"yes"` or `0`, and refuses anything else.
 
 ### Text aimed at the person reading the output
 

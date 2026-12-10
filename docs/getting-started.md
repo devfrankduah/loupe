@@ -75,7 +75,7 @@ It prints `1`, since the page hides instructions. A page with nothing like that 
 
 ## 4. Give an agent loupe
 
-Many agents get their tools through the Model Context Protocol, MCP. `loupe mcp` is an MCP server with two tools. `fetch_page` reads a page for the agent and hands it the markdown with the hidden text taken out, under a note saying what loupe found. `scan_page` gives the findings alone.
+Many agents get their tools through the Model Context Protocol, MCP. `loupe mcp` is an MCP server with three tools. `fetch_page` reads a page for the agent and hands it the markdown with the hidden text taken out, under a note saying what loupe found. `scan_page` gives the findings alone, and `scan_html` gives them for HTML the agent already has.
 
 To add it to [Claude Code](https://code.claude.com/docs/en/mcp), run these with `loupe-env` still active:
 

@@ -31,6 +31,8 @@ When the mode withholds the markdown, the note ends `[end of loupe's note]` and 
 
 `scan_page(url, render=false)` returns loupe's report on the page as structured data: the verdict, the counts, which scan ran and why (`scan_decision`, the header's `mode:` line), and each piece of hidden text's kind, how it was hidden, its element, the line its element starts on, its size, whether it's worded like an instruction and whether it reaches the markdown.
 
+`scan_html(html, url=null)` returns the same report on HTML the agent already has, such as a page another tool fetched. loupe reads the markup alone and fetches nothing, not the page itself and not its stylesheets or scripts, so `scan_page` finds more on a page it can reach. `url` is where the HTML came from, if the agent knows: its links resolve against it and the report and the audit log name it, and without one they say `HTML given to scan_html, with no URL`. HTML over the server's 10 MB page limit is refused, and its `scan_decision` says the scan was markup only and why.
+
 ## How the tools pick a scan
 
 A markup scan reads the HTML and applies the page's `<style>` blocks and up to five stylesheets linked from its own host for the simple ways CSS hides text, fetching those stylesheets under the same robots.txt, address and size rules as the page. It takes well under a second. A rendered scan loads the page's HTML in local Chromium, which applies every stylesheet and runs the page's scripts, and takes seconds to minutes. `--scan` picks between them for every call:
