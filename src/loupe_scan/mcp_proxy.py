@@ -23,18 +23,29 @@ Images, audio, links and binary resources pass through unread. Structured
 content is dropped, since loupe can't vouch for it, which is why the output
 schemas go too. With --audit-log, each call adds one line, as fetch_page's
 do, with "upstream" as its backend.
+
+ProxyLimits holds the upstream server to limits a call can't change. A
+result for a call that names a URL is kept for a while and handed back for
+the same call, read already, without calling the upstream again. Calls
+naming one host run one at a time, a set interval apart, so an agent can't
+have the upstream hammer a site. Calls past a set number a minute are
+refused, and a result larger than a set size, images included, is withheld.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 import shlex
-from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+import time
+from collections import Counter, OrderedDict, deque
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Protocol
+from urllib.parse import urlsplit
 
 import anyio
 from mcp import MCPError
@@ -46,10 +57,13 @@ from mcp.server.stdio import stdio_server
 from mcp.types import (
     CONNECTION_CLOSED,
     REQUEST_TIMEOUT,
+    AudioContent,
+    BlobResourceContents,
     CallToolRequestParams,
     CallToolResult,
     ContentBlock,
     EmbeddedResource,
+    ImageContent,
     ListToolsResult,
     PaginatedRequestParams,
     TextContent,
@@ -99,6 +113,160 @@ _BACKTICKS: Final[re.Pattern[str]] = re.compile(r"`+")
 # Worst first, for a call whose result has several blocks.
 _VERDICT_ORDER: Final[tuple[str, ...]] = ("hides-instructions", "hides-text", "not-scanned", "no-hidden-text")
 _OUTCOME_ORDER: Final[tuple[Outcome, ...]] = (Outcome.WITHHELD, Outcome.STRIPPED, Outcome.FLAGGED, Outcome.UNCHANGED)
+
+
+@dataclass(frozen=True)
+class ProxyLimits:
+    """What loupe holds the upstream server to, whatever a call asks."""
+
+    # How long a result for a call naming a URL is kept and handed back for the same call. 0 keeps none.
+    cache_seconds: float = 300.0
+    # The least time from the end of one call naming a host to the start of the next. Such calls also run one at a time.
+    host_interval_seconds: float = 1.0
+    # The most calls that go to the upstream server in any 60 seconds. Answers from the cache don't count.
+    calls_per_minute: int = 60
+    # The most a result may hold, its text and its binary content together, in bytes.
+    max_result_bytes: int = 10_000_000
+    # The most the cache holds, in bytes of results, oldest dropped first.
+    cache_bytes: int = 50_000_000
+
+    def __post_init__(self) -> None:
+        if self.cache_seconds < 0 or self.host_interval_seconds < 0:
+            raise ValueError("cache_seconds and host_interval_seconds can't be negative")
+        if self.calls_per_minute < 1 or self.max_result_bytes < 1 or self.cache_bytes < 0:
+            raise ValueError("calls_per_minute and max_result_bytes must be at least 1, and cache_bytes at least 0")
+
+
+def result_bytes(result: CallToolResult) -> int:
+    """How much a result holds: each text in UTF-8 and each binary content as the base64 it's sent in."""
+    total = 0
+    for block in result.content:
+        if isinstance(block, TextContent):
+            total += len(block.text.encode("utf-8", errors="surrogatepass"))
+        elif isinstance(block, (ImageContent, AudioContent)):
+            total += len(block.data)
+        elif isinstance(block, EmbeddedResource):
+            resource = block.resource
+            if isinstance(resource, TextResourceContents):
+                total += len(resource.text.encode("utf-8", errors="surrogatepass"))
+            elif isinstance(resource, BlobResourceContents):
+                total += len(resource.blob)
+    return total
+
+
+@dataclass
+class _Cached:
+    stored: float
+    result: CallToolResult
+    blocks: list[ReadBlock]
+    size: int
+
+
+@dataclass
+class CallGate:
+    """The limits in ProxyLimits, kept across the calls of one proxy. Its methods run on the server's event loop."""
+
+    limits: ProxyLimits
+    clock: Callable[[], float] = time.monotonic
+    _cache: OrderedDict[str, _Cached] = field(default_factory=OrderedDict)
+    _cached_bytes: int = 0
+    _started: deque[float] = field(default_factory=deque)
+    _host_locks: dict[str, anyio.Lock] = field(default_factory=dict)
+    _host_done: dict[str, float] = field(default_factory=dict)
+    _under_way: dict[str, anyio.Event] = field(default_factory=dict)
+
+    @staticmethod
+    def key(tool: str, arguments: Mapping[str, object]) -> str:
+        return json.dumps([tool, arguments], sort_keys=True, default=str)
+
+    @asynccontextmanager
+    async def first(self, key: str | None) -> AsyncIterator[_Cached | None]:
+        """Hold a call until no call the same as it is under way, then give it the result kept for it, if one is fresh.
+        Calls the same as this one wait until it's done, so the upstream isn't asked for one page twice at once."""
+        if key is None:
+            yield None
+            return
+        while (under_way := self._under_way.get(key)) is not None:
+            await under_way.wait()
+        hit = self.cached(key)
+        if hit is not None:
+            yield hit
+            return
+        done = anyio.Event()
+        self._under_way[key] = done
+        try:
+            yield None
+        finally:
+            del self._under_way[key]
+            done.set()
+
+    def cached(self, key: str) -> _Cached | None:
+        """A result kept for this call, if one is still fresh."""
+        entry = self._cache.get(key)
+        if entry is None:
+            return None
+        if self.clock() - entry.stored >= self.limits.cache_seconds:
+            self._drop(key)
+            return None
+        self._cache.move_to_end(key)
+        return entry
+
+    def keep(self, key: str, result: CallToolResult, blocks: list[ReadBlock]) -> None:
+        size = result_bytes(result)
+        if self.limits.cache_seconds <= 0 or size > self.limits.cache_bytes:
+            return
+        if key in self._cache:
+            self._drop(key)
+        self._cache[key] = _Cached(self.clock(), result, blocks, size)
+        self._cached_bytes += size
+        while self._cached_bytes > self.limits.cache_bytes:
+            self._drop(next(iter(self._cache)))
+
+    def _drop(self, key: str) -> None:
+        self._cached_bytes -= self._cache.pop(key).size
+
+    def refusal(self) -> str | None:
+        """Why the next call can't go to the upstream, or None after counting it as started."""
+        now = self.clock()
+        while self._started and now - self._started[0] >= 60:
+            self._started.popleft()
+        if len(self._started) >= self.limits.calls_per_minute:
+            wait = math.ceil(60 - (now - self._started[0]))
+            return (
+                f"it has made {self.limits.calls_per_minute} calls to the upstream server in the last minute, "
+                f"its limit; try again in {wait} second{'' if wait == 1 else 's'}"
+            )
+        self._started.append(now)
+        return None
+
+    @asynccontextmanager
+    async def politely(self, url: str | None) -> AsyncIterator[None]:
+        """Hold a call naming url until no other call to its host runs and the interval since the last has passed."""
+        host = None if url is None else urlsplit(url).hostname
+        if host is None:
+            yield
+            return
+        self._forget_idle_hosts()
+        lock = self._host_locks.setdefault(host, anyio.Lock())
+        async with lock:
+            done = self._host_done.get(host)
+            if done is not None:
+                remaining = self.limits.host_interval_seconds - (self.clock() - done)
+                if remaining > 0:
+                    await anyio.sleep(remaining)
+            try:
+                yield
+            finally:
+                self._host_done[host] = self.clock()
+
+    def _forget_idle_hosts(self) -> None:
+        """Drop each host whose interval has passed and that no call holds, so a proxy that runs for days keeps only
+        the hosts it called within one interval. A call waits for a host only while another holds it, as anyio's lock
+        passes straight to the next call waiting when it's released."""
+        now = self.clock()
+        for host, done in list(self._host_done.items()):
+            if now - done >= self.limits.host_interval_seconds and not self._host_locks[host].locked():
+                del self._host_locks[host], self._host_done[host]
 
 
 class Upstream(Protocol):
@@ -318,8 +486,10 @@ def audit_record(
     *,
     failed: bool = False,
     error: str | None = None,
+    cached: bool = False,
 ) -> dict[str, object]:
-    """One proxied call's line in the audit log, in fetch_page's format, adding up every block loupe read."""
+    """One proxied call's line in the audit log, in fetch_page's format, adding up every block loupe read. cached says
+    the result came from loupe's cache, without a call to the upstream."""
     reports = [block.report for block in blocks if block.report is not None]
     if failed:
         verdict, outcome = "not-scanned", "failed"
@@ -352,6 +522,7 @@ def audit_record(
             for entry in stripped_entries(block.report, block.outcome.value, settings.strip)
         ],
         "error": error,
+        "cached": cached,
     }
 
 
@@ -378,14 +549,34 @@ def build_proxy_server(
     audit: AuditLog | None,
     on_note: Callable[[str], None],
     redact: Callable[[str], str] = lambda text: text,
+    limits: ProxyLimits = ProxyLimits(),
+    clock: Callable[[], float] = time.monotonic,
 ) -> Server[Any]:
-    """An MCP server offering upstream's tools, with every text they hand back read by loupe first."""
+    """An MCP server offering upstream's tools, with every text they hand back read by loupe first, and the upstream
+    held to limits."""
+    gate = CallGate(limits, clock)
 
-    def record(tool: str, url: str | None, blocks: Sequence[ReadBlock], *, failed: bool, error: str | None) -> None:
+    def record(
+        tool: str,
+        url: str | None,
+        blocks: Sequence[ReadBlock],
+        *,
+        failed: bool,
+        error: str | None,
+        cached: bool = False,
+    ) -> None:
         if audit is None:
             return
-        line = audit_record(tool, None if url is None else redact(url), settings, blocks, failed=failed, error=error)
+        line = audit_record(
+            tool, None if url is None else redact(url), settings, blocks, failed=failed, error=error, cached=cached
+        )
         audit.write(line)
+
+    async def log_failure(tool: str, url: str | None, failure: str) -> None:
+        try:
+            await anyio.to_thread.run_sync(lambda: record(tool, url, [], failed=True, error=failure))
+        except AuditLogError as problem:
+            on_note(str(problem))
 
     # The context's type, as the SDK's own handlers have it.
     async def list_tools(
@@ -399,30 +590,54 @@ def build_proxy_server(
     async def call_tool(context: ServerRequestContext[Any, Any], params: CallToolRequestParams) -> CallToolResult:
         arguments: dict[str, Any] = dict(params.arguments or {})
         url = call_url(arguments)
-        failure: str | None = None
-        try:
-            result = await upstream.call_tool(params.name, arguments)
-        except MCPError as refusal:
-            if refusal.code == REQUEST_TIMEOUT:
-                failure = f"the upstream server didn't answer within {UPSTREAM_TIMEOUT_SECONDS:.0f} seconds"
-            elif refusal.code == CONNECTION_CLOSED:
-                failure = "the upstream server stopped answering"
-            else:
-                # The upstream's own message, which loupe reads like any other text it hands back.
-                result = _failure(refusal.message)
-        if failure is not None:
+        # Only a call naming a page is kept: one that names none, such as a status check, may answer differently.
+        key = None if url is None else CallGate.key(params.name, arguments)
+        async with gate.first(key) as hit:
+            if hit is None:
+                return await call_upstream(params.name, arguments, url, key)
             try:
-                await anyio.to_thread.run_sync(lambda: record(params.name, url, [], failed=True, error=failure))
+                await anyio.to_thread.run_sync(
+                    lambda: record(params.name, url, hit.blocks, failed=False, error=None, cached=True)
+                )
             except AuditLogError as problem:
                 on_note(str(problem))
-            return _failure(f"loupe couldn't call {params.name}: {failure}")
+                return _failure(f"{problem}, so loupe isn't answering this call")
+            return hit.result
+
+    async def call_upstream(tool: str, arguments: dict[str, Any], url: str | None, key: str | None) -> CallToolResult:
+        refused = gate.refusal()
+        if refused is not None:
+            await log_failure(tool, url, refused)
+            return _failure(f"loupe didn't call {tool}: {refused}")
+        failure: str | None = None
+        async with gate.politely(url):
+            try:
+                result = await upstream.call_tool(tool, arguments)
+            except MCPError as refusal:
+                if refusal.code == REQUEST_TIMEOUT:
+                    failure = f"the upstream server didn't answer within {UPSTREAM_TIMEOUT_SECONDS:.0f} seconds"
+                elif refusal.code == CONNECTION_CLOSED:
+                    failure = "the upstream server stopped answering"
+                else:
+                    # The upstream's own message, which loupe reads like any other text it hands back.
+                    result = _failure(refusal.message)
+        if failure is not None:
+            await log_failure(tool, url, failure)
+            return _failure(f"loupe couldn't call {tool}: {failure}")
+        size = result_bytes(result)
+        if size > limits.max_result_bytes:
+            withheld = f"its result was {size:,} bytes, over loupe's limit of {limits.max_result_bytes:,}"
+            await log_failure(tool, url, withheld)
+            return _failure(f"loupe withheld {tool}'s result: {withheld}")
         read, blocks = await anyio.to_thread.run_sync(lambda: read_result(result, arguments, settings))
         reported = "the upstream tool reported an error" if result.is_error else None
         try:
-            await anyio.to_thread.run_sync(lambda: record(params.name, url, blocks, failed=False, error=reported))
+            await anyio.to_thread.run_sync(lambda: record(tool, url, blocks, failed=False, error=reported))
         except AuditLogError as problem:
             on_note(str(problem))
             return _failure(f"{problem}, so loupe isn't answering this call")
+        if key is not None and not result.is_error:
+            gate.keep(key, read, blocks)
         return read
 
     return Server(
@@ -463,6 +678,7 @@ def run_proxy(
     audit_path: Path | None,
     on_note: Callable[[str], None],
     redact: Callable[[str], str],
+    limits: ProxyLimits = ProxyLimits(),
 ) -> int:
     """Serve the upstream server's tools over stdio, through loupe, until the client goes."""
     try:
@@ -476,7 +692,7 @@ def run_proxy(
     async def serve() -> None:
         nonlocal serving
         async with Client(parameters, read_timeout_seconds=UPSTREAM_TIMEOUT_SECONDS) as upstream:
-            server = build_proxy_server(upstream, settings, audit=audit, on_note=on_note, redact=redact)
+            server = build_proxy_server(upstream, settings, audit=audit, on_note=on_note, redact=redact, limits=limits)
             logging = "" if audit_path is None else f", logging each call to {audit_path}"
             on_note(
                 f"serving the tools of the upstream server, {program}, over stdio: {settings.mode.value} mode, "

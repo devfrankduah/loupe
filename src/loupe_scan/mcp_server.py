@@ -913,7 +913,28 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _seconds(value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {value!r}") from None
+    if not number >= 0 or number == float("inf"):
+        raise argparse.ArgumentTypeError("must be 0 or more")
+    return number
+
+
+def _megabytes(value: str) -> int:
+    number = _seconds(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be more than 0")
+    return max(1, round(number * 1_000_000))
+
+
 def _build_parser() -> argparse.ArgumentParser:
+    # Imported here, as it imports this module.
+    from loupe_scan.mcp_proxy import ProxyLimits
+
+    defaults = ProxyLimits()
     parser = argparse.ArgumentParser(
         prog="loupe mcp",
         description=(
@@ -1019,9 +1040,56 @@ def _build_parser() -> argparse.ArgumentParser:
             "--max-characters and --audit-log"
         ),
     )
+    proxy = parser.add_argument_group(
+        "with --upstream", "limits loupe holds the upstream server to, whatever a call asks"
+    )
+    proxy.add_argument(
+        "--cache-seconds",
+        type=_seconds,
+        default=defaults.cache_seconds,
+        metavar="N",
+        help=(
+            "keep a result for a call naming a URL for N seconds, and hand it back for the same call without calling "
+            f"the upstream again; 0 keeps none (default: {defaults.cache_seconds:g})"
+        ),
+    )
+    proxy.add_argument(
+        "--host-interval",
+        type=_seconds,
+        default=defaults.host_interval_seconds,
+        metavar="SECONDS",
+        help=(
+            "run calls naming one host one at a time, at least SECONDS apart "
+            f"(default: {defaults.host_interval_seconds:g})"
+        ),
+    )
+    proxy.add_argument(
+        "--calls-per-minute",
+        type=_positive_int,
+        default=defaults.calls_per_minute,
+        metavar="N",
+        help=f"refuse calls past N to the upstream in any minute (default: {defaults.calls_per_minute})",
+    )
+    proxy.add_argument(
+        "--max-result-mb",
+        type=_megabytes,
+        default=defaults.max_result_bytes,
+        metavar="MB",
+        help=(
+            "withhold a result holding more than MB megabytes, images included "
+            f"(default: {defaults.max_result_bytes / 1_000_000:g})"
+        ),
+    )
     return parser
 
 
+# What only matters with --upstream, by its attribute on the parsed arguments.
+_PROXY_OPTIONS: Final[tuple[tuple[str, str], ...]] = (
+    ("--cache-seconds", "cache_seconds"),
+    ("--host-interval", "host_interval"),
+    ("--calls-per-minute", "calls_per_minute"),
+    ("--max-result-mb", "max_result_mb"),
+)
 # What only matters when loupe fetches the page itself, with the value that leaves each unset.
 _FETCHING_OPTIONS: Final[tuple[tuple[str, str, object], ...]] = (
     ("--scan", "scan", ScanChoice.AUTO),
@@ -1048,7 +1116,8 @@ def _strip_policy(given: StripPolicy | None, config: Path | None) -> StripPolicy
 
 
 def main(argv: Sequence[str]) -> int:
-    arguments = _build_parser().parse_args(argv)
+    parser = _build_parser()
+    arguments = parser.parse_args(argv)
     try:
         strip = _strip_policy(arguments.strip, arguments.config)
     except ConfigError as error:
@@ -1068,9 +1137,14 @@ def main(argv: Sequence[str]) -> int:
         given = [option for option, name, unset in _FETCHING_OPTIONS if getattr(arguments, name) != unset]
         if given:
             _note(
-                "--upstream takes --mode, --strip, --config, --max-characters and --audit-log only, "
+                "--upstream takes --mode, --strip, --config, --max-characters, --audit-log and its own limits only, "
                 f"not {', '.join(given)}"
             )
+            return EXIT_SETUP_FAILED
+    else:
+        limited = [option for option, name in _PROXY_OPTIONS if getattr(arguments, name) != parser.get_default(name)]
+        if limited:
+            _note(f"{', '.join(limited)} only apply with --upstream, as loupe's own fetch has limits of its own")
             return EXIT_SETUP_FAILED
     audit: AuditLog | None = None
     if arguments.audit_log is not None:
@@ -1082,7 +1156,7 @@ def main(argv: Sequence[str]) -> int:
     try:
         if arguments.upstream is not None:
             # Imported here, as it imports this module.
-            from loupe_scan.mcp_proxy import run_proxy
+            from loupe_scan.mcp_proxy import ProxyLimits, run_proxy
 
             return run_proxy(
                 arguments.upstream,
@@ -1092,6 +1166,14 @@ def main(argv: Sequence[str]) -> int:
                 audit_path=arguments.audit_log,
                 on_note=_note,
                 redact=endpoint_redactor(os.environ),
+                limits=ProxyLimits(
+                    cache_seconds=arguments.cache_seconds,
+                    host_interval_seconds=arguments.host_interval,
+                    calls_per_minute=arguments.calls_per_minute,
+                    max_result_bytes=arguments.max_result_mb,
+                    # Room for several of the largest results.
+                    cache_bytes=max(ProxyLimits().cache_bytes, 5 * arguments.max_result_mb),
+                ),
             )
         try:
             scanner = PageScanner(settings, environment=os.environ, on_note=_note, audit=audit)

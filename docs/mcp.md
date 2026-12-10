@@ -117,7 +117,7 @@ Start the server with `--audit-log PATH` and it adds a line to PATH for every to
 loupe mcp --audit-log ~/loupe-audit.jsonl
 ```
 
-Each line is one JSON object. It holds the time in UTC, the tool, the URL, the backend, the mode, the strip policy, which scan ran and why, a verdict, what `fetch_page` did with the markdown, how many pieces of hidden text loupe found by technique, and where each piece it took out was: its kind, element, line in the HTML, how it was hidden, which scan found it, its length, and whether it was worded like an instruction. A call that failed gets a line too, with loupe's own message. The verdict is one of `hides-instructions`, `hides-text`, `no-hidden-text`, `not-scanned` and, for a result through `--upstream` with no text in it, `no-text`, and the outcome one of `stripped`, `unchanged`, `flagged`, `withheld`, `reported` (for `scan_page`) and `failed`.
+Each line is one JSON object. It holds the time in UTC, the tool, the URL, the backend, the mode, the strip policy, which scan ran and why, a verdict, what `fetch_page` did with the markdown, how many pieces of hidden text loupe found by technique, and where each piece it took out was: its kind, element, line in the HTML, how it was hidden, which scan found it, its length, and whether it was worded like an instruction. A call that failed gets a line too, with loupe's own message, and a line for a call through `--upstream` says whether loupe answered it from its cache. The verdict is one of `hides-instructions`, `hides-text`, `no-hidden-text`, `not-scanned` and, for a result through `--upstream` with no text in it, `no-text`, and the outcome one of `stripped`, `unchanged`, `flagged`, `withheld`, `reported` (for `scan_page`) and `failed`.
 
 The log never holds hidden text, the page's markdown, or anything else the page wrote, apart from its URL, which is kept with any user name and password in it replaced by `[credentials]` and is cut to 8,000 characters. Its lines are ASCII, so nothing a URL holds can break one in two.
 
@@ -161,7 +161,16 @@ How loupe reads a result:
 - A text longer than 10,000,000 characters is withheld unread.
 - When the upstream reports an error, its message is read like any other text and the result stays an error. When it doesn't answer a call within five minutes, or stops, the call fails with loupe's own message.
 
-Every scan is a markup scan, since loupe doesn't fetch the page again to render it. Text hidden by scripts, or covered by other elements, isn't found, and the note says the upstream server fetched the page. `--upstream` takes `--mode`, `--strip`, `--config`, `--max-characters` and `--audit-log`, and refuses the options that only matter when loupe fetches pages itself. With `--audit-log`, each call gets one line, with `upstream` as its backend and its counts added up over every text in the result, and `loupe log summary` reads it with the rest.
+Every scan is a markup scan, since loupe doesn't fetch the page again to render it. Text hidden by scripts, or covered by other elements, isn't found, and the note says the upstream server fetched the page. `--upstream` takes `--mode`, `--strip`, `--config`, `--max-characters`, `--audit-log` and the limits below, and refuses the options that only matter when loupe fetches pages itself. With `--audit-log`, each call gets one line, with `upstream` as its backend and its counts added up over every text in the result, and `loupe log summary` reads it with the rest.
+
+loupe holds the upstream to limits of its own, whatever a call asks. A call names a page when its `url` argument, or else another of its arguments, is a web address.
+
+- A call that names a page is answered from loupe's cache for 300 seconds, so asking for the same page with the same arguments again doesn't reach the upstream, or whatever the upstream pays for. When the same call arrives twice at once, the second waits for the first and gets its answer. A call that names no page, such as a status check, is never kept, and neither is a result the upstream reported as an error. The cache holds up to 50 MB of results and drops the oldest first. `--cache-seconds N` changes how long a result is kept, and 0 keeps none.
+- Calls that name one host run one at a time, with at least a second between the end of one and the start of the next. Calls to other hosts don't wait. `--host-interval SECONDS` changes the gap.
+- At most 60 calls a minute go to the upstream. loupe refuses the rest, saying how many seconds until another can go, and answers from the cache don't count. `--calls-per-minute N` changes the limit.
+- A result over 10 MB, its text and its images together, is withheld, and the call fails with its size. `--max-result-mb MB` changes the limit, and the cache grows to hold five such results if 50 MB wouldn't.
+
+A refused or withheld call gets an audit line with the outcome `failed` and loupe's message, and a call answered from the cache gets a line like its first answer's, with `cached` set to `true`. Each server keeps its own limits, so two servers in front of one upstream don't share them. Without `--upstream`, these options are refused, since `fetch_page` has the limits above.
 
 loupe's tests run all of this against a stand-in upstream on the same machine. Bright Data's own server hasn't been run through it yet.
 

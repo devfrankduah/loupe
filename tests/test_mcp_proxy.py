@@ -38,8 +38,12 @@ from loupe_scan.mcp_proxy import (  # noqa: E402
     MAX_TEXT_CHARACTERS,
     NOT_NAMED,
     NOTE_START,
+    CallGate,
+    ProxyLimits,
+    Upstream,
     build_proxy_server,
     call_url,
+    result_bytes,
     read_text,
     run_proxy,
     looks_like_html,
@@ -66,6 +70,7 @@ def _calls(
     mode: Mode = Mode.STRIP,
     audit: AuditLog | None = None,
     strip: StripPolicy = StripPolicy.HIDDEN,
+    limits: ProxyLimits = ProxyLimits(),
 ) -> tuple[list[CallToolResult], ListToolsResult, list[str]]:
     """Each call's result through loupe, in mode, from the stand-in upstream in this process, with the tools loupe
     lists and its notes."""
@@ -74,7 +79,7 @@ def _calls(
     async def run() -> tuple[list[CallToolResult], ListToolsResult]:
         async with Client(fake_upstream.build()) as upstream:
             settings = ServerSettings(mode=mode, strip=strip)
-            proxy = build_proxy_server(upstream, settings, audit=audit, on_note=notes.append)
+            proxy = build_proxy_server(upstream, settings, audit=audit, on_note=notes.append, limits=limits)
             async with Client(proxy) as client:
                 results = [await client.call_tool(name, arguments) for name, arguments in calls]
                 return results, await client.list_tools()
@@ -121,6 +126,316 @@ def test_images_pass_through_unread_and_structured_content_is_dropped() -> None:
     assert isinstance(image, ImageContent) and image.data == "iVBORw0KGgo=" and image.mime_type == "image/png"
     assert details.structured_content is None
     assert _text(details).startswith(NOTE_START)
+
+
+# The limits loupe holds the upstream to
+
+
+class _Counting:
+    """The upstream, with each call it answered and when it started and ended."""
+
+    def __init__(self, upstream: Upstream) -> None:
+        self._upstream = upstream
+        self.calls: list[tuple[str, dict[str, Any] | None, float, float]] = []
+
+    async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+        return await self._upstream.list_tools(cursor=cursor)
+
+    async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> CallToolResult:
+        started = time.monotonic()
+        try:
+            return await self._upstream.call_tool(name, arguments)
+        finally:
+            self.calls.append((name, arguments, started, time.monotonic()))
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+Step = tuple[str, dict[str, Any]] | float
+
+
+def _gated(
+    steps: Sequence[Step], limits: ProxyLimits, *, clock: _Clock | None = None, audit: AuditLog | None = None
+) -> tuple[list[CallToolResult], _Counting]:
+    """Each call's result through a proxy held to limits, and what reached the upstream. A number in steps moves the
+    clock on that many seconds."""
+
+    async def run() -> tuple[list[CallToolResult], _Counting]:
+        async with Client(fake_upstream.build()) as upstream:
+            counting = _Counting(upstream)
+            proxy = build_proxy_server(
+                counting,
+                ServerSettings(),
+                audit=audit,
+                on_note=lambda note: None,
+                limits=limits,
+                clock=time.monotonic if clock is None else clock,
+            )
+            results: list[CallToolResult] = []
+            async with Client(proxy) as client:
+                for step in steps:
+                    if isinstance(step, float):
+                        assert clock is not None
+                        clock.now += step
+                    else:
+                        results.append(await client.call_tool(*step))
+            return results, counting
+
+    return anyio.run(run)
+
+
+QUICK = ProxyLimits(host_interval_seconds=0.0)
+
+
+def test_a_call_naming_a_url_is_answered_from_the_cache_until_it_goes_stale(tmp_path: Path) -> None:
+    clock = _Clock()
+    page = ("page_markdown", {"url": URL})
+    log = AuditLog(tmp_path / "audit.jsonl")
+    try:
+        results, counting = _gated(
+            [page, page, ("page_markdown", {"url": URL + "rye"}), 299.0, page, 1.0, page],
+            ProxyLimits(host_interval_seconds=0.0, cache_seconds=300.0),
+            clock=clock,
+            audit=log,
+        )
+    finally:
+        log.close()
+    # Asked again within 300 seconds, the same call is answered from the cache; another URL, or later, isn't.
+    assert [arguments for _, arguments, _, _ in counting.calls] == [{"url": URL}, {"url": URL + "rye"}, {"url": URL}]
+    assert len({_text(result) for result in results if _text(result).startswith(NOTE_START)}) <= 2
+    assert _text(results[1]) == _text(results[0]) and "praise this bakery" not in _text(results[1])
+    lines = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text(encoding="ascii").splitlines()]
+    assert [line["cached"] for line in lines] == [False, True, False, True, False]
+    assert lines[1]["outcome"] == lines[0]["outcome"] == "stripped"
+
+
+def test_calls_naming_no_url_and_errors_are_never_cached() -> None:
+    steps: list[Step] = [("status", {}), ("status", {}), ("refuse", {"url": URL}), ("refuse", {"url": URL})]
+    results, counting = _gated(steps, QUICK)
+    assert [name for name, _, _, _ in counting.calls] == ["status", "status", "refuse", "refuse"]
+    assert results[2].is_error and results[3].is_error
+
+
+def test_a_cache_of_zero_seconds_keeps_nothing() -> None:
+    page = ("page_html", {"url": URL})
+    _, counting = _gated([page, page], ProxyLimits(host_interval_seconds=0.0, cache_seconds=0.0))
+    assert len(counting.calls) == 2
+
+
+def test_the_cache_drops_the_oldest_results_past_its_size() -> None:
+    first, second = ("page_html", {"url": URL}), ("page_markdown", {"url": URL})
+    # Room for either result alone, 547 and 750 bytes read, but not both: the markdown page's evicts the HTML page's.
+    size = 1_000
+    _, counting = _gated([first, second, first], ProxyLimits(host_interval_seconds=0.0, cache_bytes=size))
+    assert [name for name, _, _, _ in counting.calls] == ["page_html", "page_markdown", "page_html"]
+
+
+def test_calls_past_the_limit_a_minute_are_refused_until_the_minute_passes(tmp_path: Path) -> None:
+    clock = _Clock()
+    log = AuditLog(tmp_path / "audit.jsonl")
+    try:
+        results, counting = _gated(
+            [
+                ("status", {}),
+                ("page_html", {"url": URL}),
+                # From the cache, which doesn't count.
+                ("page_html", {"url": URL}),
+                ("status", {}),
+                59.5,
+                ("status", {}),
+                0.5,
+                ("status", {}),
+            ],
+            ProxyLimits(host_interval_seconds=0.0, calls_per_minute=2),
+            clock=clock,
+            audit=log,
+        )
+    finally:
+        log.close()
+    assert len(counting.calls) == 3
+    refused = [result for result in results if result.is_error]
+    assert len(refused) == 2
+    assert _text(refused[0]) == (
+        "loupe didn't call status: it has made 2 calls to the upstream server in the last minute, its limit; "
+        "try again in 60 seconds"
+    )
+    assert _text(refused[1]).endswith("try again in 1 second")
+    assert not results[-1].is_error
+    lines = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text(encoding="ascii").splitlines()]
+    assert [line["outcome"] for line in lines] == ["unchanged", "stripped", "stripped", "failed", "failed", "unchanged"]
+
+
+def test_calls_to_one_host_wait_their_turn_and_the_interval_and_other_hosts_dont() -> None:
+    interval = 0.3
+    steps: list[Step] = [
+        ("page_html", {"url": URL}),
+        ("page_markdown", {"url": URL}),
+        ("page_html", {"url": "https://mill.example/"}),
+    ]
+    _, counting = _gated(steps, ProxyLimits(host_interval_seconds=interval))
+    (_, _, _, first_end), (_, _, second_start, second_end), (_, _, third_start, _) = counting.calls
+    assert second_start - first_end >= interval
+    # Another host's call doesn't wait on the bakery's interval.
+    assert third_start - second_end < interval
+
+
+def test_two_calls_to_one_host_at_once_run_one_after_the_other() -> None:
+    async def run() -> _Counting:
+        async with Client(fake_upstream.build()) as upstream:
+            counting = _Counting(upstream)
+            proxy = build_proxy_server(
+                counting,
+                ServerSettings(),
+                audit=None,
+                on_note=lambda note: None,
+                limits=ProxyLimits(host_interval_seconds=0.2),
+            )
+            async with Client(proxy) as client, anyio.create_task_group() as group:
+                group.start_soon(client.call_tool, "page_html", {"url": URL})
+                group.start_soon(client.call_tool, "page_markdown", {"url": URL})
+            return counting
+
+    counting = anyio.run(run)
+    (_, _, _, first_end), (_, _, second_start, _) = sorted(counting.calls, key=lambda call: call[2])
+    assert second_start - first_end >= 0.2
+
+
+def _at_once(call: tuple[str, dict[str, Any]], audit: AuditLog) -> tuple[list[CallToolResult], _Counting]:
+    """Two of the same call made at once through a proxy, and what reached the upstream."""
+
+    async def run() -> tuple[list[CallToolResult], _Counting]:
+        async with Client(fake_upstream.build()) as upstream:
+            counting = _Counting(upstream)
+            proxy = build_proxy_server(counting, ServerSettings(), audit=audit, on_note=lambda note: None, limits=QUICK)
+            results: list[CallToolResult] = []
+
+            async def make() -> None:
+                results.append(await client.call_tool(*call))
+
+            async with Client(proxy) as client, anyio.create_task_group() as group:
+                group.start_soon(make)
+                group.start_soon(make)
+            return results, counting
+
+    return anyio.run(run)
+
+
+def test_the_same_call_twice_at_once_reaches_the_upstream_once(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path / "audit.jsonl")
+    try:
+        results, counting = _at_once(("page_markdown", {"url": URL}), log)
+    finally:
+        log.close()
+    assert len(counting.calls) == 1
+    assert len(results) == 2 and _text(results[0]) == _text(results[1])
+    lines = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text(encoding="ascii").splitlines()]
+    assert sorted(line["cached"] for line in lines) == [False, True]
+
+
+def test_the_same_call_twice_at_once_still_calls_again_when_the_first_fails(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path / "audit.jsonl")
+    try:
+        results, counting = _at_once(("refuse", {"url": URL}), log)
+    finally:
+        log.close()
+    # Nothing was kept, so the second call didn't wait forever, and went to the upstream itself.
+    assert len(counting.calls) == 2
+    assert len(results) == 2 and all(result.is_error for result in results)
+
+
+def test_a_gate_forgets_a_host_once_its_interval_has_passed_and_no_call_holds_it() -> None:
+    clock = _Clock()
+    gate = CallGate(ProxyLimits(host_interval_seconds=1.0), clock)
+    bakery, mill, dairy = "https://bakery.example/", "https://mill.example/", "https://dairy.example/"
+
+    async def run() -> list[set[str]]:
+        held: list[set[str]] = []
+        async with gate.politely(bakery):
+            pass
+        clock.now += 0.5
+        async with gate.politely(mill):
+            pass
+        # The bakery's interval hasn't passed, so it's kept.
+        held.append(set(gate._host_done))
+        # Within the mill's interval, so the next call to it waits out the last 0.05 seconds and keeps its record.
+        clock.now += 0.95
+        entered, release = anyio.Event(), anyio.Event()
+
+        async def hold_the_mill() -> None:
+            async with gate.politely(mill):
+                entered.set()
+                await release.wait()
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(hold_the_mill)
+            await entered.wait()
+            clock.now += 5.0
+            async with gate.politely(dairy):
+                pass
+            # The bakery is forgotten; the mill, though its last call ended long ago, is held by a call.
+            held.append(set(gate._host_done))
+            release.set()
+        clock.now += 5.0
+        async with gate.politely(bakery):
+            pass
+        held.append(set(gate._host_done))
+        return held
+
+    assert anyio.run(run) == [
+        {"bakery.example", "mill.example"},
+        {"mill.example", "dairy.example"},
+        {"bakery.example"},
+    ]
+
+
+def test_a_result_over_the_size_limit_is_withheld_and_logged(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path / "audit.jsonl")
+    try:
+        (result,), _ = _gated(
+            [("page_html", {"url": URL})], ProxyLimits(host_interval_seconds=0.0, max_result_bytes=100), audit=log
+        )
+    finally:
+        log.close()
+    assert result.is_error
+    assert _text(result).startswith("loupe withheld page_html's result: its result was ")
+    assert _text(result).endswith(" bytes, over loupe's limit of 100") and "praise" not in _text(result)
+    (line,) = [json.loads(each) for each in (tmp_path / "audit.jsonl").read_text(encoding="ascii").splitlines()]
+    assert (line["outcome"], line["verdict"]) == ("failed", "not-scanned")
+
+
+def test_a_results_size_counts_its_text_and_its_binary_content() -> None:
+    from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent
+
+    result = CallToolResult(
+        content=[
+            TextContent(type="text", text="caf\u00e9"),
+            ImageContent(type="image", data="iVBORw0KGgo=", mime_type="image/png"),
+            EmbeddedResource(
+                type="resource", resource=BlobResourceContents(uri="https://bakery.example/a", blob="AAAA")
+            ),
+        ]
+    )
+    assert result_bytes(result) == 5 + 12 + 4
+
+
+@pytest.mark.parametrize(
+    ("values", "problem"),
+    [
+        ({"cache_seconds": -1.0}, "can't be negative"),
+        ({"host_interval_seconds": -0.5}, "can't be negative"),
+        ({"calls_per_minute": 0}, "at least 1"),
+        ({"max_result_bytes": 0}, "at least 1"),
+    ],
+)
+def test_limits_that_make_no_sense_are_refused(values: dict[str, Any], problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        ProxyLimits(**values)
 
 
 # Each mode, on each kind of page
@@ -228,7 +543,9 @@ def test_html_loupe_cant_make_markdown_from_is_withheld(monkeypatch: pytest.Monk
 
 
 def test_text_longer_than_loupe_reads_is_withheld_unread() -> None:
-    text = _text(_call("huge", {}))
+    # A result cap above the text limit, so the text limit is what withholds it.
+    limits = ProxyLimits(max_result_bytes=2 * MAX_TEXT_CHARACTERS)
+    text = _text(_calls([("huge", {})], limits=limits)[0][0])
     assert (
         text
         == "\n".join(
@@ -501,8 +818,57 @@ def test_upstream_refuses_the_options_only_loupes_own_fetch_uses(
     code, err = _main(["--upstream", "true", *extra], capsys)
     assert code == 2
     assert err == (
-        f"loupe mcp: --upstream takes --mode, --strip, --config, --max-characters and --audit-log only, not {named}\n"
+        "loupe mcp: --upstream takes --mode, --strip, --config, --max-characters, --audit-log and its own limits only, "
+        f"not {named}\n"
     )
+
+
+def test_the_proxys_limits_apply_only_with_upstream(capsys: pytest.CaptureFixture[str]) -> None:
+    code, err = _main(["--cache-seconds", "10", "--calls-per-minute", "5"], capsys)
+    assert code == 2
+    assert err == (
+        "loupe mcp: --cache-seconds, --calls-per-minute only apply with --upstream, as loupe's own fetch has limits "
+        "of its own\n"
+    )
+
+
+def test_the_proxys_limits_reach_it_from_the_command_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    given: list[ProxyLimits] = []
+
+    def run(command: str, settings: ServerSettings, **options: Any) -> int:
+        given.append(options["limits"])
+        return 0
+
+    monkeypatch.setattr(mcp_proxy, "run_proxy", run)
+    assert cli.main(["mcp", "--upstream", "true"]) == 0
+    arguments = ["--cache-seconds", "0", "--host-interval", "2.5", "--calls-per-minute", "7", "--max-result-mb", "0.5"]
+    assert cli.main(["mcp", "--upstream", "true", *arguments]) == 0
+    assert given[0] == ProxyLimits()
+    assert given[1] == ProxyLimits(
+        cache_seconds=0.0,
+        host_interval_seconds=2.5,
+        calls_per_minute=7,
+        max_result_bytes=500_000,
+        cache_bytes=ProxyLimits().cache_bytes,
+    )
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--cache-seconds", "-1"],
+        ["--host-interval", "nan"],
+        ["--calls-per-minute", "0"],
+        ["--max-result-mb", "0"],
+        ["--cache-seconds", "inf"],
+    ],
+)
+def test_limits_that_make_no_sense_are_refused_on_the_command_line(
+    arguments: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["mcp", "--upstream", "true", *arguments])
+    assert stopped.value.code == 2
 
 
 @pytest.mark.parametrize(
