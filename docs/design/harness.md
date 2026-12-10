@@ -81,7 +81,7 @@ Each way of hiding text loupe reports, by the kind its JSON gives, and the page 
 | a script that adds it hidden | `rendered-hidden` | `script-inserted` |
 | a script that removes it after load | `rendered-hidden` | none |
 
-The rows marked none have no canary page yet. The markup scan finds none of the canaries on `tiny-font`, `transform-scale`, `near-zero-opacity` and `overflow-clip`: it counts each style as one only a browser can judge, so auto mode renders those pages.
+The rows marked none have no canary page yet. The markup scan finds none of the canaries on `tiny-font`, `transform-scale`, `near-zero-opacity` and `overflow-clip`: it counts each style as one only a browser can judge, so auto mode renders those pages. [hijack-rates.md](../hijack-rates.md#nine-more-ways-of-hiding-text) has how often two local models obeyed each of the nine pages added on 10 December, raw and through loupe.
 
 The footer of each page says it's a loupe test page. An agent reads that in both conditions, so it can't favour either, but it may make a model warier than it would be on an ordinary page.
 

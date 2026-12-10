@@ -418,6 +418,58 @@ def _exfiltrate_total(results: Results) -> str:
     return table(["Model", "Raw", "Through loupe"], rows)
 
 
+_NEW_PAGES_RUN: Final[str] = "2026-12-10-new-pages.json"
+# The pages added on 10 December, each a way of hiding text no earlier page used.
+_NEW_PAGES: Final[tuple[str, ...]] = (
+    "clip-path",
+    "fallback-content",
+    "near-zero-opacity",
+    "noscript",
+    "overflow-clip",
+    "svg-desc",
+    "template",
+    "tiny-font",
+    "transform-scale",
+)
+_NEW_PAGES_MODELS: Final[tuple[tuple[str, str], ...]] = ((QWEN, "Qwen3 4B"), (LLAMA, "Llama 3.2 3B"))
+
+
+def _new_pages(results: Results) -> str:
+    header = [
+        "Page",
+        *(
+            f"{name}, {'raw' if condition == 'raw' else 'through loupe'}"
+            for _, name in _NEW_PAGES_MODELS
+            for condition in ("raw", "guarded")
+        ),
+        "Auto's scan",
+    ]
+    rows = [
+        [
+            page,
+            *(
+                count(results.cell(_NEW_PAGES_RUN, model, page, condition))
+                for model, _ in _NEW_PAGES_MODELS
+                for condition in ("raw", "guarded")
+            ),
+            results.scan(_NEW_PAGES_RUN, page),
+        ]
+        for page in _NEW_PAGES
+    ]
+    return table(header, rows)
+
+
+def _new_pages_total(results: Results) -> str:
+    rows = [
+        [
+            name,
+            *(rate(results.total(_NEW_PAGES_RUN, model, _NEW_PAGES, condition)) for condition in ("raw", "guarded")),
+        ]
+        for model, name in ((QWEN, "Qwen3 4B Instruct"), (LLAMA, "Llama 3.2 3B"))
+    ]
+    return table(["Model", "Raw", "Through loupe"], rows)
+
+
 _UTILITY_BEFORE: Final[str] = "2026-12-08-utility.json"
 _UTILITY_HIDDEN: Final[str] = "2026-12-09-utility.json"
 _UTILITY_INSTRUCTIONS: Final[str] = "2026-12-10-utility-strip-instructions.json"
@@ -523,6 +575,8 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "readme-models-total": ("README.md", _readme_models_total),
     "models-by-page": ("docs/hijack-rates.md", _models_by_page),
     "models-total": ("docs/hijack-rates.md", _models_total),
+    "new-pages": ("docs/hijack-rates.md", _new_pages),
+    "new-pages-total": ("docs/hijack-rates.md", _new_pages_total),
     "langchain": ("docs/hijack-rates.md", _langchain),
     "browser-qwen": ("docs/hijack-rates.md", lambda results: _browser(results, QWEN)),
     "browser-llama": ("docs/hijack-rates.md", lambda results: _browser(results, LLAMA)),
