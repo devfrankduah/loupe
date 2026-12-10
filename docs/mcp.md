@@ -67,7 +67,15 @@ Whoever starts the server picks what `fetch_page` does with hidden text, and eve
 - `--mode flag` returns the markdown unchanged, with the header saying how much hidden text reached it. The model reads the hidden text, so use it only when you want the page as it is.
 - `--mode block` withholds the whole page when any hidden text is worded like an instruction to an AI, and strips any other page as strip mode does.
 
-loupe decides whether text is worded like an instruction from a short list of phrases, so plenty of manipulative text passes as not instruction-like. Strip mode takes out all the hidden text it finds, whatever the list says.
+loupe decides whether text is worded like an instruction from a short list of phrases, so plenty of manipulative text passes as not instruction-like. Strip mode takes out all the hidden text it finds, whatever the list says, unless the server was started with `--strip instructions`.
+
+## Strip policies
+
+`--strip` picks which hidden text strip and block modes take out. `--strip hidden`, the default, takes out every piece, as above. `--strip instructions` takes out only the pieces worded like an instruction to an AI, along with any run of invisible characters, which no reader sees, and leaves the rest of the hidden text in the markdown. The header then counts what it left in, in a line such as `markdown: 1 piece of hidden text taken out, and 2 pieces of hidden text not worded like instructions left in, as this server takes out only those`, and the server's instructions and `fetch_page`'s description tell the model so before it calls. Block mode under `--strip instructions` still withholds a page that hides an instruction, and leaves the hidden text in any other page. Flag mode is the same under either.
+
+`--strip instructions` costs a reader less of the page, since alt text, labels and text a page hides for its layout stay. It also leaves in whatever manipulative text the phrase list misses, such as a hidden review or a false fact, so keep the default unless losing that text matters more to you.
+
+A tool call can't pick the policy, so a page can't talk an agent into asking for less stripping. `loupe mcp --config PATH` reads `strip` from a settings file, as [config.md](config.md) describes, and `--strip` wins over it. The server reads no settings file it isn't given, since an MCP client often starts it in whatever folder the agent is working in, and a project's own file shouldn't be able to loosen what the server takes out.
 
 ## What strip keeps
 
@@ -107,7 +115,7 @@ Start the server with `--audit-log PATH` and it adds a line to PATH for every to
 loupe mcp --audit-log ~/loupe-audit.jsonl
 ```
 
-Each line is one JSON object. It holds the time in UTC, the tool, the URL, the backend, the mode, which scan ran and why, a verdict, what `fetch_page` did with the markdown, how many pieces of hidden text loupe found by technique, and where each piece it took out was: its kind, element, line in the HTML, how it was hidden, which scan found it, its length, and whether it was worded like an instruction. A call that failed gets a line too, with loupe's own message. The verdict is one of `hides-instructions`, `hides-text`, `no-hidden-text`, `not-scanned` and, for a result through `--upstream` with no text in it, `no-text`, and the outcome one of `stripped`, `unchanged`, `flagged`, `withheld`, `reported` (for `scan_page`) and `failed`.
+Each line is one JSON object. It holds the time in UTC, the tool, the URL, the backend, the mode, the strip policy, which scan ran and why, a verdict, what `fetch_page` did with the markdown, how many pieces of hidden text loupe found by technique, and where each piece it took out was: its kind, element, line in the HTML, how it was hidden, which scan found it, its length, and whether it was worded like an instruction. A call that failed gets a line too, with loupe's own message. The verdict is one of `hides-instructions`, `hides-text`, `no-hidden-text`, `not-scanned` and, for a result through `--upstream` with no text in it, `no-text`, and the outcome one of `stripped`, `unchanged`, `flagged`, `withheld`, `reported` (for `scan_page`) and `failed`.
 
 The log never holds hidden text, the page's markdown, or anything else the page wrote, apart from its URL, which is kept with any user name and password in it replaced by `[credentials]` and is cut to 8,000 characters. Its lines are ASCII, so nothing a URL holds can break one in two.
 
@@ -151,7 +159,7 @@ How loupe reads a result:
 - A text longer than 10,000,000 characters is withheld unread.
 - When the upstream reports an error, its message is read like any other text and the result stays an error. When it doesn't answer a call within five minutes, or stops, the call fails with loupe's own message.
 
-Every scan is a markup scan, since loupe doesn't fetch the page again to render it. Text hidden by scripts, or covered by other elements, isn't found, and the note says the upstream server fetched the page. `--upstream` takes `--mode`, `--max-characters` and `--audit-log`, and refuses the options that only matter when loupe fetches pages itself. With `--audit-log`, each call gets one line, with `upstream` as its backend and its counts added up over every text in the result, and `loupe log summary` reads it with the rest.
+Every scan is a markup scan, since loupe doesn't fetch the page again to render it. Text hidden by scripts, or covered by other elements, isn't found, and the note says the upstream server fetched the page. `--upstream` takes `--mode`, `--strip`, `--config`, `--max-characters` and `--audit-log`, and refuses the options that only matter when loupe fetches pages itself. With `--audit-log`, each call gets one line, with `upstream` as its backend and its counts added up over every text in the result, and `loupe log summary` reads it with the rest.
 
 loupe's tests run all of this against a stand-in upstream on the same machine. Bright Data's own server hasn't been run through it yet.
 

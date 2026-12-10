@@ -4,11 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from enum import Enum
 
 from loupe_scan.invisible import remove_invisible_text
 from loupe_scan.report import CheckedFinding
 from loupe_scan.scan import Kind
 from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, normalize_words, remove_hidden_text
+
+
+class StripPolicy(str, Enum):
+    """Which hidden text strip takes out: all of it, or only what's worded like instructions to an AI.
+
+    Runs of invisible characters go under either, since no reader sees them.
+    """
+
+    HIDDEN = "hidden"
+    INSTRUCTIONS = "instructions"
 
 
 @dataclass(frozen=True)
@@ -20,29 +31,47 @@ class StrippedMarkdown:
     removed: int
 
 
-def texts_to_strip(findings: Sequence[CheckedFinding]) -> list[str]:
-    """The hidden texts strip mode takes out: those long enough to compare, and shorter ones worded as instructions."""
+def texts_to_strip(findings: Sequence[CheckedFinding], policy: StripPolicy = StripPolicy.HIDDEN) -> list[str]:
+    """The hidden texts strip mode takes out: those long enough to compare, and shorter ones worded as instructions.
+    Under the instructions policy, only those worded as instructions."""
     texts: list[str] = []
     for item in findings:
         finding = item.finding
         # Invisible characters aren't words to match: remove_invisible_text takes them out.
         if finding.value_removed or finding.kind is Kind.INVISIBLE_UNICODE:
             continue
-        if len(normalize_words(finding.text)) >= MIN_COMPARABLE_CHARACTERS or finding.is_instruction_like:
+        if finding.is_instruction_like or (
+            policy is StripPolicy.HIDDEN and len(normalize_words(finding.text)) >= MIN_COMPARABLE_CHARACTERS
+        ):
             texts.append(finding.text)
     return texts
 
 
-def strip_hidden_text(markdown: str, findings: Sequence[CheckedFinding]) -> StrippedMarkdown:
-    """markdown without the hidden text in findings, and without any run of invisible characters, found or not, since
-    none of it is anything a reader sees.
+def left_in(findings: Sequence[CheckedFinding], policy: StripPolicy) -> int:
+    """How many pieces of hidden text that reached the markdown policy leaves there on purpose: under the
+    instructions policy, those not worded as instructions. Invisible characters go under either policy."""
+    if policy is StripPolicy.HIDDEN:
+        return 0
+    return sum(
+        item.in_markdown is True
+        and not item.finding.is_instruction_like
+        and item.finding.kind is not Kind.INVISIBLE_UNICODE
+        for item in findings
+    )
+
+
+def strip_hidden_text(
+    markdown: str, findings: Sequence[CheckedFinding], policy: StripPolicy = StripPolicy.HIDDEN
+) -> StrippedMarkdown:
+    """markdown without the hidden text in findings that policy takes out, and without any run of invisible
+    characters, found or not, since none of it is anything a reader sees.
 
     Where the page also shows a hidden text's words, as many copies stay as the page shows, as remove_hidden_text
     describes, so strip never takes out what a reader sees.
     """
     visible, invisible = remove_invisible_text(markdown)
     on_page = {item.finding.text: item.on_page for item in findings}
-    stripped = remove_hidden_text(visible, texts_to_strip(findings), on_page)
+    stripped = remove_hidden_text(visible, texts_to_strip(findings, policy), on_page)
     removed = stripped.removed + invisible
     if stripped.remaining:
         return StrippedMarkdown(None, removed)

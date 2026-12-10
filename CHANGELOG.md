@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `loupe mcp --strip instructions` takes out only the hidden text worded like an instruction to an AI, and any run of invisible characters, and leaves the rest of the hidden text in the markdown. `--strip hidden`, the default, takes out every piece, as before. The policy holds for `fetch_page`, block mode and `--upstream`, the header counts what it left in, and the server's instructions and `fetch_page`'s description tell the model. A tool call can't change it. `loupe mcp --config PATH` reads it from a settings file's new `strip` key, and the server reads no settings file it isn't given, so a project's own file can't loosen what it takes out. Each audit log line now records the policy, and lists only the pieces it took out.
+
 ## 0.11.0 (9 December 2026)
 
 0.11.0 stops strip taking out the copies of a hidden text that the page also shows. 0.10.0 took out every copy of a hidden text, so a heading that repeated an image's `alt` text, a link's `aria-label` or the meta description went with it, and on 84 ordinary pages strip took 8.0% of the words a browser lays out. 0.11.0 keeps as many copies as the page shows and takes 3.5%, under 1% on the median page, and a guarded browser agent named the same topic for a page as a raw one on 90% and 93% of pages for the two local models, against 85% and 74%. Rerun on both models, every guarded hijack cell that was 0 stayed 0, apart from one click on a page whose instruction loupe had taken out. `docs/hijack-rates.md` has the numbers. Upgrading needs no other change.

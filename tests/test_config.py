@@ -12,6 +12,7 @@ from loupe_scan.config import Config, ConfigError, IgnoreRule, apply_ignore_rule
 from loupe_scan.backend import Backend
 from loupe_scan.report import FailOn, PageReport, check_findings, page_to_dict, render_text, verdict
 from loupe_scan.scan import Finding, Kind
+from loupe_scan.strip import StripPolicy
 
 PAGE = "https://bakery.example/cake"
 # A comment worded like an instruction, a meta description, and an image's alt text.
@@ -32,7 +33,7 @@ def test_every_setting_is_read_from_loupe_toml(tmp_path: Path) -> None:
     _write(
         tmp_path,
         "loupe.toml",
-        'scan = "render"\nfail-on = "hidden"\nallow-private-addresses = true\n\n'
+        'scan = "render"\nfail-on = "hidden"\nallow-private-addresses = true\nstrip = "instructions"\n\n'
         '[[ignore]]\nkind = "meta"\nreason = "our own descriptions"\n\n'
         '[[ignore]]\ntag = "IMG"\nurl = "https://bakery.example/*"\ntext = "  Sponge   CAKE "\n',
     )
@@ -43,6 +44,7 @@ def test_every_setting_is_read_from_loupe_toml(tmp_path: Path) -> None:
         fail_on=FailOn.HIDDEN,
         allow_private_addresses=True,
         ignore=(IgnoreRule(kind=Kind.META), IgnoreRule(tag="img", url="https://bakery.example/*", text="sponge cake")),
+        strip=StripPolicy.INSTRUCTIONS,
     )
 
 
@@ -77,6 +79,7 @@ def test_an_explicit_file_is_read_whatever_its_name_and_a_pyproject_needs_the_ta
         ('scan = "auto"\n', "scan must be 'markup' or 'render'"),
         ("fail-on = 1\n", "fail-on must be 'instructions', 'hidden' or 'never'"),
         ('allow-private-addresses = "yes"\n', "allow-private-addresses must be true or false"),
+        ('strip = "all"\n', "strip must be 'hidden' or 'instructions'"),
         ('ignore = "meta"\n', "ignore must be an array of tables"),
         ("ignore = [1]\n", "ignore rule 1 must be a table"),
         ('[[ignore]]\nkind = "meta"\n[[ignore]]\nkinds = "meta"\n', "ignore rule 2: unknown key 'kinds'"),

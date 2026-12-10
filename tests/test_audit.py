@@ -28,6 +28,7 @@ from loupe_scan.audit import (  # noqa: E402
     summary_text,
 )
 from loupe_scan.mcp_server import Mode, PageScanner, ServerSettings, build_server  # noqa: E402
+from loupe_scan.strip import StripPolicy  # noqa: E402
 from loupe_scan.urls import MAX_URL_CHARACTERS  # noqa: E402
 
 from .route_site import html_route, serve_routes  # noqa: E402
@@ -148,6 +149,7 @@ def test_fetch_page_logs_what_it_found_and_where_it_took_text_out_never_the_text
         "url": site.url("/page"),
         "backend": "local",
         "mode": "strip",
+        "strip": "hidden",
         "scan": "static",
         "scan_decision": "auto, markup only, as nothing on the page needs a browser",
         "verdict": "hides-instructions",
@@ -180,6 +182,15 @@ def test_fetch_page_logs_what_it_found_and_where_it_took_text_out_never_the_text
     assert (scanned["tool"], scanned["outcome"], scanned["stripped"]) == ("scan_page", "reported", [])
     assert scanned["counts_by_kind"] == fetched["counts_by_kind"]
     assert (plain["verdict"], plain["outcome"], plain["hidden"]) == ("no-hidden-text", "unchanged", 0)
+
+
+def test_under_strip_instructions_the_log_lists_only_the_instructions_it_took_out(tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    with serve_routes({"/page": html_route(PAGE)}) as site:
+        _calls(path, [("fetch_page", {"url": site.url("/page")})], strip=StripPolicy.INSTRUCTIONS)
+    (line,) = _lines(path)
+    assert (line["strip"], line["outcome"], line["hidden"]) == ("instructions", "stripped", 3)
+    assert [(entry["kind"], entry["instruction_like"]) for entry in line["stripped"]] == [("hidden-attribute", True)]
 
 
 @pytest.mark.parametrize(("mode", "outcome"), [(Mode.FLAG, "flagged"), (Mode.BLOCK, "withheld")])

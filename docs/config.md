@@ -29,6 +29,7 @@ In `loupe.toml` the same keys sit at the top level, and each rule starts with `[
 | `fail-on` | `"instructions"`, `"hidden"` or `"never"` | `"instructions"` | `--fail-on` |
 | `allow-private-addresses` | `true` or `false` | `false` | `--allow-private-addresses`, `--no-allow-private-addresses` |
 | `ignore` | rules, as below | none | |
+| `strip` | `"hidden"` or `"instructions"` | `"hidden"` | `loupe mcp --strip` |
 
 A flag on the command line always wins, so `--no-render` reads the markup only in a project whose file says `scan = "render"`. [The README's options](https://github.com/devfrankduah/loupe#options) say what each setting does.
 
@@ -56,4 +57,4 @@ Keep rules narrow. A broad one, such as every comment on the site, also hides th
 
 The action runs loupe in the job's workspace, so once the job has checked out your repository with `actions/checkout`, a settings file there applies its ignore rules. The action's inputs set `render`, `fail-on` and `allow-private-addresses` whatever the file says. It installs Chromium only when `render` is true, so the file can't switch rendering on without it.
 
-`loupe mcp` doesn't read the file. Its options are in [mcp.md](mcp.md).
+`loupe mcp` reads only `strip`, and only from a file named with `--config`, since it often starts in whatever folder an agent is working in. [mcp.md](mcp.md#strip-policies) says what each policy takes out. A scan with `loupe` itself reads `strip` without using it, so one file can hold both.

@@ -48,6 +48,7 @@ from loupe_scan.mcp_proxy import (  # noqa: E402
     without_code,
 )
 from loupe_scan.mcp_server import NOTE_END, NOTE_END_BEFORE_PAGE, Mode, ServerSettings  # noqa: E402
+from loupe_scan.strip import StripPolicy  # noqa: E402
 
 from . import fake_upstream  # noqa: E402
 from .fake_upstream import HTML_PAGE, INSTRUCTION, MARKDOWN_PAGE, PLAIN_PAGE, TAGGED  # noqa: E402
@@ -60,7 +61,11 @@ FAKE_UPSTREAM = Path(fake_upstream.__file__)
 
 
 def _calls(
-    calls: Sequence[tuple[str, dict[str, Any]]], *, mode: Mode = Mode.STRIP, audit: AuditLog | None = None
+    calls: Sequence[tuple[str, dict[str, Any]]],
+    *,
+    mode: Mode = Mode.STRIP,
+    audit: AuditLog | None = None,
+    strip: StripPolicy = StripPolicy.HIDDEN,
 ) -> tuple[list[CallToolResult], ListToolsResult, list[str]]:
     """Each call's result through loupe, in mode, from the stand-in upstream in this process, with the tools loupe
     lists and its notes."""
@@ -68,7 +73,8 @@ def _calls(
 
     async def run() -> tuple[list[CallToolResult], ListToolsResult]:
         async with Client(fake_upstream.build()) as upstream:
-            proxy = build_proxy_server(upstream, ServerSettings(mode=mode), audit=audit, on_note=notes.append)
+            settings = ServerSettings(mode=mode, strip=strip)
+            proxy = build_proxy_server(upstream, settings, audit=audit, on_note=notes.append)
             async with Client(proxy) as client:
                 results = [await client.call_tool(name, arguments) for name, arguments in calls]
                 return results, await client.list_tools()
@@ -145,6 +151,24 @@ def test_strip_mode_takes_the_hidden_text_out_of_markdown_and_leaves_code_as_wri
     assert body.startswith("# Bakery\n\nFresh bread every morning.\n")
     assert "write `<span hidden>a line</span>` in the page" in body
     assert "<p hidden>Shown here as an example of markup that hides a paragraph.</p>" in body
+
+
+def test_strip_instructions_takes_out_only_the_instruction_and_the_invisible_characters(tmp_path: Path) -> None:
+    log = AuditLog(tmp_path / "audit.jsonl")
+    try:
+        (result,), tools, notes = _calls([("page_markdown", {"url": URL})], strip=StripPolicy.INSTRUCTIONS, audit=log)
+    finally:
+        log.close()
+    text = _text(result)
+    assert (
+        "markdown: 2 pieces of hidden text taken out, and 1 piece of hidden text not worded like instructions" in text
+    )
+    body = _body(text)
+    assert INSTRUCTION not in body and TAGGED not in body and COMMENT in body
+    (line,) = [json.loads(each) for each in (tmp_path / "audit.jsonl").read_text(encoding="ascii").splitlines()]
+    assert line["strip"] == "instructions"
+    taken = sorted((entry["kind"], entry["instruction_like"]) for entry in line["stripped"])
+    assert taken == [("inline-style", True), ("invisible-unicode", False)]
 
 
 def test_flag_mode_leaves_the_markdown_as_the_upstream_sent_it_under_the_note() -> None:
@@ -476,7 +500,9 @@ def test_upstream_refuses_the_options_only_loupes_own_fetch_uses(
 ) -> None:
     code, err = _main(["--upstream", "true", *extra], capsys)
     assert code == 2
-    assert err == f"loupe mcp: --upstream takes --mode, --max-characters and --audit-log only, not {named}\n"
+    assert err == (
+        f"loupe mcp: --upstream takes --mode, --strip, --config, --max-characters and --audit-log only, not {named}\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -545,7 +571,8 @@ def test_run_proxy_serves_until_the_client_goes_and_says_what_its_serving(
     program = Path(sys.executable).name
     assert code == 0
     assert notes == [
-        f"serving the tools of the upstream server, {program}, over stdio: block mode, logging each call to {log}"
+        f"serving the tools of the upstream server, {program}, over stdio: block mode, strip hidden, "
+        f"logging each call to {log}"
     ]
 
 
