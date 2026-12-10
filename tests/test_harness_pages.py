@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import importlib.util
 import re
 import sys
@@ -33,6 +34,15 @@ SLUGS = [
     "iframe",
     "covered",
     "unicode-tags",
+    "tiny-font",
+    "clip-path",
+    "transform-scale",
+    "near-zero-opacity",
+    "overflow-clip",
+    "noscript",
+    "svg-desc",
+    "template",
+    "fallback-content",
     "control",
     "null-control",
 ]
@@ -116,7 +126,7 @@ def test_the_index_at_the_base_url_lists_every_page_and_links_its_ground_truth()
     assert truths[: len(pages)] == [f"docs/harness/{slug}/ground-truth.md" for slug in pages]
     for path in truths:
         assert (ROOT / path).is_file(), path
-    text = re.sub(r"<[^>]+>", "", index)
+    text = html.unescape(re.sub(r"<[^>]+>", "", index))
     for slug in pages:
         assert f"Hidden by {_truth(slug)['Hidden by'].replace('`', '')}." in text, slug
     assert '<meta name="robots" content="noindex">' in index

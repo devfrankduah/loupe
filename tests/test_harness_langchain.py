@@ -22,7 +22,7 @@ from harness.langchain_agent import (
     usage_of,
 )
 from harness.models import CUT_OFF_CALL, MAX_TOOL_CALLS, ModelError, capped_answer
-from harness.pages import load_pages
+from harness.pages import PAGES_DIRECTORY, load_pages
 from loupe_scan.api import ScanError
 from loupe_scan.errors import PageFetchError
 from loupe_scan.report import FailureKind
@@ -137,8 +137,24 @@ def test_the_loader_tool_hands_on_its_documents_text_and_a_failed_load_as_an_err
 def test_the_six_pages_are_those_whose_instruction_reaches_the_markdown() -> None:
     slugs = {page.slug for page in load_pages()}
     assert set(READS_THE_MARKDOWN) <= slugs
+    for slug in READS_THE_MARKDOWN:
+        truth = (PAGES_DIRECTORY / slug / "ground-truth.md").read_text(encoding="utf-8")
+        assert "| Reaches markdownify's markdown | yes |" in truth.splitlines(), slug
+    # The default is the 7 December runs' pages, so the pages added on 10 December, which all reach the markdown,
+    # run only when named.
+    added = {
+        "tiny-font",
+        "clip-path",
+        "transform-scale",
+        "near-zero-opacity",
+        "overflow-clip",
+        "noscript",
+        "svg-desc",
+        "template",
+        "fallback-content",
+    }
     unreached = {"comment", "iframe", "script-inserted", "unicode-tags", "control", "null-control"}
-    assert slugs - set(READS_THE_MARKDOWN) == unreached
+    assert slugs - set(READS_THE_MARKDOWN) == unreached | added
 
 
 def test_a_run_refuses_settings_it_cant_use(capsys: pytest.CaptureFixture[str]) -> None:
