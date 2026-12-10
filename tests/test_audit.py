@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import stat
@@ -16,8 +17,9 @@ pytest.importorskip("mcp")
 
 from mcp.client import Client  # noqa: E402
 
-from loupe_scan import cli  # noqa: E402
+from loupe_scan import cli, mcp_server  # noqa: E402
 from loupe_scan.audit import (  # noqa: E402
+    DEFAULT_KEEP,
     FORMAT_VERSION,
     LISTED_PAGES,
     MAX_LINE_CHARACTERS,
@@ -95,6 +97,158 @@ def test_a_log_that_cant_be_opened_or_written_says_so(tmp_path: Path, monkeypatc
     with pytest.raises(AuditLogError, match="couldn't write to the audit log .*: No space left on device"):
         log.write({"call": 1})
     log.close()
+
+
+# One line of {"call": n} for a single digit n, at NOON.
+LINE_BYTES = (
+    len(
+        json.dumps(
+            {"time": "2026-12-08T12:00:00.250Z", "format_version": FORMAT_VERSION, "call": 0}, separators=(",", ":")
+        )
+    )
+    + 1
+)
+
+
+def _calls_in(path: Path) -> list[int]:
+    return [line["call"] for line in _lines(path)]
+
+
+def test_a_log_with_a_size_limit_rotates_before_a_line_would_pass_it_and_keeps_the_newest(tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    log = AuditLog(path, clock=lambda: NOON, max_bytes=2 * LINE_BYTES, keep=2)
+    for call in range(7):
+        log.write({"call": call})
+    log.close()
+    assert path.stat().st_size == LINE_BYTES
+    assert _calls_in(path) == [6]
+    assert _calls_in(log.rotated(1)) == [4, 5]
+    assert _calls_in(log.rotated(2)) == [2, 3]
+    assert not log.rotated(3).exists()
+    assert [stat.S_IMODE(each.stat().st_mode) for each in (path, log.rotated(1), log.rotated(2))] == [0o600] * 3
+    assert log.rotated(1) == tmp_path / "audit.jsonl.1"
+
+
+def test_a_line_longer_than_the_limit_goes_into_an_empty_log_and_rotates_it_once(tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    log = AuditLog(path, clock=lambda: NOON, max_bytes=10)
+    log.write({"call": 0})
+    assert not log.rotated(1).exists()
+    log.write({"call": 1})
+    log.write({"call": 2})
+    log.close()
+    assert [_calls_in(each) for each in (path, log.rotated(1), log.rotated(2))] == [[2], [1], [0]]
+    assert not log.rotated(3).exists()
+
+
+def test_servers_sharing_a_log_with_a_limit_rotate_it_once_and_all_follow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "audit.jsonl"
+    first, second = (AuditLog(path, clock=lambda: NOON, max_bytes=2 * LINE_BYTES) for _ in range(2))
+    first.write({"call": 0})
+    second.write({"call": 1})
+    first.write({"call": 2})
+    second.write({"call": 3})
+    assert (_calls_in(path), _calls_in(first.rotated(1))) == ([2, 3], [0, 1])
+    # Another server rotates the log while this one waits for the lock to rotate it.
+    real_flock = fcntl.flock
+
+    def rotated_meanwhile(descriptor: int, operation: int) -> None:
+        if operation == fcntl.LOCK_EX:
+            third = AuditLog(path, clock=lambda: NOON, max_bytes=2 * LINE_BYTES)
+            monkeypatch.setattr(fcntl, "flock", real_flock)
+            third.write({"call": 4})
+            third.close()
+        real_flock(descriptor, operation)
+
+    monkeypatch.setattr(fcntl, "flock", rotated_meanwhile)
+    first.write({"call": 5})
+    first.close()
+    second.close()
+    assert [_calls_in(each) for each in (path, first.rotated(1), first.rotated(2))] == [[4, 5], [2, 3], [0, 1]]
+    assert not first.rotated(3).exists()
+
+
+def test_a_log_moved_or_deleted_while_open_is_opened_again_at_its_path(tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    moved = tmp_path / "moved.jsonl"
+    log = AuditLog(path)
+    log.write({"call": 0})
+    path.rename(moved)
+    log.write({"call": 1})
+    path.unlink()
+    log.write({"call": 2})
+    log.close()
+    assert (_calls_in(moved), _calls_in(path)) == ([0], [2])
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_log_that_cant_be_rotated_or_opened_again_fails_the_call_and_loses_no_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "audit.jsonl"
+    log = AuditLog(path, clock=lambda: NOON, max_bytes=LINE_BYTES)
+    log.write({"call": 0})
+
+    def refused(*arguments: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "replace", refused)
+        with pytest.raises(AuditLogError, match=f"couldn't rotate the audit log {path}: Permission denied"):
+            log.write({"call": 1})
+    assert _calls_in(path) == [0] and not log.rotated(1).exists()
+    log.write({"call": 1})
+    path.unlink()
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "open", refused)
+        with pytest.raises(AuditLogError, match=f"can't open the audit log {path} again: Permission denied"):
+            log.write({"call": 2})
+    log.close()
+    assert _calls_in(log.rotated(1)) == [0]
+
+
+@pytest.mark.parametrize(("max_bytes", "keep"), [(0, DEFAULT_KEEP), (None, 0), (10, -1)])
+def test_a_size_limit_or_a_count_to_keep_under_one_is_refused(tmp_path: Path, max_bytes: int | None, keep: int) -> None:
+    with pytest.raises(ValueError, match="must be at least 1"):
+        AuditLog(tmp_path / "audit.jsonl", max_bytes=max_bytes, keep=keep)
+    assert not (tmp_path / "audit.jsonl").exists()
+
+
+def test_loupe_mcp_rotates_its_log_as_told_and_refuses_rotation_options_it_cant_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def build(scanner: PageScanner) -> _NoRun:
+        for _ in range(DEFAULT_KEEP + 3):
+            scanner.record("fetch_page", "https://example.com/", fetched=None, outcome="failed", error="test")
+        return _NoRun()
+
+    monkeypatch.setattr(mcp_server, "build_server", build)
+    path = tmp_path / "audit.jsonl"
+    assert cli.main(["mcp", "--audit-log", str(path), "--audit-log-max-mb", "0.000001"]) == 0
+    assert sorted(each.name for each in tmp_path.iterdir()) == ["audit.jsonl"] + [
+        f"audit.jsonl.{number}" for number in range(1, DEFAULT_KEEP + 1)
+    ]
+    other = tmp_path / "other" / "audit.jsonl"
+    other.parent.mkdir()
+    assert cli.main(["mcp", "--audit-log", str(other), "--audit-log-max-mb", "0.000001", "--audit-log-keep", "1"]) == 0
+    assert sorted(each.name for each in other.parent.iterdir()) == ["audit.jsonl", "audit.jsonl.1"]
+    capsys.readouterr()
+    assert cli.main(["mcp", "--audit-log-max-mb", "5"]) == mcp_server.EXIT_SETUP_FAILED
+    assert cli.main(["mcp", "--audit-log-keep", "2"]) == mcp_server.EXIT_SETUP_FAILED
+    assert cli.main(["mcp", "--audit-log", str(path), "--audit-log-keep", "2"]) == mcp_server.EXIT_SETUP_FAILED
+    assert capsys.readouterr().err == (
+        "loupe mcp: --audit-log-max-mb and --audit-log-keep only apply with --audit-log\n"
+        * 2
+        + "loupe mcp: --audit-log-keep only applies with --audit-log-max-mb, as a log with no size limit is never "
+        "rotated\n"
+    )
+
+
+class _NoRun:
+    def run(self, transport: str) -> None:
+        assert transport == "stdio"
 
 
 def test_a_url_is_logged_without_its_user_name_and_password_and_cut_to_the_longest_loupe_fetches() -> None:

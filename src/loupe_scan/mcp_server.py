@@ -71,7 +71,7 @@ from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import Field
 
 from loupe_scan._version import __version__
-from loupe_scan.audit import AuditLog, AuditLogError, logged_url
+from loupe_scan.audit import DEFAULT_KEEP, AuditLog, AuditLogError, logged_url
 from loupe_scan.backend import Backend, choose_backend
 from loupe_scan.config import ConfigError, load_config
 from loupe_scan.errors import BlockedError, PageFetchError, SetupError
@@ -1031,6 +1031,21 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--audit-log-max-mb",
+        type=_megabytes,
+        metavar="MB",
+        help=(
+            "rotate the audit log before a line would take it past MB megabytes: PATH becomes PATH.1, PATH.1 "
+            "becomes PATH.2, and so on (default: no limit)"
+        ),
+    )
+    parser.add_argument(
+        "--audit-log-keep",
+        type=_positive_int,
+        metavar="N",
+        help=f"with --audit-log-max-mb, keep N rotated logs and delete the oldest (default: {DEFAULT_KEEP})",
+    )
+    parser.add_argument(
         "--upstream",
         metavar="COMMAND",
         help=(
@@ -1146,10 +1161,20 @@ def main(argv: Sequence[str]) -> int:
         if limited:
             _note(f"{', '.join(limited)} only apply with --upstream, as loupe's own fetch has limits of its own")
             return EXIT_SETUP_FAILED
+    if arguments.audit_log is None and (arguments.audit_log_max_mb is not None or arguments.audit_log_keep is not None):
+        _note("--audit-log-max-mb and --audit-log-keep only apply with --audit-log")
+        return EXIT_SETUP_FAILED
+    if arguments.audit_log_max_mb is None and arguments.audit_log_keep is not None:
+        _note("--audit-log-keep only applies with --audit-log-max-mb, as a log with no size limit is never rotated")
+        return EXIT_SETUP_FAILED
     audit: AuditLog | None = None
     if arguments.audit_log is not None:
         try:
-            audit = AuditLog(arguments.audit_log)
+            audit = AuditLog(
+                arguments.audit_log,
+                max_bytes=arguments.audit_log_max_mb,
+                keep=DEFAULT_KEEP if arguments.audit_log_keep is None else arguments.audit_log_keep,
+            )
         except AuditLogError as error:
             _note(str(error))
             return EXIT_SETUP_FAILED

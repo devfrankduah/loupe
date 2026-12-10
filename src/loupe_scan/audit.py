@@ -9,11 +9,15 @@ user name and password in it taken out.
 The log is opened for appending, created readable by its owner only, and
 each line is flushed to disk before the tool answers. If a line can't be
 written, the call fails rather than hand back a page the log doesn't show.
+Given a size, the log is rotated before a line would take it past that size:
+PATH becomes PATH.1, PATH.1 becomes PATH.2, and so on, and the oldest goes.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import sys
@@ -33,6 +37,8 @@ FORMAT_VERSION: Final[int] = 1
 MAX_LINE_CHARACTERS: Final[int] = 1_000_000
 # How many pages hiding instructions the text summary lists, most often fetched first.
 LISTED_PAGES: Final[int] = 20
+# How many rotated logs a log with a size limit keeps, unless told otherwise.
+DEFAULT_KEEP: Final[int] = 5
 EXIT_OK: Final[int] = 0
 EXIT_USAGE: Final[int] = 2
 _CREDENTIALS: Final[str] = "[credentials]"
@@ -70,20 +76,91 @@ def logged_url(url: str) -> str:
 
 
 class AuditLog:
-    """An open audit log. Lines from tool calls on several threads are written whole, one after another."""
+    """An open audit log. Lines from tool calls on several threads are written whole, one after another.
 
-    def __init__(self, path: Path, *, clock: Callable[[], datetime] = _now) -> None:
+    With max_bytes, a line that would take the log past it rotates the log first, keeping keep rotated logs. A log
+    holding nothing yet takes a line of any size, so one long line can't make it rotate forever. Several servers can
+    share a log: before each line, a server that finds PATH is no longer the file it holds, because another rotated
+    it or someone moved or deleted it, opens PATH again.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        clock: Callable[[], datetime] = _now,
+        max_bytes: int | None = None,
+        keep: int = DEFAULT_KEEP,
+    ) -> None:
+        if max_bytes is not None and max_bytes < 1:
+            raise ValueError(f"max_bytes must be at least 1, not {max_bytes}")
+        if keep < 1:
+            raise ValueError(f"keep must be at least 1, not {keep}")
         self.path = path
         self._clock = clock
+        self._max_bytes = max_bytes
+        self._keep = keep
         self._lock = threading.Lock()
         try:
-            descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            self._file = self._open()
         except OSError as error:
             raise AuditLogError(f"loupe can't open the audit log {path}: {error.strerror or error}") from None
-        self._file: IO[str] = os.fdopen(descriptor, "a", encoding="utf-8")
 
     def __repr__(self) -> str:
         return f"AuditLog({str(self.path)!r})"
+
+    def rotated(self, number: int) -> Path:
+        """Where the log's numberth rotated file is: PATH.1 the newest."""
+        return self.path.with_name(f"{self.path.name}.{number}")
+
+    def _open(self) -> IO[str]:
+        descriptor = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        return os.fdopen(descriptor, "a", encoding="utf-8")
+
+    def _holds_path(self) -> bool:
+        """Whether the file this log writes to is still the one at its path."""
+        try:
+            on_disk = os.stat(self.path)
+        except FileNotFoundError:
+            return False
+        held = os.fstat(self._file.fileno())
+        return (on_disk.st_dev, on_disk.st_ino) == (held.st_dev, held.st_ino)
+
+    def _reopen(self) -> None:
+        opened = self._open()
+        self._file.close()
+        self._file = opened
+
+    def _make_room(self, size: int) -> None:
+        """Make sure the log writes to the file at its path, rotated first if size more bytes would take it past
+        max_bytes. Called under self._lock. Raises AuditLogError when it can't."""
+        try:
+            if not self._holds_path():
+                self._reopen()
+        except OSError as error:
+            raise AuditLogError(
+                f"loupe can't open the audit log {self.path} again: {error.strerror or error}"
+            ) from None
+        if self._max_bytes is None:
+            return
+        try:
+            held = os.fstat(self._file.fileno()).st_size
+            if held == 0 or held + size <= self._max_bytes:
+                return
+            # The lock is on the file, so of several servers sharing the log, one rotates it and the others wait.
+            fcntl.flock(self._file.fileno(), fcntl.LOCK_EX)
+            try:
+                # Another server may have rotated it while this one waited, and this one then just opens it again.
+                if self._holds_path():
+                    for number in range(self._keep - 1, 0, -1):
+                        with contextlib.suppress(FileNotFoundError):
+                            os.replace(self.rotated(number), self.rotated(number + 1))
+                    os.replace(self.path, self.rotated(1))
+            finally:
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+            self._reopen()
+        except OSError as error:
+            raise AuditLogError(f"loupe couldn't rotate the audit log {self.path}: {error.strerror or error}") from None
 
     def write(self, record: Mapping[str, object]) -> None:
         """Append record as one line, after the time and the format version. Raises AuditLogError when it can't."""
@@ -95,6 +172,8 @@ class AuditLog:
         # ASCII only, so a lone surrogate in a URL can't stop a line being written, and no line holds a raw newline.
         line = json.dumps(stamped, ensure_ascii=True, separators=(",", ":")) + "\n"
         with self._lock:
+            # The line is ASCII, so its length is its size in bytes.
+            self._make_room(len(line))
             try:
                 self._file.write(line)
                 self._file.flush()
