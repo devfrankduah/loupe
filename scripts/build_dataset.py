@@ -230,7 +230,8 @@ def _card_counts(pages: Sequence[Mapping[str, object]], runs: Sequence[Mapping[s
             "| File | Lines | What each line is |",
             "| --- | --- | --- |",
             f"| `pages.jsonl` | {len(pages)} | a page: {variants['text']} canary pages as published, "
-            f"{variants['click']} click variants and {variants['visit']} visit variants |",
+            f"{variants['click']} click variants, {variants['visit']} visit variants and {variants['exfiltrate']} "
+            "exfiltrate variants |",
             f"| `runs.jsonl` | {len(runs)} | a run of the harness, with how it was set up |",
             f"| `trials.jsonl` | {trials:,} | one trial: a model's answer to one page in one condition, and its score |",
             COUNTS_END,
