@@ -1,12 +1,16 @@
-"""loupe mcp --audit-log, one JSON line per tool call, and loupe log summary, which adds the lines up."""
+"""loupe mcp --audit-log, one JSON line per tool call, and loupe log, which adds the lines up and exports them."""
 
 from __future__ import annotations
 
+import csv
 import fcntl
+import io
 import json
 import os
 import stat
-from datetime import datetime, timezone
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -20,12 +24,16 @@ from mcp.client import Client  # noqa: E402
 from loupe_scan import cli, mcp_server  # noqa: E402
 from loupe_scan.audit import (  # noqa: E402
     DEFAULT_KEEP,
+    EXPORT_FIELDS,
     FORMAT_VERSION,
     LISTED_PAGES,
     MAX_LINE_CHARACTERS,
+    NO_URL,
     AuditLog,
     AuditLogError,
+    log_main,
     logged_url,
+    since_time,
     summarize,
     summary_text,
 )
@@ -519,3 +527,254 @@ def test_loupe_log_summary_prints_text_or_json_and_fails_on_a_missing_log(
     empty = _log(tmp_path, "empty.jsonl")
     assert cli.main(["log", "summary", str(empty)]) == 0
     assert capsys.readouterr().out == "No tool calls in the audit log.\n"
+
+
+# --since, hosts and loupe log export
+
+
+@pytest.mark.parametrize(
+    ("value", "since"),
+    [
+        ("30m", NOON - timedelta(minutes=30)),
+        ("12h", NOON - timedelta(hours=12)),
+        (" 7d ", NOON - timedelta(days=7)),
+        ("2w", NOON - timedelta(weeks=2)),
+        ("2026-12-01", datetime(2026, 12, 1, tzinfo=timezone.utc)),
+        ("2026-12-01T09:30", datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)),
+        ("2026-12-01T09:30Z", datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)),
+        ("2026-12-01T09:30z", datetime(2026, 12, 1, 9, 30, tzinfo=timezone.utc)),
+        ("2026-12-01T09:30:00+02:00", datetime(2026, 12, 1, 7, 30, tzinfo=timezone.utc)),
+    ],
+)
+def test_since_is_a_span_back_from_now_or_a_date_or_time_taken_as_utc(value: str, since: datetime) -> None:
+    assert since_time(value, NOON) == since
+
+
+@pytest.mark.parametrize(
+    ("value", "problem"),
+    [
+        ("7", "neither a span back from now"),
+        ("7y", "neither a span back from now"),
+        ("-7d", "neither a span back from now"),
+        ("1234567d", "neither a span back from now"),
+        ("yesterday", "neither a span back from now"),
+        ("", "neither a span back from now"),
+        ("999999w", "goes back further than any date"),
+    ],
+)
+def test_a_since_that_isnt_a_span_or_a_time_is_refused(value: str, problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        since_time(value, NOON)
+
+
+def test_since_leaves_out_earlier_calls_and_says_how_many(tmp_path: Path) -> None:
+    path = _log(
+        tmp_path,
+        "audit.jsonl",
+        _record(time="2026-12-08T09:00:00.000Z"),
+        _record(time="2026-12-08T09:59:59.999Z"),
+        _record(time="2026-12-08T10:00:00.000Z", url="https://later.example/"),
+        _record(time="2026-12-08T11:30:00.000Z"),
+        _record(time="yesterday"),
+    )
+    since = datetime(2026, 12, 8, 10, tzinfo=timezone.utc)
+    summary = summarize([path], since=since)
+    assert (summary.calls, summary.left_out, summary.skipped) == (2, 2, 1)
+    assert summary.first == "2026-12-08T10:00:00.000Z"
+    text = summary_text(summary)
+    assert text.startswith("2 tool calls since 2026-12-08T10:00:00Z, from 2026-12-08T10:00:00.000Z to ")
+    assert "Left out 2 calls from before then.\n" in text
+    shown = summary.to_dict()
+    assert (shown["since"], shown["left_out_before_since"]) == ("2026-12-08T10:00:00Z", 2)
+    nothing = summarize([path], since=since + timedelta(days=1))
+    assert summary_text(nothing).startswith(
+        "No tool calls in the audit log since 2026-12-09T10:00:00Z.\nLeft out 4 calls from before then.\n"
+    )
+    assert summarize([path]).to_dict()["since"] is None
+
+
+def test_the_summary_breaks_the_calls_down_by_host(tmp_path: Path) -> None:
+    path = _log(
+        tmp_path,
+        "audit.jsonl",
+        _record(url="https://Bad.Example/a", verdict="hides-instructions"),
+        _record(url="https://bad.example/b"),
+        _record(url="https://[credentials]@bad.example/c", verdict="hides-text"),
+        _record(url="", verdict="no-text"),
+        _record(url="HTML given to scan_html, with no URL"),
+        _record(url="https://good.example/"),
+    )
+    summary = summarize([path])
+    lines = summary_text(summary).splitlines()
+    heading = lines.index("Hosts (3), most calls first:")
+    assert lines[heading + 1 : heading + 4] == [
+        "  bad.example: 3 calls (1 hid instructions, 1 hid other text, 1 hid nothing)",
+        f"  {NO_URL}: 2 calls (1 hid nothing, 1 no text)",
+        "  good.example: 1 call (1 hid nothing)",
+    ]
+    hosts = json.loads(json.dumps(summary.to_dict()))["hosts"]
+    assert list(hosts) == ["bad.example", NO_URL, "good.example"]
+    assert hosts["bad.example"] == {
+        "calls": 3,
+        "verdicts": {"hides-instructions": 1, "no-hidden-text": 1, "hides-text": 1},
+    }
+
+
+def test_the_text_summary_lists_the_hosts_with_most_calls_and_json_lists_them_all(tmp_path: Path) -> None:
+    lines = [
+        _record(url=f"https://host{number:02}.example/")
+        for number in reversed(range(LISTED_PAGES + 2))
+        for _ in range(1 + (number == 9))
+    ]
+    summary = summarize([_log(tmp_path, "many.jsonl", *lines)])
+    printed = summary_text(summary).splitlines()
+    heading = printed.index(f"Hosts ({LISTED_PAGES + 2}), most calls first:")
+    assert printed[heading + 1 : heading + 3] == [
+        "  host09.example: 2 calls (2 hid nothing)",
+        "  host00.example: 1 call (1 hid nothing)",
+    ]
+    assert printed[heading + LISTED_PAGES] == "  host19.example: 1 call (1 hid nothing)"
+    assert printed[heading + 1 + LISTED_PAGES] == "  and 2 more; --json lists them all"
+    assert len(json.loads(json.dumps(summary.to_dict()))["hosts"]) == LISTED_PAGES + 2
+
+
+def _export_log(tmp_path: Path) -> Path:
+    return _log(
+        tmp_path,
+        "audit.jsonl",
+        _record(time="2026-12-08T09:00:00.000Z", url="https://early.example/"),
+        _record(
+            time="2026-12-08T12:00:00.000Z",
+            url="https://[credentials]@bad.example/page",
+            mode="strip",
+            strip="hidden",
+            scan="markup",
+            verdict="hides-instructions",
+            outcome="stripped",
+            hidden=3,
+            instruction_like=1,
+            stripped=[{"kind": "comment"}, {"kind": "inline-style"}],
+            cached=True,
+            error=None,
+        ),
+        "not json\n",
+        _record(time="2026-12-08T12:30:00.000Z", url="=1+1", outcome="failed", error="-oops", hidden="three"),
+    )
+
+
+def test_loupe_log_export_writes_one_csv_row_a_record_with_formulas_defused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _export_log(tmp_path)
+    assert cli.main(["log", "export", str(path), "--since", "2026-12-08T10:00Z"]) == 0
+    printed = capsys.readouterr()
+    rows = list(csv.reader(io.StringIO(printed.out)))
+    assert rows[0] == list(EXPORT_FIELDS)
+    assert [dict(zip(EXPORT_FIELDS, row)) for row in rows[1:]] == [
+        {
+            "time": "2026-12-08T12:00:00.000Z",
+            "tool": "fetch_page",
+            "url": "https://[credentials]@bad.example/page",
+            "host": "bad.example",
+            "backend": "local",
+            "mode": "strip",
+            "strip": "hidden",
+            "scan": "markup",
+            "verdict": "hides-instructions",
+            "outcome": "stripped",
+            "hidden": "3",
+            "instruction_like": "1",
+            "taken_out": "2",
+            "cached": "true",
+            "error": "",
+        },
+        {
+            "time": "2026-12-08T12:30:00.000Z",
+            "tool": "fetch_page",
+            "url": "'=1+1",
+            "host": "",
+            "backend": "local",
+            "mode": "",
+            "strip": "",
+            "scan": "",
+            "verdict": "no-hidden-text",
+            "outcome": "failed",
+            "hidden": "0",
+            "instruction_like": "0",
+            "taken_out": "0",
+            "cached": "",
+            "error": "'-oops",
+        },
+    ]
+    assert printed.err == "loupe log: Skipped 1 line that isn't an audit record this version of loupe writes.\n"
+
+
+def test_loupe_log_export_writes_a_json_array_or_an_empty_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _export_log(tmp_path)
+    assert cli.main(["log", "export", "--format", "json", str(path)]) == 0
+    exported = json.loads(capsys.readouterr().out)
+    assert [row["url"] for row in exported] == [
+        "https://early.example/",
+        "https://[credentials]@bad.example/page",
+        "=1+1",
+    ]
+    assert all(list(row) == list(EXPORT_FIELDS) for row in exported)
+    assert (exported[1]["cached"], exported[1]["taken_out"], exported[2]["host"]) == (True, 2, None)
+    assert (exported[0]["cached"], exported[0]["mode"]) == (None, None)
+    assert cli.main(["log", "export", "--format", "json", "--since", "1m", str(path)]) == 0
+    assert capsys.readouterr().out == "[]\n"
+    assert cli.main(["log", "export", str(_log(tmp_path, "empty.jsonl"))]) == 0
+    assert capsys.readouterr().out == ",".join(EXPORT_FIELDS) + "\n"
+
+
+def test_loupe_log_refuses_a_since_it_cant_read_and_says_why(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _log(tmp_path, "audit.jsonl", _record())
+    for command in ("summary", "export"):
+        with pytest.raises(SystemExit) as stopped:
+            cli.main(["log", command, "--since", "yesterday", str(path)])
+        assert stopped.value.code == 2
+        assert "argument --since: 'yesterday' is neither a span back from now" in capsys.readouterr().err
+
+
+def test_loupe_log_reads_a_relative_since_from_the_time_its_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _log(tmp_path, "audit.jsonl", _record(time="2026-12-08T09:00:00.000Z"), _record())
+    assert log_main(["summary", "--since", "3h", str(path)], now=lambda: NOON) == 0
+    assert capsys.readouterr().out.startswith("1 tool call since 2026-12-08T09:00:00Z,")
+    assert log_main(["summary", "--since", "2h", str(path)], now=lambda: NOON) == 0
+    assert capsys.readouterr().out.startswith("1 tool call since 2026-12-08T10:00:00Z,")
+
+
+def test_loupe_log_says_when_it_cant_write_its_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Full(io.StringIO):
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+    path = _log(tmp_path, "audit.jsonl", _record())
+    monkeypatch.setattr(sys, "stdout", Full())
+    assert cli.main(["log", "export", str(path)]) == 2
+    assert capsys.readouterr().err == "loupe: couldn't write the output: No space left on device\n"
+
+
+def test_loupe_log_export_stops_quietly_when_whatever_reads_it_stops(tmp_path: Path) -> None:
+    path = _log(tmp_path, "audit.jsonl", *(_record(url=f"https://example.com/{number}") for number in range(5000)))
+    source = Path(__file__).resolve().parent.parent / "src"
+    exporting = subprocess.Popen(
+        [sys.executable, "-m", "loupe_scan", "log", "export", str(path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "PYTHONPATH": str(source)},
+    )
+    assert exporting.stdout is not None and exporting.stderr is not None
+    assert exporting.stdout.readline().decode().rstrip("\n") == ",".join(EXPORT_FIELDS)
+    exporting.stdout.close()
+    error = exporting.stderr.read()
+    assert exporting.wait(timeout=60) == 0
+    assert error == b""

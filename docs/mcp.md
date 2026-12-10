@@ -129,13 +129,23 @@ With `--audit-log-max-mb MB`, the server rotates the log before a line would tak
 loupe mcp --audit-log ~/loupe-audit.jsonl --audit-log-max-mb 50 --audit-log-keep 10
 ```
 
-`loupe log summary` adds one or more logs up: the calls and when they were made, the tools and backends, how many pages hid instructions or other text, what loupe did with them, the hidden text found by technique, and the pages that hid instructions, most often fetched first. `--json` prints the same as JSON, with every page listed. It skips any line that isn't a record this version of loupe writes, and says how many it skipped.
+`loupe log summary` adds one or more logs up: the calls and when they were made, the tools and backends, how many pages hid instructions or other text, what loupe did with them, the hidden text found by technique, the pages that hid instructions, most often fetched first, and each host's calls by verdict, the host with most calls first. `--json` prints the same as JSON, with every page and host listed. It skips any line that isn't a record this version of loupe writes, and says how many it skipped.
+
+`--since WHEN` keeps only the calls from WHEN on. WHEN is a span back from now, such as `30m`, `12h`, `7d` or `2w`, or a date or time in ISO 8601, such as `2026-12-01` or `2026-12-01T09:30Z`, taken as UTC when it has no offset. The summary says how many earlier calls it left out.
 
 ```
 loupe log summary ~/loupe-audit.jsonl
+loupe log summary --since 7d ~/loupe-audit.jsonl*
 ```
 
-The summary doesn't need the `mcp` extra, so you can read a log on a machine that doesn't run the server.
+`loupe log export` writes each record to standard output as it reads it, one row a call, as CSV with a header row or, with `--format json`, as a JSON array. It takes `--since` too. The columns are `time`, `tool`, `url`, `host`, `backend`, `mode`, `strip`, `scan`, `verdict`, `outcome`, `hidden`, `instruction_like`, `taken_out` (how many pieces strip took out), `cached` and `error`, and one a line doesn't have is empty, or `null` in JSON. A URL is whatever the agent asked for, so a CSV cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front, and a spreadsheet shows it as text instead of running it as a formula.
+
+```
+loupe log export ~/loupe-audit.jsonl > audit.csv
+loupe log export --format json --since 2026-12-01 ~/loupe-audit.jsonl > audit.json
+```
+
+Neither command needs the `mcp` extra, so you can read a log on a machine that doesn't run the server.
 
 ## In front of another MCP server
 

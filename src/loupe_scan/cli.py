@@ -85,9 +85,10 @@ def _build_parser(config: Config = Config(), *, recording: bool = False) -> argp
             "  loupe baseline URL [URL ...] -o loupe-baseline.json\n"
             "To serve loupe's tools to an agent over MCP (needs the mcp extra):\n"
             "  loupe mcp\n"
-            "To add up the audit log loupe mcp --audit-log writes:\n"
+            "To add up the audit log loupe mcp --audit-log writes, or export it as CSV or JSON:\n"
             "  loupe log summary LOG\n"
-            "See loupe report --help, loupe baseline --help, loupe mcp --help and loupe log summary --help."
+            "  loupe log export LOG [--format json]\n"
+            "See loupe report --help, loupe baseline --help, loupe mcp --help and loupe log --help."
         ),
     )
     parser.add_argument("urls", nargs="*", metavar="url", help="page to fetch and scan")

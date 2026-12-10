@@ -1,4 +1,4 @@
-"""loupe mcp's audit log, one JSON line per tool call, and loupe log summary, which reads it back.
+"""loupe mcp's audit log, one JSON line per tool call, and loupe log, which adds it up and exports it.
 
 Each line says when a page was fetched, which tool fetched it, from where,
 what loupe found and what it did about it: the counts by technique, and
@@ -17,15 +17,17 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import fcntl
 import json
 import os
+import re
 import sys
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Final
 from urllib.parse import urlsplit, urlunsplit
@@ -35,7 +37,7 @@ from loupe_scan.urls import MAX_URL_CHARACTERS
 FORMAT_VERSION: Final[int] = 1
 # A line longer than this isn't one loupe wrote, and isn't read into memory whole.
 MAX_LINE_CHARACTERS: Final[int] = 1_000_000
-# How many pages hiding instructions the text summary lists, most often fetched first.
+# How many pages hiding instructions, and how many hosts, the text summary lists.
 LISTED_PAGES: Final[int] = 20
 # How many rotated logs a log with a size limit keeps, unless told otherwise.
 DEFAULT_KEEP: Final[int] = 5
@@ -52,6 +54,36 @@ VERDICTS: Final[dict[str, str]] = {
     "not-scanned": "couldn't be scanned",
     "no-text": "gave loupe no text to read",
 }
+# Each verdict in a host's line of the text summary.
+_HOST_VERDICTS: Final[dict[str, str]] = {
+    "hides-instructions": "hid instructions",
+    "hides-text": "hid other text",
+    "no-hidden-text": "hid nothing",
+    "not-scanned": "not scanned",
+    "no-text": "no text",
+}
+# loupe log export's columns, in order.
+EXPORT_FIELDS: Final[tuple[str, ...]] = (
+    "time",
+    "tool",
+    "url",
+    "host",
+    "backend",
+    "mode",
+    "strip",
+    "scan",
+    "verdict",
+    "outcome",
+    "hidden",
+    "instruction_like",
+    "taken_out",
+    "cached",
+    "error",
+)
+# A spreadsheet reads a cell starting with one of these as a formula, so an exported cell that does gets a ' first.
+_FORMULA_STARTS: Final[tuple[str, ...]] = ("=", "+", "-", "@", "\t", "\r")
+_SPAN: Final[re.Pattern[str]] = re.compile(r"(\d{1,6})([mhdw])")
+_SPAN_SECONDS: Final[dict[str, int]] = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 
 class AuditLogError(Exception):
@@ -191,12 +223,88 @@ class AuditLog:
 # Reading it back
 
 
+def parsed_time(text: str) -> datetime | None:
+    """text as a time with an offset, taken as UTC when it has none, or None when it isn't one in ISO 8601."""
+    # Python 3.10 reads neither a Z for UTC nor every form of ISO 8601, only the forms datetime.isoformat writes.
+    if text[-1:] in ("Z", "z"):
+        text = f"{text[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
+def since_time(value: str, now: datetime) -> datetime:
+    """When --since VALUE starts: a span back from now, such as 30m, 12h, 7d or 2w, or a date or a time in ISO 8601,
+    taken as UTC when it has no offset. Raises ValueError for anything else."""
+    span = _SPAN.fullmatch(value.strip())
+    if span is not None:
+        try:
+            return now - timedelta(seconds=int(span[1]) * _SPAN_SECONDS[span[2]])
+        except OverflowError:
+            raise ValueError(f"{value} goes back further than any date") from None
+    parsed = parsed_time(value.strip())
+    if parsed is None:
+        raise ValueError(
+            f"{value!r} is neither a span back from now, such as 12h or 7d, nor a date or time such as 2026-12-01 "
+            "or 2026-12-01T09:30Z"
+        )
+    return parsed
+
+
+def _shown_time(when: datetime) -> str:
+    return when.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def host_of(url: str) -> str | None:
+    """The host a logged URL names, in lower case, or None when it names none."""
+    try:
+        # Python 3.11 and later refuse the brackets of logged_url's stand-in for a user name and password.
+        return urlsplit(url.replace(f"{_CREDENTIALS}@", "", 1)).hostname or None
+    except ValueError:
+        return None
+
+
+@dataclass
+class Tally:
+    """The lines read_records passed over."""
+
+    # Lines that aren't records this version of loupe writes.
+    skipped: int = 0
+    # Records from before --since.
+    left_out: int = 0
+
+
+def read_records(
+    paths: Sequence[Path], tally: Tally, *, since: datetime | None = None
+) -> Iterator[Mapping[str, object]]:
+    """Each record in paths, in order, from since on when given, counting in tally what it passes over. Raises
+    OSError for a file that can't be read."""
+    for path in paths:
+        for line in _lines(path):
+            if line is not None and not line.strip():
+                continue
+            record = None if line is None else _record(line)
+            when = None if record is None else parsed_time(str(record["time"]))
+            if record is None or when is None:
+                tally.skipped += 1
+                continue
+            if since is not None and when < since:
+                tally.left_out += 1
+                continue
+            yield record
+
+
 @dataclass
 class Summary:
     """What a set of audit logs adds up to."""
 
     calls: int = 0
     skipped: int = 0
+    # With --since: when it starts, and how many calls before it were left out.
+    since: datetime | None = None
+    left_out: int = 0
     first: str | None = None
     last: str | None = None
     tools: Counter[str] = field(default_factory=Counter)
@@ -208,11 +316,19 @@ class Summary:
     stripped: int = 0
     # How often each page hiding instructions was fetched.
     instruction_pages: Counter[str] = field(default_factory=Counter)
+    # Each host's calls by verdict.
+    hosts: dict[str, Counter[str]] = field(default_factory=dict)
+
+    def hosts_by_calls(self) -> list[tuple[str, Counter[str]]]:
+        """Each host with its verdicts, the host with most calls first, then by name."""
+        return sorted(self.hosts.items(), key=lambda item: (-item[1].total(), item[0]))
 
     def to_dict(self) -> dict[str, object]:
         return {
             "calls": self.calls,
             "skipped_lines": self.skipped,
+            "since": None if self.since is None else _shown_time(self.since),
+            "left_out_before_since": self.left_out,
             "first": self.first,
             "last": self.last,
             "tools": dict(self.tools.most_common()),
@@ -222,6 +338,10 @@ class Summary:
             "hidden_by_technique": dict(self.techniques.most_common()),
             "pieces_taken_out": self.stripped,
             "pages_hiding_instructions": dict(self.instruction_pages.most_common()),
+            "hosts": {
+                host: {"calls": verdicts.total(), "verdicts": dict(verdicts.most_common())}
+                for host, verdicts in self.hosts_by_calls()
+            },
         }
 
 
@@ -261,34 +381,30 @@ def _whole(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
-def summarize(paths: Sequence[Path]) -> Summary:
-    """Every record in paths, added up. Raises OSError for a file that can't be read."""
-    summary = Summary()
-    for path in paths:
-        for line in _lines(path):
-            if line is not None and not line.strip():
-                continue
-            record = None if line is None else _record(line)
-            if record is None:
-                summary.skipped += 1
-                continue
-            summary.calls += 1
-            time = str(record["time"])
-            summary.first = time if summary.first is None else min(summary.first, time)
-            summary.last = time if summary.last is None else max(summary.last, time)
-            summary.tools[str(record["tool"])] += 1
-            summary.backends[str(record["backend"])] += 1
-            summary.verdicts[str(record["verdict"])] += 1
-            summary.outcomes[str(record["outcome"])] += 1
-            counts = record.get("counts_by_kind")
-            if isinstance(counts, dict):
-                for kind, count in counts.items():
-                    summary.techniques[str(kind)] += _whole(count)
-            stripped = record.get("stripped")
-            if isinstance(stripped, list):
-                summary.stripped += len(stripped)
-            if record["verdict"] == "hides-instructions":
-                summary.instruction_pages[str(record["url"]) or NO_URL] += 1
+def summarize(paths: Sequence[Path], *, since: datetime | None = None) -> Summary:
+    """Every record in paths, from since on when given, added up. Raises OSError for a file that can't be read."""
+    summary = Summary(since=since)
+    tally = Tally()
+    for record in read_records(paths, tally, since=since):
+        summary.calls += 1
+        time = str(record["time"])
+        summary.first = time if summary.first is None else min(summary.first, time)
+        summary.last = time if summary.last is None else max(summary.last, time)
+        summary.tools[str(record["tool"])] += 1
+        summary.backends[str(record["backend"])] += 1
+        summary.verdicts[str(record["verdict"])] += 1
+        summary.outcomes[str(record["outcome"])] += 1
+        counts = record.get("counts_by_kind")
+        if isinstance(counts, dict):
+            for kind, count in counts.items():
+                summary.techniques[str(kind)] += _whole(count)
+        stripped = record.get("stripped")
+        if isinstance(stripped, list):
+            summary.stripped += len(stripped)
+        if record["verdict"] == "hides-instructions":
+            summary.instruction_pages[str(record["url"]) or NO_URL] += 1
+        summary.hosts.setdefault(host_of(str(record["url"])) or NO_URL, Counter())[str(record["verdict"])] += 1
+    summary.skipped, summary.left_out = tally.skipped, tally.left_out
     return summary
 
 
@@ -296,12 +412,20 @@ def _listed(counts: Counter[str]) -> str:
     return ", ".join(f"{name} {count:,}" for name, count in counts.most_common())
 
 
+def _host_line(host: str, verdicts: Counter[str]) -> str:
+    calls = verdicts.total()
+    each = ", ".join(f"{verdicts[verdict]:,} {said}" for verdict, said in _HOST_VERDICTS.items() if verdicts[verdict])
+    return f"  {host}: {calls:,} call{'' if calls == 1 else 's'} ({each})"
+
+
 def summary_text(summary: Summary) -> str:
+    since = "" if summary.since is None else f" since {_shown_time(summary.since)}"
     if not summary.calls:
-        lines = ["No tool calls in the audit log."]
+        lines = [f"No tool calls in the audit log{since}."]
     else:
+        calls = f"{summary.calls:,} tool call{'' if summary.calls == 1 else 's'}{since}"
         lines = [
-            f"{summary.calls:,} tool call{'' if summary.calls == 1 else 's'}, from {summary.first} to {summary.last}",
+            f"{calls}, from {summary.first} to {summary.last}",
             f"Tools: {_listed(summary.tools)}",
             f"Backends: {_listed(summary.backends)}",
             "Pages:",
@@ -320,39 +444,159 @@ def summary_text(summary: Summary) -> str:
             lines += [f"  {url} ({count:,} time{'' if count == 1 else 's'})" for url, count in pages[:LISTED_PAGES]]
             if len(pages) > LISTED_PAGES:
                 lines.append(f"  and {len(pages) - LISTED_PAGES:,} more; --json lists them all")
+        hosts = summary.hosts_by_calls()
+        lines.append(f"Hosts ({len(hosts):,}), most calls first:")
+        lines += [_host_line(host, verdicts) for host, verdicts in hosts[:LISTED_PAGES]]
+        if len(hosts) > LISTED_PAGES:
+            lines.append(f"  and {len(hosts) - LISTED_PAGES:,} more; --json lists them all")
+    if summary.left_out:
+        lines.append(f"Left out {summary.left_out:,} call{'' if summary.left_out == 1 else 's'} from before then.")
     if summary.skipped:
-        lines.append(
-            f"Skipped {summary.skipped:,} line{'' if summary.skipped == 1 else 's'} that "
-            f"{'isn' if summary.skipped == 1 else 'aren'}'t audit records this version of loupe writes."
-        )
+        lines.append(_skipped_note(summary.skipped))
     return "\n".join(lines) + "\n"
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _cell(value: str | int | bool | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    return f"'{value}" if value.startswith(_FORMULA_STARTS) else value
+
+
+def _text(record: Mapping[str, object], name: str) -> str | None:
+    value = record.get(name)
+    return value if isinstance(value, str) else None
+
+
+def export_row(record: Mapping[str, object]) -> dict[str, str | int | bool | None]:
+    """A record as loupe log export writes it: EXPORT_FIELDS, each None where the record doesn't have it."""
+    stripped = record.get("stripped")
+    cached = record.get("cached")
+    url = str(record["url"])
+    return {
+        "time": str(record["time"]),
+        "tool": str(record["tool"]),
+        "url": url,
+        "host": host_of(url),
+        "backend": str(record["backend"]),
+        "mode": _text(record, "mode"),
+        "strip": _text(record, "strip"),
+        "scan": _text(record, "scan"),
+        "verdict": str(record["verdict"]),
+        "outcome": str(record["outcome"]),
+        "hidden": _whole(record.get("hidden")),
+        "instruction_like": _whole(record.get("instruction_like")),
+        "taken_out": len(stripped) if isinstance(stripped, list) else 0,
+        "cached": cached if isinstance(cached, bool) else None,
+        "error": _text(record, "error"),
+    }
+
+
+def export(records: Iterator[Mapping[str, object]], output: IO[str], *, as_json: bool) -> int:
+    """Write each record to output as it's read, as CSV or as a JSON array, and return how many there were."""
+    written = 0
+    if as_json:
+        for record in records:
+            output.write(("[\n" if not written else ",\n") + json.dumps(export_row(record), ensure_ascii=True))
+            written += 1
+        output.write("\n]\n" if written else "[]\n")
+        return written
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(EXPORT_FIELDS)
+    for record in records:
+        row = export_row(record)
+        writer.writerow([_cell(row[name]) for name in EXPORT_FIELDS])
+        written += 1
+    return written
+
+
+def _since_argument(now: Callable[[], datetime]) -> Callable[[str], datetime]:
+    def since(value: str) -> datetime:
+        try:
+            return since_time(value, now())
+        except ValueError as error:
+            raise argparse.ArgumentTypeError(str(error)) from None
+
+    return since
+
+
+_SINCE_HELP: Final[str] = (
+    "only the calls from WHEN on: a span back from now, such as 30m, 12h, 7d or 2w, or a date or time in ISO 8601, "
+    "such as 2026-12-01 or 2026-12-01T09:30Z, taken as UTC without an offset"
+)
+
+
+def _build_parser(now: Callable[[], datetime] = _now) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="loupe log", description="Read the audit log loupe mcp --audit-log writes.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{summary}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{summary,export}")
     summary = commands.add_parser(
         "summary",
         help="add up one or more audit logs",
         description=(
             "Add up one or more of loupe mcp's audit logs: the calls, what loupe found on the pages and what it did, "
-            "and which pages hid instructions."
+            "which pages hid instructions, and each host's calls."
         ),
     )
     summary.add_argument("logs", nargs="+", type=Path, metavar="LOG", help="an audit log written by loupe mcp")
     summary.add_argument("--json", action="store_true", help="print the summary as JSON")
+    summary.add_argument("--since", type=_since_argument(now), metavar="WHEN", help=_SINCE_HELP)
+    exporting = commands.add_parser(
+        "export",
+        help="write the records of one or more audit logs as CSV or JSON",
+        description=(
+            "Write each record of one or more of loupe mcp's audit logs to standard output, one row each, with the "
+            f"columns {', '.join(EXPORT_FIELDS)}. A CSV cell starting with =, +, -, @, a tab or a carriage return "
+            "gets a ' first, so a spreadsheet doesn't run it as a formula."
+        ),
+    )
+    exporting.add_argument("logs", nargs="+", type=Path, metavar="LOG", help="an audit log written by loupe mcp")
+    exporting.add_argument(
+        "--format", choices=("csv", "json"), default="csv", help="CSV with a header row, or a JSON array (default: csv)"
+    )
+    exporting.add_argument("--since", type=_since_argument(now), metavar="WHEN", help=_SINCE_HELP)
     return parser
 
 
-def log_main(argv: Sequence[str]) -> int:
-    arguments = _build_parser().parse_args(argv)
+def _skipped_note(skipped: int) -> str:
+    return (
+        f"Skipped {skipped:,} line{'' if skipped == 1 else 's'} that "
+        f"{'isn' if skipped == 1 else 'aren'}'t {'an audit record' if skipped == 1 else 'audit records'} "
+        "this version of loupe writes."
+    )
+
+
+def log_main(argv: Sequence[str], *, now: Callable[[], datetime] = _now) -> int:
+    arguments = _build_parser(now).parse_args(argv)
     try:
-        summary = summarize(arguments.logs)
+        if arguments.command == "export":
+            tally = Tally()
+            export(
+                read_records(arguments.logs, tally, since=arguments.since),
+                sys.stdout,
+                as_json=arguments.format == "json",
+            )
+            sys.stdout.flush()
+            if tally.skipped:
+                print(f"loupe log: {_skipped_note(tally.skipped)}", file=sys.stderr)
+            return EXIT_OK
+        summary = summarize(arguments.logs, since=arguments.since)
+        if arguments.json:
+            print(json.dumps(summary.to_dict(), indent=2, ensure_ascii=True))
+        else:
+            print(summary_text(summary), end="")
+        sys.stdout.flush()
     except OSError as error:
-        print(f"loupe: can't read the audit log {error.filename}: {error.strerror or error}", file=sys.stderr)
+        if isinstance(error, BrokenPipeError):
+            # Whatever read the output stopped, as head does. Point stdout at nowhere, so Python's own flush at exit
+            # doesn't fail again with a traceback.
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            return EXIT_OK
+        if error.filename is None:
+            print(f"loupe: couldn't write the output: {error.strerror or error}", file=sys.stderr)
+        else:
+            print(f"loupe: can't read the audit log {error.filename}: {error.strerror or error}", file=sys.stderr)
         return EXIT_USAGE
-    if arguments.json:
-        print(json.dumps(summary.to_dict(), indent=2, ensure_ascii=True))
-    else:
-        print(summary_text(summary), end="")
     return EXIT_OK
