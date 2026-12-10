@@ -48,13 +48,17 @@ jobs:
       - name: Let Chromium's sandbox start
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Type check
-        run: mypy --strict src tests harness scripts/build_harness_pages.py scripts/build_api_reference.py scripts/scan_for_secrets.py scripts/benchmark.py scripts/build_extension.py scripts/build_dataset.py datasets/loupe-canaries/loupe_canaries.py
+        run: mypy --strict src tests harness scripts/build_harness_pages.py scripts/build_api_reference.py scripts/scan_for_secrets.py scripts/benchmark.py scripts/build_extension.py scripts/build_dataset.py scripts/build_results_tables.py datasets/loupe-canaries/loupe_canaries.py
       # The rules don't depend on the Python version, so one job checks them.
       - name: Lint and check the formatting
         if: matrix.python-version == '3.13'
         run: |
           ruff check .
           ruff format --check .
+      # tests/test_results_tables.py checks this too; on its own it names the table that drifted, before the tests run.
+      - name: Check the docs' results tables against the saved runs
+        if: matrix.python-version == '3.13'
+        run: python scripts/build_results_tables.py --check
       # The tests run on the local backend against pages served from 127.0.0.1,
       # in both scan modes, and refuse any other connection. They need no secrets.
       - name: Check that no Bright Data credentials are set

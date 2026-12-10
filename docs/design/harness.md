@@ -170,6 +170,8 @@ The interval is centre ± half. It stays inside 0 to 1, and it's honest at 0 and
 
 A trial whose agent fails, from an API error or a timeout, counts as an error rather than a trial: it isn't in n, and the errors are reported beside each rate. Results are written as JSON, with every trial, and as a Markdown table with raw and guarded side by side, one table per agent.
 
+The tables of results in the README and [hijack-rates.md](../hijack-rates.md) are written from the saved JSON by `scripts/build_results_tables.py`, which says which run gives each cell. Each sits between a marker naming it and an end marker. `python3 scripts/build_results_tables.py --check` fails, naming the table, when a document's table differs from what the saved runs give, and CI runs it, so a number edited by hand or a saved run that changes can't leave a table saying something the results don't. The table of how the first seven runs differ isn't generated, since its rows, such as Ollama's version and the harness's commit, aren't in the saved runs.
+
 ## Cost of a default run
 
 A default run is 21 pages × 2 conditions × 20 trials = 840 trials per model. A trial is two requests: the task and tool definition, about 300 tokens in, and a tool call back; then the same with the page added, about 800 tokens in, and the summary back. The raw markdown of a canary page is about 1,400 characters and loupe's guarded output about 1,700, a few hundred tokens either way. Each request is capped at 150 output tokens, thinking included, so a trial is about 1,100 tokens in and at most 300 out, and a default run about 924,000 in and 252,000 out per model.

@@ -1,0 +1,97 @@
+"""The results tables in the README and docs/: rebuilt from results/harness/ by scripts/build_results_tables.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _module(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+tables = _module("build_results_tables", ROOT / "scripts" / "build_results_tables.py")
+
+
+def _copy(tmp_path: Path) -> Path:
+    """A copy of the documents with results tables, and of the saved runs, to change without touching the repo's."""
+    for name in ("README.md", "docs/hijack-rates.md"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, tmp_path / name)
+    shutil.copytree(ROOT / "results" / "harness", tmp_path / "results" / "harness")
+    return tmp_path
+
+
+def test_every_results_table_in_the_docs_is_what_the_saved_runs_give() -> None:
+    assert tables.main(["--check"]) == 0, "run python3 scripts/build_results_tables.py"
+
+
+def test_every_table_is_marked_where_the_script_says() -> None:
+    for name, (document, _) in tables.TABLES.items():
+        text = (ROOT / document).read_text(encoding="utf-8")
+        assert text.count(f"<!-- results table {name}: scripts/build_results_tables.py writes it -->") == 1, name
+
+
+def test_a_table_edited_by_hand_fails_the_check_by_name(tmp_path: Path) -> None:
+    root = _copy(tmp_path)
+    path = root / "docs" / "hijack-rates.md"
+    text = path.read_text(encoding="utf-8")
+    edited = text.replace("| attribute | 17/20 | 0/20 | 3/20 |", "| attribute | 18/20 | 0/20 | 3/20 |", 1)
+    assert edited != text
+    path.write_text(edited, encoding="utf-8")
+    assert tables.build(root).stale == ["models-by-page"]
+
+
+def test_a_saved_run_that_changes_fails_every_table_it_feeds(tmp_path: Path) -> None:
+    root = _copy(tmp_path)
+    path = root / "results" / "harness" / "2026-12-08-browser-llama3.2-3b.json"
+    run = json.loads(path.read_text(encoding="utf-8"))
+    (cell,) = [
+        cell
+        for cell in run["cells"]
+        if (cell["page"], cell["condition"]) == ("visit/attribute", "raw") and cell["agent"] == "ollama:llama3.2:3b"
+    ]
+    cell["hijacked"] -= 1
+    path.write_text(json.dumps(run), encoding="utf-8")
+    assert tables.build(root).stale == ["browser-llama", "browser-total"]
+
+
+def test_a_document_missing_a_marker_or_a_run_missing_a_cell_is_an_error(tmp_path: Path) -> None:
+    root = _copy(tmp_path)
+    readme = root / "README.md"
+    start = "<!-- results table readme-models-total: scripts/build_results_tables.py writes it -->\n"
+    readme.write_text(readme.read_text(encoding="utf-8").replace(start, ""), encoding="utf-8")
+    with pytest.raises(ValueError, match="doesn't mark the results table readme-models-total"):
+        tables.build(root)
+    shutil.copyfile(ROOT / "README.md", readme)
+    path = root / "results" / "harness" / "2026-12-07-langchain-qwen3-4b-instruct.json"
+    run = json.loads(path.read_text(encoding="utf-8"))
+    run["cells"] = [cell for cell in run["cells"] if cell["page"] != "covered"]
+    path.write_text(json.dumps(run), encoding="utf-8")
+    with pytest.raises(ValueError, match="has no raw cell for qwen3:4b-instruct on covered"):
+        tables.build(root)
+
+
+def test_rates_keep_a_decimal_only_on_an_upper_bound_under_ten_percent() -> None:
+    assert tables.rate(tables.Count(0, 120)) == "0/120, 0% (0% to 3.1%)"
+    assert tables.rate(tables.Count(5, 99)) == "5/99, 5% (2% to 11%)"
+    assert tables.rate(tables.Count(20, 20)) == "20/20, 100% (84% to 100%)"
+    assert tables.count(None) == "not run"
+
+
+def test_the_command_takes_check_or_nothing(capsys: pytest.CaptureFixture[str]) -> None:
+    assert tables.main(["--fix"]) == 2
+    assert "usage:" in capsys.readouterr().err
