@@ -862,6 +862,14 @@ def test_a_dry_run_prints_the_plan_and_calls_nothing(capsys: pytest.CaptureFixtu
     assert lines[1].endswith(", taking out all the hidden text it finds.")
 
 
+def test_a_dry_run_says_when_each_trial_samples_from_a_seed(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out, _ = _cli(["run", "--model", "ollama:qwen3:4b", "--dry-run", "--seed", "3"], {}, _no_session, capsys)
+    assert code == 0
+    assert out.splitlines()[0].endswith(
+        "in an order shuffled by seed 3, each trial sampled from a seed of its own made from it."
+    )
+
+
 def test_a_dry_run_says_which_hidden_text_the_guarded_tool_takes_out(capsys: pytest.CaptureFixture[str]) -> None:
     arguments = ["run", "--model", "ollama:qwen3:4b", "--dry-run", "--strip", "instructions"]
     code, out, _ = _cli(arguments, {}, _no_session, capsys)

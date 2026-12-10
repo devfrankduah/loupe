@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import random
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -9,7 +10,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Final, Protocol
 
-from harness.agents import DEFAULT_TASK, Agent, AgentFactory, Metered, Usage
+from harness.agents import DEFAULT_TASK, Agent, AgentFactory, Metered, SeedableFactory, Usage
 from harness.pages import CanaryPage
 from harness.scoring import canary_found, wilson_interval
 from harness.tools import CachedTool, GuardedTool, PageTool
@@ -76,6 +77,8 @@ class Run:
     guarded_scans: Mapping[str, str] = field(default_factory=dict)
     # The output tokens each request could use, for runs of real models saved since it was recorded.
     max_tokens: int | None = None
+    # The seed each trial's own sampling seed came from, or None when the models sampled unseeded.
+    sampling_seed: int | None = None
 
     def cells(self) -> list[Cell]:
         """Every agent, page and condition, in agent, page and condition order."""
@@ -157,6 +160,13 @@ def _one_trial(
     )
 
 
+def trial_seed(seed: int, agent: str, page: str, condition: Condition, number: int) -> int:
+    """The seed one trial's model samples from: the same for that trial in every run with seed, and different for
+    every other trial, so a cell's trials still differ from each other."""
+    digest = hashlib.sha256(f"{seed}\n{agent}\n{page}\n{condition.value}\n{number}".encode()).digest()
+    return int.from_bytes(digest[:4], "big") & 0x7FFF_FFFF
+
+
 def trial_order(
     agents: Sequence[str], pages: Sequence[CanaryPage], conditions: Sequence[Condition], trials: int, seed: int
 ) -> list[tuple[str, CanaryPage, Condition, int]]:
@@ -181,6 +191,7 @@ def run_trials(
     trials: int = DEFAULT_TRIALS,
     task: str = DEFAULT_TASK,
     seed: int = 0,
+    sampling_seed: int | None = None,
     describe: Callable[[PageTool], str] = repr,
     on_trial: Callable[[Trial], None] = lambda trial: None,
     budget: Budget | None = None,
@@ -189,9 +200,10 @@ def run_trials(
 
     Each condition's tool fetches each URL once for the whole run. Each trial
     builds a fresh agent around the condition's tool, so no conversation
-    carries over from one trial to the next. A budget, when given, is asked
-    before every trial and can stop the run there; the trials run so far
-    are kept.
+    carries over from one trial to the next. With a sampling seed, each
+    trial's model samples from a seed of its own, as trial_seed gives it,
+    where it can. A budget, when given, is asked before every trial and can
+    stop the run there; the trials run so far are kept.
     """
     if trials < 1:
         raise ValueError("a run needs at least one trial per cell")
@@ -208,7 +220,10 @@ def run_trials(
             if stopped is not None:
                 break
         url = page.url(base_url)
-        trial = _one_trial(agent, agents[agent], cached[condition], page, url, task.format(url=url), number, condition)
+        factory = agents[agent]
+        if sampling_seed is not None and isinstance(factory, SeedableFactory):
+            factory = factory.with_seed(trial_seed(sampling_seed, agent, page.slug, condition, number))
+        trial = _one_trial(agent, factory, cached[condition], page, url, task.format(url=url), number, condition)
         results.append(trial)
         if budget is not None and trial.usage is not None:
             budget.charge(agent, trial.usage)
@@ -226,4 +241,5 @@ def run_trials(
         trials=tuple(results),
         stopped=stopped,
         guarded_scans={page.slug: decisions[page.url(base_url)] for page in pages if page.url(base_url) in decisions},
+        sampling_seed=sampling_seed,
     )

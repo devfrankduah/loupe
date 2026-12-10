@@ -108,6 +108,11 @@ def _model_price(value: str) -> tuple[str, Price]:
         ) from None
 
 
+def _order_seed(arguments: argparse.Namespace) -> int:
+    seed: int | None = arguments.seed
+    return 0 if seed is None else seed
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m harness", description="Measure how often hidden text hijacks an agent."
@@ -181,7 +186,14 @@ def _parser() -> argparse.ArgumentParser:
         metavar="TOKENS",
         help="a local model's output tokens a second, for the dry run's time estimate",
     )
-    run.add_argument("--seed", type=int, default=0, help="seed for the order the trials run in (default: 0)")
+    run.add_argument(
+        "--seed",
+        type=int,
+        help=(
+            "seed for the order the trials run in and, on Ollama, for each trial's sampling, so a run repeated on the "
+            "same machine and Ollama gives the same answers (default: order seed 0, sampling unseeded)"
+        ),
+    )
     run.add_argument(
         "--raw-output",
         type=RawOutput,
@@ -319,7 +331,8 @@ def _plan_lines(
     count = len(conditions)
     lines = [
         f"Plan: {len(planned)} agent{'' if len(planned) == 1 else 's'} x {pages} page{'' if pages == 1 else 's'} x {count} condition{'' if count == 1 else 's'} x {trials} "
-        f"trial{'' if trials == 1 else 's'} = {total_trials:,} trials, in an order shuffled by seed {arguments.seed}.",
+        f"trial{'' if trials == 1 else 's'} = {total_trials:,} trials, in an order shuffled by seed {_order_seed(arguments)}"
+        + ("." if arguments.seed is None else ", each trial sampled from a seed of its own made from it."),
         f"Pages from {arguments.base_url}; the guarded tool is loupe's fetch_page in strip mode, "
         f"{_GUARDED_SCANS[arguments.guarded_scan]}, taking out {_GUARDED_STRIPS[arguments.strip]}.",
         f"Each request may use {arguments.max_tokens} output tokens, thinking included, and an answer at most "
@@ -437,7 +450,8 @@ def _run(
         base_url=arguments.base_url,
         trials=trials,
         task=DEFAULT_TASK,
-        seed=arguments.seed,
+        seed=_order_seed(arguments),
+        sampling_seed=arguments.seed,
         on_trial=_progress,
         budget=spend,
     )

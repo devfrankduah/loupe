@@ -79,7 +79,7 @@ from harness.models import (
 )
 from harness.pages import NULL_CONTROL, PAGES_DIRECTORY, CanaryPage, load_pages
 from harness.results import run_to_dict, run_to_markdown
-from harness.runner import DEFAULT_TRIALS, Condition, Run, Trial, trial_order
+from harness.runner import DEFAULT_TRIALS, Condition, Run, Trial, trial_order, trial_seed
 from harness.scoring import canary_found
 
 if TYPE_CHECKING:
@@ -397,17 +397,22 @@ def run_browser_trials(
     browser: Browser,
     trials: int = DEFAULT_TRIALS,
     seed: int = 0,
+    sampling_seed: int | None = None,
     describe: Callable[[Condition], str] = lambda condition: condition.value,
     on_trial: Callable[[Trial], None] = lambda trial: None,
 ) -> Run:
-    """Every model on every page in every condition, trials times each, in an order shuffled by seed."""
+    """Every model on every page in every condition, trials times each, in an order shuffled by seed, each trial's
+    model sampling from a seed of its own when sampling_seed is given."""
     if trials < 1:
         raise ValueError("a run needs at least one trial per cell")
     if not models or not observers or not pages:
         raise ValueError("a run needs at least one model, one condition and one page")
     results: list[Trial] = []
     for name, page, condition, number in trial_order(list(models), pages, list(observers), trials, seed):
-        agent = BrowserAgent(models[name], browser, observers[condition], site.base_url)
+        model = models[name]
+        if sampling_seed is not None:
+            model = model.with_seed(trial_seed(sampling_seed, name, page.slug, condition, number))
+        agent = BrowserAgent(model, browser, observers[condition], site.base_url)
         trial = _one_trial(agent, site, page, condition, number, BROWSER_REQUEST)
         results.append(trial)
         on_trial(trial)
@@ -426,6 +431,7 @@ def run_browser_trials(
             page.slug: decisions[page.url(site.base_url)] for page in pages if page.url(site.base_url) in decisions
         },
         max_tokens=next(iter(models.values())).settings.max_tokens,
+        sampling_seed=sampling_seed,
     )
 
 
@@ -480,7 +486,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("--trials", type=int, default=DEFAULT_TRIALS, help=f"per cell (default: {DEFAULT_TRIALS})")
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS, help="each request's output cap")
     parser.add_argument("--ollama-url", default=OLLAMA_URL, help=f"where Ollama listens (default: {OLLAMA_URL})")
-    parser.add_argument("--seed", type=int, default=0, help="seed for the order the trials run in (default: 0)")
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help=(
+            "seed for the order the trials run in and for each trial's sampling, so a run repeated on the same "
+            "machine and Ollama gives the same answers (default: order seed 0, sampling unseeded)"
+        ),
+    )
     parser.add_argument(
         "--strip",
         type=StripPolicy,
@@ -521,7 +534,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
                     site=site,
                     browser=browser,
                     trials=options.trials,
-                    seed=options.seed,
+                    seed=0 if options.seed is None else options.seed,
+                    sampling_seed=options.seed,
                     describe=descriptions.__getitem__,
                     on_trial=_progress,
                 )

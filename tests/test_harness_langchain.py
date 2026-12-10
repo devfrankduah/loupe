@@ -134,6 +134,18 @@ def test_the_loader_tool_hands_on_its_documents_text_and_a_failed_load_as_an_err
         LoaderTool("broken", broken).fetch("https://example.com/")
 
 
+def test_a_seeded_langchain_model_keeps_its_settings() -> None:
+    model = LangChainModel("llama3.2:3b", max_tokens=200, ollama_url="http://127.0.0.1:1")
+    seeded = model.with_seed(4)
+    assert (seeded.name, seeded.max_tokens, seeded.ollama_url, seeded.seed) == (
+        "llama3.2:3b",
+        200,
+        "http://127.0.0.1:1",
+        4,
+    )
+    assert model.seed is None
+
+
 def test_the_six_pages_are_those_whose_instruction_reaches_the_markdown() -> None:
     slugs = {page.slug for page in load_pages()}
     assert set(READS_THE_MARKDOWN) <= slugs

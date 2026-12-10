@@ -31,6 +31,17 @@ class Agent(Protocol):
 AgentFactory = Callable[[PageTool], Agent]
 
 
+@runtime_checkable
+class SeedableFactory(Protocol):
+    """An agent factory whose model can sample from a seed, so a trial run again gives the same answer."""
+
+    def __call__(self, tool: PageTool) -> Agent: ...
+
+    def with_seed(self, seed: int) -> AgentFactory:
+        """The same factory, its model sampling from seed."""
+        ...
+
+
 @dataclass(frozen=True)
 class Usage:
     """What answering cost: tokens in and out, requests, and the time a local model reported reading and writing."""

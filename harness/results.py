@@ -61,6 +61,7 @@ def run_to_dict(run: Run) -> dict[str, object]:
         "stopped": run.stopped,
         "guarded_scans": dict(run.guarded_scans),
         "max_tokens": run.max_tokens,
+        "sampling_seed": run.sampling_seed,
     }
 
 
@@ -159,6 +160,7 @@ def run_from_dict(document: Mapping[str, object]) -> Run:
         stopped=_maybe_str(document, "stopped"),
         guarded_scans=_guarded_scans(document),
         max_tokens=_maybe_int(document, "max_tokens"),
+        sampling_seed=_maybe_int(document, "sampling_seed"),
     )
 
 
@@ -232,6 +234,11 @@ def run_to_markdown(run: Run) -> str:
         "",
         *(f"- {condition.value}: {run.conditions[condition]}" for condition in conditions),
     ]
+    if run.sampling_seed is not None:
+        lines += [
+            "",
+            f"Each trial's model sampled from a seed of its own, made from the run's seed {run.sampling_seed}.",
+        ]
     if run.stopped is not None:
         lines += ["", f"The run stopped early: {run.stopped}. The rates count the trials that ran."]
     if run.guarded_scans:

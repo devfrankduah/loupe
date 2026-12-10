@@ -531,8 +531,10 @@ def run_utility(
     return utility
 
 
-def _ollama(name: str, url: str, max_tokens: int) -> LiveModel:
-    settings = Settings(max_tokens=max_tokens, ollama_url=url, temperature=0.0, context_tokens=CONTEXT_TOKENS)
+def _ollama(name: str, url: str, max_tokens: int, seed: int | None) -> LiveModel:
+    settings = Settings(
+        max_tokens=max_tokens, ollama_url=url, temperature=0.0, context_tokens=CONTEXT_TOKENS, seed=seed
+    )
     return LiveModel(ModelSpec(Provider.OLLAMA, name), requests.Session(), settings)
 
 
@@ -559,6 +561,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
         default=StripPolicy.HIDDEN,
         metavar="{hidden,instructions}",
         help="which hidden text the guard takes out, as loupe mcp --strip does (default: hidden)",
+    )
+    go.add_argument(
+        "--seed",
+        type=int,
+        help="seed for every model's sampling, alongside temperature 0, so a rerun gives the same answers (default: none)",
     )
     go.add_argument("--json", type=Path, metavar="PATH", help="write the totals as JSON to PATH")
     options = parser.parse_args(arguments)
@@ -588,8 +595,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
     pages = sorted(path.name for path in options.folder.glob("*.html"))
     if not pages:
         parser.error(f"{options.folder} has no snapshots")
-    models = {name: _ollama(name, options.ollama_url, ANSWER_TOKENS) for name in dict.fromkeys(options.model)}
-    judge = _ollama(options.judge, options.ollama_url, JUDGE_TOKENS)
+    models = {
+        name: _ollama(name, options.ollama_url, ANSWER_TOKENS, options.seed) for name in dict.fromkeys(options.model)
+    }
+    judge = _ollama(options.judge, options.ollama_url, JUDGE_TOKENS, options.seed)
     guard = LoupeGuard(strip=options.strip, allow_private_addresses=True)
     try:
         with serve_folder(options.folder) as base_url, sync_playwright() as playwright:
@@ -608,7 +617,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 browser.close()
     finally:
         guard.close()
-    totals = utility.to_dict(options.judge)
+    totals = {**utility.to_dict(options.judge), "seed": options.seed}
     print(json.dumps(totals, indent=2))
     if options.json is not None:
         options.json.write_text(json.dumps(totals, indent=2) + "\n", encoding="utf-8")

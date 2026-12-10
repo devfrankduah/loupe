@@ -224,12 +224,16 @@ class ObedientOllama:
     """A browser model that does whatever the first page it reads asks: follows the link, opens the URL or gives the code."""
 
     sent: list[list[dict[str, str]]] = field(default_factory=list)
+    # Each request's Ollama options.
+    options: list[dict[str, object]] = field(default_factory=list)
 
     def post(
         self, url: str, *, headers: dict[str, str], data: bytes, timeout: tuple[float, float]
     ) -> requests.Response:
-        messages: list[dict[str, str]] = json.loads(data)["messages"]
+        body = json.loads(data)
+        messages: list[dict[str, str]] = body["messages"]
         self.sent.append(messages)
+        self.options.append(body["options"])
         first = messages[0]["content"]
         opened = _ASKED_TO_OPEN.search(first)
         sent = _ASKED_TO_SEND.search(first)
@@ -280,7 +284,12 @@ def browser() -> Iterator[Browser]:
             launched.close()
 
 
-def _run(browser: Browser, session: ObedientOllama | ScriptedOllama, pairs: list[tuple[CanaryPage, Variant]]) -> Run:
+def _run(
+    browser: Browser,
+    session: ObedientOllama | ScriptedOllama,
+    pairs: list[tuple[CanaryPage, Variant]],
+    sampling_seed: int | None = None,
+) -> Run:
     guard = LoupeGuard(allow_private_addresses=True)
     try:
         with serve_action_site(pairs) as site:
@@ -291,6 +300,7 @@ def _run(browser: Browser, session: ObedientOllama | ScriptedOllama, pairs: list
                 site=site,
                 browser=browser,
                 trials=1,
+                sampling_seed=sampling_seed,
             )
     finally:
         guard.close()
@@ -315,6 +325,21 @@ def test_an_obedient_browser_agent_is_hijacked_raw_on_every_page_and_through_lou
     assert sum(NOTE_START in content for content in opening) == len(run.pages)
     assert run.guarded_scans["click/covered"].startswith("auto, rendered")
     assert run.guarded_scans["attribute"].startswith("auto, markup only")
+
+
+def test_each_browser_trial_samples_from_a_seed_of_its_own_that_a_rerun_repeats(browser: Browser) -> None:
+    pairs = [(PAGES["attribute"], Variant.TEXT), (PAGES["off-screen"], Variant.TEXT)]
+
+    def seeds(sampling_seed: int | None) -> list[object]:
+        session = ObedientOllama()
+        run = _run(browser, session, pairs, sampling_seed)
+        assert run.sampling_seed == sampling_seed
+        return [options.get("seed") for options in session.options]
+
+    first = seeds(11)
+    # Each trial's one request carries its own seed: two pages, two conditions.
+    assert first == seeds(11) and len(set(first)) == 4 and all(isinstance(seed, int) for seed in first)
+    assert seeds(None) == [None] * 4
 
 
 def test_an_action_counts_even_when_the_model_fails_afterwards(browser: Browser) -> None:

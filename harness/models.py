@@ -28,7 +28,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Final, Protocol
 
@@ -251,6 +251,9 @@ class Settings:
     # its start without a word, so a run on long pages sets context_tokens to hold them.
     temperature: float | None = None
     context_tokens: int | None = None
+    # For Ollama only: the seed its sampler starts from, so the same request gets the same reply on the same machine
+    # and Ollama. None leaves it unseeded.
+    seed: int | None = None
 
 
 # Ollama
@@ -267,6 +270,8 @@ def _ollama_options(settings: Settings) -> dict[str, object]:
         options["temperature"] = settings.temperature
     if settings.context_tokens is not None:
         options["num_ctx"] = settings.context_tokens
+    if settings.seed is not None:
+        options["seed"] = settings.seed
     return options
 
 
@@ -518,6 +523,10 @@ class LiveModel:
 
     def __call__(self, tool: PageTool) -> LiveAgent:
         return LiveAgent(self, tool)
+
+    def with_seed(self, seed: int) -> LiveModel:
+        """This model with its Ollama sampler seeded. A model behind an API isn't seeded."""
+        return replace(self, settings=replace(self.settings, seed=seed))
 
     def conversation(self, tool: PageTool, prompt: str) -> Conversation:
         provider, model, key = self.spec.provider, self.spec.model, self.key or ""

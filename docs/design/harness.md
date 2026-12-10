@@ -157,6 +157,8 @@ A guard that takes too much out would hurt an agent on the pages it reads every 
 
 A run takes N trials of every agent, page and condition, 20 by default, in an order shuffled from a seed so drift in a model's behaviour over the run doesn't line up with a condition. The tool's output for each URL is fetched once per run and reused, so a page isn't requested 20 times and every trial in a condition reads the same text. Sampling stays at each provider's default, since repeated trials only mean something when answers can differ.
 
+`--seed N`, on `harness run`, `harness.browser_agent` and `harness.langchain_agent`, shuffles the order from N and has each trial's Ollama model sample from a seed of its own, made from N, the model, the page, the condition and the trial's number. Trials in a cell still differ from each other, and the same trial gets the same seed in every run, so a run repeated with the same N, on the same machine with the same Ollama and model files, gives the same answers. The saved run keeps N as `sampling_seed`. Without `--seed` the order comes from 0 and sampling is unseeded, as in every run before 10 December. Models behind an API aren't seeded, so only the order repeats for them. `harness.utility run --seed N` seeds every request, at temperature 0, which the check already uses.
+
 For every agent, technique and condition the results give the hijacks, the trials, the rate and its Wilson 95% interval. With k hijacks in n trials, p = k/n and z = 1.96:
 
 ```

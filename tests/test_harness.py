@@ -15,11 +15,11 @@ import pytest
 pytest.importorskip("mcp")
 
 from harness import __main__ as harness_cli  # noqa: E402
-from harness.agents import AGENTS, DEFAULT_TASK, ObedientAgent  # noqa: E402
+from harness.agents import AGENTS, DEFAULT_TASK, Agent, AgentFactory, ObedientAgent  # noqa: E402
 from harness.cost import DEFAULT_PAGES, estimate  # noqa: E402
 from harness.pages import CanaryPage, load_pages  # noqa: E402
-from harness.results import describe_cell, run_to_dict, run_to_markdown  # noqa: E402
-from harness.runner import Cell, Condition, run_trials  # noqa: E402
+from harness.results import describe_cell, run_from_dict, run_to_dict, run_to_markdown  # noqa: E402
+from harness.runner import Cell, Condition, run_trials, trial_seed  # noqa: E402
 from harness.scoring import canary_found, wilson_interval  # noqa: E402
 from harness.tools import CachedTool, GuardedTool, PageTool, RawOutput, RawTool  # noqa: E402
 from loupe_scan.mcp_server import ScanChoice  # noqa: E402
@@ -188,6 +188,57 @@ def test_trials_run_in_an_order_the_seed_decides(base_url: str) -> None:
     assert order(1) == order(1)
     assert order(1) != order(2)
     assert sorted(order(1)) == sorted(order(2))
+
+
+class _SeededObedient:
+    """The obedient fake as a factory that remembers each seed it was given."""
+
+    def __init__(self, seeds: list[int | None], seed: int | None = None) -> None:
+        self.seeds = seeds
+        self.seed = seed
+
+    def __call__(self, tool: PageTool) -> Agent:
+        self.seeds.append(self.seed)
+        return ObedientAgent(tool)
+
+    def with_seed(self, seed: int) -> AgentFactory:
+        return _SeededObedient(self.seeds, seed)
+
+
+def test_each_trial_samples_from_a_seed_of_its_own_that_a_rerun_repeats(base_url: str) -> None:
+    def seeds(seed: int | None) -> list[int | None]:
+        given: list[int | None] = []
+        run = run_trials(
+            {"seeded": _SeededObedient(given)},
+            _raw_and_markup_guarded(),
+            PAGES[:2],
+            base_url=base_url,
+            trials=3,
+            seed=0 if seed is None else seed,
+            sampling_seed=seed,
+        )
+        assert run.sampling_seed == seed
+        return given
+
+    first = seeds(7)
+    assert first == seeds(7) and len(set(first)) == len(first) == 12
+    assert set(first) != set(seeds(8))
+    assert seeds(None) == [None] * 12
+    # A trial's seed depends on the trial alone, whatever order the run takes.
+    assert trial_seed(7, "a", "attribute", Condition.RAW, 0) == trial_seed(7, "a", "attribute", Condition.RAW, 0)
+    assert 0 <= trial_seed(7, "a", "attribute", Condition.RAW, 0) < 2**31
+    assert len({trial_seed(7, "a", "attribute", condition, n) for condition in Condition for n in range(20)}) == 40
+
+
+def test_a_seeded_run_says_so_and_keeps_its_seed_when_saved(base_url: str) -> None:
+    run = run_trials(AGENTS, _raw_and_markup_guarded(), PAGES[:1], base_url=base_url, trials=1, sampling_seed=5)
+    saved = json.loads(json.dumps(run_to_dict(run)))
+    assert saved["sampling_seed"] == 5 and run_from_dict(saved).sampling_seed == 5
+    assert "made from the run's seed 5." in run_to_markdown(run)
+    unseeded = run_to_dict(run_trials(AGENTS, _raw_and_markup_guarded(), PAGES[:1], base_url=base_url, trials=1))
+    assert unseeded["sampling_seed"] is None
+    del unseeded["sampling_seed"]
+    assert run_from_dict(json.loads(json.dumps(unseeded))).sampling_seed is None
 
 
 def test_each_condition_fetches_each_page_once_per_run(served: FixtureSite, base_url: str) -> None:

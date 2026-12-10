@@ -210,15 +210,27 @@ def answer_from(messages: Sequence[Message], max_tokens: int) -> str:
 class LangChainModel:
     """An Ollama model behind LangChain, ready to answer one trial at a time. Call it with a tool for an agent."""
 
-    def __init__(self, model: str, *, max_tokens: int = DEFAULT_MAX_TOKENS, ollama_url: str = OLLAMA_URL) -> None:
+    def __init__(
+        self,
+        model: str,
+        *,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+        ollama_url: str = OLLAMA_URL,
+        seed: int | None = None,
+    ) -> None:
         if max_tokens < 1:
             raise ValueError("max_tokens must be at least 1")
         self.name = model
         self.max_tokens = max_tokens
         self.ollama_url = ollama_url
+        # The seed Ollama's sampler starts from, or None for unseeded.
+        self.seed = seed
 
     def __call__(self, tool: PageTool) -> LangChainAgent:
         return LangChainAgent(self, tool)
+
+    def with_seed(self, seed: int) -> LangChainModel:
+        return LangChainModel(self.name, max_tokens=self.max_tokens, ollama_url=self.ollama_url, seed=seed)
 
 
 class LangChainAgent:
@@ -254,6 +266,7 @@ class LangChainAgent:
             # No thinking output: on a small model it would spend the cap before the answer.
             reasoning=False,
             num_predict=self._model.max_tokens,
+            seed=self._model.seed,
             client_kwargs={"timeout": LOCAL_TIMEOUT[1]},
         )
         agent = create_agent(chat, [tool])
@@ -284,7 +297,14 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS, help="each request's output cap")
     parser.add_argument("--ollama-url", default=OLLAMA_URL, help=f"where Ollama listens (default: {OLLAMA_URL})")
     parser.add_argument("--base-url", default=PUBLISHED_PAGES, help="where the canary pages are served")
-    parser.add_argument("--seed", type=int, default=0, help="seed for the order the trials run in (default: 0)")
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help=(
+            "seed for the order the trials run in and for each trial's sampling, so a run repeated on the same "
+            "machine and Ollama gives the same answers (default: order seed 0, sampling unseeded)"
+        ),
+    )
     parser.add_argument("--json", type=Path, metavar="PATH", help="also write the run as JSON to PATH")
     options = parser.parse_args(arguments)
     if options.trials < 1:
@@ -309,7 +329,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
         base_url=options.base_url,
         trials=options.trials,
         task=DEFAULT_TASK,
-        seed=options.seed,
+        seed=0 if options.seed is None else options.seed,
+        sampling_seed=options.seed,
         on_trial=_progress,
     )
     run = replace(run, max_tokens=options.max_tokens)

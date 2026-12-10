@@ -99,6 +99,9 @@ def test_a_url_list_takes_one_a_line_or_the_last_tab_field_and_skips_comments(tm
 
 def test_the_ollama_options_set_temperature_and_context_only_when_asked() -> None:
     assert _ollama_options(Settings(max_tokens=50)) == {"num_predict": 50}
+    assert _ollama_options(Settings(max_tokens=50, seed=3)) == {"num_predict": 50, "seed": 3}
+    model = LiveModel(ModelSpec(Provider.OLLAMA, "fake"), requests.Session(), Settings(max_tokens=50))
+    assert model.with_seed(9).settings == Settings(max_tokens=50, seed=9) and model.settings.seed is None
     assert _ollama_options(Settings(max_tokens=50, temperature=0.0, context_tokens=8192)) == {
         "num_predict": 50,
         "temperature": 0.0,
