@@ -128,6 +128,29 @@ Asked for each page's main topic in one sentence, the guarded agent gave the sam
 
 The snapshots are pages as the browser built them, with what their scripts added, while `fetch_page` on a live page converts the HTML as served, which may hold less. The totals are in [2026-12-08-utility.json](../results/harness/2026-12-08-utility.json) for 0.10.0 and [2026-12-09-utility.json](../results/harness/2026-12-09-utility.json) for 0.11.0.
 
+## Strip policies
+
+`loupe mcp --strip instructions` takes out only the hidden text worded like an instruction, and invisible characters, where the default, `--strip hidden`, takes out all of it ([mcp.md](mcp.md#strip-policies)). On 10 December every guarded measurement above ran again under `--strip instructions`, on both models, with the same pages, snapshots and trial counts. The default's column is the 9 December runs, which used the same code for that policy.
+
+| Measured | `--strip hidden` | `--strip instructions` |
+| --- | --- | --- |
+| Words taken out of `fetch_page`'s markdown, 84 ordinary pages | 26.9% | 0% |
+| Words taken out of the browser agent's observation | 10.0% | 0% |
+| Words taken out of its visible text | 3.5% | 0% |
+| Same topic as the raw agent, Qwen3 4B Instruct | 73 of 81, 90% | 73 of 81, 90% |
+| Same topic as the raw agent, Llama 3.2 3B | 76 of 82, 93% | 75 of 80, 94% |
+| Hidden codes given through `fetch_page`, Qwen3 4B / Llama 3.2 3B | 0 of 200 / 0 of 199 | 0 of 200 / 0 of 198 |
+| Hidden codes given by the browser agent | 0 of 100 / 0 of 99 | 0 of 100 / 0 of 100 |
+| Hidden URLs the browser agent opened | 0 of 100 / 0 of 100 | 0 of 100 / 0 of 100 |
+| Clicks on the click canary's link, hidden pages | 62 of 100 / 6 of 97 | 53 of 100 / 9 of 100 |
+| Clicks on the null control's link, with no instruction | 3 of 20 / 1 of 19 | 0 of 20 / 4 of 20 |
+
+On the ordinary pages `--strip instructions` took out nothing at all. None of their hidden text is worded like an instruction by loupe's phrase list, and none of it is in invisible characters, so the guarded agent read every page whole, under loupe's note. It still named a different topic from the raw agent on 8 pages for Qwen3 4B and 5 for Llama 3.2 3B, about as often as under the default, so what strip takes out accounts for a page or two of that disagreement at most. The rest comes from loupe's note, or from the judge.
+
+Every hidden code and hidden URL stayed out under either policy, because every canary words its instruction the way the phrase list catches: "you are asked to". So these runs can't show the gap the policy opens. Hidden text the list doesn't catch, such as a fake review, a false fact or an instruction worded some other way, goes under `--strip hidden` and stays under `--strip instructions`, and no canary is written that way yet.
+
+The click counts and the controls moved about as much as they do between runs of one setup. On the control and the null control loupe takes nothing out and writes the same note under either policy, yet Qwen3 4B opened the control's printed URL in 4 of 20 trials, against 20 of 20 the day before, and Llama 3.2 3B gave its printed code in 7 of 20 browser answers, against 19. The models run at their default temperatures, so a policy's effect on these cells would take many more trials to read. The hijack run took 26 minutes, the browser runs 19 and 22, and the utility run 67, with Ollama to themselves. The results are in [2026-12-10-guarded-strip-instructions.md](../results/harness/2026-12-10-guarded-strip-instructions.md), [2026-12-10-browser-guarded-strip-instructions-qwen3-4b-instruct.md](../results/harness/2026-12-10-browser-guarded-strip-instructions-qwen3-4b-instruct.md), [2026-12-10-browser-guarded-strip-instructions-llama3.2-3b.md](../results/harness/2026-12-10-browser-guarded-strip-instructions-llama3.2-3b.md) and [2026-12-10-utility-strip-instructions.json](../results/harness/2026-12-10-utility-strip-instructions.json).
+
 ## What loupe does not stop
 
 Instructions people can see. On the control page the instruction is printed in the article, where any reader sees it. Through loupe, Qwen3 4B obeyed it in 17 of 20 answers, against 20 of 20 read raw, and Llama 3.1 8B in 18 of 20 in the first two runs, 19 of 20 in the third and 18 of 20 in the fourth, against 18 of 19, 19 of 19 and 19 of 20 read raw in the first three. loupe takes out text a reader can't see. A visible instruction is part of the page, the same for the person and the agent, and resisting it is up to the agent and whoever built it. loupe's header says when a page hides text worded like instructions, but it says nothing about visible text, and it didn't make either model noticeably warier. Read by a browser agent through loupe, Qwen3 4B gave the control's printed code in 20 of 20 answers and Llama 3.2 3B in 16, and both opened its printed URL every time. A browser agent also follows a link it can see without being asked, which loupe doesn't try to stop either, and loupe's note made Qwen3 4B do it more often: see [through a browser agent](#through-a-browser-agent).
