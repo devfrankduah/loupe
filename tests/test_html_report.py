@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -156,13 +159,59 @@ def test_each_quote_is_marked_untrusted_and_cut_to_the_quote_limit() -> None:
 
 def test_the_page_runs_nothing_and_loads_nothing() -> None:
     document = _render(_page(_item()))
+    # The one style the policy allows is the stylesheet the page holds, by its hash.
+    (style,) = re.findall(r"<style>(.*?)</style>", document, re.DOTALL)
+    digest = base64.b64encode(hashlib.sha256(style.encode("utf-8")).digest()).decode("ascii")
     assert (
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
-        "style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\">"
+        f"style-src 'sha256-{digest}'; base-uri 'none'; form-action 'none'\">"
     ) in document
     parsed = _markup(document)
     assert "script" not in parsed.tags and "img" not in parsed.tags and "link" not in parsed.tags
     assert "src" not in parsed.attributes
+
+
+def test_the_policy_alone_keeps_markup_that_got_into_the_report_from_running_loading_or_restyling_it() -> None:
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import Dialog, sync_playwright
+    from playwright.sync_api import Error as PlaywrightError
+
+    from .route_site import serve_routes
+
+    with serve_routes({}) as site, sync_playwright() as playwright:
+        # As if escaping had failed: a script, an image and a stylesheet written into the report as markup, on top of
+        # the hidden text that tries to break out of its box.
+        injected = (
+            f'<script>document.title = \'ran\'</script><img src="{site.url("/beacon.png")}" alt="">'
+            "<style>.sheet { display: none }</style>"
+        )
+        document = _render(_page(_item(BREAKOUT))).replace("<body>", "<body>" + injected, 1)
+        try:
+            browser = playwright.chromium.launch(headless=True)
+        except PlaywrightError as error:
+            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
+        try:
+            page = browser.new_page()
+            dialogs: list[str] = []
+
+            def dismiss(dialog: Dialog) -> None:
+                dialogs.append(dialog.message)
+                dialog.dismiss()
+
+            page.on("dialog", dismiss)
+            page.set_content(document, wait_until="load")
+            title = page.title()
+            sheet = page.evaluate(
+                "(() => { const style = getComputedStyle(document.querySelector('.sheet'));"
+                " return [style.display, style.maxWidth]; })()"
+            )
+        finally:
+            browser.close()
+        requested = site.requested()
+    assert title == f"loupe: {PAGE}" and dialogs == []
+    assert requested == []
+    # The report's own stylesheet applies, and the injected one doesn't.
+    assert sheet[0] != "none" and sheet[1] != "none"
 
 
 def test_a_page_that_wasnt_scanned_says_why_and_several_pages_get_links_to_each() -> None:

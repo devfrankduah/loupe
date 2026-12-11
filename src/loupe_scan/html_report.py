@@ -3,11 +3,13 @@
 Text from a page, the hidden text above all, may be written to steer an AI, and an AI may read this page. So every
 string that came from a page is escaped and shown as plain text, never as markup, with any character that draws
 nothing or reorders text written as an escape, and the hidden text sits in boxes marked untrusted. The page runs no
-scripts and loads nothing: its Content-Security-Policy allows its own inline styles and nothing else.
+scripts and loads nothing: its Content-Security-Policy allows its own stylesheet, by its hash, and nothing else.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import html
 import unicodedata
 from collections.abc import Callable, Sequence
@@ -20,12 +22,6 @@ from loupe_scan.scan import Finding, Kind, ScanMode
 
 # Turns a string that may have come from a page into HTML that shows it as plain text.
 _Shown = Callable[[str], str]
-
-# The page's own inline styles and nothing else: no scripts, nothing loaded, no form to send anywhere. The browser
-# extension's saved report uses it too.
-CONTENT_SECURITY_POLICY: Final[str] = (
-    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
-)
 
 # Corner brackets around a line: text held apart and quoted, never run.
 _HELD_APART: Final[str] = (
@@ -241,6 +237,19 @@ dd { margin: 0; }
   font-size: 0.9375rem; }
 @media (max-width: 34rem) { dl div { grid-template-columns: 1fr; } }
 """
+
+
+def _style_source(style: str) -> str:
+    """The Content-Security-Policy source that allows style, and only style, as an inline stylesheet."""
+    return "'sha256-" + base64.b64encode(hashlib.sha256(style.encode("utf-8")).digest()).decode("ascii") + "'"
+
+
+# The page's own stylesheet, by its hash, and nothing else: no scripts, nothing loaded, no form to send anywhere, and
+# no other style, so text that somehow became markup couldn't restyle the page to hide or fake a finding. The browser
+# extension's saved report uses it too, with the same stylesheet.
+CONTENT_SECURITY_POLICY: Final[str] = (
+    f"default-src 'none'; style-src {_style_source(_STYLE)}; base-uri 'none'; form-action 'none'"
+)
 
 
 def render_html_report(pages: Sequence[PageReport], *, quote_limit: int, scrub: Callable[[str], str]) -> str:

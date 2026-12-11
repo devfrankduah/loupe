@@ -545,6 +545,8 @@ def test_axe_finds_nothing_wrong_with_the_popup_its_panel_or_the_saved_report(
     report = extension.context.new_page()
     try:
         report.set_content(saved)
+        # The saved report's stylesheet applies under its own policy, which allows it by its hash alone.
+        assert report.evaluate("getComputedStyle(document.querySelector('.sheet')).maxWidth") != "none"
         for scheme in ("light", "dark"):
             report.emulate_media(color_scheme=scheme)
             checked = _axe(report)
