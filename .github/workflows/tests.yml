@@ -124,6 +124,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: zizmor --persona auditor --format github .github/workflows action.yml
 
+  # gitleaks reads every commit on every branch, then the files as checked out, results and datasets included, for
+  # anything shaped like a credential, and fails the run on one. --redact prints where it is, never what it is. The
+  # image is pinned by its digest.
+  secrets:
+    name: gitleaks, over every branch's history and the checkout
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan every commit on every branch
+        uses: docker://ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f # v8.30.1
+        with:
+          args: git --log-opts=--all --redact --no-banner --exit-code 1 .
+      - name: Scan the files as checked out
+        uses: docker://ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f # v8.30.1
+        with:
+          args: dir --redact --no-banner --exit-code 1 .
+
   action:
     name: GitHub Action, against the test pages served in the job
     permissions:

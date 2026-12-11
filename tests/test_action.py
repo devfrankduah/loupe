@@ -155,11 +155,14 @@ def test_every_action_is_pinned_to_a_commit_with_its_release_in_a_comment() -> N
             # $/ is this repository at the commit that's running, so it needs no pin.
             if match is None or match.group(1) == "$/":
                 continue
-            # owner/repository, then any folder the action is in, such as github/codeql-action/upload-sarif.
-            assert re.fullmatch(r"[\w.-]+/[\w.-]+(?:/[\w.-]+)*@[0-9a-f]{40}", match.group(1)), line
+            # owner/repository, then any folder the action is in, such as github/codeql-action/upload-sarif, at a commit,
+            # or a container image at its digest.
+            assert re.fullmatch(r"[\w.-]+/[\w.-]+(?:/[\w.-]+)*@[0-9a-f]{40}", match.group(1)) or re.fullmatch(
+                r"docker://[\w.-]+(?:/[\w.-]+)+@sha256:[0-9a-f]{64}", match.group(1)
+            ), line
             assert re.fullmatch(r" # v\d+\.\d+\.\d+", match.group(2)), line
             pinned += 1
-    assert pinned == 27
+    assert pinned == 30
 
 
 def test_the_action_passes_render_and_private_addresses_both_ways_so_a_settings_file_cant_turn_them_on() -> None:
