@@ -44,6 +44,8 @@ import dataclasses
 import functools
 import importlib.resources
 import json
+import multiprocessing
+import os
 import re
 import time
 from collections import deque
@@ -51,6 +53,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
+from multiprocessing.connection import Connection
+from multiprocessing.context import SpawnProcess
 from typing import TYPE_CHECKING, Final, Generic, Literal, Protocol, TypeVar
 from urllib.parse import unquote, urlsplit
 
@@ -1692,6 +1696,8 @@ class Renderer(Generic[BrowserT]):
         render_in: Callable[[BrowserT, str, RenderSettings, Callable[[str], str], str | None], RenderedPage],
         guard: PublicOnlyProxy | None = None,
         on_note: Callable[[str], None] = lambda message: None,
+        *,
+        try_sandbox: bool = True,
     ) -> None:
         if guard is not None and endpoint is not None:
             raise RenderSetupError("only local Chromium can be kept to public addresses")
@@ -1702,7 +1708,7 @@ class Renderer(Generic[BrowserT]):
         self._redact = EndpointRedactor(endpoint)
         self._guard = guard
         self._on_note = on_note
-        self._try_sandbox = endpoint is None
+        self._try_sandbox = endpoint is None and try_sandbox
 
     def __repr__(self) -> str:
         return f"Renderer(source={self.source.value!r})"
@@ -1778,27 +1784,27 @@ def _start_playwright() -> Playwright:
         raise RenderSetupError(f"Playwright didn't start: {_first_line(error)}") from None
 
 
-@contextmanager
-def open_renderer(
-    endpoint: str | None,
-    settings: RenderSettings | None = None,
-    *,
-    public_only: bool = False,
-    admit: Admit | None = None,
-    on_note: Callable[[str], None] = lambda message: None,
-    use_environment_proxy: bool = False,
-) -> Iterator[Renderer[Browser]]:
-    """A renderer that connects to endpoint, a CDP websocket URL, or launches local Chromium when it's None.
+# The longest one page's render may take, its scan included. A page's script can keep the browser's main thread busy
+# for good, and the browser then answers none of loupe's checks, which no timeout of Playwright's covers. So the
+# renderer runs in a process of its own, stopped with its browser once this has passed. RenderSettings' own budgets
+# end each step well before it.
+RENDER_DEADLINE_SECONDS: Final[float] = 300.0
+# How long the renderer's process may take to start Playwright.
+_START_SECONDS: Final[float] = 120.0
 
-    With public_only, local Chromium reaches public addresses only, as loupe
-    mcp's fetches do: every request it makes goes through a PublicOnlyProxy,
-    which checks each one with admit (public addresses, unless given). With
-    use_environment_proxy too, a request a proxy in the environment applies
-    to goes through it once it passes, as PublicOnlyProxy describes. on_note
-    hears when local Chromium has to run without its sandbox.
-    """
-    if public_only and endpoint is not None:
-        raise RenderSetupError("only local Chromium can be kept to public addresses")
+
+@contextmanager
+def _renderer_here(
+    endpoint: str | None,
+    settings: RenderSettings | None,
+    *,
+    public_only: bool,
+    admit: Admit | None,
+    on_note: Callable[[str], None],
+    use_environment_proxy: bool,
+    try_sandbox: bool,
+) -> Iterator[Renderer[Browser]]:
+    """open_renderer's renderer, in this process."""
     playwright = _start_playwright()
     try:
         with ExitStack() as guards:
@@ -1808,7 +1814,225 @@ def open_renderer(
                 else None
             )
             yield Renderer(
-                playwright.chromium, endpoint, settings or settings_for(endpoint), render_page, guard, on_note
+                playwright.chromium,
+                endpoint,
+                settings or settings_for(endpoint),
+                render_page,
+                guard,
+                on_note,
+                try_sandbox=try_sandbox,
             )
     finally:
         playwright.stop()
+
+
+@dataclass(frozen=True)
+class _RendererOptions:
+    endpoint: str | None
+    settings: RenderSettings | None
+    public_only: bool
+    admit: Admit | None
+    use_environment_proxy: bool
+    try_sandbox: bool
+
+
+def _serve_renders(connection: Connection, options: _RendererOptions) -> None:
+    """The renderer's process: renders each page the parent asks for, sending back any notes, then the page or the
+    error. Its standard output goes nowhere, so nothing in it can reach loupe mcp's protocol there."""
+    null = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(null, 1)
+    os.close(null)
+
+    def fail(error: Exception) -> None:
+        try:
+            connection.send(("error", error))
+        except Exception:
+            # An error that can't cross to the parent is sent as its first line.
+            connection.send(("error", RenderError(_first_line(error))))
+
+    try:
+        with _renderer_here(
+            options.endpoint,
+            options.settings,
+            public_only=options.public_only,
+            admit=options.admit,
+            on_note=lambda note: connection.send(("note", note)),
+            use_environment_proxy=options.use_environment_proxy,
+            try_sandbox=options.try_sandbox,
+        ) as renderer:
+            connection.send(("ready", None))
+            while True:
+                request: object = connection.recv()
+                if not isinstance(request, tuple) or len(request) != 2:
+                    return
+                url, html = request
+                if not isinstance(url, str) or not (html is None or isinstance(html, str)):
+                    return
+                try:
+                    page = renderer.render(url) if html is None else renderer.render_html(url, html)
+                except Exception as error:
+                    fail(error)
+                else:
+                    connection.send(("page", page))
+    except (EOFError, OSError):
+        # The parent closed its end, or stopped this process's work: there's no one left to answer.
+        return
+    except Exception as error:
+        fail(error)
+
+
+class IsolatedRenderer:
+    """Renders pages one at a time, each in a browser of its own, as Renderer does, in a process of its own.
+
+    A render that passes deadline_seconds stops the process, its browser with it, and raises RenderError, and the next
+    render starts another process. Notes from the process reach on_note as they come.
+    """
+
+    def __init__(self, options: _RendererOptions, on_note: Callable[[str], None], deadline_seconds: float) -> None:
+        self._options = options
+        self._on_note = on_note
+        self._deadline_seconds = deadline_seconds
+        self._redact = EndpointRedactor(options.endpoint)
+        self._process: SpawnProcess | None = None
+        self._connection: Connection | None = None
+
+    def __repr__(self) -> str:
+        return f"IsolatedRenderer(source={self.source.value!r})"
+
+    @property
+    def source(self) -> BrowserSource:
+        return BrowserSource.LOCAL if self._options.endpoint is None else BrowserSource.REMOTE
+
+    def redact(self, text: str) -> str:
+        return self._redact(text)
+
+    def render(self, url: str) -> RenderedPage:
+        return self._render(url, None)
+
+    def render_html(self, url: str, html: str) -> RenderedPage:
+        return self._render(url, html)
+
+    def start(self) -> None:
+        """Start the renderer's process and wait for it to be ready. Raises its RenderSetupError, if it has one."""
+        context = multiprocessing.get_context("spawn")
+        connection, child = context.Pipe()
+        process = context.Process(target=_serve_renders, args=(child, self._options), daemon=True)
+        process.start()
+        child.close()
+        self._process, self._connection = process, connection
+        kind, value = self._receive(connection, _START_SECONDS, "start")
+        if kind != "ready":
+            self._stop()
+            raise value if isinstance(value, BaseException) else RenderError("the renderer's process didn't start")
+
+    def close(self) -> None:
+        """Ask the process to stop, and stop it if it doesn't."""
+        process, connection = self._process, self._connection
+        if process is None or connection is None:
+            return
+        try:
+            connection.send(None)
+        except (OSError, ValueError):
+            pass
+        process.join(timeout=10)
+        self._stop()
+
+    def _render(self, url: str, html: str | None) -> RenderedPage:
+        if self._connection is None:
+            self.start()
+        connection = self._connection
+        if connection is None:
+            raise RenderError("the renderer's process didn't start")
+        try:
+            connection.send((url, html))
+        except (OSError, ValueError):
+            self._stop()
+            raise RenderError("the renderer's process had stopped") from None
+        kind, value = self._receive(connection, self._deadline_seconds, "render")
+        if kind == "page" and isinstance(value, RenderedPage):
+            return value
+        if isinstance(value, BaseException):
+            raise value
+        self._stop()
+        raise RenderError("the renderer's process answered with something other than a page")
+
+    def _receive(self, connection: Connection, seconds: float, what: str) -> tuple[str, object]:
+        """The process's next answer that isn't a note, passing each note on. Stops the process and raises
+        RenderError when no answer comes within seconds, or when the process stops."""
+        deadline = time.monotonic() + seconds
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0 or not connection.poll(left):
+                self._stop()
+                if what == "start":
+                    raise RenderError(f"the renderer's process didn't start within {seconds:g} s")
+                raise RenderError(f"the page kept the browser busy for more than {seconds:g} s, so loupe stopped it")
+            try:
+                message: object = connection.recv()
+            except (EOFError, OSError):
+                self._stop()
+                raise RenderError("the renderer's process stopped before it answered") from None
+            except Exception:
+                # An answer this process can't rebuild, such as an error whose class takes other arguments.
+                self._stop()
+                raise RenderError("the renderer's process sent something loupe doesn't read") from None
+            if not isinstance(message, tuple) or len(message) != 2 or not isinstance(message[0], str):
+                self._stop()
+                raise RenderError("the renderer's process sent something loupe doesn't read")
+            kind, value = message
+            if kind == "note" and isinstance(value, str):
+                if value == SANDBOX_FAILED_NOTICE:
+                    # A process started after this one doesn't try the sandbox again.
+                    self._options = dataclasses.replace(self._options, try_sandbox=False)
+                self._on_note(value)
+                continue
+            return kind, value
+
+    def _stop(self) -> None:
+        process, connection = self._process, self._connection
+        self._process = self._connection = None
+        if process is not None and process.is_alive():
+            # Its Playwright driver reads the end of its input as the signal to close its browsers and stop.
+            process.kill()
+            process.join(timeout=10)
+        if connection is not None:
+            connection.close()
+
+
+@contextmanager
+def open_renderer(
+    endpoint: str | None,
+    settings: RenderSettings | None = None,
+    *,
+    public_only: bool = False,
+    admit: Admit | None = None,
+    on_note: Callable[[str], None] = lambda message: None,
+    use_environment_proxy: bool = False,
+    deadline_seconds: float = RENDER_DEADLINE_SECONDS,
+) -> Iterator[IsolatedRenderer]:
+    """A renderer that connects to endpoint, a CDP websocket URL, or launches local Chromium when it's None.
+
+    With public_only, local Chromium reaches public addresses only, as loupe
+    mcp's fetches do: every request it makes goes through a PublicOnlyProxy,
+    which checks each one with admit (public addresses, unless given). With
+    use_environment_proxy too, a request a proxy in the environment applies
+    to goes through it once it passes, as PublicOnlyProxy describes. on_note
+    hears when local Chromium has to run without its sandbox. Each render
+    runs in a process of the renderer's own, stopped when it takes longer
+    than deadline_seconds. admit must be a function a new process can import.
+    """
+    if public_only and endpoint is not None:
+        raise RenderSetupError("only local Chromium can be kept to public addresses")
+    # Checked here as well, so a missing Playwright is said at once, without starting a process to find out.
+    try:
+        import playwright.sync_api  # noqa: F401
+    except ImportError:
+        raise RenderSetupError(f"Rendered scans need Playwright: {PLAYWRIGHT_INSTALL_HINT}") from None
+    renderer = IsolatedRenderer(
+        _RendererOptions(endpoint, settings, public_only, admit, use_environment_proxy, True), on_note, deadline_seconds
+    )
+    renderer.start()
+    try:
+        yield renderer
+    finally:
+        renderer.close()
