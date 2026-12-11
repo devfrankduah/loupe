@@ -28,6 +28,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Every branch's history, main's included, for the check that the tag is on main.
+          fetch-depth: 0
+      # A release can be published on a tag at any commit. Only a commit on main, whose history can't be rewritten,
+      # is built and published.
+      - name: Check the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "The release's tag points at $GITHUB_SHA, which isn't on main. Tag a commit on main."
+            exit 1
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"

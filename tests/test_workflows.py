@@ -6,7 +6,12 @@ zizmor checks these too, in CI. These keep each rule in place where zizmor's ver
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
+import textwrap
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).parent.parent
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
@@ -77,6 +82,73 @@ def test_the_release_workflows_run_only_when_a_release_is_published() -> None:
         text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
         assert _triggers(text) == {"release"}, name
         assert "  release:\n    types: [published]\n" in text, name
+
+
+# The job in each release workflow that checks out and builds; every other job runs after it.
+BUILDING_JOBS = {"release.yml": "build", "docker.yml": "publish"}
+
+
+def _on_main_check(name: str) -> str:
+    text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+    match = re.search(r"- name: Check the tagged commit is on main\n        run: \|\n((?:          .*\n)+)", text)
+    assert match is not None, name
+    return textwrap.dedent(match.group(1))
+
+
+def test_the_release_workflows_build_only_a_commit_on_main() -> None:
+    for name, building in BUILDING_JOBS.items():
+        jobs = _jobs((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
+        steps = "\n".join(jobs[building]).split("\n      - ")
+        assert "actions/checkout@" in steps[1] and "fetch-depth: 0" in steps[1], name
+        assert "name: Check the tagged commit is on main" in steps[2], name
+        # Every other job waits for the building job, so nothing is published or signed when the check fails.
+        for job, lines in jobs.items():
+            while job != building:
+                needs = [line.split(":", 1)[1].strip() for line in lines if line.startswith("    needs:")]
+                assert len(needs) == 1, (name, job)
+                job, lines = needs[0], jobs[needs[0]]
+    assert _on_main_check("release.yml") == _on_main_check("docker.yml")
+
+
+@pytest.mark.parametrize(("commit", "passes"), [("tip", True), ("older", True), ("side", False)])
+def test_the_on_main_check_refuses_a_commit_that_isnt_on_main(tmp_path: Path, commit: str, passes: bool) -> None:
+    bash, git = shutil.which("bash"), shutil.which("git")
+    if bash is None or git is None:
+        pytest.skip("bash or git isn't installed")
+    environment = {"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME": str(tmp_path)}
+
+    def run(*arguments: str) -> str:
+        settings = ["-c", "user.name=loupe", "-c", "user.email=loupe@bakery.example", "-c", "commit.gpgsign=false"]
+        done = subprocess.run(
+            [git, *settings, *arguments], cwd=tmp_path, env=environment, capture_output=True, text=True, check=True
+        )
+        return done.stdout.strip()
+
+    run("init", "-q", "-b", "main")
+    run("commit", "-q", "--allow-empty", "-m", "older")
+    run("commit", "-q", "--allow-empty", "-m", "tip")
+    run("update-ref", "refs/remotes/origin/main", "HEAD")
+    run("checkout", "-q", "-b", "side", "HEAD~1")
+    run("commit", "-q", "--allow-empty", "-m", "side")
+    commits = {"tip": run("rev-parse", "main"), "older": run("rev-parse", "main~1"), "side": run("rev-parse", "side")}
+    result = subprocess.run(
+        [bash, "-e", "-c", _on_main_check("release.yml")],
+        cwd=tmp_path,
+        env={**environment, "GITHUB_SHA": commits[commit]},
+        capture_output=True,
+        text=True,
+    )
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
+
+
+def test_no_workflow_uses_a_secret_but_the_runs_own_token() -> None:
+    # Publishing goes through OpenID Connect and this token, which expires with the run, so no lasting credential is
+    # stored where a workflow could leak it.
+    for path in [*WORKFLOWS, ACTION]:
+        named = set(re.findall(r"\$\{\{\s*secrets\.(\w+)", path.read_text(encoding="utf-8")))
+        assert named <= {"GITHUB_TOKEN"}, (path.name, named)
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "password:" not in release and "api-token" not in release
 
 
 def test_every_checkout_leaves_no_credential_on_disk() -> None:

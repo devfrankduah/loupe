@@ -78,7 +78,7 @@ def test_the_publish_names_its_pep_740_attestations_so_a_new_default_cant_drop_t
 
 def test_no_script_has_an_expression_pasted_into_it() -> None:
     blocks = _run_blocks(_text())
-    assert len(blocks) == 3
+    assert len(blocks) == 4
     assert all("${{" not in block for block in blocks)
 
 

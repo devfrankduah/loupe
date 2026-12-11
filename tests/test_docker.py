@@ -629,7 +629,7 @@ def test_signing_refuses_anything_but_two_digests_and_signs_nothing_then(
 
 def test_no_script_in_the_publishing_workflow_has_an_expression_pasted_into_it() -> None:
     scripts = _run_scripts(_publish_text())
-    assert len(scripts) == 5
+    assert len(scripts) == 6
     assert all("${{" not in script for script in scripts)
 
 
