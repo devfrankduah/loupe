@@ -42,6 +42,18 @@ def test_html_request_matches_scrape_as_html() -> None:
     assert call.headers["authorization"] == f"Bearer {TOKEN}"
 
 
+@pytest.mark.parametrize(
+    "url", ["http://169.254.169.254/latest/meta-data/", "http://[::1]:8080/admin", "http://10.0.0.5/"]
+)
+def test_a_page_on_a_private_address_goes_to_bright_data_by_name_and_nowhere_else(url: str) -> None:
+    # Bright Data's network fetches the page, so loupe never connects to it: its one request goes to the fixed API
+    # endpoint, with the URL inside the body.
+    session = FakeSession([make_response(200, "<p>x</p>")])
+    _client(session).fetch_html(url)
+    assert [call.url for call in session.calls] == [UNLOCKER_REQUEST_URL]
+    assert session.calls[0].json == {"url": url, "zone": "mcp_unlocker", "format": "raw"}
+
+
 def test_a_web_url_in_any_case_is_fetched_as_every_other_check_allows() -> None:
     session = FakeSession([make_response(200, "<p>x</p>")])
     assert _client(session).fetch_html("HTTPS://EXAMPLE.COM/") == "<p>x</p>"
