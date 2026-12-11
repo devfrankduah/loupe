@@ -103,6 +103,31 @@ The six pieces of hidden text that would have reached the markdown were taken ou
 
 loupe deals with hidden text only. An instruction printed where people can see it is the same for the reader and the agent, so loupe leaves it alone. [docs/mcp.md](mcp.md) has the server's options and the setup for Claude Desktop and other clients.
 
+### Keep a log of what the agent read
+
+Add `--audit-log` and the server writes a line for every call: the time, the URL, what loupe found and what it took out, but never the hidden text itself. To turn it on, remove the server and add it again with the option:
+
+```bash
+claude mcp remove loupe
+claude mcp add --transport stdio loupe -- "$(command -v loupe)" mcp --audit-log ~/loupe-audit.jsonl --audit-log-max-mb 50
+```
+
+With `--audit-log-max-mb 50`, the log is rotated before it passes 50 MB, and the five logs before it are kept. Restart Claude Code, ask it for the test page again, and add the log up:
+
+```bash
+loupe log summary ~/loupe-audit.jsonl
+```
+
+The summary counts the calls and lists the pages that hid instructions. It also breaks the calls down by host, so you can see which sites your agent reads most. `--since 1d` keeps the last day's calls only, and `loupe log export ~/loupe-audit.jsonl > audit.csv` writes one row a call, for a spreadsheet.
+
+### Choose what strip takes out
+
+`fetch_page` takes out every piece of hidden text it finds. On ordinary pages much of that is harmless, such as image descriptions in `alt` text and closed menus. On the 84 pages loupe's harness measured, it came to 27% of the markdown. Start the server with `--strip instructions` and it takes out only hidden text worded like an instruction to an AI, along with any run of invisible characters, and leaves the rest in. On those 84 pages it took nothing out, and every hidden instruction on the canary pages still stayed out. What it lets through is hidden manipulation the phrase list doesn't catch, such as a fake review, so keep the default unless the lost text matters more to you. [docs/mcp.md](mcp.md#strip-policies) has the details.
+
+### Put loupe in front of another MCP server
+
+If your agent already reads the web through another MCP server, such as one that fetches pages through a scraping service, `loupe mcp --upstream "COMMAND"` puts loupe between the two. The agent gets that server's tools, and loupe checks the text in every result before the agent reads it, under the same note and in the same mode as `fetch_page`. It holds that server to a cache and a rate limit of its own as well. [docs/mcp.md](mcp.md#in-front-of-another-mcp-server) shows the setup, with Bright Data's server as the example.
+
 ## 5. Scan your site in GitHub Actions
 
 loupe is also a GitHub Action. In a repository of yours, add a file named `.github/workflows/loupe.yml`:

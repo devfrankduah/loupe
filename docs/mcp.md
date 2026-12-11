@@ -177,7 +177,7 @@ How loupe reads a result:
 - A text longer than 10,000,000 characters is withheld unread.
 - When the upstream reports an error, its message is read like any other text and the result stays an error. When it doesn't answer a call within five minutes, or stops, the call fails with loupe's own message.
 
-Every scan is a markup scan, since loupe doesn't fetch the page again to render it. Text hidden by scripts, or covered by other elements, isn't found, and the note says the upstream server fetched the page. `--upstream` takes `--mode`, `--strip`, `--config`, `--max-characters`, `--audit-log` and the limits below, and refuses the options that only matter when loupe fetches pages itself. With `--audit-log`, each call gets one line, with `upstream` as its backend and its counts added up over every text in the result, and `loupe log summary` reads it with the rest.
+Every scan is a markup scan, since loupe doesn't fetch the page again to render it. Text hidden by scripts, or covered by other elements, isn't found, and the note says the upstream server fetched the page. `--upstream` takes `--mode`, `--strip`, `--config`, `--max-characters`, `--audit-log` with its rotation options, and the limits below, and refuses the options that only matter when loupe fetches pages itself. With `--audit-log`, each call gets one line, with `upstream` as its backend and its counts added up over every text in the result, and `loupe log summary` reads it with the rest.
 
 loupe holds the upstream to limits of its own, whatever a call asks. A call names a page when its `url` argument, or else another of its arguments, is a web address.
 
