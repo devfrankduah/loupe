@@ -48,7 +48,11 @@ test = ["pytest>=8", "jsonschema>=4.18", "hypothesis>=6.100"]
 # loupe --render. After installing, fetch the browser with: playwright install chromium
 render = ["playwright>=1.64"]
 # loupe mcp, the MCP server. Version 2 of the SDK renamed FastMCP to MCPServer, which loupe uses.
-mcp = ["mcp>=2.3,<3"]
+mcp = [
+    "mcp>=2.3,<3",
+    # Reads the markdown an upstream tool returns, as a CommonMark reader does.
+    "markdown-it-py>=3",
+]
 # loupe_scan.langchain's LoupeLoader and loupe_scan.llamaindex's LoupeReader. Each framework's current release needs
 # Python 3.11, so on 3.10 pip installs the last that runs there.
 langchain = ["langchain-core>=0.3"]

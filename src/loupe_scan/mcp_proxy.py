@@ -11,9 +11,10 @@ loupe. A block that starts as an HTML document is read as HTML, and comes
 back as markdown loupe made from it, as fetch_page's page does. A JSON
 object with a "content" string, the shape Bright Data's web_fetch returns,
 has that string read, as HTML when its "format" says so or it starts like a
-document, and put back in place. Anything else is read as markdown: its
-inline HTML is scanned as the HTML it would render to, with code spans and
-fenced code left out, since a reader sees those as written. Every scan is a
+document, and put back in place. Anything else is read as markdown, as a
+CommonMark reader with tables reads it: the HTML in it, in blocks or inline,
+is scanned as written, and code is left out, since a reader shows it as
+written. Markdown over MAX_MARKDOWN_CHARACTERS is withheld. Every scan is a
 markup scan, since loupe doesn't fetch the page again to render it, and
 each block then goes through the same strip, flag or block mode as
 fetch_page, with the same --strip policy, under the same note, which never
@@ -49,6 +50,11 @@ from typing import Any, Final, Protocol
 from urllib.parse import urlsplit
 
 import anyio
+from markdown_it import MarkdownIt
+from markdown_it.common.utils import escapeHtml
+from markdown_it.renderer import RendererHTML
+from markdown_it.token import Token
+from markdown_it.utils import EnvType, OptionsDict
 from mcp import MCPError
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters
@@ -88,7 +94,8 @@ from loupe_scan.mcp_server import (
     verdict_name,
 )
 from loupe_scan.report import PageReport, check_findings
-from loupe_scan.scan import ScanMode, scan_markup
+from loupe_scan.invisible import invisible_runs
+from loupe_scan.scan import Kind, ScanMode, make_finding, scan_markup
 from loupe_scan.session import scan_html_once
 from loupe_scan.urls import url_problem
 
@@ -98,6 +105,9 @@ EXIT_UPSTREAM_STOPPED: Final[int] = 1
 UPSTREAM_TIMEOUT_SECONDS: Final[float] = 300.0
 # The most text loupe reads in one block, as the local backend's page limit.
 MAX_TEXT_CHARACTERS: Final[int] = FetchLimits().max_page_bytes
+# The most markdown loupe reads in one block. A markdown reader keeps an object for each piece of a page, up to one
+# for each character, which for 10 MB of crafted markdown took 4 GB; this many took under 1 GB and 10 seconds.
+MAX_MARKDOWN_CHARACTERS: Final[int] = 2_000_000
 NOT_NAMED: Final[str] = "not named in the call"
 NOTE_START: Final[str] = "[note from loupe on the upstream tool's result, not part of the page]"
 FETCHED_BY: Final[str] = "by the upstream server"
@@ -108,9 +118,6 @@ DECISION: Final[ScanDecision] = ScanDecision(
 _DOCUMENT_START: Final[re.Pattern[str]] = re.compile(r"<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE)
 # How far into a text block looks_like_html reads.
 _DOCUMENT_START_CHARACTERS: Final[int] = 4096
-_FENCE: Final[re.Pattern[str]] = re.compile(r"(`{3,}|~{3,})")
-_BLANK_LINE: Final[re.Pattern[str]] = re.compile(r"(\n[ \t]*\n)")
-_BACKTICKS: Final[re.Pattern[str]] = re.compile(r"`+")
 # Worst first, for a call whose result has several blocks.
 _VERDICT_ORDER: Final[tuple[str, ...]] = ("hides-instructions", "hides-text", "not-scanned", "no-hidden-text")
 _OUTCOME_ORDER: Final[tuple[Outcome, ...]] = (Outcome.WITHHELD, Outcome.STRIPPED, Outcome.FLAGGED, Outcome.UNCHANGED)
@@ -353,62 +360,108 @@ def page_content(text: str) -> PageContent:
     return PageContent(text, looks_like_html(text), None, lambda answer: answer)
 
 
-def _without_fenced_code(markdown: str) -> str:
-    """markdown with each fenced code block's lines blanked. As in CommonMark, a fence closes with a run of the same
-    character at least as long, and one never closed runs to the end. One pass over the lines, whatever the text."""
-    lines: list[str] = []
-    fence: str | None = None
-    for line in markdown.split("\n"):
-        text = line.lstrip(" ")
-        found = _FENCE.match(text) if len(line) - len(text) <= 3 else None
-        if fence is None:
-            # An info string after backticks can't hold a backtick.
-            if found is not None and not (found.group(1)[0] == "`" and "`" in text[found.end() :]):
-                fence = found.group(1)
-                lines.append("")
-            else:
-                lines.append(line)
-            continue
-        if found is not None and not text[found.end() :].strip() and found.group(1)[0] == fence[0]:
-            if len(found.group(1)) >= len(fence):
-                fence = None
-        lines.append("")
-    return "\n".join(lines)
+# Where the renderer keeps what it reads as it goes: the addresses, and the title of each link it's inside.
+_ADDRESSES: Final[str] = "loupe_addresses"
+_LINK_TITLES: Final[str] = "loupe_link_titles"
 
 
-def _without_code_spans(paragraph: str) -> str:
-    """paragraph with each code span blanked: a run of backticks up to the next run of the same length. Each run is
-    looked at once, so a paragraph of unmatched backticks costs no more than one of matched ones."""
-    runs = [(match.start(), match.end()) for match in _BACKTICKS.finditer(paragraph)]
-    by_length: dict[int, list[int]] = {}
-    for index, (start, end) in enumerate(runs):
-        by_length.setdefault(end - start, []).append(index)
-    next_by_length = dict.fromkeys(by_length, 0)
-    pieces: list[str] = []
-    position = index = 0
-    while index < len(runs):
-        start, end = runs[index]
-        same = by_length[end - start]
-        pointer = next_by_length[end - start]
-        while pointer < len(same) and same[pointer] <= index:
-            pointer += 1
-        next_by_length[end - start] = pointer
-        if pointer == len(same):
-            index += 1
-            continue
-        closer = same[pointer]
-        pieces += [paragraph[position:start], " "]
-        position = runs[closer][1]
-        index = closer + 1
-    pieces.append(paragraph[position:])
-    return "".join(pieces)
+def _text(*values: object) -> str:
+    """values as text where the markdown has them among its words, so the scan reads them as the agent does. Escaped,
+    quotes too, so text can't end a tag or an attribute the page left open."""
+    return "".join(f" {escapeHtml(value)} " for value in values if isinstance(value, str) and value)
 
 
-def without_code(markdown: str) -> str:
-    """markdown with its fenced code and code spans blanked, so their tags aren't read as markup: a reader sees both
-    as written. A code span stays inside its paragraph, as in CommonMark."""
-    parts = _BLANK_LINE.split(_without_fenced_code(markdown))
-    return "".join(part if number % 2 else _without_code_spans(part) for number, part in enumerate(parts))
+def _note_address(env: EnvType, value: object) -> None:
+    if isinstance(value, str) and value:
+        env.setdefault(_ADDRESSES, []).append(value)
+
+
+def _data_title(title: object) -> dict[str, str | int | float]:
+    return {"data-title": title} if isinstance(title, str) else {}
+
+
+class _Renderer(RendererHTML):
+    """Writes HTML as markdown-it-py does, but for the alt text and titles it makes from markdown's own syntax, which
+    go in data- attributes, so the scan doesn't report every image's caption as hidden text, and are written out as
+    text where the markdown has them. Every quote and bracket stays where a reader puts it, so HTML the page left open
+    ends where it would for a reader."""
+
+    def image(self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType) -> str:
+        token = tokens[idx]
+        alt = self.renderInlineAsText(token.children or [], options, env)
+        source, title = token.attrs.get("src", ""), token.attrs.get("title")
+        _note_address(env, source)
+        token.attrs = {"src": source, "data-alt": alt, **_data_title(title)}
+        return self.renderToken(tokens, idx, options, env) + _text(alt, title)
+
+    def link_open(self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType) -> str:
+        token = tokens[idx]
+        address, title = token.attrs.get("href", ""), token.attrs.get("title")
+        _note_address(env, address)
+        env.setdefault(_LINK_TITLES, []).append(title)
+        token.attrs = {"href": address, **_data_title(title)}
+        return self.renderToken(tokens, idx, options, env)
+
+    def link_close(self, tokens: Sequence[Token], idx: int, options: OptionsDict, env: EnvType) -> str:
+        titles = env.get(_LINK_TITLES)
+        return self.renderToken(tokens, idx, options, env) + _text(titles.pop() if titles else None)
+
+
+class _Reader(MarkdownIt):
+    """A CommonMark reader with tables that keeps each link's address as written, so its characters are checked as
+    the agent reads them, rather than percent-encoded."""
+
+    def __init__(self) -> None:
+        super().__init__("commonmark", renderer_cls=_Renderer)
+        self.enable("table")
+
+    def normalizeLink(self, url: str) -> str:
+        return url
+
+    def normalizeLinkText(self, link: str) -> str:
+        return link
+
+
+_READER: Final[_Reader] = _Reader()
+
+
+@dataclass(frozen=True)
+class ReaderMarkup:
+    """What a CommonMark reader with tables makes of markdown, for the scan."""
+
+    # The HTML it writes, as markup_a_reader_gets describes.
+    html: str
+    # The addresses of markdown's own links and images, and of any reference no link uses, which the HTML holds only
+    # in attributes, or not at all, though the agent reads them.
+    addresses: tuple[str, ...]
+
+
+def markup_a_reader_gets(markdown: str) -> ReaderMarkup:
+    """The HTML a CommonMark reader with tables makes of markdown, with the alt text and titles of markdown's own
+    images and links written out as text, and the addresses.
+
+    Text that only looks like code or a tag is read as what it is: a
+    backtick inside an HTML block or a tag's attribute, or escaped, opens no
+    code span, a fence inside an HTML block or a list item that has ended is
+    no fence, and a quote's markers aren't part of the HTML inside it. Code
+    comes out escaped, as a reader shows it, so markup in it isn't markup.
+    """
+    environment: dict[str, Any] = {}
+    rendered = _READER.render(markdown, environment)
+    if not isinstance(rendered, str):
+        raise TypeError(f"markdown-it-py rendered {type(rendered).__name__}, not text")
+    addresses: list[str] = list(environment.get(_ADDRESSES, []))
+    references = environment.get("references")
+    if isinstance(references, dict):
+        used = set(addresses)
+        for reference in references.values():
+            if isinstance(reference, dict):
+                addresses += [
+                    value
+                    for value in (reference.get("href"), reference.get("title"))
+                    if isinstance(value, str) and value and value not in used
+                ]
+    return ReaderMarkup(rendered, tuple(addresses))
 
 
 def scan_content(content: str, *, html: bool, label: str, url: str | None) -> PageReport:
@@ -420,13 +473,20 @@ def scan_content(content: str, *, html: bool, label: str, url: str | None) -> Pa
         )
     report = PageReport(url=label, backend=Backend.LOCAL, supplied_html=True)
     report.html_characters = len(content)
-    scanned = scan_markup(without_code(content), page_url=url)
+    read = markup_a_reader_gets(content)
+    scanned = scan_markup(read.html, page_url=url)
     report.needs_browser = scanned.needs_browser
+    in_addresses = [
+        make_finding(Kind.INVISIBLE_UNICODE, f"{run.what}, in an address", "a", run.text)
+        for address in read.addresses
+        for run in invisible_runs(address)
+        if run.text
+    ]
     # The markdown is the page, so all of its hidden text is in it, even where the page reads one way and the
-    # markdown another, as an entity does. Strip mode withholds markdown it can't find such text in.
+    # markdown another, as an entity or a reference link does. Strip mode withholds markdown it can't find such text in.
     report.findings = [
         dataclasses.replace(item, in_markdown=True) if item.in_markdown is False else item
-        for item in check_findings(scanned.findings, content, scanned.text.on_page)
+        for item in check_findings([*scanned.findings, *in_addresses], content, scanned.text.on_page)
     ]
     report.markdown = content
     report.markdown_characters = len(content)
@@ -453,6 +513,12 @@ def read_text(text: str, call_page: str | None, settings: ServerSettings) -> tup
     page = page_content(text)
     url = call_page or page.url
     label = url or NOT_NAMED
+    if not page.html and len(page.content) > MAX_MARKDOWN_CHARACTERS:
+        line = (
+            f"markdown: withheld, because it's longer than the {MAX_MARKDOWN_CHARACTERS:,} characters of markdown "
+            "loupe reads"
+        )
+        return page.put_back(_note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
     report = scan_content(page.content, html=page.html, label=label, url=url)
     try:
         answer, outcome = page_text_and_outcome(
