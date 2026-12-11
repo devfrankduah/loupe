@@ -1067,7 +1067,7 @@ TOO_LARGE = "the page has more than 10 elements, the most loupe judges"
 
 
 class _GrowingRenderer:
-    """A browser whose page's scripts add ten elements, past a limit of ten for any page."""
+    """A browser served ten more elements than loupe's fetch was, past a limit of ten for any page."""
 
     source = BrowserSource.LOCAL
 

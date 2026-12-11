@@ -105,12 +105,13 @@ def test_the_command_line_exits_2_for_a_fetched_page_too_large_to_judge(
 
 
 class _Renderer:
-    """Hands back html as the page a script built, or raises error as the renderer's process does."""
+    """Hands back served as the HTML the browser was served, which a site can make larger than what loupe fetched,
+    or raises error as the renderer's process does when that HTML is too large to judge there."""
 
     source = BrowserSource.LOCAL
 
-    def __init__(self, *, built: str = "", error: Exception | None = None) -> None:
-        self._built = built
+    def __init__(self, *, served: str = "", error: Exception | None = None) -> None:
+        self._served = served
         self._error = error
 
     def render(self, url: str) -> RenderedPage:
@@ -119,17 +120,17 @@ class _Renderer:
     def render_html(self, url: str, html: str) -> RenderedPage:
         if self._error is not None:
             raise self._error
-        return RenderedPage(url, self._built, (), (), 0, 0, True, (), page_text="")
+        return RenderedPage(url, self._served, (), (), 0, 0, True, (), page_text="")
 
     def redact(self, text: str) -> str:
         return text
 
 
-def test_a_rendered_scan_reports_a_page_its_scripts_made_too_large_as_not_scanned(
+def test_a_rendered_scan_reports_html_the_browser_was_served_too_large_as_not_scanned(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(SCAN_MODULE, "MAX_ELEMENTS", 10)
-    renderer = _Renderer(built=HIDDEN + "<i></i>" * 10)
+    renderer = _Renderer(served=HIDDEN + "<i></i>" * 10)
     page = scan_html_once(HIDDEN, URL, backend=Backend.LOCAL, markdown=True, renderer=renderer, supplied=True)
     _assert_too_large(page)
 
