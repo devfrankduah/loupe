@@ -40,6 +40,7 @@ a page whose count is zero, or whose images weren't blocked, fails.
 
 from __future__ import annotations
 
+import ctypes
 import dataclasses
 import functools
 import importlib.resources
@@ -1849,9 +1850,9 @@ def _start_playwright() -> Playwright:
 # end each step well before it.
 RENDER_DEADLINE_SECONDS: Final[float] = 300.0
 # The most memory, in MB, a render's processes may hold together: the renderer's own process, its browser and every
-# process under them, each counted by its resident memory, so memory two of them share counts twice. Read that way on
-# an Apple M5, a blank page's render held 465 MB, and the largest of 92 public pages saved in December 1,183 MB at
-# most. Checked every _MEMORY_CHECK_SECONDS on Linux and macOS, where loupe can read it; process_tree_memory says how.
+# process under them, counted as process_tree_memory counts them, every _MEMORY_CHECK_SECONDS on Linux and macOS,
+# where loupe can read it. Read that way on an Apple M5, a blank page's render held 185 MB, and the largest of 92
+# public pages saved in December 865 MB at most.
 RENDER_MEMORY_LIMIT_MB: Final[int] = 4096
 _MEMORY_CHECK_SECONDS: Final[float] = 0.5
 # How long the renderer's process may take to start Playwright.
@@ -1947,29 +1948,72 @@ def _serve_renders(connection: Connection, options: _RendererOptions) -> None:
 
 
 def _linux_processes() -> dict[int, tuple[int, int]]:
-    """Each process's parent and resident bytes, from /proc."""
-    page_bytes = os.sysconf("SC_PAGE_SIZE")
+    """Each process's parent and the bytes it holds in memory and in swap, from /proc."""
     processes: dict[int, tuple[int, int]] = {}
     for entry in os.scandir("/proc"):
         if not entry.name.isdigit():
             continue
         try:
-            with open(f"/proc/{entry.name}/stat", "rb") as handle:
-                stat = handle.read()
+            with open(f"/proc/{entry.name}/status", encoding="utf-8", errors="replace") as handle:
+                status = handle.read()
         except OSError:
             # It ended while the list was read.
             continue
-        parent, pages = parse_proc_stat(stat)
-        processes[int(entry.name)] = (parent, pages * page_bytes)
+        processes[int(entry.name)] = parse_proc_status(status)
     return processes
 
 
-def parse_proc_stat(stat: bytes) -> tuple[int, int]:
-    """A process's parent and resident pages, from its line in /proc/PID/stat."""
-    # The command's name can hold spaces and brackets, so the fields are counted from after its last ")": the
-    # parent is the 4th field of the line, and the resident pages the 24th.
-    fields = stat[stat.rindex(b")") + 2 :].split()
-    return int(fields[1]), int(fields[21])
+def parse_proc_status(status: str) -> tuple[int, int]:
+    """A process's parent and the bytes it holds in memory and in swap, from /proc/PID/status. Swap counts, since
+    memory a page pushed out to it is still the page's. A kernel thread holds none."""
+    fields: dict[str, list[str]] = {}
+    for line in status.splitlines():
+        # The kernel escapes a newline in the process's name, so a name can't start a line of its own.
+        name, _, value = line.partition(":")
+        fields.setdefault(name, value.split())
+
+    def number(name: str) -> int:
+        values = fields.get(name, [])
+        return int(values[0]) if values and values[0].isdigit() else 0
+
+    return number("PPid"), (number("VmRSS") + number("VmSwap")) * 1024
+
+
+class _RusageInfo(ctypes.Structure):
+    """rusage_info_v0, from macOS's <sys/resource.h>."""
+
+    _fields_ = [
+        ("uuid", ctypes.c_uint8 * 16),
+        ("user_time", ctypes.c_uint64),
+        ("system_time", ctypes.c_uint64),
+        ("pkg_idle_wkups", ctypes.c_uint64),
+        ("interrupt_wkups", ctypes.c_uint64),
+        ("pageins", ctypes.c_uint64),
+        ("wired_size", ctypes.c_uint64),
+        ("resident_size", ctypes.c_uint64),
+        ("phys_footprint", ctypes.c_uint64),
+        ("proc_start_abstime", ctypes.c_uint64),
+        ("proc_exit_abstime", ctypes.c_uint64),
+    ]
+
+
+@functools.cache
+def _libsystem() -> ctypes.CDLL:
+    library = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+    library.proc_pid_rusage.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(_RusageInfo)]
+    library.proc_pid_rusage.restype = ctypes.c_int
+    return library
+
+
+def _footprint(pid: int) -> int | None:
+    """pid's physical footprint on macOS, which counts memory the system compressed, as resident memory doesn't, or
+    None when it can't be read, as for another user's process."""
+    info = _RusageInfo()
+    try:
+        failed = _libsystem().proc_pid_rusage(pid, 0, ctypes.byref(info))
+    except OSError:
+        return None
+    return None if failed else int(info.phys_footprint)
 
 
 def _ps_processes() -> dict[int, tuple[int, int]] | None:
@@ -1990,10 +2034,13 @@ def _ps_processes() -> dict[int, tuple[int, int]] | None:
 
 
 def process_tree_memory(root: int) -> int | None:
-    """The resident bytes of root and every process under it, or None where loupe can't read them.
+    """The bytes root and every process under it hold, or None where loupe can't read them.
 
-    Linux's are read from /proc and macOS's from ps. Windows has neither, so there it's None, as it is when ps can't
-    be run.
+    On Linux that's each process's resident and swapped memory, from /proc.
+    On macOS it's each one's physical footprint, read with proc_pid_rusage,
+    which counts memory the system compressed, or its resident memory from ps
+    where the footprint can't be read. Windows has neither, so there it's
+    None, as it is when ps can't be run.
     """
     if sys.platform.startswith("linux"):
         processes: dict[int, tuple[int, int]] | None = _linux_processes()
@@ -2013,7 +2060,8 @@ def process_tree_memory(root: int) -> int | None:
         if pid in seen:
             continue
         seen.add(pid)
-        total += processes[pid][1]
+        footprint = _footprint(pid) if sys.platform == "darwin" else None
+        total += processes[pid][1] if footprint is None else footprint
         pending.extend(children.get(pid, ()))
     return total
 

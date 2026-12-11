@@ -22,7 +22,7 @@ from loupe_scan.render import (
     RenderError,
     RenderSettings,
     open_renderer,
-    parse_proc_stat,
+    parse_proc_status,
     process_tree_memory,
     render_page,
 )
@@ -222,6 +222,19 @@ def test_memory_isnt_read_where_loupe_cant_read_it(monkeypatch: pytest.MonkeyPat
     assert process_tree_memory(os.getpid()) is None
 
 
-def test_a_proc_stat_line_is_read_past_a_command_name_holding_brackets_and_spaces() -> None:
-    fields = ["S", "77", *["0"] * 19, "250", *["0"] * 5]
-    assert parse_proc_stat(f"1234 (a) (b c) {' '.join(fields)}\n".encode()) == (77, 250)
+def test_a_process_holds_its_resident_and_swapped_memory_and_a_kernel_thread_none() -> None:
+    status = "Name:\tPPid: 9\nUmask:\t0022\nPPid:\t77\nVmRSS:\t  1000 kB\nVmSwap:\t    24 kB\nThreads:\t3\n"
+    assert parse_proc_status(status) == (77, 1024 * 1024)
+    assert parse_proc_status("Name:\tkthreadd\nPPid:\t0\nThreads:\t1\n") == (0, 0)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the physical footprint is macOS's")
+def test_macos_counts_each_processs_physical_footprint_not_its_resident_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    # With ps reporting nothing resident, what's counted can only be the footprint, compressed memory included.
+    listed = RENDER_MODULE._ps_processes()
+    assert listed is not None
+    monkeypatch.setattr(
+        RENDER_MODULE, "_ps_processes", lambda: {pid: (parent, 0) for pid, (parent, _) in listed.items()}
+    )
+    held = process_tree_memory(os.getpid())
+    assert held is not None and held > 10 * 2**20
