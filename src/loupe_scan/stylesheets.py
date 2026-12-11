@@ -1017,10 +1017,18 @@ def _nesting(selector: str) -> int:
     return deepest
 
 
+# soupsieve 2.10, the newest that Python 3.10 can install, reads an escaped hex digit two ways, as the start of a code
+# point or as the character itself, so compiling a selector that doesn't parse tries both for every escape: 18 took it
+# up to 0.14 seconds, and each one more doubles that. A selector with more than this isn't read. Real ones hold a few.
+_MAX_HEX_ESCAPES: Final[int] = 12
+
+
 def specificity(selector: str) -> Specificity:
     """The specificity of one complex selector. Raises _PseudoElement or _UnreadableSelector."""
     if _nesting(selector) > _MAX_SELECTOR_NESTING:
         raise _UnreadableSelector("nested too deeply")
+    if sum(1 for escape in _ESCAPE.finditer(selector) if escape.group(1)) > _MAX_HEX_ESCAPES:
+        raise _UnreadableSelector("too many escaped hex digits")
     return _specificity(selector)
 
 

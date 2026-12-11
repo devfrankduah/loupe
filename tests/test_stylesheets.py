@@ -445,6 +445,33 @@ def test_media_rules_nested_thousands_deep_might_apply_and_dont_run_out_of_stack
     assert scanned.stylesheets.uncertain_rules == 1
 
 
+@pytest.mark.parametrize(("escapes", "hidden"), [(12, ["Bread."]), (13, [])])
+def test_a_selector_with_more_than_twelve_escaped_hex_digits_might_apply(escapes: int, hidden: list[str]) -> None:
+    # \62 is "b", so the selector is the class "a" and then a b for each escape.
+    css = ".a" + "\\62" * escapes + " { display: none }"
+    scanned = scan_markup(f'<style>{css}</style><p class="a{"b" * escapes}">Bread.</p>')
+    assert [finding.text for finding in scanned.findings] == hidden
+    assert scanned.stylesheets.uncertain_rules == (escapes - 12)
+
+
+def test_escapes_of_other_characters_dont_count_toward_the_twelve() -> None:
+    # Tailwind's class names escape colons and brackets, many to a selector.
+    css = ".a" + "\\:x" * 20 + " { display: none }"
+    scanned = scan_markup(f'<style>{css}</style><p class="a{":x" * 20}">Bread.</p>')
+    assert [finding.text for finding in scanned.findings] == ["Bread."]
+
+
+def test_selectors_soupsieve_once_took_exponential_time_to_refuse_are_quick() -> None:
+    # soupsieve 2.10, which the Python 3.10 tests use, took about 9 seconds over each of these, and newer ones none.
+    escapes = "\\9" * 24
+    css = "".join(
+        f"{selector} {{ display: none }}" for selector in (f"[a={escapes}!]", f"a{escapes}!", f"[a{escapes}]")
+    )
+    started = time.monotonic()
+    scan_markup(f"<style>{css}</style><p>Bread.</p>")
+    assert time.monotonic() - started < 2
+
+
 def _parents(length: int) -> str:
     """A selector list that :is() wraps into exactly length characters: .n0000, .n0001 and so on, then b's."""
     # Each class takes eight with the ", " after it, and ":is(" and ")" take five.
