@@ -40,6 +40,8 @@ A page whose script never yields held a rendered scan, and `loupe mcp` with it, 
 
 A markup scan's time grew with a page's elements times their depth, and its memory with the elements: 50 KB of unclosed tags took 48 seconds, and 10 MB of `<br>` took 53 seconds and 2.2 GB. In 0.12.1 the scan stops at the first element past 200,000, or nested inside more than 512 others, as deep as Chromium's parser nests, or once it has run 30 seconds, and reports the page as too large to judge. That 10 MB page stops in 0.6 seconds with 183 MB at most. Of 92 public pages saved in December, the largest had 10,690 elements and the deepest nested 54.
 
+0.12.1 limits Chromium too. The page the browser built gets the same 200,000 elements, counted where its scripts can't reach, and the HTML the browser fetches itself the fetch's 10 MB. Local Chromium gives a page's scripts 1,024 MB of heap, and a page that needs more crashes its tab. That used to hold the render until its deadline, since detaching from a crashed tab never returns, and now ends it at once, saying why. Memory outside the heap is caught on Linux and macOS by a watch that stops a render whose processes hold more than 4,096 MB together. [threat-model.md](threat-model.md) says what each system enforces.
+
 ## Fuzzing
 
 Hypothesis now builds inputs for the settings file reader, the audit log reader, the way `loupe mcp --upstream` reads a tool's text, and every report loupe writes, as well as for the scan it already covered. Run long, these found:
@@ -57,5 +59,6 @@ Hypothesis now builds inputs for the settings file reader, the audit log reader,
 ## Still open
 
 - Markdown is read the way markdown-it-py reads it, as CommonMark with tables. A reader that parses it differently can make different HTML of it, and hidden text in HTML only that reader makes isn't found.
-- Chromium has no memory limit of its own. The render deadline bounds how long a page runs, not how much it holds.
+- On Windows nothing watches the memory a render's processes hold, so there the render deadline and the heap limit bound a page, as [threat-model.md](threat-model.md) sets out.
+- Detaching from a crashed tab never returns, so loupe skips it for the page's own tab. Whether it returns for a frame running in a process of its own hasn't been tried, and the render deadline bounds it if not.
 - The repository settings in [Releases](#releases) wait for the owner.

@@ -38,6 +38,18 @@ A URL longer than 8000 characters is refused before any request, wherever it com
 
 A rendered scan runs in a process of its own, stopped with its browser after 300 seconds, since a page whose script never yields stops the browser answering anything else. Markdown from an upstream server longer than 2,000,000 characters is withheld, because the reader loupe uses keeps an object for each piece of a page. Every pattern loupe matches against page text reads it once, however its characters fall, and `tests/test_regex_worst_cases.py` times each on the input that used to be slowest. A markup scan stops at the first element past 200,000, or nested inside more than 512 others, or once it has run 30 seconds, and reports the page as too large to judge, so 10 MB of nothing but tags, the most a page can be, takes 183 MB where it took 2.2 GB.
 
+A rendered scan holds the page to limits of its own. The page the browser built may have no more elements than a markup scan judges, its shadow roots' included: loupe counts them where the page's scripts can't reach, once the page settles and after each scroll step, and reports the page as too large to judge past 200,000. The HTML the browser fetches itself is held to the fetch's 10 MB. Local Chromium gives a page's scripts 1,024 MB of V8's heap, under a third of its own default, and a page that needs more crashes its tab, which loupe reports. Memory outside that heap, such as an ArrayBuffer's, isn't counted there, so loupe also adds up the resident memory of the render's processes every half second, its own renderer process, Chromium's and the Playwright driver's, and stops them all past 4,096 MB. Read that way on an Apple M5, a blank page's render held 465 MB, and the largest of 92 public pages saved in December 1,183 MB at most. What each system lets loupe enforce:
+
+| Limit | Linux | macOS | Windows | Bright Data's Browser API |
+| --- | --- | --- | --- | --- |
+| 200,000 elements in the page the browser built | Yes | Yes | Yes | Yes |
+| 10 MB of HTML the browser fetches itself | Yes | Yes | Yes | Yes |
+| 300 seconds a render, then its processes stop | Yes | Yes | Yes | Yes, loupe's own |
+| 1,024 MB of V8 heap for a page's scripts | Yes | Yes | Yes | No: loupe doesn't start that browser |
+| 4,096 MB of resident memory across a render's processes | Yes, read from `/proc` | Yes, read from `ps` | No: loupe doesn't read it there | loupe's own processes only |
+
+loupe checks each of these itself, and none is a limit the operating system enforces. A limit on address space can't be one, since each Chromium renderer reserves about 1.9 TB of it, measured on macOS, and uses a sliver. On Linux, a cgroup's memory limit is one, and covers every process under it: run loupe with `docker run --memory 4g`, as [docker.md](docker.md) describes running it, or under `systemd-run --user --scope -p MemoryMax=4G`. On Windows a job object can cap a process tree's memory, and loupe doesn't create one.
+
 ### Input loupe doesn't read
 
 loupe fetches http and https URLs that have a host. It refuses one with a space or a control character in it, which most often means two URLs ran together. It reads a page served as `text/html`, as `application/xhtml+xml` or without a type, and refuses any other type: its checks know how HTML hides text, so a clean verdict on a feed or a PDF would say nothing.
