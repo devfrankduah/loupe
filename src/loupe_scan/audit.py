@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import IO, Final
 from urllib.parse import urlsplit, urlunsplit
 
+from loupe_scan.output_files import open_without_following
 from loupe_scan.urls import MAX_URL_CHARACTERS
 
 FORMAT_VERSION: Final[int] = 1
@@ -146,7 +147,7 @@ class AuditLog:
         return self.path.with_name(f"{self.path.name}.{number}")
 
     def _open(self) -> IO[str]:
-        descriptor = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        descriptor = open_without_following(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         return os.fdopen(descriptor, "a", encoding="utf-8")
 
     def _holds_path(self) -> bool:

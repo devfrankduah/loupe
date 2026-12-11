@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Final
 
 from loupe_scan._version import __version__
+from loupe_scan.output_files import write_text_file
 from loupe_scan.report import PageReport
 from loupe_scan.scan import Finding, ScanMode, normalize_whitespace
 
@@ -74,7 +75,7 @@ def baseline_document(pages: Sequence[PageReport]) -> dict[str, object]:
 
 def write_baseline(path: Path, pages: Sequence[PageReport]) -> None:
     """Write the baseline for pages to path. Raises OSError when it can't be written."""
-    path.write_text(json.dumps(baseline_document(pages), indent=2) + "\n", encoding="utf-8")
+    write_text_file(path, json.dumps(baseline_document(pages), indent=2) + "\n")
 
 
 def load_baseline(path: Path) -> Baseline:

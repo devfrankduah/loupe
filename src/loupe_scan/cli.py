@@ -6,9 +6,11 @@ import argparse
 import importlib.util
 import json
 import os
+import stat
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Final
 
 from loupe_scan._version import __version__
 from loupe_scan.audit import log_main
@@ -18,6 +20,7 @@ from loupe_scan.config import Config, ConfigError, apply_ignore_rules, load_conf
 from loupe_scan.errors import PageFetchError, SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, TOKEN_ENVIRONMENT_VARIABLE
 from loupe_scan.local_fetch import decode_html
+from loupe_scan.output_files import write_text_file
 from loupe_scan.render import BROWSER_ENDPOINT_VARIABLE, open_renderer
 from loupe_scan.html_report import render_html_report
 from loupe_scan.sarif import sarif_log
@@ -315,7 +318,7 @@ def report_main(argv: Sequence[str]) -> int:
     page_html = render_report_page(tuple(pages), max(run_dates, default=None))
     try:
         arguments.output.parent.mkdir(parents=True, exist_ok=True)
-        arguments.output.write_text(page_html, encoding="utf-8")
+        write_text_file(arguments.output, page_html)
     except OSError as error:
         print(f"loupe report: could not write {arguments.output}: {error.strerror}", file=sys.stderr)
         return EXIT_USAGE
@@ -408,6 +411,46 @@ def mcp_main(argv: Sequence[str]) -> int:
     return serve(argv)
 
 
+# The files a scan reads, then the ones it writes, by option.
+_READ_OPTIONS: Final[tuple[tuple[str, str], ...]] = (
+    ("--html-file", "html_file"),
+    ("--urls-file", "urls_file"),
+    ("--baseline", "baseline"),
+)
+_WRITE_OPTIONS: Final[tuple[tuple[str, str], ...]] = (
+    ("--json-output", "json_output"),
+    ("--sarif-output", "sarif_output"),
+    ("--html-output", "html_output"),
+    ("--markdown-summary", "markdown_summary"),
+    ("--output", "output"),
+)
+
+
+def _same_file(arguments: argparse.Namespace) -> str | None:
+    """Why an output names a file another option names too, or None when none does: writing it would replace the
+    other output, or the file the scan reads. Two options that only read may share a file. A device such as
+    /dev/null takes any number of writes, so it's left out."""
+    named: dict[object, str] = {}
+    for option, attribute in (*_READ_OPTIONS, *_WRITE_OPTIONS):
+        value = getattr(arguments, attribute, None)
+        if value is None or str(value) == "-":
+            continue
+        path = Path(value)
+        key: object
+        try:
+            status = path.stat()
+        except OSError:
+            key = path.resolve()
+        else:
+            if not stat.S_ISREG(status.st_mode):
+                continue
+            key = (status.st_dev, status.st_ino)
+        if key in named and (option, attribute) in _WRITE_OPTIONS:
+            return f"{named[key]} and {option} name the same file, and writing one would replace the other"
+        named.setdefault(key, option)
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     raw_arguments = list(sys.argv[1:] if argv is None else argv)
     # A page URL always starts with a scheme, so a bare "report", "mcp", "log" or "baseline" can only be the subcommand.
@@ -424,6 +467,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if config is None:
         return EXIT_USAGE
     arguments = _build_parser(config, recording=recording).parse_args(raw_arguments)
+    clash = _same_file(arguments)
+    if clash is not None:
+        _note(clash)
+        return EXIT_USAGE
     baseline: Baseline | None = None
     if not recording and arguments.baseline is not None:
         try:
@@ -519,7 +566,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             # A lone surrogate from a page's script can't be written as UTF-8. Inside a JSON string, the escape
             # backslashreplace writes for it is JSON's own.
-            path.write_text(text(), encoding="utf-8", errors="backslashreplace")
+            write_text_file(path, text(), errors="backslashreplace")
         except OSError as error:
             print(f"loupe: could not write {path}: {error.strerror}", file=sys.stderr)
             return EXIT_USAGE
@@ -587,8 +634,7 @@ def _append_markdown(path: Path | None, markdown: str) -> bool:
     if path is None:
         return True
     try:
-        with path.open("a", encoding="utf-8") as summary:
-            summary.write(markdown)
+        write_text_file(path, markdown, append=True)
     except OSError as error:
         _note(f"could not write {path}: {error.strerror}")
         return False

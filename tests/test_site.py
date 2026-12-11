@@ -207,6 +207,20 @@ def test_report_command_writes_the_page(tmp_path: Path, capsys: pytest.CaptureFi
     assert "Measured on 2 November 2026 across one page" in output_path.read_text(encoding="utf-8")
 
 
+def test_report_command_wont_write_through_a_symbolic_link(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from loupe_scan.output_files import SYMBOLIC_LINK_REFUSED
+
+    results_path = tmp_path / "2026-11-02.json"
+    results_path.write_text(_results(_page("https://bakery.example", [])), encoding="utf-8")
+    target = tmp_path / "theirs.html"
+    target.write_text("their page\n", encoding="utf-8")
+    (tmp_path / "index.html").symlink_to(target)
+
+    assert cli.main(["report", str(results_path), "-o", str(tmp_path / "index.html")]) == cli.EXIT_USAGE
+    assert SYMBOLIC_LINK_REFUSED in capsys.readouterr().err
+    assert target.read_text(encoding="utf-8") == "their page\n"
+
+
 def test_the_published_report_page_is_what_the_readmes_command_builds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
