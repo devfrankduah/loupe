@@ -15,6 +15,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from loupe_scan.phrases import YOU_ARE_FORMS, find_instruction_phrases
+from loupe_scan.survival import _BARE_MARKUP, _CUTS, _TRAILING_SPACE, remove_hidden_text
 
 LIMIT_SECONDS = 1.5
 
@@ -50,3 +51,47 @@ PHRASE_PIECES = [
 @given(st.lists(st.sampled_from(PHRASE_PIECES), max_size=12).map("".join))
 def test_you_are_forms_finds_what_the_old_pattern_found(text: str) -> None:
     assert bool(YOU_ARE_FORMS.search(text)) == bool(OLD_YOU_ARE_FORMS.search(text))
+
+
+# Strip's spaces and tabs
+
+NOTE = "Hidden note about the rye loaf"
+OLD_CUTS = re.compile(r"[ \t]*\x00(?:[ \t]*\x00)*[ \t]*")
+OLD_TRAILING_SPACE = re.compile(r"[ \t]+$", re.MULTILINE)
+OLD_BARE_MARKUP_LINE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])|#{1,6}|(?:>\s*)+)?\s*$")
+
+
+def _strips_in_time(markdown: str) -> None:
+    started = time.monotonic()
+    stripped = remove_hidden_text(markdown, [NOTE])
+    assert time.monotonic() - started < LIMIT_SECONDS
+    assert (stripped.removed, stripped.remaining) == (1, 0)
+    assert NOTE not in stripped.markdown
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        "a" + " " * 100_000 + "b\n" + NOTE + "\n",
+        "a" + " " * 100_000 + "b " + NOTE + "\n",
+        " " * 100_000 + "b " + NOTE + "\n",
+    ],
+    ids=["on another line", "on the cut line", "opening the cut line"],
+)
+def test_strip_reads_a_long_run_of_spaces_once(markdown: str) -> None:
+    _strips_in_time(markdown)
+
+
+@given(st.text(alphabet=" \t\x00a.", max_size=40))
+def test_cuts_are_found_where_the_old_pattern_found_them(line: str) -> None:
+    assert [match.span() for match in _CUTS.finditer(line)] == [match.span() for match in OLD_CUTS.finditer(line)]
+
+
+@given(st.text(alphabet=" \t\na.", max_size=40))
+def test_trailing_space_is_found_where_the_old_pattern_found_it(markdown: str) -> None:
+    assert _TRAILING_SPACE.sub("", markdown) == OLD_TRAILING_SPACE.sub("", markdown)
+
+
+@given(st.text(alphabet=" \t -*+1.)#>x\n", max_size=20))
+def test_a_bare_markup_line_is_told_apart_as_before(line: str) -> None:
+    assert bool(_BARE_MARKUP.fullmatch(line.strip())) == bool(OLD_BARE_MARKUP_LINE.match(line))

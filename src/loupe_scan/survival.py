@@ -73,7 +73,8 @@ _MAX_REMOVAL_ROUNDS: Final[int] = 5
 # copies keep forming, rather than holding loupe mcp for hours.
 _MAX_WORD_COMPARISONS: Final[int] = 50_000_000
 _EXTRA_BLANK_LINES: Final[re.Pattern[str]] = re.compile(r"\n{3,}")
-_TRAILING_SPACE: Final[re.Pattern[str]] = re.compile(r"[ \t]+$", re.MULTILINE)
+# Starts only where a run of spaces and tabs does, so a long run inside a line is read once, not once per space.
+_TRAILING_SPACE: Final[re.Pattern[str]] = re.compile(r"(?<![ \t])[ \t]+$", re.MULTILINE)
 # Left where text was taken out, so the markdown it emptied can be tidied
 # there and nowhere else. It isn't a word character, so it never joins or
 # splits the words the check compares.
@@ -89,10 +90,13 @@ _EMPTIED: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
     (re.compile(r"(?<!!)\[[ \t]*\x00[ \t]*\]\([^)\s]*(?:\s+\"[^\"]*\")?\)"), _CUT),
     (re.compile(r"\]\(([^)\s]*)\s+\"[ \t]*\x00[ \t]*\"\)"), "](\\1)" + _CUT),
 )
-_CUTS: Final[re.Pattern[str]] = re.compile(r"[ \t]*\x00(?:[ \t]*\x00)*[ \t]*")
+# Starts only where a run of spaces and tabs does, so a long run with no cut in it is read once, not once per space.
+_CUTS: Final[re.Pattern[str]] = re.compile(r"(?<![ \t])[ \t]*\x00(?:[ \t]*\x00)*[ \t]*")
 _INDENTATION: Final[re.Pattern[str]] = re.compile(r"[ \t]*")
-# A line left holding only a list marker, heading marks or quote marks.
-_BARE_MARKUP_LINE: Final[re.Pattern[str]] = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])|#{1,6}|(?:>\s*)+)?\s*$")
+# A line left holding only a list marker, heading marks or quote marks, once its white space is stripped. Matching
+# the white space as well put \s* on each side of a part that can be empty, and a line of spaces took time growing
+# with the square of its length.
+_BARE_MARKUP: Final[re.Pattern[str]] = re.compile(r"(?:[-*+]|\d+[.)]|#{1,6}|(?:>\s*)+)?")
 
 
 @dataclass(frozen=True)
@@ -407,7 +411,7 @@ def _tidy_line(line: str) -> str | None:
     indentation = _INDENTATION.match(line)
     start = 0 if indentation is None else indentation.end()
     line = line[:start] + _CUTS.sub(_close_up, line[start:])
-    return None if _BARE_MARKUP_LINE.match(line) else line
+    return None if _BARE_MARKUP.fullmatch(line.strip()) else line
 
 
 def _close_up(match: re.Match[str]) -> str:
