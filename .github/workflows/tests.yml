@@ -4,7 +4,16 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Every Tuesday, the jobs that check for what's newly known to be unsafe: pip-audit, gitleaks, zizmor and the audit
+  # of the latest release. The tests themselves don't run then.
+  schedule:
+    - cron: "23 5 * * 2"
   workflow_dispatch:
+    inputs:
+      audit:
+        description: Also audit the latest release's files and images
+        type: boolean
+        default: false
 
 # No job gets more than it states below.
 permissions: {}
@@ -22,6 +31,7 @@ defaults:
 jobs:
   pytest:
     name: pytest (Python ${{ matrix.python-version }})
+    if: github.event_name != 'schedule'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -147,8 +157,77 @@ jobs:
         with:
           args: dir --redact --no-banner --exit-code 1 .
 
+  # pip-audit checks every package each lock pins against the published advisories, so a known vulnerability in a
+  # dependency fails a pull request, and the weekly run catches one published after the lock last changed.
+  pip-audit:
+    name: pip-audit, over every lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install pip-audit from the lock
+        run: python -m pip install --require-hashes -r .github/security-requirements.txt
+      - name: Check every lock
+        run: |
+          for lock in .github/*-requirements.txt; do
+            echo "$lock"
+            pip-audit --requirement "$lock" --require-hashes --disable-pip --progress-spinner off
+          done
+
+  # The latest release as people download it: its wheel and sdist for secrets, and both of its images for secrets and
+  # for high or critical vulnerabilities that a newer build would fix. Weekly, and on a dispatch that asks for it.
+  release-audit:
+    name: The latest release's files and images
+    if: github.event_name == 'schedule' || inputs.audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Download the release's files and its two images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$(gh release view --json tagName --jq .tagName)"
+          gh release download "$tag" --dir release --pattern "*.whl" --pattern "*.tar.gz"
+          mkdir unpacked
+          for file in release/*; do
+            mkdir "unpacked/$(basename "$file")"
+            case "$file" in
+              *.whl) unzip -q "$file" -d "unpacked/$(basename "$file")" ;;
+              *.tar.gz) tar -xzf "$file" -C "unpacked/$(basename "$file")" ;;
+            esac
+          done
+          for image in full slim; do
+            suffix=""
+            if [ "$image" = slim ]; then suffix="-slim"; fi
+            docker pull "ghcr.io/devfrankduah/loupe:${tag#v}$suffix"
+            docker save "ghcr.io/devfrankduah/loupe:${tag#v}$suffix" --output "loupe-$image.tar"
+          done
+      - name: Scan the release's files
+        uses: docker://ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f # v8.30.1
+        with:
+          args: dir --redact --no-banner --exit-code 1 unpacked
+      - name: Scan the full image
+        uses: docker://ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 # v0.77.0
+        with:
+          args: image --input loupe-full.tar --scanners vuln,secret --image-config-scanners secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress
+      - name: Scan the slim image
+        uses: docker://ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 # v0.77.0
+        with:
+          args: image --input loupe-slim.tar --scanners vuln,secret --image-config-scanners secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress
+
   action:
     name: GitHub Action, against the test pages served in the job
+    if: github.event_name != 'schedule'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -344,6 +423,7 @@ jobs:
   # enough for Chromium's sandbox to start.
   docker:
     name: Docker images, against the test page served in the job
+    if: github.event_name != 'schedule'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -362,6 +442,18 @@ jobs:
         run: |
           docker build --target slim --tag loupe:slim .
           docker build --tag loupe:full .
+          docker save loupe:slim --output loupe-slim.tar
+          docker save loupe:full --output loupe-full.tar
+      # Trivy fails the job on a high or critical vulnerability that has a fix, in a Debian package or a Python one,
+      # and on anything shaped like a credential in a layer or in the image's history.
+      - name: Scan the slim image
+        uses: docker://ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 # v0.77.0
+        with:
+          args: image --input loupe-slim.tar --scanners vuln,secret --image-config-scanners secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress
+      - name: Scan the full image
+        uses: docker://ghcr.io/aquasecurity/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 # v0.77.0
+        with:
+          args: image --input loupe-full.tar --scanners vuln,secret --image-config-scanners secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress
       - name: Serve the test page from this job
         run: |
           python3 -m http.server 8000 --bind 127.0.0.1 --directory docs > /dev/null 2>&1 &

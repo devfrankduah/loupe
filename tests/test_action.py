@@ -162,7 +162,7 @@ def test_every_action_is_pinned_to_a_commit_with_its_release_in_a_comment() -> N
             ), line
             assert re.fullmatch(r" # v\d+\.\d+\.\d+", match.group(2)), line
             pinned += 1
-    assert pinned == 30
+    assert pinned == 37
 
 
 def test_the_action_passes_render_and_private_addresses_both_ways_so_a_settings_file_cant_turn_them_on() -> None:

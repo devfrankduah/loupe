@@ -175,5 +175,5 @@ def test_the_release_lock_hashes_every_package_and_holds_the_backend_the_build_u
 
 def test_the_security_lock_hashes_every_package_and_holds_the_tools_ci_runs() -> None:
     pins = _pins(SECURITY_LOCK)
-    assert "zizmor" in pins
+    assert {"zizmor", "pip-audit"} <= set(pins)
     assert all(hashes > 0 for _, hashes in pins.values())

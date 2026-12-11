@@ -9,7 +9,7 @@ Releases after 0.6.0 publish two container images of loupe to GitHub's container
 
 Each release adds its version and the version with `-slim`, and no other tag. There's no `latest` to move under you, so an image changes only when you change the tag you name. An image named by the digest `docker pull` prints, as in `ghcr.io/devfrankduah/loupe@sha256:...`, can't change at all. The registry has them for linux/amd64; on a Mac with Apple silicon, [build them](#build-the-images-yourself) for arm64.
 
-Both run loupe as an unprivileged user, uid 10001, with tini as process 1. Everything after the image's name is passed to loupe, and the container exits with loupe's [exit code](https://github.com/devfrankduah/loupe#exit-codes).
+Both run loupe as an unprivileged user, uid 10001, with tini as process 1. Everything after the image's name is passed to loupe, and the container exits with loupe's [exit code](https://github.com/devfrankduah/loupe#exit-codes). Neither has pip: it's taken out once loupe is installed, since loupe never runs it. Each build takes Debian's security fixes as of that day, and CI fails a build that still has a high or critical vulnerability with a fix available, or anything shaped like a credential.
 
 ## A markup scan
 

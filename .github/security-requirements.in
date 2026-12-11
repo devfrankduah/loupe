@@ -1,2 +1,4 @@
-# Security tools CI runs. zizmor audits the workflows and the action.
+# Security tools CI runs. zizmor audits the workflows and the action, and pip-audit checks every lock for packages
+# with a published vulnerability.
 zizmor
+pip-audit

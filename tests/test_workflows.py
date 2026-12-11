@@ -102,3 +102,39 @@ def test_every_workflow_limits_its_concurrent_runs_and_never_cancels_a_release()
         cancels = re.search(r"^  cancel-in-progress: (true|false)$", text, re.MULTILINE)
         assert cancels is not None, path.name
         assert cancels.group(1) == ("false" if path.name in ("release.yml", "docker.yml") else "true"), path.name
+
+
+TESTS = ROOT / ".github" / "workflows" / "tests.yml"
+TRIVY_GATE = (
+    "--scanners vuln,secret --image-config-scanners secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1"
+)
+
+
+def test_pip_audit_checks_every_lock_by_hash() -> None:
+    job = "\n".join(_jobs(TESTS.read_text(encoding="utf-8"))["pip-audit"])
+    assert "for lock in .github/*-requirements.txt; do" in job
+    assert 'pip-audit --requirement "$lock" --require-hashes --disable-pip' in job
+
+
+def test_ci_scans_both_images_it_builds_and_fails_on_a_fixable_high_or_a_secret() -> None:
+    job = "\n".join(_jobs(TESTS.read_text(encoding="utf-8"))["docker"])
+    for image in ("slim", "full"):
+        assert f"docker save loupe:{image} --output loupe-{image}.tar" in job
+        assert f"args: image --input loupe-{image}.tar {TRIVY_GATE}" in job
+    # Before the images scan anything.
+    assert job.index("--input loupe-full.tar") < job.index("Serve the test page from this job")
+
+
+def test_the_weekly_run_audits_the_release_and_skips_the_tests() -> None:
+    text = TESTS.read_text(encoding="utf-8")
+    jobs = _jobs(text)
+    assert re.search(r"^  schedule:\n    - cron: \"[^\"]+\"$", text, re.MULTILINE)
+    for job in ("pytest", "action", "docker"):
+        assert "    if: github.event_name != 'schedule'" in jobs[job], job
+    for job in ("secrets", "pip-audit", "zizmor"):
+        assert not [line for line in jobs[job] if line.startswith("    if:")], job
+    audit = "\n".join(jobs["release-audit"])
+    assert "    if: github.event_name == 'schedule' || inputs.audit" in audit
+    assert "args: dir --redact --no-banner --exit-code 1 unpacked" in audit
+    for image in ("slim", "full"):
+        assert f"args: image --input loupe-{image}.tar {TRIVY_GATE}" in audit
