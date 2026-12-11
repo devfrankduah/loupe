@@ -138,7 +138,7 @@ loupe log summary ~/loupe-audit.jsonl
 loupe log summary --since 7d ~/loupe-audit.jsonl*
 ```
 
-`loupe log export` writes each record to standard output as it reads it, one row a call, as CSV with a header row or, with `--format json`, as a JSON array. It takes `--since` too. The columns are `time`, `tool`, `url`, `host`, `backend`, `mode`, `strip`, `scan`, `verdict`, `outcome`, `hidden`, `instruction_like`, `taken_out` (how many pieces strip took out), `cached` and `error`, and one a line doesn't have is empty, or `null` in JSON. A URL is whatever the agent asked for, so a CSV cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front, and a spreadsheet shows it as text instead of running it as a formula.
+`loupe log export` writes each record to standard output as it reads it, one row a call, as CSV with a header row or, with `--format json`, as a JSON array. It takes `--since` too. The columns are `time`, `tool`, `url`, `host`, `backend`, `mode`, `strip`, `scan`, `verdict`, `outcome`, `hidden`, `instruction_like`, `taken_out` (how many pieces strip took out), `cached` and `error`, and one a line doesn't have is empty, or `null` in JSON. A URL is whatever the agent asked for, so a CSV cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front, and a spreadsheet shows it as text instead of running it as a formula. Every cell of a record is quoted, so a carriage return or a line break in a value stays in its cell, and a NUL, which a spreadsheet would cut the cell at, is written as U+FFFD.
 
 ```
 loupe log export ~/loupe-audit.jsonl > audit.csv

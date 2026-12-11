@@ -126,6 +126,13 @@ lines = st.lists(records.map(json.dumps) | texts, max_size=8)
 
 @given(lines)
 @example(["[" * 200_000 + "]" * 200_000])
+# Python 3.10's csv wrote a carriage return unquoted, which a spreadsheet reads as a new row, and couldn't write a NUL.
+@example(
+    [
+        '{"format_version": 1, "time": "2026-12-01T09:30:00Z", "tool": "", "url": "", "backend": "", '
+        '"verdict": "hides-instructions", "outcome": "\\r=1", "error": "a\\u0000b"}'
+    ]
+)
 @example(['{"a": ' * 100_000 + "1" + "}" * 100_000])
 def test_any_audit_log_is_summed_up_and_exported_without_an_error(
     tmp_path_factory: pytest.TempPathFactory, log: list[str]

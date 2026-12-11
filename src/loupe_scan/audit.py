@@ -465,6 +465,8 @@ def _cell(value: str | int | bool | None) -> str:
         return "true" if value else "false"
     if isinstance(value, int):
         return str(value)
+    # Python 3.10's csv can't write a NUL, and a spreadsheet would cut the cell at one, so it's written as U+FFFD.
+    value = value.replace("\x00", "\ufffd")
     return f"'{value}" if value.startswith(_FORMULA_STARTS) else value
 
 
@@ -506,8 +508,11 @@ def export(records: Iterator[Mapping[str, object]], output: IO[str], *, as_json:
             written += 1
         output.write("\n]\n" if written else "[]\n")
         return written
-    writer = csv.writer(output, lineterminator="\n")
-    writer.writerow(EXPORT_FIELDS)
+    # Every cell of a record is quoted, so a carriage return in one stays in it. Python 3.10's csv quotes only the
+    # characters of the line ending it writes, and a spreadsheet reads a bare carriage return as the end of a row, so
+    # a value could start a row of its own, with a formula in its first cell. The header is loupe's own words.
+    output.write(",".join(EXPORT_FIELDS) + "\n")
+    writer = csv.writer(output, lineterminator="\n", quoting=csv.QUOTE_ALL)
     for record in records:
         row = export_row(record)
         writer.writerow([_cell(row[name]) for name in EXPORT_FIELDS])

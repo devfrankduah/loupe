@@ -47,6 +47,7 @@ Hypothesis now builds inputs for the settings file reader, the audit log reader,
 - strip counted a hidden text's places again for every finding with that text, so many copies of one word cost the square of their number.
 - a settings file that wasn't UTF-8 or nested thousands deep, and an audit log line nested past Python's stack, ended loupe with a traceback.
 - a URL with a backslash before a pipe broke out of its cell in GitHub's rendering of the job summary.
+- on Python 3.10, `loupe log export` left a carriage return in a CSV cell unquoted, so a logged value could start a row of its own with a formula in its first cell, and a NUL stopped the export. Every cell of a record is now quoted.
 - a stylesheet with `font: /` stopped its page's scan.
 
 `pytest tests/test_fuzz*.py --hypothesis-profile=fuzz` runs the long search.

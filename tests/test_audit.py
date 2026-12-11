@@ -31,8 +31,11 @@ from loupe_scan.audit import (  # noqa: E402
     NO_URL,
     AuditLog,
     AuditLogError,
+    Tally,
+    export,
     log_main,
     logged_url,
+    read_records,
     since_time,
     summarize,
     summary_text,
@@ -675,6 +678,17 @@ def _export_log(tmp_path: Path) -> Path:
         "not json\n",
         _record(time="2026-12-08T12:30:00.000Z", url="=1+1", outcome="failed", error="-oops", hidden="three"),
     )
+
+
+def test_a_carriage_return_or_a_nul_stays_inside_its_csv_cell(tmp_path: Path) -> None:
+    # Python 3.10's csv left a carriage return unquoted, so a spreadsheet read the rest of the value as a new row,
+    # with "=1" in its first cell, and it couldn't write a NUL at all.
+    path = _log(tmp_path, "audit.jsonl", _record(outcome="\r=1", error="a\x00b"))
+    output = io.StringIO()
+    assert export(read_records([path], Tally()), output, as_json=False) == 1
+    assert '"\'\r=1"' in output.getvalue() and '"a\ufffdb"' in output.getvalue()
+    (row,) = list(csv.reader(io.StringIO(output.getvalue())))[1:]
+    assert dict(zip(EXPORT_FIELDS, row))["outcome"] == "'\r=1"
 
 
 def test_loupe_log_export_writes_one_csv_row_a_record_with_formulas_defused(
