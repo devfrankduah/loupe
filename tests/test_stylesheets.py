@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from loupe_scan.stylesheets import (
     ASSUMED_VIEWPORT_WIDTH_PX,
     MAX_LINKED_STYLESHEETS,
     StylesheetCheck,
+    _deepest_for,
     font_size_math_px,
     index_key,
     media_applies,
@@ -470,6 +472,38 @@ def test_selectors_soupsieve_once_took_exponential_time_to_refuse_are_quick() ->
     started = time.monotonic()
     scan_markup(f"<style>{css}</style><p>Bread.</p>")
     assert time.monotonic() - started < 2
+
+
+@pytest.mark.parametrize(("extra", "hidden"), [(0, ["Rye.", "Bread."]), (1, ["Rye."])])
+def test_old_soupsieve_matches_descendant_combinators_only_as_deep_as_it_can_afford(
+    monkeypatch: pytest.MonkeyPatch, extra: int, hidden: list[str]
+) -> None:
+    monkeypatch.setattr("loupe_scan.stylesheets._SLOW_RELATIONS", True)
+    deepest = _deepest_for(3)
+    assert deepest is not None
+    assert math.comb(deepest, 3) <= 200_000 < math.comb(deepest + 1, 3)
+    # The second p is inside the section, the divs and the document. The first, inside only two of the divs, has its
+    # depth worked out first, and with it the depth of the elements the two share.
+    divs = deepest + extra - 2
+    body = "<section><div><div><p>Rye.</p>" + "<div>" * (divs - 2) + "<p>Bread.</p>" + "</div>" * divs + "</section>"
+    scanned = scan_markup(f"<style>section div div p {{ display: none }}</style>{body}")
+    assert [finding.text for finding in scanned.findings] == hidden
+
+
+@pytest.mark.parametrize("slow", [True, False])
+def test_old_soupsieve_never_matches_has_however_its_written(monkeypatch: pytest.MonkeyPatch, slow: bool) -> None:
+    monkeypatch.setattr("loupe_scan.stylesheets._SLOW_RELATIONS", slow)
+    for selector in ("div:has(b) p", "div:h\\61s(b) p", "div:HAS(b) p"):
+        scanned = scan_markup(f"<style>{selector} {{ display: none }}</style><div><b>Rye.</b><p>Bread.</p></div>")
+        assert [finding.text for finding in scanned.findings] == ([] if slow else ["Bread."]), selector
+
+
+def test_descendant_and_has_selectors_on_a_page_nested_500_deep_are_quick() -> None:
+    # soupsieve 2.10, which the Python 3.10 tests use, took 15 seconds over one match of the first 500 deep.
+    css = "section div div div { display: none } div:has(section div div p) { display: none }"
+    started = time.monotonic()
+    scan_markup(f"<style>{css}</style>" + "<div>" * 500 + "<p>Bread.</p>" + "</div>" * 500)
+    assert time.monotonic() - started < 5
 
 
 def _parents(length: int) -> str:

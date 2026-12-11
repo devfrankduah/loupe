@@ -38,6 +38,8 @@ from __future__ import annotations
 
 import bisect
 import copy
+import functools
+import math
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -47,6 +49,7 @@ from urllib.parse import urljoin, urlsplit
 
 import soupsieve
 from bs4 import BeautifulSoup, Tag
+from soupsieve.__meta__ import __version_info__ as soupsieve_version
 
 from loupe_scan.errors import PageFetchError
 from loupe_scan.signals import Signal
@@ -1237,6 +1240,44 @@ class _Rule:
     certain: bool
     order: int
     compiled: soupsieve.SoupSieve | None
+    # The deepest element the compiled selector is matched on, as _match_depth gives it, or None for any.
+    match_depth: int | None
+
+
+# soupsieve before 4.0, all that Python 3.10 can install, matches a descendant combinator by trying each ancestor in
+# turn, and again for each one further left, keeping nothing between tries (GHSA-mmhr-3c5m-f64f), and :has() the same
+# way over descendants. A selector with k descendant combinators tries up to comb(d, k) ancestors of an element d deep,
+# half a microsecond each: one match of "section div div div" 500 deep took 15 seconds, and no budget can stop a match
+# partway.
+_SLOW_RELATIONS: Final[bool] = soupsieve_version < (4, 0)
+# With such a soupsieve, a rule is matched only on elements shallow enough for at most this many tries, about a tenth
+# of a second, and a rule with :has() never. Elsewhere it might apply.
+_MAX_ANCESTOR_TRIES: Final[int] = 200_000
+# Whitespace between two compound selectors. It can count whitespace that isn't one, in a string or an escape, which
+# only stops a match sooner.
+_DESCENDANT_COMBINATOR: Final[re.Pattern[str]] = re.compile(r"(?<![\s>+~,(\[=|])\s+(?![\s>+~,)\]=|])")
+
+
+@functools.cache
+def _deepest_for(combinators: int) -> int | None:
+    """The deepest an element can be for a selector with this many descendant combinators to try at most
+    _MAX_ANCESTOR_TRIES ancestors, or None for any depth: with one, each ancestor is tried once."""
+    if combinators < 2:
+        return None
+    depth = combinators
+    while math.comb(depth + 1, combinators) <= _MAX_ANCESTOR_TRIES:
+        depth += 1
+    return depth
+
+
+def _match_depth(selector: str) -> int | None:
+    """The deepest element soupsieve can match selector on in reasonable time, -1 for none, or None for any."""
+    if not _SLOW_RELATIONS:
+        return None
+    # soupsieve reads escapes in a pseudo-class's name, so :h\61s( is :has( too.
+    if ":has(" in _ESCAPE.sub(_escape_read, selector).lower():
+        return -1
+    return _deepest_for(len(_DESCENDANT_COMBINATOR.findall(selector.strip())))
 
 
 def _no_time_limit() -> None:
@@ -1282,7 +1323,8 @@ class _RuleList:
             applies = certain and compiled is not None
             if not applies and any(declaration.name in _JUDGED_PROPERTIES for declaration in declarations):
                 self.uncertain += 1
-            self.rules.append(_Rule(selector, found, tuple(declarations), applies, self.order, compiled))
+            depth = _match_depth(selector) if compiled is not None else None
+            self.rules.append(_Rule(selector, found, tuple(declarations), applies, self.order, compiled, depth))
 
 
 _COMMENT_OR_STRING: Final[re.Pattern[str]] = re.compile(
@@ -1655,15 +1697,33 @@ class StyleCascade:
         for rule in rules:
             self._buckets.setdefault(index_key(rule.selector), []).append(rule)
         self._resolved: dict[int, _Resolved] = {}
+        self._depths: dict[int, int] = {}
 
     def _matching(self, element: Tag) -> Iterable[tuple[_Rule, bool]]:
         """Each rule that matches element or might, and whether it certainly applies."""
         for key in _element_keys(element):
             for rule in self._buckets.get(key, ()):
-                if rule.compiled is None or not self._budget.take():
+                if (
+                    rule.compiled is None
+                    or (rule.match_depth is not None and self._depth(element) > rule.match_depth)
+                    or not self._budget.take()
+                ):
                     yield rule, False
                 elif rule.compiled.match(element):
                     yield rule, rule.certain
+
+    def _depth(self, element: Tag) -> int:
+        """How many elements element is inside, the document counted, worked out once for each element."""
+        unknown: list[Tag] = []
+        node: Tag | None = element
+        while node is not None and id(node) not in self._depths:
+            unknown.append(node)
+            node = node.parent
+        depth = -1 if node is None else self._depths[id(node)]
+        for inside in reversed(unknown):
+            depth += 1
+            self._depths[id(inside)] = depth
+        return depth
 
     def _resolve(self, element: Tag) -> _Resolved:
         """The winning declaration of each property for element, and what might apply instead."""
