@@ -19,8 +19,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_ROOT_USER_ACTION=ignore
 
 # tini runs as process 1, so the Chromium processes each rendered page leaves behind are reaped instead of piling up
-# as zombies, and docker stop's SIGTERM reaches loupe.
+# as zombies, and docker stop's SIGTERM reaches loupe. The base image takes Debian's security fixes only when it's
+# rebuilt, so the build upgrades what it already holds.
 RUN apt-get update \
+    && apt-get upgrade --yes \
     && apt-get install --yes --no-install-recommends tini \
     && rm -rf /var/lib/apt/lists/*
 
@@ -40,6 +42,9 @@ WORKDIR /home/loupe
 ENTRYPOINT ["/usr/bin/tini", "--", "loupe"]
 
 FROM base AS slim
+# loupe runs without pip, and pip carries its own old copies of urllib3, msgpack and setuptools, which image scanners
+# flag. Taken out once nothing more is installed.
+RUN python -m pip uninstall --yes pip
 USER 10001:10001
 
 FROM base AS full
@@ -57,6 +62,7 @@ RUN apt-get update \
 # with Chromium's headless shell, so that's the only browser installed.
 RUN --mount=type=bind,source=.github,target=/locks \
     pip install --require-hashes --only-binary :all: -r /locks/action-render-requirements.txt \
-    && python -m playwright install --only-shell chromium
+    && python -m playwright install --only-shell chromium \
+    && python -m pip uninstall --yes pip
 # Chromium's sandbox starts only with the seccomp profile in docker/seccomp.json, as docs/docker.md says.
 USER 10001:10001

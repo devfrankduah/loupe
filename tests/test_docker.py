@@ -158,6 +158,26 @@ def test_the_images_install_only_what_a_lock_pins_by_hash_and_loupe_from_the_che
     assert "--mount=type=bind,source=.github,target=/locks" in full.arguments("RUN")[-1]
 
 
+def test_the_base_takes_debians_security_fixes_before_it_installs_anything() -> None:
+    base, _, _ = _dockerfile_stages()
+    commands = _commands(base)
+    # The base image has Debian's fixes only as of its last rebuild, and a scanner flags the ones it lacks.
+    assert commands[:3] == [
+        "apt-get update",
+        "apt-get upgrade --yes",
+        "apt-get install --yes --no-install-recommends tini",
+    ]
+
+
+def test_neither_image_keeps_pip_once_its_last_install_is_done() -> None:
+    # pip carries its own old copies of urllib3, msgpack and setuptools, and loupe never runs it.
+    _, slim, full = _dockerfile_stages()
+    for stage in (slim, full):
+        commands = _commands(stage)
+        assert commands[-1] == "python -m pip uninstall --yes pip", stage.name
+        assert not [command for command in commands[:-1] if "uninstall" in command], stage.name
+
+
 def test_only_the_full_image_gets_a_browser_and_only_chromiums_headless_shell() -> None:
     base, slim, full = _dockerfile_stages()
     assert [run for run in base.arguments("RUN") + slim.arguments("RUN") if "playwright" in run] == []
