@@ -101,9 +101,11 @@ _LOADING_ATTRIBUTES: Final[dict[str, tuple[str, ...]]] = {
     "use": ("href", "xlink:href"),
     "feimage": ("href", "xlink:href"),
 }
-_CSS_URL: Final[re.Pattern[str]] = re.compile(r"url\(\s*(?:\"[^\"]*\"|'[^']*'|[^)]*)\s*\)", re.IGNORECASE)
+# An unclosed url( or image-set( runs to the end of the stylesheet, as a browser reads it, so it's taken out too. The
+# value can't start with a space, which the \s* before it takes, so the two never split a run of spaces between them.
+_CSS_URL: Final[re.Pattern[str]] = re.compile(r"url\(\s*(?:\"[^\"]*\"|'[^']*'|[^)\s\"'][^)]*)?\s*\)?", re.IGNORECASE)
 _CSS_IMPORT: Final[re.Pattern[str]] = re.compile(r"@import\b[^;]*;?", re.IGNORECASE)
-_IMAGE_SET: Final[re.Pattern[str]] = re.compile(r"(?:-webkit-)?image-set\([^)]*\)", re.IGNORECASE)
+_IMAGE_SET: Final[re.Pattern[str]] = re.compile(r"(?:-webkit-)?image-set\([^)]*\)?", re.IGNORECASE)
 _WORD: Final[re.Pattern[str]] = re.compile(r"\w+")
 _VERDICT: Final[re.Pattern[str]] = re.compile(r"\W*(yes|no)\b", re.IGNORECASE)
 

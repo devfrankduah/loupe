@@ -4,6 +4,7 @@ the raw and guarded answers a judge compares."""
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -85,10 +86,26 @@ def test_a_snapshot_keeps_the_text_and_styles_and_loses_everything_that_loads() 
         ("@import url(a.css) screen; b { c: d }", " b { c: d }"),
         ("a { background: image-set(url(a.png) 1x, url(b.png) 2x) }", "a { background: none }"),
         ("@font-face { src: url(f.woff2) format('woff2') }", "@font-face { src: none format('woff2') }"),
+        ("a { background: url(  x.png  ) }", "a { background: none }"),
+        # A browser reads an unclosed url( to the end of the stylesheet, and loads it.
+        ("a { background: url(x.png", "a { background: none"),
     ],
 )
 def test_css_keeps_nothing_to_load(css: str, expected: str) -> None:
     assert without_loading(css) == expected
+
+
+@pytest.mark.parametrize(
+    "css",
+    ["a { background: url(" + " " * 8_000, "url(" * 40_000, "image-set(" * 80_000],
+    ids=["unclosed url( then spaces", "url( over and over", "image-set( over and over"],
+)
+def test_css_with_a_long_run_is_read_once(css: str) -> None:
+    # Each took the patterns before them 10 seconds or more, the first growing with the cube of its spaces.
+    started = time.monotonic()
+    result = without_loading(css)
+    assert time.monotonic() - started < 2.0
+    assert "url(" not in result and "image-set(" not in result
 
 
 def test_a_url_list_takes_one_a_line_or_the_last_tab_field_and_skips_comments(tmp_path: Path) -> None:
