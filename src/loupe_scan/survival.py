@@ -215,6 +215,9 @@ class PageWords:
             self._places.setdefault(word, []).append(index)
         self._budget = _Budget(_MAX_WORD_COMPARISONS)
         self._found: dict[str, tuple[bool, ...] | None] = {}
+        # Kept, as every finding with the same text asks again, and counting its places each time would cost a
+        # page of many hidden copies of one word the square of their number, outside the budget.
+        self._on_page: dict[str, OnPage | None] = {}
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, PageWords):
@@ -233,8 +236,10 @@ class PageWords:
 
     def on_page(self, text: str) -> OnPage | None:
         """Where these words, as a page's own, show text's words, for strip mode."""
-        order = self.places(text)
-        return None if order is None else OnPage(order.count(True), order)
+        if text not in self._on_page:
+            order = self.places(text)
+            self._on_page[text] = None if order is None else OnPage(order.count(True), order)
+        return self._on_page[text]
 
     def _look(self, needle: list[str]) -> tuple[bool, ...] | None:
         if not needle:
