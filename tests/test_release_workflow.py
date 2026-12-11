@@ -63,7 +63,7 @@ def test_only_the_publish_and_attach_jobs_can_ask_for_an_id_token_and_only_publi
     assert "needs: build" in publish
     assert "id-token" not in build
     # The job that attaches the files is the only one that may change the release, and runs once PyPI has them.
-    assert text.count("contents: write") == 1 and "      contents: write\n" in attach
+    assert text.count("contents: write") == 1 and "      contents: write # " in attach
     assert "needs: publish" in attach
 
 

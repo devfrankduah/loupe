@@ -417,14 +417,14 @@ def _steps(job: str) -> list[str]:
 def test_the_build_can_read_the_repository_and_write_packages_and_only_signing_can_ask_for_an_id_token() -> None:
     text = _publish_text()
     assert "\npermissions: {}\n" in text
-    granted = re.findall(r"^\s*([\w-]+): (?:read|write|read-all|write-all)\s*$", text, re.MULTILINE)
+    granted = re.findall(r"^\s*([\w-]+): (?:read|write|read-all|write-all)(?:\s+#.*)?$", text, re.MULTILINE)
     assert granted == ["contents", "packages", "packages", "id-token"]
     publish = _publish_job("publish")
-    assert "    permissions:\n      contents: read\n      packages: write\n" in publish
+    assert "    permissions:\n      contents: read\n      packages: write # push the two images to ghcr.io\n" in publish
     assert "id-token" not in publish
     sign = _publish_job("sign")
     assert "    needs: publish\n" in sign
-    assert re.search(r"    permissions:\n      packages: write\n(?:\s*#.*\n)*      id-token: write\n", sign)
+    assert re.search(r"    permissions:\n      packages: write # .+\n(?:\s*#.*\n)*      id-token: write # .+\n", sign)
 
 
 def test_it_checks_each_image_without_attestations_then_pushes_it_with_an_sbom_and_max_provenance() -> None:
