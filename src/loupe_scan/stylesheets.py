@@ -1348,13 +1348,23 @@ def _items(outline: _Outline, start: int, end: int) -> list[_Item]:
 # loupe reads has one it couldn't read anyway. Past this, a stylesheet nested thousands deep would run past Python's
 # recursion limit.
 _MAX_RULE_NESTING: Final[int] = _MAX_SELECTOR_NESTING
+# A nested rule's selector holds its parents' once for each &, so each level of rules with two of them doubles it:
+# 30 levels, in under 200 bytes, would write out a selector of billions of characters. Real ones run to hundreds.
+_MAX_NESTED_SELECTOR_LENGTH: Final[int] = 10_000
 
 
-def _nested(parents: Sequence[str], selector: str) -> str:
-    """A nested rule's selector, written out in full as CSS nesting defines it."""
-    parent = f":is({', '.join(parents)})"
+def _nested(parents: Sequence[str], selector: str) -> str | None:
+    """A nested rule's selector, written out in full as CSS nesting defines it, or None when it would be longer than
+    _MAX_NESTED_SELECTOR_LENGTH, which is worked out before anything is written."""
     selector = selector.strip()
-    if "&" in selector:
+    places = selector.count("&")
+    # ":is(" and ")" around the parents, with ", " between them.
+    parent_length = sum(len(parent) for parent in parents) + 2 * len(parents) + 3
+    length = len(selector) - places + parent_length * places if places else parent_length + 1 + len(selector)
+    if length > _MAX_NESTED_SELECTOR_LENGTH:
+        return None
+    parent = f":is({', '.join(parents)})"
+    if places:
         return selector.replace("&", parent)
     return f"{parent} {selector}"
 
@@ -1399,7 +1409,12 @@ def _collect(
             continue
         selectors = split_selector_list(prelude)
         if parents is not None:
-            selectors = [_nested(parents, selector) for selector in selectors]
+            written = [_nested(parents, selector) for selector in selectors]
+            selectors = [selector for selector in written if selector is not None]
+            if len(selectors) < len(written):
+                # A selector too long to write out isn't read, so the rules in its block might apply.
+                rules.uncertain += 1
+                continue
         if selectors:
             _collect(outline, _items(outline, *block), selectors, certain, rules, depth + 1)
 

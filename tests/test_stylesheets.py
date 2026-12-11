@@ -445,6 +445,43 @@ def test_media_rules_nested_thousands_deep_might_apply_and_dont_run_out_of_stack
     assert scanned.stylesheets.uncertain_rules == 1
 
 
+def _parents(length: int) -> str:
+    """A selector list that :is() wraps into exactly length characters: .n0000, .n0001 and so on, then b's."""
+    # Each class takes eight with the ", " after it, and ":is(" and ")" take five.
+    count = (length - 6) // 8
+    return ", ".join([*(f".n{index:04d}" for index in range(count)), "b" * (length - 8 * count - 5)])
+
+
+@pytest.mark.parametrize(
+    ("nested", "parent_length", "body"),
+    [
+        # :is(...) and " p": the parent's length and two.
+        ("p", 9_998, '<div class="n0007"><p>Bread.</p></div>'),
+        # Two copies of :is(...), and ".bb " between them.
+        ("&.bb &", 4_998, '<div class="n0007 bb"><p class="n0007">Bread.</p></div>'),
+    ],
+)
+def test_a_nested_selector_as_long_as_the_limit_is_read_and_a_longer_one_might_apply(
+    nested: str, parent_length: int, body: str
+) -> None:
+    for extra, hidden in ((0, ["Bread."]), (1, [])):
+        parents = _parents(parent_length + extra)
+        assert len(f":is({parents})") == parent_length + extra
+        scanned = scan_markup(f"<style>{parents} {{ {nested} {{ display: none }} }}</style>{body}")
+        assert [finding.text for finding in scanned.findings] == hidden, extra
+        assert scanned.stylesheets.uncertain_rules == extra
+
+
+def test_a_nested_selector_that_doubles_at_each_level_is_never_written_out() -> None:
+    # Each level holds its parent's selector twice, so the 40th would run to trillions of characters.
+    doubling = ".note {" + " & & {" * 40 + " display: none " + "}" * 41
+    started = time.monotonic()
+    scanned = scan_markup(f'<style>{doubling}</style><p class="note">Bread.</p>')
+    assert time.monotonic() - started < 5
+    assert scanned.findings == []
+    assert scanned.stylesheets.uncertain_rules == 1
+
+
 def test_a_rule_indexed_by_its_where_still_hides_only_what_it_selects() -> None:
     html = (
         "<style>.prose :where(p):not(:where(.plain)) { display: none }</style>"
