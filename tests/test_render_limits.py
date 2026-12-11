@@ -1,5 +1,5 @@
-"""The limits a rendered scan holds a page to in Chromium: its elements, its scripts' heap and the memory of the
-render's processes."""
+"""The limits a rendered scan holds a page to in Chromium: its elements, its scripts' heap, the size of the HTML the
+browser fetches, and the memory of the render's processes."""
 
 from __future__ import annotations
 
@@ -169,6 +169,17 @@ def test_a_page_whose_scripts_outgrow_the_heap_crashes_its_tab_and_says_why(chro
         ": the page's tab crashed, as it does when the page's scripts hold more than the 64 MB loupe gives them"
     )
     assert time.monotonic() - started < 60
+
+
+def test_html_the_browser_fetches_itself_is_held_to_the_fetchs_size_limit(
+    chromium: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(RENDER_MODULE, "MAX_BODY_BYTES", 1_000)
+    page = "<p>" + "a" * 993 + "</p>"
+    assert len(page.encode()) == 1_000
+    _render(page)
+    with pytest.raises(RenderError, match="it's larger than 0.001 MB$"):
+        _render(page + " ")
 
 
 @pytest.mark.skipif(not MEMORY_READABLE, reason="loupe reads processes' memory on Linux and macOS only")

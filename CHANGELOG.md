@@ -7,6 +7,7 @@
 - A rendered scan refuses a page whose browser-built document has more than 200,000 elements, its shadow roots' included, and reports it as too large to judge, as a markup scan does. loupe counts them where the page's scripts can't reach: once the page settles, before it asks the browser for the whole document to find closed shadow roots, and after each scroll step.
 - Local Chromium gives a page's scripts 1,024 MB of V8's heap, under a third of its default of 3,586 MB, and a page that needs more crashes its tab, which loupe now reports at once. A crashed tab used to hold the render until the 300-second deadline, since detaching from one never returns.
 - On Linux and macOS, a render whose processes hold more than 4,096 MB together is stopped, which catches memory outside the heap, such as an ArrayBuffer's. Every half second loupe adds up the resident memory of its renderer process, Chromium and the Playwright driver: a blank page's render holds about 465 MB, and the largest of 92 saved public pages held 1,183 MB at most. Windows has no such watch, and `docs/threat-model.md` has a table of what each system enforces.
+- The HTML a browser fetches itself in a rendered scan is held to the fetch's 10 MB. Chromium reads a document of any size, and loupe used to keep all of it.
 
 ## 0.12.0 (11 December 2026)
 

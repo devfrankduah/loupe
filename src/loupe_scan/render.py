@@ -65,6 +65,7 @@ from bs4.element import CData, NavigableString
 
 from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import BlockedError, PageTooLargeError, SetupError
+from loupe_scan.fetch import MAX_BODY_BYTES
 from loupe_scan.public_proxy import REFUSED_MESSAGE, Admit, PublicOnlyProxy
 from loupe_scan.scan import (
     FALLBACK_CONTENT_TAGS,
@@ -1530,6 +1531,9 @@ def _served_html(page: Page, url: str, settings: RenderSettings) -> str:
             raise PageBlockedError(f"the site turned loupe away ({blocked})")
     if response.status >= 400:
         raise RenderError(f"HTTP {response.status}")
+    # The browser reads a document of any size. loupe holds what it reads of one to the limit of its own fetch.
+    if len(response.body()) > MAX_BODY_BYTES:
+        raise RenderError(f"it's larger than {MAX_BODY_BYTES / 1_000_000:g} MB")
     html = response.text()
     challenge = blocked_by_content(html) if settings.stop_at_challenges else None
     if challenge is not None:
