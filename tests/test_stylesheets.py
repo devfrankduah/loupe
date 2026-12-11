@@ -430,6 +430,21 @@ def test_a_selector_nested_thousands_deep_is_a_rule_that_might_apply_not_an_erro
     assert scanned.stylesheets.uncertain_rules == (0 if depth == 32 else 1)
 
 
+@pytest.mark.parametrize("levels", [32, 33, 3_000])
+def test_rules_nested_past_the_selectors_loupe_reads_might_apply_and_dont_run_out_of_stack(levels: int) -> None:
+    css = ".note {" + " & {" * (levels - 1) + " display: none " + "}" * levels
+    scanned = scan_markup(f'<style>{css}</style><p class="note">Bread.</p>')
+    assert [finding.text for finding in scanned.findings] == (["Bread."] if levels == 32 else [])
+    assert scanned.stylesheets.uncertain_rules == (0 if levels == 32 else 1)
+
+
+def test_media_rules_nested_thousands_deep_might_apply_and_dont_run_out_of_stack() -> None:
+    css = "@media screen {" * 3_000 + " .note { display: none } " + "}" * 3_000
+    scanned = scan_markup(f'<style>{css}</style><p class="note">Bread.</p>')
+    assert scanned.findings == []
+    assert scanned.stylesheets.uncertain_rules == 1
+
+
 def test_a_rule_indexed_by_its_where_still_hides_only_what_it_selects() -> None:
     html = (
         "<style>.prose :where(p):not(:where(.plain)) { display: none }</style>"

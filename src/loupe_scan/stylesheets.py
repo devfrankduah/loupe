@@ -1344,6 +1344,12 @@ def _items(outline: _Outline, start: int, end: int) -> list[_Item]:
     return items
 
 
+# Each level of nested rules wraps its parents' selectors in another :is(), so a rule nested deeper than the selectors
+# loupe reads has one it couldn't read anyway. Past this, a stylesheet nested thousands deep would run past Python's
+# recursion limit.
+_MAX_RULE_NESTING: Final[int] = _MAX_SELECTOR_NESTING
+
+
 def _nested(parents: Sequence[str], selector: str) -> str:
     """A nested rule's selector, written out in full as CSS nesting defines it."""
     parent = f":is({', '.join(parents)})"
@@ -1354,8 +1360,17 @@ def _nested(parents: Sequence[str], selector: str) -> str:
 
 
 def _collect(
-    outline: _Outline, items: list[_Item], parents: Sequence[str] | None, certain: bool, rules: _RuleList
+    outline: _Outline,
+    items: list[_Item],
+    parents: Sequence[str] | None,
+    certain: bool,
+    rules: _RuleList,
+    depth: int = 0,
 ) -> None:
+    if depth > _MAX_RULE_NESTING:
+        # What's nested this deep isn't read, so a rule in it might apply.
+        rules.uncertain += 1
+        return
     if parents is not None:
         declarations = [
             declaration
@@ -1376,9 +1391,9 @@ def _collect(
             if name == "media":
                 applies = media_applies(prelude[name_end:])
                 if applies is not False:
-                    _collect(outline, inner, parents, certain and applies is True, rules)
+                    _collect(outline, inner, parents, certain and applies is True, rules, depth + 1)
             elif name in _UNCERTAIN_AT_RULES:
-                _collect(outline, inner, parents, False, rules)
+                _collect(outline, inner, parents, False, rules, depth + 1)
             continue
         if block is None:
             continue
@@ -1386,7 +1401,7 @@ def _collect(
         if parents is not None:
             selectors = [_nested(parents, selector) for selector in selectors]
         if selectors:
-            _collect(outline, _items(outline, *block), selectors, certain, rules)
+            _collect(outline, _items(outline, *block), selectors, certain, rules, depth + 1)
 
 
 def parse_stylesheet(css: str, rules: _RuleList, *, certain: bool = True) -> None:
