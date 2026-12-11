@@ -498,12 +498,16 @@ def test_old_soupsieve_never_matches_has_however_its_written(monkeypatch: pytest
         assert [finding.text for finding in scanned.findings] == ([] if slow else ["Bread."]), selector
 
 
-def test_descendant_and_has_selectors_on_a_page_nested_500_deep_are_quick() -> None:
-    # soupsieve 2.10, which the Python 3.10 tests use, took 15 seconds over one match of the first 500 deep.
-    css = "section div div div { display: none } div:has(section div div p) { display: none }"
+def test_a_selector_that_old_soupsieve_matched_once_for_seconds_on_a_page_500_deep_is_quick() -> None:
+    # soupsieve 2.10, which the Python 3.10 tests use, took 9.5 seconds over this selector's one match, on the one p,
+    # which no budget can stop partway. Timed against the same page without it, so a slow machine's scan doesn't count.
+    body = "<div>" * 500 + "<p>Bread.</p>" + "</div>" * 500
     started = time.monotonic()
-    scan_markup(f"<style>{css}</style>" + "<div>" * 500 + "<p>Bread.</p>" + "</div>" * 500)
-    assert time.monotonic() - started < 5
+    scan_markup(body)
+    bare = time.monotonic() - started
+    started = time.monotonic()
+    scan_markup(f"<style>section div div p {{ display: none }}</style>{body}")
+    assert time.monotonic() - started - bare < 3
 
 
 def _parents(length: int) -> str:
