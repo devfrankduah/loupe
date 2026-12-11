@@ -11,12 +11,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
 from loupe_scan import cli
 from loupe_scan.errors import BlockedError
-from loupe_scan.local_fetch import FetchError, FetchLimits, LocalFetcher, RobotsDisallowedError
+from loupe_scan import local_fetch
+from loupe_scan.local_fetch import FetchError, FetchLimits, LocalFetcher, NonPublicAddressError, RobotsDisallowedError
 from loupe_scan.sitemap import MAX_SITEMAP_FILES, SitemapError, SitemapPages, read_sitemap, sitemap_pages
 
 SITE = "https://bakery.example"
@@ -222,6 +224,33 @@ def test_a_sitemap_robots_txt_disallows_isnt_fetched(tmp_path: Path) -> None:
 def test_a_site_that_turns_loupe_away_is_blocked(tmp_path: Path) -> None:
     with _serve(tmp_path) as site, pytest.raises(BlockedError):
         LocalFetcher(public_only=False).fetch_sitemap(f"{site.base_url}/forbidden")
+
+
+def test_each_page_a_sitemap_lists_is_checked_again_before_its_fetched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A name that answers with an allowed address for the sitemap and a private one for a page it lists (DNS
+    # rebinding) gets no request at the private one. 127.0.0.1 stands in for a public address here.
+    monkeypatch.setattr(local_fetch, "_is_public", lambda address: address == "127.0.0.1")
+    answers = [["127.0.0.1"], ["10.0.0.5"]]
+
+    def resolve(host: str, port: int) -> list[str]:
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+
+    with _serve(tmp_path) as site:
+        _write_site(tmp_path, site.base_url)
+        base = f"http://bakery.test:{urlsplit(site.base_url).port}"
+        fetcher = LocalFetcher(public_only=True, respect_robots=False, resolve=resolve)
+        fetcher.fetch_sitemap(f"{base}/sitemap.xml")
+        with pytest.raises(NonPublicAddressError, match=r"is at 10\.0\.0\.5"):
+            fetcher.fetch_page(f"{base}/a.html")
+        assert [path for path, _ in site.requests] == ["/sitemap.xml"]
+
+
+def test_a_public_only_fetcher_refuses_a_sitemap_on_a_private_address() -> None:
+    fetcher = LocalFetcher(public_only=True, resolve=lambda host, port: ["10.0.0.5"])
+    with pytest.raises(NonPublicAddressError, match="bakery.example is at 10.0.0.5"):
+        fetcher.fetch_sitemap("https://bakery.example/sitemap.xml")
 
 
 def test_the_command_line_scans_the_sitemaps_pages_on_its_host(
