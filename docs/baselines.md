@@ -61,7 +61,7 @@ Commit the baseline to the repository, check it out in the job, and give its pat
     steps:
       - uses: actions/checkout@v7
       # The baseline input arrived in 0.6.0.
-      - uses: devfrankduah/loupe@v0.11.0
+      - uses: devfrankduah/loupe@v0.12.0
         with:
           urls: https://example.com/
           fail-on: hidden
