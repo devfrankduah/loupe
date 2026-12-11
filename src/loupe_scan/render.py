@@ -47,6 +47,8 @@ import json
 import multiprocessing
 import os
 import re
+import subprocess
+import sys
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -1842,6 +1844,12 @@ def _start_playwright() -> Playwright:
 # renderer runs in a process of its own, stopped with its browser once this has passed. RenderSettings' own budgets
 # end each step well before it.
 RENDER_DEADLINE_SECONDS: Final[float] = 300.0
+# The most memory, in MB, a render's processes may hold together: the renderer's own process, its browser and every
+# process under them, each counted by its resident memory, so memory two of them share counts twice. Read that way on
+# an Apple M5, a blank page's render held 465 MB, and the largest of 92 public pages saved in December 1,183 MB at
+# most. Checked every _MEMORY_CHECK_SECONDS on Linux and macOS, where loupe can read it; process_tree_memory says how.
+RENDER_MEMORY_LIMIT_MB: Final[int] = 4096
+_MEMORY_CHECK_SECONDS: Final[float] = 0.5
 # How long the renderer's process may take to start Playwright.
 _START_SECONDS: Final[float] = 120.0
 
@@ -1934,17 +1942,97 @@ def _serve_renders(connection: Connection, options: _RendererOptions) -> None:
         fail(error)
 
 
+def _linux_processes() -> dict[int, tuple[int, int]]:
+    """Each process's parent and resident bytes, from /proc."""
+    page_bytes = os.sysconf("SC_PAGE_SIZE")
+    processes: dict[int, tuple[int, int]] = {}
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{entry.name}/stat", "rb") as handle:
+                stat = handle.read()
+        except OSError:
+            # It ended while the list was read.
+            continue
+        parent, pages = parse_proc_stat(stat)
+        processes[int(entry.name)] = (parent, pages * page_bytes)
+    return processes
+
+
+def parse_proc_stat(stat: bytes) -> tuple[int, int]:
+    """A process's parent and resident pages, from its line in /proc/PID/stat."""
+    # The command's name can hold spaces and brackets, so the fields are counted from after its last ")": the
+    # parent is the 4th field of the line, and the resident pages the 24th.
+    fields = stat[stat.rindex(b")") + 2 :].split()
+    return int(fields[1]), int(fields[21])
+
+
+def _ps_processes() -> dict[int, tuple[int, int]] | None:
+    """Each process's parent and resident bytes, from ps, or None when it can't be run."""
+    try:
+        listing = subprocess.run(
+            ["/bin/ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True, timeout=10, check=True
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    processes: dict[int, tuple[int, int]] = {}
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) == 3 and all(field.isdigit() for field in fields):
+            # ps gives resident memory in KiB.
+            processes[int(fields[0])] = (int(fields[1]), int(fields[2]) * 1024)
+    return processes
+
+
+def process_tree_memory(root: int) -> int | None:
+    """The resident bytes of root and every process under it, or None where loupe can't read them.
+
+    Linux's are read from /proc and macOS's from ps. Windows has neither, so there it's None, as it is when ps can't
+    be run.
+    """
+    if sys.platform.startswith("linux"):
+        processes: dict[int, tuple[int, int]] | None = _linux_processes()
+    elif sys.platform == "darwin":
+        processes = _ps_processes()
+    else:
+        return None
+    if processes is None or root not in processes:
+        return None
+    children: dict[int, list[int]] = {}
+    for pid, (parent, _) in processes.items():
+        children.setdefault(parent, []).append(pid)
+    total = 0
+    pending, seen = [root], set()
+    while pending:
+        pid = pending.pop()
+        if pid in seen:
+            continue
+        seen.add(pid)
+        total += processes[pid][1]
+        pending.extend(children.get(pid, ()))
+    return total
+
+
 class IsolatedRenderer:
     """Renders pages one at a time, each in a browser of its own, as Renderer does, in a process of its own.
 
-    A render that passes deadline_seconds stops the process, its browser with it, and raises RenderError, and the next
+    A render that passes deadline_seconds, or whose processes together hold more than memory_limit_mb where
+    process_tree_memory can read it, stops the process, its browser with it, and raises RenderError, and the next
     render starts another process. Notes from the process reach on_note as they come.
     """
 
-    def __init__(self, options: _RendererOptions, on_note: Callable[[str], None], deadline_seconds: float) -> None:
+    def __init__(
+        self,
+        options: _RendererOptions,
+        on_note: Callable[[str], None],
+        deadline_seconds: float,
+        memory_limit_mb: int = RENDER_MEMORY_LIMIT_MB,
+    ) -> None:
         self._options = options
         self._on_note = on_note
         self._deadline_seconds = deadline_seconds
+        self._memory_limit_mb = memory_limit_mb
         self._redact = EndpointRedactor(options.endpoint)
         self._process: SpawnProcess | None = None
         self._connection: Connection | None = None
@@ -2015,11 +2103,15 @@ class IsolatedRenderer:
         deadline = time.monotonic() + seconds
         while True:
             left = deadline - time.monotonic()
-            if left <= 0 or not connection.poll(left):
+            if left <= 0:
                 self._stop()
                 if what == "start":
                     raise RenderError(f"the renderer's process didn't start within {seconds:g} s")
                 raise RenderError(f"the page kept the browser busy for more than {seconds:g} s, so loupe stopped it")
+            if not connection.poll(min(left, _MEMORY_CHECK_SECONDS)):
+                if what == "render":
+                    self._check_memory()
+                continue
             try:
                 message: object = connection.recv()
             except (EOFError, OSError):
@@ -2040,6 +2132,19 @@ class IsolatedRenderer:
                 self._on_note(value)
                 continue
             return kind, value
+
+    def _check_memory(self) -> None:
+        """Stop the process and raise RenderError when it and the processes under it hold more than the limit."""
+        process = self._process
+        if process is None or process.pid is None:
+            return
+        held = process_tree_memory(process.pid)
+        if held is not None and held > self._memory_limit_mb * 1024 * 1024:
+            self._stop()
+            raise RenderError(
+                f"the page took more than the {self._memory_limit_mb:,} MB of memory loupe gives a render, so loupe "
+                "stopped the browser"
+            )
 
     def _stop(self) -> None:
         process, connection = self._process, self._connection
@@ -2062,6 +2167,7 @@ def open_renderer(
     on_note: Callable[[str], None] = lambda message: None,
     use_environment_proxy: bool = False,
     deadline_seconds: float = RENDER_DEADLINE_SECONDS,
+    memory_limit_mb: int = RENDER_MEMORY_LIMIT_MB,
 ) -> Iterator[IsolatedRenderer]:
     """A renderer that connects to endpoint, a CDP websocket URL, or launches local Chromium when it's None.
 
@@ -2072,7 +2178,10 @@ def open_renderer(
     to goes through it once it passes, as PublicOnlyProxy describes. on_note
     hears when local Chromium has to run without its sandbox. Each render
     runs in a process of the renderer's own, stopped when it takes longer
-    than deadline_seconds. admit must be a function a new process can import.
+    than deadline_seconds, or when its processes hold more than
+    memory_limit_mb together where loupe can read that, as
+    process_tree_memory says. admit must be a function a new process can
+    import.
     """
     if public_only and endpoint is not None:
         raise RenderSetupError("only local Chromium can be kept to public addresses")
@@ -2082,7 +2191,10 @@ def open_renderer(
     except ImportError:
         raise RenderSetupError(f"Rendered scans need Playwright: {PLAYWRIGHT_INSTALL_HINT}") from None
     renderer = IsolatedRenderer(
-        _RendererOptions(endpoint, settings, public_only, admit, use_environment_proxy, True), on_note, deadline_seconds
+        _RendererOptions(endpoint, settings, public_only, admit, use_environment_proxy, True),
+        on_note,
+        deadline_seconds,
+        memory_limit_mb,
     )
     renderer.start()
     try:

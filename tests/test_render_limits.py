@@ -1,8 +1,12 @@
-"""The limits a rendered scan holds a page to in Chromium: its elements and its scripts' heap."""
+"""The limits a rendered scan holds a page to in Chromium: its elements, its scripts' heap and the memory of the
+render's processes."""
 
 from __future__ import annotations
 
 import importlib
+import os
+import subprocess
+import sys
 import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
@@ -18,6 +22,8 @@ from loupe_scan.render import (
     RenderError,
     RenderSettings,
     open_renderer,
+    parse_proc_stat,
+    process_tree_memory,
     render_page,
 )
 from loupe_scan.report import FailureKind
@@ -32,6 +38,7 @@ if TYPE_CHECKING:
 RENDER_MODULE = importlib.import_module("loupe_scan.render")
 # A page tall enough to scroll, so a scroll step moves it.
 TALL = "<style>body { height: 5000px }</style>"
+MEMORY_READABLE = sys.platform.startswith("linux") or sys.platform == "darwin"
 
 
 @pytest.fixture(scope="module")
@@ -162,3 +169,48 @@ def test_a_page_whose_scripts_outgrow_the_heap_crashes_its_tab_and_says_why(chro
         ": the page's tab crashed, as it does when the page's scripts hold more than the 64 MB loupe gives them"
     )
     assert time.monotonic() - started < 60
+
+
+@pytest.mark.skipif(not MEMORY_READABLE, reason="loupe reads processes' memory on Linux and macOS only")
+def test_a_render_whose_processes_pass_the_memory_limit_is_stopped(chromium: None) -> None:
+    # ArrayBuffers sit outside the heap the flag limits, so only the watch on the processes' memory stops these.
+    hog = (
+        "<script>const kept = []; const grow = () => { const block = new Uint8Array(50 * 1024 * 1024); "
+        "block.fill(1); kept.push(block); if (kept.length < 60) setTimeout(grow, 20); }; grow();</script>"
+    )
+    with open_renderer(None, memory_limit_mb=1000) as renderer:
+        with pytest.raises(RenderError) as raised:
+            renderer.render_html("https://bakery.example/", hog)
+    assert str(raised.value) == (
+        "the page took more than the 1,000 MB of memory loupe gives a render, so loupe stopped the browser"
+    )
+
+
+@pytest.mark.skipif(not MEMORY_READABLE, reason="loupe reads processes' memory on Linux and macOS only")
+def test_the_memory_of_a_process_counts_its_childrens() -> None:
+    before = process_tree_memory(os.getpid())
+    assert before is not None
+    child = subprocess.Popen([sys.executable, "-c", "import time; held = b'x' * 200_000_000; time.sleep(60)"])
+    try:
+        grown = 0
+        for _ in range(100):
+            held = process_tree_memory(os.getpid())
+            assert held is not None
+            grown = held - before
+            if grown > 150_000_000:
+                break
+            time.sleep(0.1)
+        assert grown > 150_000_000, grown
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_memory_isnt_read_where_loupe_cant_read_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(RENDER_MODULE.sys, "platform", "win32")
+    assert process_tree_memory(os.getpid()) is None
+
+
+def test_a_proc_stat_line_is_read_past_a_command_name_holding_brackets_and_spaces() -> None:
+    fields = ["S", "77", *["0"] * 19, "250", *["0"] * 5]
+    assert parse_proc_stat(f"1234 (a) (b c) {' '.join(fields)}\n".encode()) == (77, 250)
