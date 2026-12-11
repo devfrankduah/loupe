@@ -415,9 +415,11 @@ def page_text_and_outcome(
     *,
     start: str = NOTE_START,
     fetched_by: str | None = None,
+    markdown_is_page: bool = False,
 ) -> tuple[str, Outcome]:
-    """page_text's text, and what it did with the markdown. start is the note's first line, and fetched_by says who
-    fetched the page when loupe didn't."""
+    """page_text's text, and what it did with the markdown. start is the note's first line, fetched_by says who
+    fetched the page when loupe didn't, and markdown_is_page that the report's markdown is the page itself, as
+    strip_hidden_text describes."""
     markdown = report.markdown
     if markdown is None:
         raise ToolError(f"loupe scanned {report.url} but couldn't make markdown from its HTML")
@@ -441,7 +443,7 @@ def page_text_and_outcome(
             lines.append("markdown: unchanged, and no hidden text reached it")
         outcome = Outcome.FLAGGED
     else:
-        stripped = strip_hidden_text(markdown, report.findings, settings.strip)
+        stripped = strip_hidden_text(markdown, report.findings, settings.strip, markdown_is_page=markdown_is_page)
         left = left_in(report.findings, settings.strip)
         # Said whenever the policy leaves hidden text in, so the model knows the markdown still holds some.
         kept = f", and {_pieces(left)} not worded like instructions left in, as this server takes out only those"

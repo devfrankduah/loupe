@@ -171,7 +171,7 @@ How loupe reads a result:
 
 - A text that starts as an HTML document does is scanned as HTML, and comes back as markdown loupe made from it, as `fetch_page`'s page does.
 - A JSON object with a `content` string, the shape Bright Data documents for its `web_fetch` tool, keeps its shape. loupe reads `content`, as HTML when `format` is `html` or it starts like a document, and puts its own text in its place.
-- Any other text is read as markdown. Its inline HTML is scanned as what it would render to, comments and hidden elements included, and its code spans and fenced code are skipped, since a reader sees those as written. Strip mode takes the hidden text out of the markdown itself and leaves the rest as the upstream sent it.
+- Any other text is read as markdown. Its inline HTML is scanned as what it would render to, comments and hidden elements included, and its code spans and fenced code are skipped, since a reader sees those as written. Strip mode takes the hidden text out of the markdown itself and leaves the rest as the upstream sent it. Where the markdown spells hidden text one way and the page reads it another, as an entity such as `&amp;` does, strip can't find its words, and the markdown is withheld rather than keep it.
 - The note's `page:` line gives the call's `url` argument, or else the first argument that's a web address, or else the JSON's `url`, and says `not named in the call` when there's none.
 - Images, audio, links and binary resources pass through unread. Structured content is dropped, since it would carry the page's text past loupe, so loupe lists the tools without their output schemas.
 - A text longer than 10,000,000 characters is withheld unread.

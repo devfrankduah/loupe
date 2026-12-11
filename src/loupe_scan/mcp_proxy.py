@@ -34,6 +34,7 @@ refused, and a result larger than a set size, images included, is withheld.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import re
@@ -421,7 +422,12 @@ def scan_content(content: str, *, html: bool, label: str, url: str | None) -> Pa
     report.html_characters = len(content)
     scanned = scan_markup(without_code(content), page_url=url)
     report.needs_browser = scanned.needs_browser
-    report.findings = check_findings(scanned.findings, content, scanned.text.on_page)
+    # The markdown is the page, so all of its hidden text is in it, even where the page reads one way and the
+    # markdown another, as an entity does. Strip mode withholds markdown it can't find such text in.
+    report.findings = [
+        dataclasses.replace(item, in_markdown=True) if item.in_markdown is False else item
+        for item in check_findings(scanned.findings, content, scanned.text.on_page)
+    ]
     report.markdown = content
     report.markdown_characters = len(content)
     return report
@@ -449,7 +455,9 @@ def read_text(text: str, call_page: str | None, settings: ServerSettings) -> tup
     label = url or NOT_NAMED
     report = scan_content(page.content, html=page.html, label=label, url=url)
     try:
-        answer, outcome = page_text_and_outcome(report, settings, DECISION, start=NOTE_START, fetched_by=FETCHED_BY)
+        answer, outcome = page_text_and_outcome(
+            report, settings, DECISION, start=NOTE_START, fetched_by=FETCHED_BY, markdown_is_page=not page.html
+        )
     except ToolError:
         # Only an HTML block can fail here: loupe couldn't make markdown from it.
         line = "markdown: withheld, because loupe couldn't make markdown from the HTML"

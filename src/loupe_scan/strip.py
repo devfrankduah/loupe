@@ -9,7 +9,7 @@ from enum import Enum
 from loupe_scan.invisible import remove_invisible_text
 from loupe_scan.report import CheckedFinding
 from loupe_scan.scan import Kind
-from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, normalize_words, remove_hidden_text
+from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, MarkdownIndex, normalize_words, remove_hidden_text
 
 
 class StripPolicy(str, Enum):
@@ -60,18 +60,39 @@ def left_in(findings: Sequence[CheckedFinding], policy: StripPolicy) -> int:
     )
 
 
+def _unmatched(markdown: str, findings: Sequence[CheckedFinding], texts: set[str]) -> bool:
+    """Whether a text to take out reached markdown but has words strip can't find there, as when markdown is the
+    page and spells the text one way where the page reads it another. Strip would leave such a text in."""
+    index = MarkdownIndex(markdown)
+    return any(
+        item.in_markdown is True and item.finding.text in texts and index.contains(item.finding.text) is False
+        for item in findings
+    )
+
+
 def strip_hidden_text(
-    markdown: str, findings: Sequence[CheckedFinding], policy: StripPolicy = StripPolicy.HIDDEN
+    markdown: str,
+    findings: Sequence[CheckedFinding],
+    policy: StripPolicy = StripPolicy.HIDDEN,
+    *,
+    markdown_is_page: bool = False,
 ) -> StrippedMarkdown:
     """markdown without the hidden text in findings that policy takes out, and without any run of invisible
     characters, found or not, since none of it is anything a reader sees.
 
     Where the page also shows a hidden text's words, as many copies stay as the page shows, as remove_hidden_text
     describes, so strip never takes out what a reader sees.
+
+    markdown_is_page says markdown is the page itself, as a text an upstream tool returns is, so all of its hidden text
+    is in it: a text to take out whose words strip can't find there, as the page spells it another way, gives None,
+    as one it couldn't take out does, rather than be left in.
     """
     visible, invisible = remove_invisible_text(markdown)
+    texts = texts_to_strip(findings, policy)
+    if markdown_is_page and texts and _unmatched(markdown, findings, set(texts)):
+        return StrippedMarkdown(None, invisible)
     on_page = {item.finding.text: item.on_page for item in findings}
-    stripped = remove_hidden_text(visible, texts_to_strip(findings, policy), on_page)
+    stripped = remove_hidden_text(visible, texts, on_page)
     removed = stripped.removed + invisible
     if stripped.remaining:
         return StrippedMarkdown(None, removed)
