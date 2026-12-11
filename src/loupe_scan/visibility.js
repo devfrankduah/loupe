@@ -1336,6 +1336,25 @@
       return count;
     },
 
+    // How many elements the document has, its shadow roots' included,
+    // counting no further than one past limit, so a huge page costs no more
+    // than limit to count.
+    elementCount(limit) {
+      let count = 0;
+      const walkers = [document.createTreeWalker(document, NodeFilter.SHOW_ELEMENT)];
+      while (walkers.length > 0 && count <= limit) {
+        const element = walkers[walkers.length - 1].nextNode();
+        if (element === null) {
+          walkers.pop();
+          continue;
+        }
+        count += 1;
+        const shadow = shadowRootOf(element);
+        if (shadow !== null) walkers.push(document.createTreeWalker(shadow, NodeFilter.SHOW_ELEMENT));
+      }
+      return count;
+    },
+
     // The document's text as it stands, outside scripts, styles, templates
     // and noscript, up to limit characters, so the HTML as served can be
     // checked for text the page's scripts took out.

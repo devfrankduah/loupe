@@ -62,10 +62,11 @@ from bs4 import BeautifulSoup, Tag
 from bs4.element import CData, NavigableString
 
 from loupe_scan.blocking import blocked_by_answer, blocked_by_content
-from loupe_scan.errors import BlockedError, SetupError
+from loupe_scan.errors import BlockedError, PageTooLargeError, SetupError
 from loupe_scan.public_proxy import REFUSED_MESSAGE, Admit, PublicOnlyProxy
 from loupe_scan.scan import (
     FALLBACK_CONTENT_TAGS,
+    MAX_ELEMENTS,
     Finding,
     Kind,
     ScanMode,
@@ -1084,6 +1085,18 @@ class _DocumentCheck:
     unopened_shadow_roots: int | None
 
 
+def _refuse_too_many_elements(world: _IsolatedWorld) -> None:
+    """Raise PageTooLargeError when the document in world, its shadow roots included, has more elements than a markup
+    scan judges. A page's scripts can build any number, and every check after this one looks at each of them."""
+    count = _int(world.call("elementCount", MAX_ELEMENTS))
+    if count is None:
+        raise RenderError("the browser didn't say how many elements the page has")
+    if count > MAX_ELEMENTS:
+        raise PageTooLargeError(
+            f"the page the browser built has more than {MAX_ELEMENTS:,} elements, the most loupe judges"
+        )
+
+
 def _check_document(
     page: Page,
     session: CdpSender,
@@ -1093,8 +1106,14 @@ def _check_document(
     limits: _PassLimits,
     after_first_check: Callable[[], object] | None = None,
 ) -> _DocumentCheck:
-    """Check the document in world once it settles, at each scroll step and centred, then once it settles again."""
+    """Check the document in world once it settles, at each scroll step and centred, then once it settles again.
+
+    Raises PageTooLargeError when the document has more than MAX_ELEMENTS
+    elements once it settles, before the browser is asked for the whole of
+    it to find closed shadow roots, or after any scroll step.
+    """
     settled_first = world.call("settle", int(settings.settle_timeout_ms)) is True
+    _refuse_too_many_elements(world)
     _adopt_closed_shadow_roots(session, world, root_frame)
     world.call("recordLoad")
     if after_first_check is not None:
@@ -1109,6 +1128,7 @@ def _check_document(
         at_bottom = world.call("scrollOneViewport") is True
         steps += 1
         page.wait_for_timeout(settings.scroll_pause_ms)
+        _refuse_too_many_elements(world)
         world.call("recheck")
         if at_bottom:
             _wait_for(page, "networkidle", settings.growth_timeout_ms)
