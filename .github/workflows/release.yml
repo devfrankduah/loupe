@@ -12,6 +12,11 @@ on:
 
 permissions: {}
 
+# A run that's publishing is never cancelled halfway: a second run for the same tag waits for the first to finish.
+concurrency:  # zizmor: ignore[concurrency-limits]
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Build and check the distributions
@@ -59,7 +64,7 @@ jobs:
     permissions:
       # The OpenID Connect token trusted publishing exchanges for a short-lived upload token, and the attestations' signing
       # uses for a short-lived certificate.
-      id-token: write
+      id-token: write # the OpenID Connect token for trusted publishing
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -79,10 +84,10 @@ jobs:
     timeout-minutes: 10
     permissions:
       # To add the files to the release, which nothing else here may change.
-      contents: write
+      contents: write # attach the files and their bundles to the release
       # The OpenID Connect token Sigstore's keyless signing exchanges for a short-lived certificate naming this
       # workflow and the tag.
-      id-token: write
+      id-token: write # the OpenID Connect token for keyless signing
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

@@ -13,6 +13,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   analysis:
     name: Scorecard analysis
@@ -22,8 +26,7 @@ jobs:
     if: github.event.repository.default_branch == github.ref_name
     permissions:
       contents: read
-      # Upload the results to code scanning.
-      security-events: write
+      security-events: write # upload the results to code scanning
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

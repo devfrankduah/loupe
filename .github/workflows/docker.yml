@@ -10,6 +10,11 @@ on:
 
 permissions: {}
 
+# A run that's publishing is never cancelled halfway: a second run for the same tag waits for the first to finish.
+concurrency:  # zizmor: ignore[concurrency-limits]
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 defaults:
   run:
     shell: bash
@@ -21,7 +26,7 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
-      packages: write
+      packages: write # push the two images to ghcr.io
     env:
       IMAGE: ghcr.io/devfrankduah/loupe
     outputs:
@@ -92,9 +97,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      packages: write
+      packages: write # store each image's signature beside it in the registry
       # The OpenID Connect token Sigstore exchanges for a short-lived certificate naming this workflow and the tag.
-      id-token: write
+      id-token: write # the OpenID Connect token for keyless signing
     env:
       IMAGE: ghcr.io/devfrankduah/loupe
     steps:

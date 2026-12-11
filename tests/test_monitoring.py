@@ -450,7 +450,7 @@ def test_each_job_gets_only_the_permission_it_needs() -> None:
     text = _example()
     assert re.findall(r"^permissions:.*$", text, re.MULTILINE) == ["permissions: {}"]
     # The scan job loads the pages, so its token only reads. The alert job writes issues and never loads a page.
-    for job, granted in (("scan", "contents: read"), ("alert", "issues: write")):
+    for job, granted in (("scan", "contents: read"), ("alert", "issues: write # open or update the issue")):
         assert re.findall(r"^    permissions:\n((?:      .*\n)*)", _job(text, job), re.MULTILINE) == [
             f"      {granted}\n"
         ]

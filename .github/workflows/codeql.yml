@@ -11,6 +11,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   analyze:
     name: CodeQL analysis
@@ -18,8 +22,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      # Upload the results to code scanning.
-      security-events: write
+      security-events: write # upload the results to code scanning
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

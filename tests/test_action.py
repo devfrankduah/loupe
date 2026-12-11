@@ -152,13 +152,14 @@ def test_every_action_is_pinned_to_a_commit_with_its_release_in_a_comment() -> N
     for path in workflows:
         for line in path.read_text(encoding="utf-8").splitlines():
             match = re.match(r"^\s*(?:- )?uses: (\S+)(.*)$", line)
-            if match is None or match.group(1) == "./":
+            # $/ is this repository at the commit that's running, so it needs no pin.
+            if match is None or match.group(1) == "$/":
                 continue
             # owner/repository, then any folder the action is in, such as github/codeql-action/upload-sarif.
             assert re.fullmatch(r"[\w.-]+/[\w.-]+(?:/[\w.-]+)*@[0-9a-f]{40}", match.group(1)), line
             assert re.fullmatch(r" # v\d+\.\d+\.\d+", match.group(2)), line
             pinned += 1
-    assert pinned == 25
+    assert pinned == 27
 
 
 def test_the_action_passes_render_and_private_addresses_both_ways_so_a_settings_file_cant_turn_them_on() -> None:

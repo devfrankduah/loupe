@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   scan:
+    name: Scan the pages
     runs-on: ubuntu-latest
     # loupe waits between pages as long as robots.txt asks, so a long sitemap takes a while.
     timeout-minutes: 30
@@ -51,13 +52,14 @@ jobs:
           if [ -f "$LOUPE_RESULTS" ]; then echo "written=true" >> "$GITHUB_OUTPUT"; fi
 
   alert:
+    name: Open or update the issue
     needs: scan
     if: ${{ !cancelled() && needs.scan.outputs.written == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # This job never loads a page. It reads the results and writes the issue.
     permissions:
-      issues: write
+      issues: write # open or update the issue
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

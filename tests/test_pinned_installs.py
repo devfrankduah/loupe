@@ -16,6 +16,7 @@ ROOT = Path(__file__).parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 TEST_LOCK = ROOT / ".github" / "test-requirements.txt"
 RELEASE_LOCK = ROOT / ".github" / "release-requirements.txt"
+SECURITY_LOCK = ROOT / ".github" / "security-requirements.txt"
 
 # The pip install options whose next word is their value, not a package.
 _TAKES_A_VALUE = {"-r", "--requirement", "-c", "--constraint", "--only-binary", "--no-binary"}
@@ -169,4 +170,10 @@ def test_the_release_lock_hashes_every_package_and_holds_the_backend_the_build_u
     assert {"build", "twine", "setuptools"} <= set(pins)
     ((name, specifier),) = _requirements(_declared("requires"))
     assert SpecifierSet(specifier).contains(pins[name][0])
+    assert all(hashes > 0 for _, hashes in pins.values())
+
+
+def test_the_security_lock_hashes_every_package_and_holds_the_tools_ci_runs() -> None:
+    pins = _pins(SECURITY_LOCK)
+    assert "zizmor" in pins
     assert all(hashes > 0 for _, hashes in pins.values())
