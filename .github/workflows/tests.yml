@@ -35,7 +35,9 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The tests take about 8.5 minutes on GitHub's runners, and a slow runner took 3.10's past 10, which cancelled it.
+    # A passing run uses the same minutes either way; the room saves rerunning one that was only slow.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
