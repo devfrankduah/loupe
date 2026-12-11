@@ -330,7 +330,8 @@ class MarkupScan:
 class _ScanLimits:
     """MAX_ELEMENTS, MAX_NESTING and MAX_SCAN_SECONDS for one markup scan, timed from its start, so the parse counts
     against the time. The parse takes time in step with the page's size, which the element count bounds, so the time
-    is checked as the scan walks the tree, where checking an element can take time in step with its depth."""
+    is checked as the scan reads the page's stylesheets, before each selector, and as it walks the tree, where
+    checking an element can take time in step with its depth."""
 
     def __init__(self) -> None:
         self._deadline = time.monotonic() + MAX_SCAN_SECONDS
@@ -408,7 +409,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     """
     limits = _ScanLimits()
     soup = _LimitedSoup(html, limits)
-    styles = read_page_styles(soup, page_url, stylesheets)
+    styles = read_page_styles(soup, page_url, stylesheets, limits.check_time)
     findings: list[Finding] = []
     hidden_containers: set[int] = set()
     # The hidden containers a reader can't see, aria-hidden ones aside.

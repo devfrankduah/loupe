@@ -1231,6 +1231,10 @@ class _Rule:
     compiled: soupsieve.SoupSieve | None
 
 
+def _no_time_limit() -> None:
+    return None
+
+
 @dataclass
 class _RuleList:
     rules: list[_Rule] = field(default_factory=list)
@@ -1239,6 +1243,8 @@ class _RuleList:
     order: int = 0
     # Each custom property declaration: (selector, name, value, whether its rule applies for certain).
     custom: list[tuple[str, str, str, bool]] = field(default_factory=list)
+    # Called before each selector is read, which is the slow part of reading a stylesheet. It raises to stop.
+    check_time: Callable[[], None] = _no_time_limit
 
     def add(self, selectors: Sequence[str], declarations: Sequence[Declaration], certain: bool) -> None:
         self.custom.extend(
@@ -1251,6 +1257,7 @@ class _RuleList:
         if not declarations:
             return
         for selector in selectors:
+            self.check_time()
             self.order += 1
             try:
                 found: Specificity | None = specificity(selector)
@@ -2157,17 +2164,25 @@ def _same_host(url: str, page_url: str) -> bool:
 _NO_STYLES_INSIDE: Final[frozenset[str]] = frozenset({"noscript"})
 
 
-def read_page_styles(soup: BeautifulSoup, page_url: str | None, source: StylesheetSource | None) -> PageStyles:
+def read_page_styles(
+    soup: BeautifulSoup,
+    page_url: str | None,
+    source: StylesheetSource | None,
+    check_time: Callable[[], None] = _no_time_limit,
+) -> PageStyles:
     """Every rule bearing on hiding from soup's <style> blocks and the same-host stylesheets source can fetch.
 
     page_url is the address the HTML came from, after any redirects. Without
     it or a source, linked stylesheets are counted but not read. Each shadow
     root declared in the HTML gets the rules of the styles inside it, and the
-    page the rest.
+    page the rest. check_time is called before each selector is read, and
+    what it raises stops the reading.
     """
     scopes, trees = _scopes(soup)
     reader = _StyleReader(page_url, source, _base_url(soup, page_url) if page_url is not None else None)
-    page_rules = _RuleList()
+    page_rules = _RuleList(check_time=check_time)
+    for tree in trees:
+        tree.rules.check_time = check_time
     reader.read(
         (element for element in soup.find_all(["style", "link"]) if id(element) not in scopes),
         page_rules,

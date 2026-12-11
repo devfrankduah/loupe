@@ -17,6 +17,7 @@ from loupe_scan.render import BrowserSource, RenderedPage
 from loupe_scan.report import FailureKind, PageReport, page_result, page_to_dict, verdict
 from loupe_scan.scan import MAX_NESTING, scan_markup
 from loupe_scan.session import local_markdown, scan_html_once, scan_rendered_page
+from loupe_scan.stylesheets import Specificity, specificity
 
 from .results_schema import check_results
 from .route_site import Route, html_route, serve_routes
@@ -26,6 +27,7 @@ URL = "https://bakery.example/"
 TOO_MANY = "the page has more than 10 elements, the most loupe judges"
 # The module, which the package's scan function hides from an ordinary import.
 SCAN_MODULE = importlib.import_module("loupe_scan.scan")
+STYLESHEETS_MODULE = importlib.import_module("loupe_scan.stylesheets")
 
 
 def _hidden_texts(html: str) -> list[str]:
@@ -58,6 +60,35 @@ def test_a_scan_still_walking_the_page_when_its_time_is_up_stops(monkeypatch: py
     with pytest.raises(PageTooLargeError) as raised:
         scan_markup("<p>Fresh bread.</p>" * 15 + HIDDEN)
     assert str(raised.value) == "judging the page took more than 30 seconds, the longest loupe gives one"
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<style>{rule}</style><p>Fresh bread.</p>",
+        '<div><template shadowrootmode="open"><style>{rule}</style><p>Fresh bread.</p></template></div>',
+    ],
+    ids=["page", "shadow root"],
+)
+def test_a_scan_still_reading_the_pages_stylesheets_when_its_time_is_up_stops(
+    monkeypatch: pytest.MonkeyPatch, page: str
+) -> None:
+    # The same clock, read once when the scan starts and then before each selector: one rule's thousand selectors
+    # stop at the 31st, before the walk of the page starts.
+    readings = iter(range(1_000_000))
+    monkeypatch.setattr(SCAN_MODULE, "time", SimpleNamespace(monotonic=lambda: next(readings)))
+    monkeypatch.setattr(SCAN_MODULE, "MAX_SCAN_SECONDS", 30.0)
+    read: list[str] = []
+
+    def counted(selector: str) -> Specificity:
+        read.append(selector)
+        return specificity(selector)
+
+    monkeypatch.setattr(STYLESHEETS_MODULE, "specificity", counted)
+    selectors = ", ".join(f".c{index}" for index in range(1_000))
+    with pytest.raises(PageTooLargeError):
+        scan_markup(page.format(rule=f"{selectors} {{ display: none }}"))
+    assert read == [f".c{index}" for index in range(30)]
 
 
 def test_ten_megabytes_of_tags_stop_at_the_element_limit_in_a_fraction_of_the_memory() -> None:
