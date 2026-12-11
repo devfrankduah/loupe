@@ -142,6 +142,7 @@ Why a page wasn't scanned. The values are part of the JSON format.
 - `FailureKind.ROBOTS`, `'robots'`: robots.txt asked loupe not to fetch the page, or couldn't be read.
 - `FailureKind.FETCH`, `'fetch'`: Any other failure to fetch the page.
 - `FailureKind.RENDER`, `'render'`: Any other failure to load the page in the browser.
+- `FailureKind.TOO_LARGE`, `'too-large'`: The page has more than 200,000 elements, nests them more than 512 deep, or took more than 30 seconds to judge, so loupe stopped reading it.
 - `summary: str`, a property: The failure as a phrase, such as "the page couldn't be fetched".
 
 ### `Kind` (str, Enum)

@@ -69,8 +69,8 @@
               "required": ["kind", "message"],
               "properties": {
                 "kind": {
-                  "enum": ["blocked", "robots", "fetch", "render"],
-                  "description": "blocked: 403, 429 or a challenge page. robots: robots.txt asked loupe not to fetch the page, or couldn't be read. fetch: any other failure to fetch it. render: any other failure to load it in the browser."
+                  "enum": ["blocked", "robots", "fetch", "render", "too-large"],
+                  "description": "blocked: 403, 429 or a challenge page. robots: robots.txt asked loupe not to fetch the page, or couldn't be read. fetch: any other failure to fetch it. render: any other failure to load it in the browser. too-large: the page had more elements, deeper nesting or slower markup than loupe judges, added in 0.12.1. A reader should treat a kind it doesn't know as a page that wasn't scanned."
                 },
                 "message": { "type": "string" }
               }

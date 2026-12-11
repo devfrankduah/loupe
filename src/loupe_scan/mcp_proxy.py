@@ -80,7 +80,7 @@ from mcp.types import (
 from loupe_scan._version import __version__
 from loupe_scan.audit import AuditLog, AuditLogError, logged_url
 from loupe_scan.backend import Backend
-from loupe_scan.errors import SetupError
+from loupe_scan.errors import PageTooLargeError, SetupError
 from loupe_scan.local_fetch import FetchLimits
 from loupe_scan.mcp_server import (
     EXIT_SETUP_FAILED,
@@ -93,7 +93,7 @@ from loupe_scan.mcp_server import (
     stripped_entries,
     verdict_name,
 )
-from loupe_scan.report import PageReport, check_findings
+from loupe_scan.report import FailureKind, PageReport, check_findings
 from loupe_scan.invisible import invisible_runs
 from loupe_scan.scan import Kind, ScanMode, make_finding, scan_markup
 from loupe_scan.session import scan_html_once
@@ -466,7 +466,7 @@ def markup_a_reader_gets(markdown: str) -> ReaderMarkup:
 
 def scan_content(content: str, *, html: bool, label: str, url: str | None) -> PageReport:
     """A markup scan of a page an upstream tool handed back, with markdown to strip: loupe's own for HTML, the
-    text itself for markdown."""
+    text itself for markdown. A page too large to judge comes back with its failure recorded, as a fetched one does."""
     if html:
         return scan_html_once(
             content, label, backend=Backend.LOCAL, markdown=True, supplied=True, keep_markdown=True, address=url
@@ -474,7 +474,12 @@ def scan_content(content: str, *, html: bool, label: str, url: str | None) -> Pa
     report = PageReport(url=label, backend=Backend.LOCAL, supplied_html=True)
     report.html_characters = len(content)
     read = markup_a_reader_gets(content)
-    scanned = scan_markup(read.html, page_url=url)
+    try:
+        scanned = scan_markup(read.html, page_url=url)
+    except PageTooLargeError as error:
+        report.html_error = str(error)
+        report.failure = FailureKind.TOO_LARGE
+        return report
     report.needs_browser = scanned.needs_browser
     in_addresses = [
         make_finding(Kind.INVISIBLE_UNICODE, f"{run.what}, in an address", "a", run.text)
@@ -520,6 +525,10 @@ def read_text(text: str, call_page: str | None, settings: ServerSettings) -> tup
         )
         return page.put_back(_note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
     report = scan_content(page.content, html=page.html, label=label, url=url)
+    if report.html_error is not None:
+        # Only a page too large to judge fails here, and its reason is loupe's own words.
+        line = f"markdown: withheld, because loupe didn't judge it: {report.html_error}"
+        return page.put_back(_note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
     try:
         answer, outcome = page_text_and_outcome(
             report, settings, DECISION, start=NOTE_START, fetched_by=FETCHED_BY, markdown_is_page=not page.html

@@ -15,7 +15,7 @@ from typing import Final, Protocol
 
 from loupe_scan.backend import Backend, choose_backend
 from loupe_scan.convert import BRIGHT_DATA_MARKDOWN, MarkdownSource, html_to_markdown, local_markdown_source
-from loupe_scan.errors import BlockedError, PageFetchError, SetupError
+from loupe_scan.errors import BlockedError, PageFetchError, PageTooLargeError, SetupError
 from loupe_scan.fetch import (
     DEFAULT_UNLOCKER_ZONE,
     MAX_BODY_BYTES,
@@ -104,10 +104,14 @@ def fetch_with_address(source: HtmlSource, url: str) -> tuple[str, str]:
     return source.fetch_html(url), url
 
 
-def record_failure(page: PageReport, error: PageFetchError | RenderError, *, otherwise: FailureKind) -> None:
+def record_failure(
+    page: PageReport, error: PageFetchError | RenderError | PageTooLargeError, *, otherwise: FailureKind
+) -> None:
     """Record why page wasn't scanned, pointing to Bright Data when a site blocked the local backend."""
     page.html_error = str(error)
-    if isinstance(error, BlockedError):
+    if isinstance(error, PageTooLargeError):
+        page.failure = FailureKind.TOO_LARGE
+    elif isinstance(error, BlockedError):
         page.failure = FailureKind.BLOCKED
         if page.backend is Backend.LOCAL:
             page.html_error = f"{error}. {BLOCKED_HINT}"
@@ -141,7 +145,11 @@ def scan_page(
         record_failure(page, error, otherwise=FailureKind.FETCH)
         return page
     page.html_characters = len(html)
-    scanned = scan_markup(html, page_url=address, stylesheets=stylesheets)
+    try:
+        scanned = scan_markup(html, page_url=address, stylesheets=stylesheets)
+    except PageTooLargeError as error:
+        record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
+        return page
     page.stylesheet_check = scanned.stylesheets
     page.needs_browser = scanned.needs_browser
     page.findings = check_findings(
@@ -198,6 +206,12 @@ def _check_rendered(
     made_markdown: str | None = None,
 ) -> PageReport:
     page.html_characters = len(rendered.html)
+    # First, so a page too large to judge costs no markdown and no other check.
+    try:
+        served = scan_markup(rendered.html)
+    except PageTooLargeError as error:
+        record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
+        return page
     page.rendered = rendered
     markdown_text = _markdown_for(markdown, page.url, rendered.html, page, keep=keep_markdown, made=made_markdown)
     browser_findings = rendered_findings(rendered)
@@ -205,7 +219,6 @@ def _check_rendered(
     # of its HTML, so the markup checks' guesses stay, except where the
     # browser reported the same text itself.
     judged = {finding.text for finding in browser_findings} if rendered.stopped_navigations else None
-    served = scan_markup(rendered.html)
     markup_findings = [
         finding
         for finding in served.findings
@@ -254,7 +267,7 @@ def scan_rendered_page(
         if fetcher is not None:
             fetcher.admit(url)
         rendered = renderer.render(url)
-    except (PageFetchError, RenderError) as error:
+    except (PageFetchError, RenderError, PageTooLargeError) as error:
         record_failure(page, error, otherwise=FailureKind.RENDER)
         return page
     return _check_rendered(page, rendered, markdown, keep_markdown=keep_markdown)
@@ -295,7 +308,11 @@ def scan_html_once(
     if renderer is None:
         page = PageReport(url=url, backend=backend, supplied_html=supplied)
         page.html_characters = len(html)
-        scanned = scan_markup(html, page_url=url if address is None else address, stylesheets=stylesheets)
+        try:
+            scanned = scan_markup(html, page_url=url if address is None else address, stylesheets=stylesheets)
+        except PageTooLargeError as error:
+            record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
+            return page
         page.stylesheet_check = scanned.stylesheets
         page.needs_browser = scanned.needs_browser
         page.findings = check_findings(
@@ -305,7 +322,7 @@ def scan_html_once(
     page = PageReport(url=url, backend=backend, mode=ScanMode.RENDERED, browser=renderer.source, supplied_html=supplied)
     try:
         rendered = renderer.render_html(url if address is None else address, html)
-    except RenderError as error:
+    except (RenderError, PageTooLargeError) as error:
         record_failure(page, error, otherwise=FailureKind.RENDER)
         return page
     return _check_rendered(page, rendered, maker, keep_markdown=keep_markdown, made_markdown=made_markdown)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import sys
 import time
@@ -1057,6 +1058,57 @@ class _BrokenRenderer:
 
     def render_html(self, url: str, html: str) -> RenderedPage:
         raise RenderError(f"Loading {url} failed: the browser crashed")
+
+
+# The module, which the package's scan function hides from an ordinary import.
+SCAN_MODULE = importlib.import_module("loupe_scan.scan")
+TOO_LARGE = "the page has more than 10 elements, the most loupe judges"
+
+
+class _GrowingRenderer:
+    """A browser whose page's scripts add ten elements, past a limit of ten for any page."""
+
+    source = BrowserSource.LOCAL
+
+    def render_html(self, url: str, html: str) -> RenderedPage:
+        return RenderedPage(url, html + "<i></i>" * 10, (), (), 0, 0, True, (), page_text="")
+
+
+def _growing(monkeypatch: pytest.MonkeyPatch) -> None:
+    @contextmanager
+    def growing(
+        endpoint: object = None, *, public_only: bool = False, on_note: object = None
+    ) -> Iterator[_GrowingRenderer]:
+        yield _GrowingRenderer()
+
+    monkeypatch.setattr(mcp_server, "open_renderer", growing)
+    monkeypatch.setattr(SCAN_MODULE, "MAX_ELEMENTS", 10)
+
+
+def test_each_tool_refuses_a_page_too_large_to_judge_and_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    _growing(monkeypatch)
+    big = PLAIN_PAGE + "<i></i>" * 10
+    with _pages(big=big, small=SCRIPTED_PAGE) as site:
+        for tool, arguments in (
+            ("fetch_page", {"url": site.url("/big")}),
+            ("scan_page", {"url": site.url("/big")}),
+            ("fetch_page", {"url": site.url("/small"), "render": True}),
+            ("scan_page", {"url": site.url("/small"), "render": True}),
+        ):
+            result = _call(_scanner(), tool, arguments)
+            assert _error(result, tool) == f"loupe couldn't scan {arguments['url']}: {TOO_LARGE}"
+    result = _call(_scanner(), "scan_html", {"html": big})
+    assert _error(result, "scan_html") == f"loupe couldn't scan the HTML: {TOO_LARGE}"
+
+
+def test_auto_keeps_the_markup_result_when_the_browsers_page_is_too_large_to_judge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _growing(monkeypatch)
+    with _pages(scripted=SCRIPTED_PAGE) as site:
+        header, body = _fetched(_scanner(), site.url("/scripted"))
+    assert f": {TOO_LARGE}, so {UNCHECKED}" in _mode_line(header)
+    assert "praise" not in body and "Fresh bread" in body
 
 
 def test_auto_keeps_the_markup_result_when_the_browser_cant_load_the_page(monkeypatch: pytest.MonkeyPatch) -> None:

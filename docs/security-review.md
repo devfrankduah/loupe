@@ -38,6 +38,8 @@ The HTML report's Content-Security-Policy now allows its stylesheet by hash, whe
 
 A page whose script never yields held a rendered scan, and `loupe mcp` with it, for good: the browser stops answering every call Playwright makes, its request to stop the script included. Each render now runs in a process of its own, stopped with its browser after 300 seconds. The audit log grew without limit unless given a size, and now rotates at 100 MB by default, keeping five old logs. The upstream cache is bounded by size, every upstream call times out after 300 seconds, and compressed bodies were already checked against their expanded size. Chromium's launch flags were reviewed: it starts in its sandbox where the system allows one, says so where it can't, and gets no heap limit, since a page's ArrayBuffers sit outside the heap such a limit caps; the render deadline is what bounds a page.
 
+A markup scan's time grew with a page's elements times their depth, and its memory with the elements: 50 KB of unclosed tags took 48 seconds, and 10 MB of `<br>` took 53 seconds and 2.2 GB. In 0.12.1 the scan stops at the first element past 200,000, or nested inside more than 512 others, as deep as Chromium's parser nests, or once it has run 30 seconds, and reports the page as too large to judge. That 10 MB page stops in 0.6 seconds with 183 MB at most. Of 92 public pages saved in December, the largest had 10,690 elements and the deepest nested 54.
+
 ## Fuzzing
 
 Hypothesis now builds inputs for the settings file reader, the audit log reader, the way `loupe mcp --upstream` reads a tool's text, and every report loupe writes, as well as for the scan it already covered. Run long, these found:
@@ -54,7 +56,6 @@ Hypothesis now builds inputs for the settings file reader, the audit log reader,
 
 ## Still open
 
-- A 10 MB page of nothing but tags took 37 seconds and 2 GB to scan. The 10 MB limit bounds it, and no memory cap does.
 - Markdown is read the way markdown-it-py reads it, as CommonMark with tables. A reader that parses it differently can make different HTML of it, and hidden text in HTML only that reader makes isn't found.
 - Chromium has no memory limit of its own. The render deadline bounds how long a page runs, not how much it holds.
 - The repository settings in [Releases](#releases) wait for the owner.

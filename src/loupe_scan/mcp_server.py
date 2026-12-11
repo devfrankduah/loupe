@@ -81,6 +81,7 @@ from loupe_scan.render import PLAYWRIGHT_INSTALL_HINT, open_renderer
 from loupe_scan.report import (
     DEFAULT_QUOTE_CHARACTERS,
     CheckedFinding,
+    FailureKind,
     PageReport,
     page_result,
     quote,
@@ -153,6 +154,14 @@ def _auto_without_browser(signals: tuple[Signal, ...], reason: str) -> ScanDecis
         f"auto, markup only, though the page has {describe(signals)}: {reason}, so {_UNCHECKED}. To check them, "
         f"install the render extra: {PLAYWRIGHT_INSTALL_HINT}",
     )
+
+
+def _not_judged(report: PageReport, otherwise: str) -> str:
+    """Why loupe didn't judge a page it had, in loupe's own words: otherwise, unless the page was too large to judge,
+    whose reason holds nothing the page sent."""
+    if report.failure is FailureKind.TOO_LARGE and report.html_error is not None:
+        return report.html_error
+    return otherwise
 
 
 def _forced_markup(signals: tuple[Signal, ...], render_asked: bool) -> ScanDecision:
@@ -563,9 +572,11 @@ class PageScanner:
             )
             decision = ScanDecision(True, f"rendered, {why}")
             if report.html_error is not None:
-                return FetchedPage(report, "the page couldn't be loaded in the browser", decision)
+                return FetchedPage(report, _not_judged(report, "the page couldn't be loaded in the browser"), decision)
             return FetchedPage(report, None, decision)
         report = self._markup(html, url, address)
+        if report.html_error is not None:
+            return FetchedPage(report, _not_judged(report, "the page couldn't be scanned"))
         signals = report.needs_browser
         if choice is ScanChoice.MARKUP:
             return FetchedPage(report, None, _forced_markup(signals, render))
@@ -579,7 +590,9 @@ class PageScanner:
             return FetchedPage(report, None, _auto_without_browser(signals, "Chromium isn't available here"))
         if rendered.html_error is not None:
             return FetchedPage(
-                report, None, _auto_without_browser(signals, "the page couldn't be loaded in the browser")
+                report,
+                None,
+                _auto_without_browser(signals, _not_judged(rendered, "the page couldn't be loaded in the browser")),
             )
         return FetchedPage(rendered, None, ScanDecision(True, f"auto, rendered, as the page has {describe(signals)}"))
 
@@ -739,6 +752,9 @@ def scan_html_report(
         report = scan_html_once(
             html, label, backend=Backend.LOCAL, markdown=True, supplied=True, keep_markdown=True, address=url
         )
+        if report.html_error is not None:
+            fetched = FetchedPage(report, _not_judged(report, "the HTML couldn't be scanned"), SUPPLIED_DECISION)
+            raise ToolError(f"loupe couldn't scan the HTML: {fetched.problem}")
         fetched = FetchedPage(report, None, SUPPLIED_DECISION)
         described = describe_page(report, quote_with=quote_with, decision=SUPPLIED_DECISION, unrun=_SUPPLIED_UNRUN)
     except ToolError as error:

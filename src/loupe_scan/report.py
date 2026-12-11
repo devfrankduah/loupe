@@ -50,6 +50,9 @@ class FailureKind(str, Enum):
     FETCH = "fetch"
     # Any other failure to load the page in the browser.
     RENDER = "render"
+    # The page has more than 200,000 elements, nests them more than 512 deep, or took more than 30 seconds to judge,
+    # so loupe stopped reading it.
+    TOO_LARGE = "too-large"
 
     @property
     def summary(self) -> str:
@@ -62,6 +65,7 @@ _FAILURE_SUMMARIES: Final[dict[FailureKind, str]] = {
     FailureKind.ROBOTS: "the site's robots.txt stopped loupe",
     FailureKind.FETCH: "the page couldn't be fetched",
     FailureKind.RENDER: "the page couldn't be loaded in the browser",
+    FailureKind.TOO_LARGE: "the page was too large to judge",
 }
 
 
@@ -383,6 +387,7 @@ _UNSCANNED_RESULTS: Final[dict[FailureKind, str]] = {
     FailureKind.ROBOTS: "robots.txt",
     FailureKind.FETCH: "not fetched",
     FailureKind.RENDER: "not loaded",
+    FailureKind.TOO_LARGE: "too large",
 }
 _SUMMARY_HEADER: Final[tuple[str, ...]] = ("result", "hidden", "instructions", "instructions in markdown", "url")
 

@@ -26,7 +26,7 @@ On the terminal the JSON is escaped to ASCII, so text from a page can't reach it
 | `backend` | `"local"` or `"brightdata"` | Where the page was loaded from. |
 | `supplied_html` | boolean | true when loupe was given the HTML (`scan_html()` in Python, or `--html-file`) and fetched nothing. Treat it as false when it's missing. |
 | `error` | object or null | Why the page wasn't scanned, or null when it was. A page with an error has no findings. |
-| `error.kind` | string | `blocked`: the site answered 403 or 429, or served a challenge page. `robots`: robots.txt asked loupe not to fetch the page, or couldn't be read. `fetch`: any other failure to fetch it. `render`: any other failure to load it in the browser. |
+| `error.kind` | string | `blocked`: the site answered 403 or 429, or served a challenge page. `robots`: robots.txt asked loupe not to fetch the page, or couldn't be read. `fetch`: any other failure to fetch it. `render`: any other failure to load it in the browser. `too-large`: the page had more than 200,000 elements, nested them more than 512 deep, or took more than 30 seconds to judge, added in 0.12.1. Treat a kind you don't know as a page that wasn't scanned. |
 | `error.message` | string | What went wrong, in detail. |
 | `html_characters` | integer | Length of the HTML scanned. |
 | `markdown_characters` | integer or null | Length of the markdown compared, or null when none was: `--skip-markdown`, an error, or a `markdown_error`. |

@@ -36,7 +36,7 @@ A fetch on the local backend gives up after 10 seconds connecting, 30 seconds wi
 
 A URL longer than 8000 characters is refused before any request, wherever it comes in, and the refusal gives its length without repeating it. RFC 9110 asks every site to handle URLs of 8000 octets, so no page anyone links to should need more.
 
-A rendered scan runs in a process of its own, stopped with its browser after 300 seconds, since a page whose script never yields stops the browser answering anything else. Markdown from an upstream server longer than 2,000,000 characters is withheld, because the reader loupe uses keeps an object for each piece of a page. Every pattern loupe matches against page text reads it once, however its characters fall, and `tests/test_regex_worst_cases.py` times each on the input that used to be slowest. These limits bound time more than memory: 10 MB of nothing but tags, the most a page can be, takes about 2 GB to scan.
+A rendered scan runs in a process of its own, stopped with its browser after 300 seconds, since a page whose script never yields stops the browser answering anything else. Markdown from an upstream server longer than 2,000,000 characters is withheld, because the reader loupe uses keeps an object for each piece of a page. Every pattern loupe matches against page text reads it once, however its characters fall, and `tests/test_regex_worst_cases.py` times each on the input that used to be slowest. A markup scan stops at the first element past 200,000, or nested inside more than 512 others, or once it has run 30 seconds, and reports the page as too large to judge, so 10 MB of nothing but tags, the most a page can be, takes 183 MB where it took 2.2 GB.
 
 ### Input loupe doesn't read
 

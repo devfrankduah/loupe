@@ -9,6 +9,7 @@ evaluated; loupe_scan.render covers those by asking a real browser.
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Final
@@ -16,6 +17,7 @@ from typing import Final
 from bs4 import BeautifulSoup, CData, Comment, Tag
 from bs4.element import NavigableString, PageElement, TemplateString
 
+from loupe_scan.errors import PageTooLargeError
 from loupe_scan.invisible import invisible_runs
 from loupe_scan.phrases import find_instruction_phrases
 from loupe_scan.signals import Signal, in_order
@@ -73,6 +75,15 @@ _SCRIPT_TYPES: Final[frozenset[str]] = frozenset(
 )
 
 PER_REQUEST_PLACEHOLDER: Final[str] = "[per-request value removed]"
+
+# The most markup one page may hold for a markup scan to judge it. Past any of these, the scan stops and the page is
+# reported as too large to judge. Each element's check looks at the elements around it, so the time grows with
+# elements times depth: 50 KB of unclosed tags took 48 s, and 10 MB of tags took 2 GB. Of 92 public pages saved in
+# December, the most elements a page had was 10,690, the deepest nesting 54, and the slowest markup scan took 12 s.
+# Chromium's parser nests elements no deeper than 512, so markup nested deeper isn't shown as written.
+MAX_ELEMENTS: Final[int] = 200_000
+MAX_NESTING: Final[int] = 512
+MAX_SCAN_SECONDS: Final[float] = 30.0
 
 # Meta names whose values are minted for each request: nonces, signatures,
 # CSRF tokens, request and visitor ids. They identify one fetch, say nothing
@@ -316,8 +327,53 @@ class MarkupScan:
     text: PageWords = field(default_factory=lambda: PageWords(()))
 
 
+class _ScanLimits:
+    """MAX_ELEMENTS, MAX_NESTING and MAX_SCAN_SECONDS for one markup scan, timed from its start, so the parse counts
+    against the time. The parse takes time in step with the page's size, which the element count bounds, so the time
+    is checked as the scan walks the tree, where checking an element can take time in step with its depth."""
+
+    def __init__(self) -> None:
+        self._deadline = time.monotonic() + MAX_SCAN_SECONDS
+        self._elements = 0
+
+    def opened(self, nesting: int) -> None:
+        """Count one element the parser opened inside nesting others, or raise PageTooLargeError past a limit."""
+        self._elements += 1
+        if self._elements > MAX_ELEMENTS:
+            raise PageTooLargeError(f"the page has more than {MAX_ELEMENTS:,} elements, the most loupe judges")
+        if nesting > MAX_NESTING:
+            raise PageTooLargeError(
+                f"the page nests elements more than {MAX_NESTING} deep, deeper than a browser's parser builds"
+            )
+
+    def check_time(self) -> None:
+        if time.monotonic() > self._deadline:
+            raise PageTooLargeError(
+                f"judging the page took more than {MAX_SCAN_SECONDS:g} seconds, the longest loupe gives one"
+            )
+
+
+class _LimitedSoup(BeautifulSoup):
+    """Beautiful Soup's html.parser tree, whose building stops at the first element past a limit, so a page too
+    large to judge never takes the memory of a whole tree."""
+
+    def __init__(self, html: str, limits: _ScanLimits) -> None:
+        # Set first: building the tree starts inside Beautiful Soup's own __init__.
+        self._limits = limits
+        super().__init__(html, "html.parser")
+
+    def pushTag(self, tag: Tag) -> None:
+        # Beautiful Soup calls this for each element it opens, the document itself first.
+        super().pushTag(tag)
+        if tag is not self:
+            self._limits.opened(len(self.tagStack) - 2)
+
+
 def scan_html(html: str) -> list[Finding]:
-    """Return findings in document order, applying the page's <style> blocks but no linked stylesheet."""
+    """Return findings in document order, applying the page's <style> blocks but no linked stylesheet.
+
+    Raises PageTooLargeError as scan_markup does.
+    """
     return scan_markup(html).findings
 
 
@@ -345,8 +401,13 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     title of each link, where markdownify puts them, as places a reader
     doesn't see. Text marked aria-hidden counts as hidden there too, since
     the markup alone can't tell whether something else hides it.
+
+    Raises PageTooLargeError when the page has more than MAX_ELEMENTS
+    elements, nests them more than MAX_NESTING deep, or takes more than
+    MAX_SCAN_SECONDS to judge.
     """
-    soup = BeautifulSoup(html, "html.parser")
+    limits = _ScanLimits()
+    soup = _LimitedSoup(html, limits)
     styles = read_page_styles(soup, page_url, stylesheets)
     findings: list[Finding] = []
     hidden_containers: set[int] = set()
@@ -362,6 +423,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     titled_links: list[tuple[Tag, str]] = []
 
     for node in soup.descendants:
+        limits.check_time()
         while titled_links and not _is_within(node, titled_links[-1][0]):
             page_text.add_place(titled_links.pop()[1])
         # A script's or a style's text is a string type of its own, which _TEXT_TYPES leaves out.
