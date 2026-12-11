@@ -228,13 +228,16 @@ def test_a_process_holds_its_resident_and_swapped_memory_and_a_kernel_thread_non
     assert parse_proc_status("Name:\tkthreadd\nPPid:\t0\nThreads:\t1\n") == (0, 0)
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="the physical footprint is macOS's")
 def test_macos_counts_each_processs_physical_footprint_not_its_resident_memory(monkeypatch: pytest.MonkeyPatch) -> None:
-    # With ps reporting nothing resident, what's counted can only be the footprint, compressed memory included.
-    listed = RENDER_MODULE._ps_processes()
-    assert listed is not None
-    monkeypatch.setattr(
-        RENDER_MODULE, "_ps_processes", lambda: {pid: (parent, 0) for pid, (parent, _) in listed.items()}
-    )
-    held = process_tree_memory(os.getpid())
-    assert held is not None and held > 10 * 2**20
+    # Resident memory leaves out what macOS compressed. A process whose footprint can't be read, as another user's
+    # can't, counts its resident memory instead, and a process outside the tree counts nothing.
+    monkeypatch.setattr(RENDER_MODULE.sys, "platform", "darwin")
+    monkeypatch.setattr(RENDER_MODULE, "_ps_processes", lambda: {10: (1, 1_000), 11: (10, 2_000), 12: (1, 4_000)})
+    footprints = {10: 50_000, 12: 80_000}
+    monkeypatch.setattr(RENDER_MODULE, "_footprint", footprints.get)
+    assert process_tree_memory(10) == 50_000 + 2_000
+
+
+def test_the_footprint_of_a_process_that_cant_be_read_is_unknown() -> None:
+    # No process has this id on macOS, and elsewhere there's no libSystem to ask.
+    assert RENDER_MODULE._footprint(2**31 - 1) is None
