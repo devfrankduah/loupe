@@ -28,9 +28,9 @@ def test_its_results_stay_here_and_it_cant_publish_them() -> None:
     assert "publish_results: false" in text and "publish_results: true" not in text
     assert "id-token" not in text
     assert "\npermissions: {}\n" in text
-    granted = re.findall(r"^\s*([\w-]+): (?:read|write|read-all|write-all)\s*$", text, re.MULTILINE)
+    granted = re.findall(r"^\s*([\w-]+): (?:read|write|read-all|write-all)(?:\s+#.*)?$", text, re.MULTILINE)
     assert granted == ["contents", "security-events"]
-    assert "      security-events: write\n" in text and "      contents: read\n" in text
+    assert "      security-events: write # " in text and "      contents: read\n" in text
 
 
 def test_it_checks_only_the_default_branch_and_uploads_the_results_even_when_a_check_fails() -> None:

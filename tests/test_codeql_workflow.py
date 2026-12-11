@@ -26,9 +26,9 @@ def test_it_runs_weekly_and_by_hand_and_on_nothing_else() -> None:
 def test_it_can_read_the_code_and_write_only_code_scanning_alerts() -> None:
     text = _text()
     assert "\npermissions: {}\n" in text
-    granted = re.findall(r"^\s*([\w-]+): (?:read|write|read-all|write-all)\s*$", text, re.MULTILINE)
+    granted = re.findall(r"^\s*([\w-]+): (?:read|write|read-all|write-all)(?:\s+#.*)?$", text, re.MULTILINE)
     assert granted == ["contents", "security-events"]
-    assert "      contents: read\n" in text and "      security-events: write\n" in text
+    assert "      contents: read\n" in text and "      security-events: write # " in text
     assert "persist-credentials: false" in text
     assert "run:" not in text and "secrets." not in text
 
