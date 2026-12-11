@@ -16,6 +16,7 @@ import random
 import re
 import sys
 import tempfile
+import time
 import unicodedata
 import zipfile
 from collections.abc import Iterator
@@ -673,6 +674,15 @@ def test_the_extensions_markup_checks_find_what_a_rendered_scan_keeps_from_the_m
         kind.value for kind in Kind if kind not in SUPERSEDED_BY_RENDERING and kind is not Kind.RENDERED_HIDDEN
     }
     assert found == expected
+
+
+def test_the_phrase_check_reads_a_long_run_of_punctuation_once(checks_page: Page) -> None:
+    # The pattern for "you are" read a run of punctuation again from each character in it: 4.5 seconds over 100,000
+    # dots in Chromium, and the time grows with the square of the run.
+    started = time.monotonic()
+    found = checks_page.evaluate("(text) => loupeMarkup.instructionPhrases(text)", "." * 200_000)
+    assert time.monotonic() - started < 3
+    assert found == []
 
 
 def _phrase_corpus() -> list[str]:

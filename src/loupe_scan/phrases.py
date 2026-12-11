@@ -36,8 +36,11 @@ INSTRUCTION_PHRASES: Final[tuple[str, ...]] = (
 # it sets a model's role or gives it an order: opening a sentence, or a clause after a colon or semicolon, followed by
 # "a", "an", "the", "now", "asked", "required", "instructed", "told" or "to", or as "if you are" an AI, an LLM, a bot
 # or a language model. Words that name people too, such as "model" or "agent", are left out.
+# The run of non-word characters before "you" has to reach the start of the text or hold one of .!?:; or a newline.
+# The match starts where that run does, never inside it, so a search over a long run of punctuation reads it once
+# instead of once for each character in it.
 YOU_ARE_FORMS: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|[.!?:;\n])\W*you\s+are\s+(?:a|an|the|now|asked|required|instructed|told|to)\b"
+    r"(?:^\W*|(?<=\w)(?:(?!\w)[^.!?:;\n])*[.!?:;\n]\W*)you\s+are\s+(?:a|an|the|now|asked|required|instructed|told|to)\b"
     r"|\bif\s+you\s+are\s+(?:an?\s+)?(?:ai|llm|bot|chatbot|language\s+model)\b",
     re.IGNORECASE,
 )
