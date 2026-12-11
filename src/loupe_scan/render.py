@@ -1902,12 +1902,28 @@ class _RendererOptions:
     try_sandbox: bool
 
 
+def _without_core_dumps() -> None:
+    """Keep this process, and the Playwright driver and browser it starts, which take its limits, from dumping core.
+
+    A page that runs its tab out of heap crashes the renderer. Where the system hands crashes to systemd-coredump with
+    no size limit, as GitHub's Ubuntu runners do, the crash never reached loupe, so the render waited out its
+    deadline, and a core would keep the page's memory on disk. systemd-coredump keeps no core of a process whose
+    limit is 0, and the kernel writes no core file for one. Windows has no such limit.
+    """
+    if sys.platform != "win32":
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
 def _serve_renders(connection: Connection, options: _RendererOptions) -> None:
     """The renderer's process: renders each page the parent asks for, sending back any notes, then the page or the
-    error. Its standard output goes nowhere, so nothing in it can reach loupe mcp's protocol there."""
+    error. Its standard output goes nowhere, so nothing in it can reach loupe mcp's protocol there, and it dumps no
+    core, nor does anything it starts."""
     null = os.open(os.devnull, os.O_WRONLY)
     os.dup2(null, 1)
     os.close(null)
+    _without_core_dumps()
 
     def fail(error: Exception) -> None:
         try:

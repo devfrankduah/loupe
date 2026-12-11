@@ -161,14 +161,40 @@ def test_chromium_gives_a_pages_scripts_only_the_heap_loupe_allows(chromium: Non
 
 
 def test_a_page_whose_scripts_outgrow_the_heap_crashes_its_tab_and_says_why(chromium: None) -> None:
+    # In the renderer's own process, which dumps no core: where crashes go to systemd-coredump, as on GitHub's runners,
+    # one that did never reported its crash.
     hog = "<script>const kept = []; for (;;) kept.push(new Array(100000).fill(1.5));</script>"
     started = time.monotonic()
-    with pytest.raises(RenderError) as raised:
-        _render(hog, RenderSettings(js_heap_limit_mb=64))
-    assert str(raised.value).endswith(
-        ": the page's tab crashed, as it does when the page's scripts hold more than the 64 MB loupe gives them"
+    with open_renderer(None, RenderSettings(js_heap_limit_mb=64), deadline_seconds=60) as renderer:
+        with pytest.raises(RenderError) as raised:
+            renderer.render_html("https://bakery.example/", hog)
+    assert str(raised.value) == (
+        "Rendering https://bakery.example/ failed: the page's tab crashed, as it does when the page's scripts hold "
+        "more than the 64 MB loupe gives them"
     )
     assert time.monotonic() - started < 60
+
+
+def test_without_core_dumps_a_process_and_what_it_starts_dump_none() -> None:
+    script = (
+        "import resource; from loupe_scan.render import _without_core_dumps; _without_core_dumps(); "
+        "print(resource.getrlimit(resource.RLIMIT_CORE))"
+    )
+    ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    assert ran.stdout.strip() == "(0, 0)"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux reads another process's limits")
+def test_the_renderers_process_dumps_no_core(chromium: None) -> None:
+    # The skip keeps this to Linux; the check says so to mypy, which reads prlimit only there.
+    if sys.platform == "linux":
+        import resource
+
+        with open_renderer(None) as renderer:
+            renderer.start()
+            process = renderer._process
+            assert process is not None and process.pid is not None
+            assert resource.prlimit(process.pid, resource.RLIMIT_CORE) == (0, 0)
 
 
 def test_html_the_browser_fetches_itself_is_held_to_the_fetchs_size_limit(
