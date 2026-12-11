@@ -20,7 +20,10 @@ from typing import Final
 MIN_COMPARABLE_CHARACTERS: Final[int] = 12
 
 _WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+")
-_INLINE_LINK_TARGET: Final[re.Pattern[str]] = re.compile(r"\]\([^)\s]*(?:\s+\"([^\"]*)\")?\)")
+# A link's target ends at the next ](, which starts another link, so a search over a line of ]( reads each character a
+# bounded number of times instead of once for each ]( before it.
+_LINK_TARGET: Final[str] = r"(?:[^)\s\]]|\](?!\())*"
+_INLINE_LINK_TARGET: Final[re.Pattern[str]] = re.compile(rf"\]\({_LINK_TARGET}(?:\s+\"([^\"]*)\")?\)")
 
 
 def normalize_words(text: str) -> str:
@@ -87,8 +90,8 @@ _EMPTIED: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
     (re.compile(r"(?<!\w)_[ \t]*\x00[ \t]*_(?!\w)"), _CUT),
     (re.compile(r"~~[ \t]*\x00[ \t]*~~"), _CUT),
     (re.compile(r"`[ \t]*\x00[ \t]*`"), _CUT),
-    (re.compile(r"(?<!!)\[[ \t]*\x00[ \t]*\]\([^)\s]*(?:\s+\"[^\"]*\")?\)"), _CUT),
-    (re.compile(r"\]\(([^)\s]*)\s+\"[ \t]*\x00[ \t]*\"\)"), "](\\1)" + _CUT),
+    (re.compile(rf"(?<!!)\[[ \t]*\x00[ \t]*\]\({_LINK_TARGET}(?:\s+\"[^\"]*\")?\)"), _CUT),
+    (re.compile(rf"\]\(({_LINK_TARGET})\s+\"[ \t]*\x00[ \t]*\"\)"), "](\\1)" + _CUT),
 )
 # Starts only where a run of spaces and tabs does, so a long run with no cut in it is read once, not once per space.
 _CUTS: Final[re.Pattern[str]] = re.compile(r"(?<![ \t])[ \t]*\x00(?:[ \t]*\x00)*[ \t]*")

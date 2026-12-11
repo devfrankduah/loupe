@@ -15,7 +15,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from loupe_scan.phrases import YOU_ARE_FORMS, find_instruction_phrases
-from loupe_scan.survival import _BARE_MARKUP, _CUTS, _TRAILING_SPACE, remove_hidden_text
+from loupe_scan.survival import (
+    _BARE_MARKUP,
+    _CUTS,
+    _INLINE_LINK_TARGET,
+    _TRAILING_SPACE,
+    MarkdownIndex,
+    remove_hidden_text,
+)
 
 LIMIT_SECONDS = 1.5
 
@@ -95,3 +102,42 @@ def test_trailing_space_is_found_where_the_old_pattern_found_it(markdown: str) -
 @given(st.text(alphabet=" \t -*+1.)#>x\n", max_size=20))
 def test_a_bare_markup_line_is_told_apart_as_before(line: str) -> None:
     assert bool(_BARE_MARKUP.fullmatch(line.strip())) == bool(OLD_BARE_MARKUP_LINE.match(line))
+
+
+# Link targets
+
+OLD_INLINE_LINK_TARGET = re.compile(r"\]\([^)\s]*(?:\s+\"([^\"]*)\")?\)")
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    ["](" * 50_000 + " " + NOTE + "\n", ("[" + NOTE + "](") * 20_000 + "\n"],
+    ids=["before the hidden text", "hidden links with no end"],
+)
+def test_strip_reads_a_line_of_link_openings_once(markdown: str) -> None:
+    _strips_in_time(markdown)
+
+
+def test_the_markdown_index_reads_a_line_of_link_openings_once() -> None:
+    started = time.monotonic()
+    index = MarkdownIndex("](" * 50_000 + " " + NOTE)
+    assert time.monotonic() - started < LIMIT_SECONDS
+    assert index.contains(NOTE) is True
+
+
+LINK_PIECES = ["[a]", "](", "(", ")", "]", "x", " ", '"t"', "\n"]
+
+
+@given(st.lists(st.sampled_from(LINK_PIECES), max_size=14).map("".join))
+def test_link_targets_are_found_as_before_unless_one_holds_another_links_opening(markdown: str) -> None:
+    old = list(OLD_INLINE_LINK_TARGET.finditer(markdown))
+    if any("](" in match.group()[2:] for match in old):
+        return
+    found = [(match.span(), match.group(1)) for match in _INLINE_LINK_TARGET.finditer(markdown)]
+    assert found == [(match.span(), match.group(1)) for match in old]
+
+
+def test_a_link_target_ends_where_another_link_opens() -> None:
+    # The old pattern took x](y as one target. A target now ends at the next ](, which starts a link of its own.
+    # Neither reads parentheses in a target as CommonMark does, which allows a balanced pair.
+    assert [match.span() for match in _INLINE_LINK_TARGET.finditer("[a](x](y)")] == [(5, 9)]
