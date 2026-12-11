@@ -1451,7 +1451,9 @@ def _media_query(query: str) -> bool | None:
     if re.search(r"\bor\b|\bnot\b", query):
         return None
     result: bool | None = True
-    for part in re.split(r"\s+and\s+", query.strip()):
+    # White space is collapsed before the split: splitting on \s+and\s+ read a run of spaces once for each space in
+    # it, and a page can write a media query with as many as it likes.
+    for part in " ".join(query.split()).split(" and "):
         part = part.strip()
         if part.startswith("(") and part.endswith(")"):
             answer = _feature(part[1:-1])

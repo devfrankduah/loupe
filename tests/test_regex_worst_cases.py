@@ -15,6 +15,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from loupe_scan.phrases import YOU_ARE_FORMS, find_instruction_phrases
+from loupe_scan.stylesheets import media_applies
 from loupe_scan.survival import (
     _BARE_MARKUP,
     _CUTS,
@@ -141,3 +142,24 @@ def test_a_link_target_ends_where_another_link_opens() -> None:
     # The old pattern took x](y as one target. A target now ends at the next ](, which starts a link of its own.
     # Neither reads parentheses in a target as CommonMark does, which allows a balanced pair.
     assert [match.span() for match in _INLINE_LINK_TARGET.finditer("[a](x](y)")] == [(5, 9)]
+
+
+# Media queries
+
+MEDIA_PIECES = ["and", " ", "\t", " ", "\n", "(width)", "screen", "x"]
+
+
+def test_a_media_query_with_a_long_run_of_spaces_is_read_once() -> None:
+    # The run has no "and" after it: \s+and\s+ failed at the end of the run from every space in it.
+    query = "screen and (min-width:" + " " * 200_000 + "100px)"
+    started = time.monotonic()
+    applies = media_applies(query)
+    assert time.monotonic() - started < LIMIT_SECONDS
+    assert applies is True
+
+
+@given(st.lists(st.sampled_from(MEDIA_PIECES), max_size=12).map("".join))
+def test_a_media_query_is_split_on_and_as_before(query: str) -> None:
+    # media_applies collapses each part's white space before it reads the part, so the parts are compared collapsed.
+    old = [" ".join(part.split()) for part in re.split(r"\s+and\s+", query.strip())]
+    assert " ".join(query.split()).split(" and ") == old
