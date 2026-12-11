@@ -51,7 +51,14 @@
     } catch {
       host = "";
     }
-    const safe = host.toLowerCase().replace(/[^a-z0-9.-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "") || "page";
+    const name = host.toLowerCase().replace(/[^a-z0-9.-]+/g, "-");
+    // Dots and dashes come off each end by a loop: a regex for the ones at the end took time growing with the square
+    // of a run of them inside the name.
+    let start = 0;
+    let end = name.length;
+    while (start < end && ".-".includes(name[start])) start += 1;
+    while (end > start && ".-".includes(name[end - 1])) end -= 1;
+    const safe = name.slice(start, end) || "page";
     const stamp = savedAt.toISOString().slice(0, 16).replace(":", "-");
     return `loupe-report-${safe}-${stamp}.html`;
   }

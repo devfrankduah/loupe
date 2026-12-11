@@ -833,6 +833,8 @@ def test_the_saved_reports_name_holds_only_the_host_and_the_time(checks_page: Pa
         "http://127.0.0.1:8000/": "127.0.0.1",
         "https://xn--bcher-kva.example/": "xn--bcher-kva.example",
         "http://my_host.example/": "my-host.example",
+        "http://example.com./": "example.com",
+        "http://_a_.example/": "a-.example",
         "file:///tmp/page.html": "page",
         "about:blank": "page",
         "not a url": "page",
@@ -841,3 +843,15 @@ def test_the_saved_reports_name_holds_only_the_host_and_the_time(checks_page: Pa
         "(urls) => urls.map((url) => loupeReport.fileName(url, new Date(Date.UTC(2026, 11, 7, 9, 5))))", list(urls)
     )
     assert names == [f"loupe-report-{host}-2026-12-07T09-05.html" for host in urls.values()]
+
+
+def test_a_host_with_a_long_run_of_dashes_is_named_at_once(checks_page: Page) -> None:
+    # A regex took the dots and dashes off the end of the name, and read a run of them inside it once for each one:
+    # 18 seconds for this host in Chromium.
+    host = "a" + "-" * 400_000 + "b.example"
+    started = time.monotonic()
+    name = checks_page.evaluate(
+        "(url) => loupeReport.fileName(url, new Date(Date.UTC(2026, 11, 7, 9, 5)))", f"http://{host}/"
+    )
+    assert time.monotonic() - started < 3
+    assert name == f"loupe-report-{host}-2026-12-07T09-05.html"
