@@ -367,7 +367,8 @@ def _record(line: str) -> Mapping[str, object] | None:
     """line as an audit record, or None when it isn't one this version of loupe wrote."""
     try:
         record = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
+        # RecursionError: arrays or objects nested deeper than Python's stack, which loupe never writes.
         return None
     if not isinstance(record, dict) or record.get("format_version") != FORMAT_VERSION:
         return None

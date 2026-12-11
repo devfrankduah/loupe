@@ -1,12 +1,15 @@
 """Property-based tests, with Hypothesis, of what loupe reads from files and what it writes for people and tools.
 
-What it reads: settings files, which a project may have written. What it writes: the HTML report, SARIF and the
-terminal's text, each of which carries text a page chose. As in test_fuzz.py, the CI profile runs a fixed set of
-examples; for a longer search, run: pytest tests/test_fuzz_outputs.py --hypothesis-profile=fuzz
+What it reads: settings files and audit logs, which a project or another program may have written. What it writes:
+the HTML report, SARIF, the terminal's text and the audit log export, each of which carries text a page chose. As
+in test_fuzz.py, the CI profile runs a fixed set of examples; for a longer search, run:
+pytest tests/test_fuzz_outputs.py --hypothesis-profile=fuzz
 """
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 from pathlib import Path
@@ -17,6 +20,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 from jsonschema import Draft4Validator
 
+from loupe_scan.audit import FORMAT_VERSION, VERDICTS, Tally, export, read_records, summarize, summary_text
 from loupe_scan.backend import Backend
 from loupe_scan.config import ConfigError, load_config
 from loupe_scan.html_report import render_html_report
@@ -93,6 +97,53 @@ def test_any_settings_file_is_read_or_refused_with_loupes_message(
         load_config(path, path.parent)
     except ConfigError as error:
         assert str(error)
+
+
+# Reading audit logs
+
+
+records = st.fixed_dictionaries(
+    {
+        "format_version": st.just(FORMAT_VERSION) | st.integers(),
+        "time": st.sampled_from(["2026-12-01T09:30:00Z", "2026-12-01", "0001-01-01T00:00:00+23:59"]) | texts,
+        "tool": texts,
+        "url": texts | st.just("https://bakery.test/[::1"),
+        "backend": texts,
+        "verdict": st.sampled_from(list(VERDICTS)) | texts,
+        "outcome": texts,
+    },
+    optional={
+        "counts_by_kind": st.dictionaries(texts, st.integers() | texts, max_size=3),
+        "stripped": st.lists(st.none(), max_size=3) | texts,
+        "hidden": st.integers() | st.booleans() | texts,
+        "cached": st.booleans() | texts,
+        "error": texts,
+        "mode": texts,
+    },
+)
+lines = st.lists(records.map(json.dumps) | texts, max_size=8)
+
+
+@given(lines)
+@example(["[" * 200_000 + "]" * 200_000])
+@example(['{"a": ' * 100_000 + "1" + "}" * 100_000])
+def test_any_audit_log_is_summed_up_and_exported_without_an_error(
+    tmp_path_factory: pytest.TempPathFactory, log: list[str]
+) -> None:
+    # Another program, or a person, may have written to the log, so a line that isn't loupe's is passed over.
+    path = tmp_path_factory.getbasetemp() / "audit.jsonl"
+    path.write_text("\n".join(log) + "\n", encoding="utf-8", errors="surrogatepass")
+    summary = summarize([path])
+    summary_text(summary)
+    json.dumps(summary.to_dict(), ensure_ascii=True)
+    as_json = io.StringIO()
+    count = export(read_records([path], Tally()), as_json, as_json=True)
+    assert len(json.loads(as_json.getvalue())) == count == summary.calls
+    as_csv = io.StringIO()
+    export(read_records([path], Tally()), as_csv, as_json=False)
+    for row in list(csv.reader(io.StringIO(as_csv.getvalue())))[1:]:
+        # A spreadsheet reads a cell starting with one of these as a formula.
+        assert not any(cell.startswith(("=", "+", "-", "@", "\t", "\r")) for cell in row), row
 
 
 # Writing reports
