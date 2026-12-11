@@ -31,6 +31,30 @@ Only the project's owner can do these, and nothing is published until the first 
 
 There's no token or secret to add anywhere.
 
+## Settings that protect releases
+
+The workflows check what they can, but a few protections are repository settings, which only the owner can change. The release workflows build only a commit on `main`; these keep that commit and its tag from changing after the fact. Each command needs `gh` signed in as the owner.
+
+A ruleset on release tags, so a `v*` tag can't be moved or deleted once it's pushed:
+
+```
+gh api --method POST repos/devfrankduah/loupe/rulesets --input - <<'EOF'
+{"name": "Release tags", "target": "tag", "enforcement": "active",
+ "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+ "rules": [{"type": "deletion"}, {"type": "update"}, {"type": "non_fast_forward"}]}
+EOF
+```
+
+`main` should refuse force pushes and deletion. Its branch protection does, which `gh api repos/devfrankduah/loupe/branches/main/protection --jq '.allow_force_pushes.enabled, .allow_deletions.enabled'` shows as `false` twice.
+
+Dependabot security updates, which open a pull request when a dependency has a fix for a known vulnerability. They need Dependabot alerts, which are on:
+
+```
+gh api --method PUT repos/devfrankduah/loupe/automated-security-fixes
+```
+
+The approval gate on the `pypi` environment, in step 2 above, completes them.
+
 ## Each release
 
 1. Make sure `main` is green and that `src/loupe_scan/_version.py` holds the version to release.
