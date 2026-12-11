@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `loupe log dashboard LOG... -o FILE` writes one or more audit logs as a self-contained HTML page: the calls, the calls to pages hiding instructions and the pieces strip took out, the calls each day stacked by verdict, the hidden text by technique, each host's calls and findings, and the pages strip took most out of, each chart with a table of its numbers. Every string from a log is escaped and shown as text, and the page runs no scripts and loads nothing, under the HTML report's kind of Content-Security-Policy. axe-core finds nothing wrong with it in light and dark colours, at a desktop's width and a phone's.
+
 ## 0.12.1 (11 December 2026)
 
 0.12.1 closes the two resource limits the 0.12.0 security review left open. A page can no longer use up a markup scan: one with more than 200,000 elements, nested more than 512 deep, or taking more than 30 seconds to judge is reported as too large to judge, so 10 MB of tags stops in 0.6 seconds with 183 MB, where it took 53 seconds and 2.2 GB. A rendered scan holds the page to limits in Chromium too: the same 200,000 elements in the page the browser built, 1,024 MB of heap for its scripts, and, on Linux and macOS, 4,096 MB across the render's processes, with a crashed tab ending the render at once instead of holding it for five minutes. It also closes five ways a page's stylesheet could hold a markup scan, from a crash on 9 KB of nested rules to a 200-byte stylesheet that never finished. The JSON has one new error kind, `too-large`, and upgrading needs no other change.

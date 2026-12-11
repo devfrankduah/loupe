@@ -118,7 +118,7 @@ With `--audit-log-max-mb 50`, the log is rotated before it passes 50 MB, and the
 loupe log summary ~/loupe-audit.jsonl
 ```
 
-The summary counts the calls and lists the pages that hid instructions. It also breaks the calls down by host, so you can see which sites your agent reads most. `--since 1d` keeps the last day's calls only, and `loupe log export ~/loupe-audit.jsonl > audit.csv` writes one row a call, for a spreadsheet.
+The summary counts the calls and lists the pages that hid instructions. It also breaks the calls down by host, so you can see which sites your agent reads most. `--since 1d` keeps the last day's calls only, `loupe log export ~/loupe-audit.jsonl > audit.csv` writes one row a call, for a spreadsheet, and `loupe log dashboard -o audit.html ~/loupe-audit.jsonl` draws the calls, findings and hosts as a page you open in a browser.
 
 ### Choose what strip takes out
 

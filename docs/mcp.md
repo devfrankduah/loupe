@@ -147,7 +147,13 @@ loupe log export ~/loupe-audit.jsonl > audit.csv
 loupe log export --format json --since 2026-12-01 ~/loupe-audit.jsonl > audit.json
 ```
 
-Neither command needs the `mcp` extra, so you can read a log on a machine that doesn't run the server.
+`loupe log dashboard` writes the logs as one HTML page, to the file `-o` names: how many calls, how many went to pages hiding instructions and how many pieces strip took out, the calls each day stacked by verdict, a week to a column over a span longer than 62 days, the hidden text found by technique, each host's calls and findings, and the pages strip took most out of. Each chart has a table with the same numbers, and the lists stop at 20, as the summary's do. It takes `--since` too. Every URL and name from a log is shown as text, with any character that draws nothing written as an escape, and the page runs no scripts and loads nothing: its Content-Security-Policy allows its own stylesheet, by its hash, and nothing else, as the HTML report's does.
+
+```
+loupe log dashboard -o audit.html ~/loupe-audit.jsonl*
+```
+
+None of these commands needs the `mcp` extra, so you can read a log on a machine that doesn't run the server.
 
 ## In front of another MCP server
 

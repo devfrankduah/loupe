@@ -239,7 +239,7 @@ dd { margin: 0; }
 """
 
 
-def _style_source(style: str) -> str:
+def style_source(style: str) -> str:
     """The Content-Security-Policy source that allows style, and only style, as an inline stylesheet."""
     return "'sha256-" + base64.b64encode(hashlib.sha256(style.encode("utf-8")).digest()).decode("ascii") + "'"
 
@@ -248,7 +248,7 @@ def _style_source(style: str) -> str:
 # no other style, so text that somehow became markup couldn't restyle the page to hide or fake a finding. The browser
 # extension's saved report uses it too, with the same stylesheet.
 CONTENT_SECURITY_POLICY: Final[str] = (
-    f"default-src 'none'; style-src {_style_source(_STYLE)}; base-uri 'none'; form-action 'none'"
+    f"default-src 'none'; style-src {style_source(_STYLE)}; base-uri 'none'; form-action 'none'"
 )
 
 

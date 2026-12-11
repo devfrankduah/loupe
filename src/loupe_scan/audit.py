@@ -538,7 +538,7 @@ _SINCE_HELP: Final[str] = (
 
 def _build_parser(now: Callable[[], datetime] = _now) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="loupe log", description="Read the audit log loupe mcp --audit-log writes.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{summary,export}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{summary,export,dashboard}")
     summary = commands.add_parser(
         "summary",
         help="add up one or more audit logs",
@@ -564,6 +564,20 @@ def _build_parser(now: Callable[[], datetime] = _now) -> argparse.ArgumentParser
         "--format", choices=("csv", "json"), default="csv", help="CSV with a header row, or a JSON array (default: csv)"
     )
     exporting.add_argument("--since", type=_since_argument(now), metavar="WHEN", help=_SINCE_HELP)
+    dashboard = commands.add_parser(
+        "dashboard",
+        help="draw one or more audit logs as an HTML page",
+        description=(
+            "Write one or more of loupe mcp's audit logs as a self-contained HTML page: the calls over time by "
+            "verdict, the hidden text found by technique, each host's calls and findings, and the pages strip mode "
+            "took most out of. The page runs no scripts and loads nothing from the web."
+        ),
+    )
+    dashboard.add_argument("logs", nargs="+", type=Path, metavar="LOG", help="an audit log written by loupe mcp")
+    dashboard.add_argument(
+        "-o", "--output", type=Path, required=True, metavar="FILE", help="where to write the page, in place of it"
+    )
+    dashboard.add_argument("--since", type=_since_argument(now), metavar="WHEN", help=_SINCE_HELP)
     return parser
 
 
@@ -575,8 +589,31 @@ def _skipped_note(skipped: int) -> str:
     )
 
 
+def _write_dashboard(logs: Sequence[Path], output: Path, since: datetime | None) -> int:
+    # Imported here, so summary and export don't load what the page needs.
+    from loupe_scan.dashboard import gather, render_dashboard
+    from loupe_scan.output_files import write_text_file
+
+    try:
+        data = gather(logs, since=since)
+    except OSError as error:
+        print(f"loupe: can't read the audit log {error.filename}: {error.strerror or error}", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        write_text_file(output, render_dashboard(data))
+    except OSError as error:
+        print(f"loupe: couldn't write {output}: {error.strerror or error}", file=sys.stderr)
+        return EXIT_USAGE
+    print(f"loupe log: wrote the dashboard of {data.calls:,} call{'' if data.calls == 1 else 's'} to {output}")
+    if data.skipped:
+        print(f"loupe log: {_skipped_note(data.skipped)}", file=sys.stderr)
+    return EXIT_OK
+
+
 def log_main(argv: Sequence[str], *, now: Callable[[], datetime] = _now) -> int:
     arguments = _build_parser(now).parse_args(argv)
+    if arguments.command == "dashboard":
+        return _write_dashboard(arguments.logs, arguments.output, arguments.since)
     try:
         if arguments.command == "export":
             tally = Tally()
