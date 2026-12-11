@@ -150,23 +150,23 @@ def _serve(directory: Path, types: dict[str, str] | None = None) -> Iterator[Sit
                 active[0] += 1
                 site.most_at_once = max(site.most_at_once, active[0])
                 site.requests.append((self.path, time.monotonic()))
-            try:
-                if self.path == "/forbidden":
-                    self.send_response(403)
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
-                if self.path == "/elsewhere":
-                    self.send_response(302)
-                    self.send_header("Location", "http://localhost:9/sitemap.xml")
-                    self.end_headers()
-                    return
-                # Long enough that two requests at once would overlap.
-                time.sleep(0.02)
-                super().do_GET()
-            finally:
-                with lock:
-                    active[0] -= 1
+            # Long enough that two requests at once would overlap. The count drops before any of the answer goes out,
+            # as in route_site: a client that waits for each answer sends its next request as soon as the last byte
+            # lands, which can be before this thread runs again, and that read as two requests at once.
+            time.sleep(0.02)
+            with lock:
+                active[0] -= 1
+            if self.path == "/forbidden":
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if self.path == "/elsewhere":
+                self.send_response(302)
+                self.send_header("Location", "http://localhost:9/sitemap.xml")
+                self.end_headers()
+                return
+            super().do_GET()
 
         def log_message(self, format: str, *args: object) -> None:
             return
