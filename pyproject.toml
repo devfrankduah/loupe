@@ -107,3 +107,6 @@ disallow_subclassing_any = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+# A test still running after three minutes gets every thread's stack written out, so one stuck in CI, which only stops
+# at the job's time limit, says where.
+faulthandler_timeout = 180
