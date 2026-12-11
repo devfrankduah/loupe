@@ -30,9 +30,16 @@
 
   // Whitespace as Python's \s and str.strip() see it, which leaves out U+FEFF, a zero-width character.
   const SPACE_RUN = new RegExp(`[${rules.whitespace}]+`, "gu");
-  const EDGE_SPACE = new RegExp(`^[${rules.whitespace}]+|[${rules.whitespace}]+$`, "gu");
   const SOME_SPACE = new RegExp(`[${rules.whitespace}]`, "u");
-  const strip = (text) => text.replace(EDGE_SPACE, "");
+  // A loop from each end: a regex for the space at the end took time growing with the square of a run of space
+  // inside the text, which a page can make as long as it likes.
+  function strip(text) {
+    let start = 0;
+    let end = text.length;
+    while (start < end && SOME_SPACE.test(text[start])) start += 1;
+    while (end > start && SOME_SPACE.test(text[end - 1])) end -= 1;
+    return text.slice(start, end);
+  }
   const normalize = (text) => strip(text.replace(SPACE_RUN, " "));
 
   function instructionPhrases(text) {

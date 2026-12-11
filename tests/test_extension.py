@@ -685,6 +685,29 @@ def test_the_phrase_check_reads_a_long_run_of_punctuation_once(checks_page: Page
     assert found == []
 
 
+def test_a_long_run_of_spaces_in_the_pages_text_is_read_once(checks_page: Page) -> None:
+    # strip() took the space off the end of a text with a regex, which read a run of spaces inside the text once for
+    # each space in it: 18 seconds over this page in Chromium.
+    html = '<!doctype html><html lang="en"><template><p>Hidden note' + " " * 400_000 + "about rye</p></template>"
+    browser = checks_page.context.browser
+    assert browser is not None
+    page = browser.new_page()
+    try:
+        page.set_content(html)
+        page.add_script_tag(content=builder.rules_script())
+        page.add_script_tag(content=(SOURCE / "markup.js").read_text(encoding="utf-8"))
+        started = time.monotonic()
+        found = page.evaluate("loupeMarkup.scan((element) => element.shadowRoot).map((f) => [f.kind, f.text])")
+        elapsed = time.monotonic() - started
+    finally:
+        page.close()
+    assert elapsed < 3
+    assert found == [
+        [finding.kind.value, finding.text] for finding in scan_html(html) if finding.kind not in SUPERSEDED_BY_RENDERING
+    ]
+    assert found[0][1] == "Hidden note about rye"
+
+
 def _phrase_corpus() -> list[str]:
     space, nbsp, separator, bom, line = " ", chr(0xA0), chr(0x1C), chr(0xFEFF), chr(0x2028)
     fixed = [
