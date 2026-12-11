@@ -15,7 +15,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from loupe_scan.phrases import YOU_ARE_FORMS, find_instruction_phrases
-from loupe_scan.stylesheets import media_applies
+from loupe_scan.stylesheets import font_size_math_px, media_applies
 from loupe_scan.survival import (
     _BARE_MARKUP,
     _CUTS,
@@ -163,3 +163,19 @@ def test_a_media_query_is_split_on_and_as_before(query: str) -> None:
     # media_applies collapses each part's white space before it reads the part, so the parts are compared collapsed.
     old = [" ".join(part.split()) for part in re.split(r"\s+and\s+", query.strip())]
     assert " ".join(query.split()).split(" and ") == old
+
+
+# calc()
+
+
+def test_a_long_calc_is_read_once() -> None:
+    value = "calc(" + "1px + " * 300_000 + "1px)"
+    started = time.monotonic()
+    size = font_size_math_px(value)
+    # The evaluator itself takes about half a second over this on a laptop.
+    assert time.monotonic() - started < 5.0
+    assert size == 300_001
+
+
+def test_space_after_a_calc_changes_nothing() -> None:
+    assert font_size_math_px("calc(1px + 2px)   ") == font_size_math_px("calc(1px + 2px)") == 3

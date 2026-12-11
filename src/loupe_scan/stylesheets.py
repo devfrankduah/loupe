@@ -346,6 +346,9 @@ class _MathToken:
 def _math_tokens(value: str) -> list[_MathToken]:
     tokens: list[_MathToken] = []
     position = 0
+    # Where only white space is left, found once: slicing the rest after each token took time growing with the
+    # square of the value's length.
+    content_end = len(value.rstrip())
     while position < len(value):
         match = _MATH_TOKEN.match(value, position)
         if match is None or match.end() == position:
@@ -362,7 +365,7 @@ def _math_tokens(value: str) -> list[_MathToken]:
         else:
             tokens.append(_MathToken(match.group("symbol"), match.group("symbol"), spaced))
         position = match.end()
-        if position < len(value) and value[position:].strip() == "":
+        if position >= content_end:
             position = len(value)
     return tokens
 
