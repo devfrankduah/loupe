@@ -923,6 +923,11 @@ def _seconds(value: str) -> float:
     return number
 
 
+# A log with no limit grows with every call an agent makes, so it's rotated at this size unless told another, and
+# with the rotated logs it keeps, it never holds more than six times this.
+DEFAULT_AUDIT_LOG_MAX_MB: Final[int] = 100
+
+
 def _megabytes(value: str) -> int:
     number = _seconds(value)
     if number <= 0:
@@ -1036,14 +1041,14 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="MB",
         help=(
             "rotate the audit log before a line would take it past MB megabytes: PATH becomes PATH.1, PATH.1 "
-            "becomes PATH.2, and so on (default: no limit)"
+            f"becomes PATH.2, and so on (default: {DEFAULT_AUDIT_LOG_MAX_MB})"
         ),
     )
     parser.add_argument(
         "--audit-log-keep",
         type=_positive_int,
         metavar="N",
-        help=f"with --audit-log-max-mb, keep N rotated logs and delete the oldest (default: {DEFAULT_KEEP})",
+        help=f"keep N rotated logs and delete the oldest (default: {DEFAULT_KEEP})",
     )
     parser.add_argument(
         "--upstream",
@@ -1164,15 +1169,16 @@ def main(argv: Sequence[str]) -> int:
     if arguments.audit_log is None and (arguments.audit_log_max_mb is not None or arguments.audit_log_keep is not None):
         _note("--audit-log-max-mb and --audit-log-keep only apply with --audit-log")
         return EXIT_SETUP_FAILED
-    if arguments.audit_log_max_mb is None and arguments.audit_log_keep is not None:
-        _note("--audit-log-keep only applies with --audit-log-max-mb, as a log with no size limit is never rotated")
-        return EXIT_SETUP_FAILED
     audit: AuditLog | None = None
     if arguments.audit_log is not None:
         try:
             audit = AuditLog(
                 arguments.audit_log,
-                max_bytes=arguments.audit_log_max_mb,
+                max_bytes=(
+                    DEFAULT_AUDIT_LOG_MAX_MB * 1_000_000
+                    if arguments.audit_log_max_mb is None
+                    else arguments.audit_log_max_mb
+                ),
                 keep=DEFAULT_KEEP if arguments.audit_log_keep is None else arguments.audit_log_keep,
             )
         except AuditLogError as error:

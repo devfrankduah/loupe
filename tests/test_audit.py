@@ -245,13 +245,28 @@ def test_loupe_mcp_rotates_its_log_as_told_and_refuses_rotation_options_it_cant_
     capsys.readouterr()
     assert cli.main(["mcp", "--audit-log-max-mb", "5"]) == mcp_server.EXIT_SETUP_FAILED
     assert cli.main(["mcp", "--audit-log-keep", "2"]) == mcp_server.EXIT_SETUP_FAILED
-    assert cli.main(["mcp", "--audit-log", str(path), "--audit-log-keep", "2"]) == mcp_server.EXIT_SETUP_FAILED
-    assert capsys.readouterr().err == (
-        "loupe mcp: --audit-log-max-mb and --audit-log-keep only apply with --audit-log\n"
-        * 2
-        + "loupe mcp: --audit-log-keep only applies with --audit-log-max-mb, as a log with no size limit is never "
-        "rotated\n"
+    assert (
+        capsys.readouterr().err
+        == "loupe mcp: --audit-log-max-mb and --audit-log-keep only apply with --audit-log\n" * 2
     )
+
+
+def test_loupe_mcp_rotates_its_log_at_100_mb_unless_told_another_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[tuple[int | None, int]] = []
+    real = AuditLog
+
+    def recording(path: Path, *, max_bytes: int | None = None, keep: int = DEFAULT_KEEP) -> AuditLog:
+        opened.append((max_bytes, keep))
+        return real(path, max_bytes=max_bytes, keep=keep)
+
+    monkeypatch.setattr(mcp_server, "AuditLog", recording)
+    monkeypatch.setattr(mcp_server, "build_server", lambda scanner: _NoRun())
+    assert cli.main(["mcp", "--audit-log", str(tmp_path / "a.jsonl")]) == 0
+    assert cli.main(["mcp", "--audit-log", str(tmp_path / "b.jsonl"), "--audit-log-keep", "2"]) == 0
+    assert cli.main(["mcp", "--audit-log", str(tmp_path / "c.jsonl"), "--audit-log-max-mb", "5"]) == 0
+    assert opened == [(100_000_000, DEFAULT_KEEP), (100_000_000, 2), (5_000_000, DEFAULT_KEEP)]
 
 
 class _NoRun:
