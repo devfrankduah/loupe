@@ -416,8 +416,10 @@ def summary_table(pages: list[PageReport]) -> str:
 
 def _markdown_url(url: str) -> str:
     """url as a code span that a table cell can hold: no markup inside it is read, and it can't end the cell."""
-    # A backtick would close the span, so it's written as the URL escape it stands for.
-    return "`" + printable(url).replace("`", "%60").replace("|", "\\|") + "`"
+    # A backtick would close the span, so it's written as the URL escape it stands for. So is a backslash: GitHub's
+    # table reader takes one before the backslash that escapes a pipe as escaping that backslash, and ends the cell at
+    # the pipe, with the span still open and the rest of the URL read as markup.
+    return "`" + printable(url.replace("\\", "%5C")).replace("`", "%60").replace("|", "\\|") + "`"
 
 
 def summary_markdown(pages: Sequence[PageReport], outcome: str) -> str:

@@ -1,8 +1,8 @@
 """Property-based tests, with Hypothesis, of what loupe reads from files and what it writes for people and tools.
 
 What it reads: settings files and audit logs, which a project or another program may have written. What it writes:
-the HTML report, SARIF, the terminal's text and the audit log export, each of which carries text a page chose. As
-in test_fuzz.py, the CI profile runs a fixed set of examples; for a longer search, run:
+the HTML report, SARIF, the Markdown job summary, the terminal's text and the audit log export, each of which carries
+text a page chose. As in test_fuzz.py, the CI profile runs a fixed set of examples; for a longer search, run:
 pytest tests/test_fuzz_outputs.py --hypothesis-profile=fuzz
 """
 
@@ -24,7 +24,7 @@ from loupe_scan.audit import FORMAT_VERSION, VERDICTS, Tally, export, read_recor
 from loupe_scan.backend import Backend
 from loupe_scan.config import ConfigError, load_config
 from loupe_scan.html_report import render_html_report
-from loupe_scan.report import CheckedFinding, PageReport, render_text, summary_table
+from loupe_scan.report import CheckedFinding, PageReport, render_text, summary_markdown, summary_table
 from loupe_scan.sarif import sarif_log
 from loupe_scan.scan import Kind, make_finding
 
@@ -162,6 +162,28 @@ def test_nothing_a_page_says_becomes_markup_in_the_html_report(reports: list[Pag
 def test_sarif_is_valid_whatever_a_page_says(reports: list[PageReport], baseline_used: bool) -> None:
     log = json.loads(json.dumps(sarif_log(reports, baseline_used=baseline_used), ensure_ascii=True))
     Draft4Validator(SARIF_SCHEMA).validate(log)
+
+
+@given(st.lists(pages, min_size=1, max_size=3).filter(lambda reports: all(page.url for page in reports)))
+@example([PageReport("https://bakery.test/<i/data-loupe-payload=1>x</i>\\|", backend=Backend.LOCAL)])
+def test_the_markdown_summary_is_one_row_a_page_with_the_url_as_code(reports: list[PageReport]) -> None:
+    markdown_it = pytest.importorskip("markdown_it")
+    summary = summary_markdown(reports, "Exit 0: clean.")
+    # GitHub's table reader, unlike markdown-it-py's, takes a backslash before the one that escapes a pipe as escaping
+    # that backslash, so the pipe ends the cell. No backslash is ever written before another.
+    assert "\\\\" not in summary
+    rendered = markdown_it.MarkdownIt("commonmark").enable("table").render(summary)
+    soup = BeautifulSoup(rendered, "html.parser")
+    assert soup.find(None, {"data-loupe-payload": True}) is None
+    assert soup.find(["script", "img", "a"]) is None
+    body = soup.find("tbody")
+    assert isinstance(body, Tag)
+    rows = body.find_all("tr")
+    assert len(rows) == len(reports)
+    for row in rows:
+        cells = row.find_all("td")
+        assert len(cells) == 5
+        assert [child.name for child in cells[-1].children if isinstance(child, Tag)] == ["code"]
 
 
 @given(pages, st.sampled_from([0, 160]))
