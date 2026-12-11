@@ -166,6 +166,8 @@ html = st.lists(fragment, max_size=4).map("".join) | st.text(max_size=200)
 
 
 @given(html)
+# A font shorthand of "/" alone, which no browser reads.
+@example("<STYLE>0{FONT:/")
 def test_the_markup_scan_reads_any_html_and_gives_the_same_answer_twice(page: str) -> None:
     first = scan_markup(page, page_url=URL)
     assert scan_markup(page, page_url=URL) == first
@@ -361,6 +363,7 @@ def test_a_style_attribute_and_a_rule_for_its_element_agree(
 
 
 @given(declarations)
+@example("font: /")
 def test_a_declaration_list_reads_as_trimmed_lowercase_names_and_values(text: str) -> None:
     for parsed in parse_declarations(text):
         assert parsed.name == parsed.name.strip().lower() and parsed.name

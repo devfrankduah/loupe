@@ -616,7 +616,8 @@ def _font_size_of(font: str) -> str:
     for token in _split_values(font):
         if token.startswith(("'", '"')):
             break
-        size = _split_values(token, "/")[0] if "/" in token else token
+        # A "/" alone, which no browser reads, splits into nothing, and names no size.
+        size = (_split_values(token, "/") or [""])[0] if "/" in token else token
         match = _LENGTH_PATTERN.match(size)
         if size in _FONT_SIZE_KEYWORDS or (match is not None and (match.group(2) or float(match.group(1)) == 0.0)):
             return size
