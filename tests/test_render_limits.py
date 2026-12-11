@@ -1,8 +1,9 @@
-"""The limits a rendered scan holds a page to in Chromium: its elements."""
+"""The limits a rendered scan holds a page to in Chromium: its elements and its scripts' heap."""
 
 from __future__ import annotations
 
 import importlib
+import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -14,6 +15,7 @@ from loupe_scan.render import (
     LOCAL_SETTINGS,
     RenderedPage,
     Renderer,
+    RenderError,
     RenderSettings,
     open_renderer,
     render_page,
@@ -139,3 +141,24 @@ def test_a_rendered_scan_reports_a_page_its_scripts_built_too_large_as_not_scann
     assert (
         page.html_error == f"the page the browser built has more than {MAX_ELEMENTS:,} elements, the most loupe judges"
     )
+
+
+def test_chromium_gives_a_pages_scripts_only_the_heap_loupe_allows(chromium: None) -> None:
+    report = "<p id=limit></p><script>document.getElementById('limit').textContent = 'LIMIT ' + performance.memory.jsHeapSizeLimit;</script>"
+    for allowed in (64, 1024):
+        page = _render(report, RenderSettings(js_heap_limit_mb=allowed))
+        assert page.page_text is not None
+        limit = int(page.page_text.split("LIMIT ")[1].split()[0])
+        # V8 adds its young generation to the old one the flag sets. Chromium's own default is 3,586 MB.
+        assert allowed * 2**20 <= limit < (allowed + 128) * 2**20, limit
+
+
+def test_a_page_whose_scripts_outgrow_the_heap_crashes_its_tab_and_says_why(chromium: None) -> None:
+    hog = "<script>const kept = []; for (;;) kept.push(new Array(100000).fill(1.5));</script>"
+    started = time.monotonic()
+    with pytest.raises(RenderError) as raised:
+        _render(hog, RenderSettings(js_heap_limit_mb=64))
+    assert str(raised.value).endswith(
+        ": the page's tab crashed, as it does when the page's scripts hold more than the 64 MB loupe gives them"
+    )
+    assert time.monotonic() - started < 60

@@ -181,12 +181,22 @@ class RenderSettings:
     max_frames: int = 20
     frame_budget_ms: float = 30_000
     max_frame_scroll_steps: int = 10
+    # The most memory, in MB, each page's scripts in local Chromium may hold in V8's heap, under a third of the 3,586 MB
+    # Chromium gives them by default. A page that needs more crashes its tab. Memory outside the heap, such as an
+    # ArrayBuffer's, isn't counted, which open_renderer's memory limit covers.
+    js_heap_limit_mb: int = 1024
 
     def __post_init__(self) -> None:
         unknown = self.blocked_resource_types - BLOCKABLE_RESOURCE_TYPES
         if unknown:
             raise ValueError(f"can't block {sorted(unknown)}; only {sorted(BLOCKABLE_RESOURCE_TYPES)} may be blocked")
-        for name in ("viewport_width", "viewport_height", "max_scroll_steps", "max_frame_scroll_steps"):
+        for name in (
+            "viewport_width",
+            "viewport_height",
+            "max_scroll_steps",
+            "max_frame_scroll_steps",
+            "js_heap_limit_mb",
+        ):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
         for name in ("max_centre_steps", "max_frames"):
@@ -448,11 +458,12 @@ def acquire_browser(
     """The browser at endpoint, or local Chromium when it's None, with its sandbox unless sandbox is False."""
     if endpoint is None:
         try:
+            limits = (f"--js-flags=--max-old-space-size={settings.js_heap_limit_mb}",)
             return launcher.launch(
                 headless=True,
                 chromium_sandbox=sandbox,
                 proxy=proxy,
-                args=None if proxy is None else PROXIED_ONLY_ARGUMENTS,
+                args=limits if proxy is None else (*limits, *PROXIED_ONLY_ARGUMENTS),
             )
         except Exception as error:
             message = _first_line(error)
@@ -1487,15 +1498,23 @@ def _shadow_root_notes(unopened: int, unsearched: bool) -> list[str]:
 
 
 def _scan_loaded_page(
-    page: Page, url: str, settings: RenderSettings, browser_version: str, supplied_html: str | None
+    page: Page,
+    url: str,
+    settings: RenderSettings,
+    browser_version: str,
+    supplied_html: str | None,
+    crashed: Sequence[Page] = (),
 ) -> RenderedPage:
+    """Scan page, which has loaded nothing yet. crashed holds the page once its tab has crashed."""
     # One CDP session, opened before navigation so that blocking and the
     # transfer count cover every request, also hosts the isolated world.
     session = page.context.new_cdp_session(page)
     try:
         return _scan_with_session(page, session, url, settings, browser_version, supplied_html)
     finally:
-        _detach_quietly(session)
+        # Detaching from a tab that crashed never returns, and nothing is left attached to it.
+        if not crashed:
+            _detach_quietly(session)
 
 
 def _served_html(page: Page, url: str, settings: RenderSettings) -> str:
@@ -1686,11 +1705,25 @@ def render_page(
         page = browser.new_page(viewport={"width": settings.viewport_width, "height": settings.viewport_height})
     except PlaywrightError as error:
         raise RenderError(redact(f"Rendering {url} failed: couldn't open a tab: {_first_line(error)}")) from None
+    crashed: list[Page] = []
+
+    def on_crash(tab: Page) -> None:
+        # A function of its own: Playwright marks each handler, which a builtin such as list.append can't take.
+        crashed.append(tab)
+
+    page.on("crash", on_crash)
     try:
-        return _scan_loaded_page(page, url, settings, browser.version, supplied_html)
+        return _scan_loaded_page(page, url, settings, browser.version, supplied_html, crashed)
     except PageBlockedError as error:
         raise PageBlockedError(redact(f"Rendering {url} failed: {_first_line(error)}")) from None
     except (PlaywrightError, RenderError) as error:
+        if crashed:
+            raise RenderError(
+                redact(
+                    f"Rendering {url} failed: the page's tab crashed, as it does when the page's scripts hold more "
+                    f"than the {settings.js_heap_limit_mb:,} MB loupe gives them"
+                )
+            ) from None
         raise RenderError(redact(f"Rendering {url} failed: {_first_line(error)}")) from None
     finally:
         _close_quietly(page)

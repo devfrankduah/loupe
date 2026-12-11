@@ -57,6 +57,10 @@ class FakeBrowser:
         self.closed = True
 
 
+# The launch arguments every local Chromium gets.
+LIMITS = ("--js-flags=--max-old-space-size=1024",)
+
+
 @dataclass
 class FakeLauncher:
     failure: Exception | None = None
@@ -123,10 +127,12 @@ def test_an_endpoint_means_connecting_not_launching() -> None:
     assert launcher.calls == [("connect", ENDPOINT)]
 
 
-def test_no_endpoint_means_a_headless_local_launch() -> None:
+def test_no_endpoint_means_a_headless_local_launch_with_its_heap_limited() -> None:
     launcher = FakeLauncher()
     assert acquire_browser(launcher, None, RenderSettings()).how == "launched"
-    assert launcher.calls == [("launch", True, True)]
+    assert launcher.calls == [("launch", True, True), ("args", LIMITS)]
+    acquire_browser(launcher, None, RenderSettings(js_heap_limit_mb=64))
+    assert launcher.calls[-1] == ("args", ("--js-flags=--max-old-space-size=64",))
 
 
 def test_a_failed_connection_reveals_nothing_about_the_endpoint() -> None:
@@ -165,7 +171,7 @@ def test_local_chromium_runs_in_its_sandbox_and_says_nothing_about_it() -> None:
     page = Renderer(launcher, None, RenderSettings(), RecordingRender(), on_note=notices.append).render(
         "https://a.test/"
     )
-    assert launcher.calls == [("launch", True, True)]
+    assert launcher.calls == [("launch", True, True), ("args", LIMITS)]
     assert page.notes == () and notices == []
 
 
@@ -177,7 +183,14 @@ def test_chromium_that_cant_start_its_sandbox_runs_without_it_and_each_page_says
     assert [page.notes for page in pages] == [(UNSANDBOXED_NOTE,), (UNSANDBOXED_NOTE,)]
     assert notices == [SANDBOX_FAILED_NOTICE]
     # The second page starts without trying the sandbox again.
-    assert launcher.calls == [("launch", True, True), ("launch", True, False), ("launch", True, False)]
+    assert launcher.calls == [
+        ("launch", True, True),
+        ("args", LIMITS),
+        ("launch", True, False),
+        ("args", LIMITS),
+        ("launch", True, False),
+        ("args", LIMITS),
+    ]
 
 
 def test_chromium_started_again_without_its_sandbox_keeps_the_public_only_proxy() -> None:
@@ -189,10 +202,10 @@ def test_chromium_started_again_without_its_sandbox_keeps_the_public_only_proxy(
     assert launcher.calls == [
         ("launch", True, True),
         ("proxy", proxy),
-        ("args", PROXIED_ONLY_ARGUMENTS),
+        ("args", (*LIMITS, *PROXIED_ONLY_ARGUMENTS)),
         ("launch", True, False),
         ("proxy", proxy),
-        ("args", PROXIED_ONLY_ARGUMENTS),
+        ("args", (*LIMITS, *PROXIED_ONLY_ARGUMENTS)),
     ]
 
 
@@ -202,7 +215,7 @@ def test_missing_chromium_isnt_tried_again_without_the_sandbox() -> None:
     notices: list[str] = []
     with pytest.raises(RenderSetupError, match="playwright install chromium"):
         Renderer(launcher, None, RenderSettings(), RecordingRender(), on_note=notices.append).render("https://a.test/")
-    assert launcher.calls == [("launch", True, True)] and notices == []
+    assert launcher.calls == [("launch", True, True), ("args", LIMITS)] and notices == []
 
 
 def test_chromium_that_wont_start_either_way_says_why_and_tries_the_sandbox_next_time() -> None:
@@ -213,7 +226,7 @@ def test_chromium_that_wont_start_either_way_says_why_and_tries_the_sandbox_next
         with pytest.raises(RenderSetupError, match="Chromium didn't start: BrowserType.launch: out of memory"):
             renderer.render("https://a.test/")
     assert notices == []
-    assert [call[2] for call in launcher.calls] == [True, False, True, False]
+    assert [call[2] for call in launcher.calls if call[0] == "launch"] == [True, False, True, False]
 
 
 def test_a_remote_browser_is_left_to_its_own_sandbox() -> None:
@@ -329,7 +342,7 @@ def test_the_renderer_refuses_a_non_http_url_before_starting_a_browser() -> None
 def test_the_renderer_takes_a_web_url_in_any_case_as_every_other_check_does(url: str) -> None:
     launcher, render = FakeLauncher(), RecordingRender()
     Renderer(launcher, None, RenderSettings(), render).render(url)
-    assert launcher.calls == [("launch", True, True)] and len(render.browsers) == 1
+    assert launcher.calls == [("launch", True, True), ("args", LIMITS)] and len(render.browsers) == 1
 
 
 def _scan_result(**changes: object) -> dict[str, object]:
