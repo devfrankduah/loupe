@@ -74,7 +74,7 @@ It should be the commit the release's tag names, which `git rev-list -n 1 v0.12.
 
 ## OpenSSF Scorecard
 
-[`.github/workflows/scorecard.yml`](../.github/workflows/scorecard.yml) runs [OpenSSF Scorecard](https://github.com/ossf/scorecard)'s checks of this repository's practices every Monday, on each push to `main`, and when it's run by hand. It doesn't publish them to the Scorecard API, so there's no badge. Anyone signed in to GitHub can download a run's results as a SARIF file from the run's artifacts, for five days. People with write access to the repository also see them in its Security tab, under Code scanning.
+[`.github/workflows/scorecard.yml`](../.github/workflows/scorecard.yml) runs [OpenSSF Scorecard](https://github.com/ossf/scorecard)'s checks of this repository's practices every Monday, on each push to `main`, and when it's run by hand. It publishes them to the Scorecard API, so anyone can read the latest at [scorecard.dev](https://scorecard.dev/viewer/?uri=github.com/devfrankduah/loupe) without signing in. Anyone signed in to GitHub can download a run's results as a SARIF file from the run's artifacts, for five days. People with write access to the repository also see them in its Security tab, under Code scanning.
 
 ## CodeQL
 

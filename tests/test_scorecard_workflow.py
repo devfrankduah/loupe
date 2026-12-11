@@ -1,5 +1,5 @@
-"""The OpenSSF Scorecard workflow: it checks the default branch, keeps its results to this repository, and can't publish
-them until someone decides to."""
+"""The OpenSSF Scorecard workflow: it checks the default branch and publishes its results to the Scorecard API, with
+an OIDC token for that and nothing else that can write but code scanning alerts."""
 
 from __future__ import annotations
 
@@ -23,14 +23,14 @@ def test_it_runs_weekly_on_a_push_to_main_and_by_hand_and_never_for_a_pull_reque
     assert "pull_request" not in text and "workflow_run" not in text
 
 
-def test_its_results_stay_here_and_it_cant_publish_them() -> None:
+def test_it_publishes_its_results_with_a_token_that_proves_where_they_came_from() -> None:
     text = _text()
-    assert "publish_results: false" in text and "publish_results: true" not in text
-    assert "id-token" not in text
+    assert "publish_results: true" in text and "publish_results: false" not in text
     assert "\npermissions: {}\n" in text
     granted = re.findall(r"^\s*([\w-]+): (?:read|write|read-all|write-all)(?:\s+#.*)?$", text, re.MULTILINE)
-    assert granted == ["contents", "security-events"]
+    assert granted == ["contents", "security-events", "id-token"]
     assert "      security-events: write # " in text and "      contents: read\n" in text
+    assert "      id-token: write # " in text
 
 
 def test_it_checks_only_the_default_branch_and_uploads_the_results_even_when_a_check_fails() -> None:
