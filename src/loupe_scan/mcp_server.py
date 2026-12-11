@@ -148,12 +148,11 @@ class ScanDecision:
 _UNCHECKED: Final[str] = "covered text, shadow DOM, frames and what scripts do weren't checked"
 
 
-def _auto_without_browser(signals: tuple[Signal, ...], reason: str) -> ScanDecision:
-    return ScanDecision(
-        False,
-        f"auto, markup only, though the page has {describe(signals)}: {reason}, so {_UNCHECKED}. To check them, "
-        f"install the render extra: {PLAYWRIGHT_INSTALL_HINT}",
-    )
+def _auto_without_browser(signals: tuple[Signal, ...], reason: str, *, browser_missing: bool) -> ScanDecision:
+    why = f"auto, markup only, though the page has {describe(signals)}: {reason}, so {_UNCHECKED}"
+    if browser_missing:
+        why += f". To check them, install the render extra: {PLAYWRIGHT_INSTALL_HINT}"
+    return ScanDecision(False, why)
 
 
 def _not_judged(report: PageReport, otherwise: str) -> str:
@@ -587,12 +586,18 @@ class PageScanner:
         try:
             rendered = self._rendered(html, url, address, made_markdown=report.markdown)
         except SetupError:
-            return FetchedPage(report, None, _auto_without_browser(signals, "Chromium isn't available here"))
+            return FetchedPage(
+                report, None, _auto_without_browser(signals, "Chromium isn't available here", browser_missing=True)
+            )
         if rendered.html_error is not None:
             return FetchedPage(
                 report,
                 None,
-                _auto_without_browser(signals, _not_judged(rendered, "the page couldn't be loaded in the browser")),
+                _auto_without_browser(
+                    signals,
+                    _not_judged(rendered, "the page couldn't be loaded in the browser"),
+                    browser_missing=False,
+                ),
             )
         return FetchedPage(rendered, None, ScanDecision(True, f"auto, rendered, as the page has {describe(signals)}"))
 
