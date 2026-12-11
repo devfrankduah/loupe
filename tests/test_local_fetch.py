@@ -471,6 +471,14 @@ def test_a_declared_length_over_the_limit_is_refused_before_reading_any_of_it() 
         "fe80::1%en0",
         "::ffff:127.0.0.1",
         "fd00::1",
+        # IPv6 forms with a private IPv4 address inside, which a NAT64 gateway or other translator would connect to,
+        # and a site-local address. Python calls most of them global.
+        "64:ff9b::a00:1",
+        "64:ff9b::a9fe:a9fe",
+        "::127.0.0.1",
+        "::ffff:0:a00:1",
+        "2002:a00:1::1",
+        "fec0::1",
     ],
 )
 def test_a_public_only_fetcher_refuses_a_host_on_a_non_public_address(address: str) -> None:
@@ -487,7 +495,8 @@ def test_a_public_only_fetcher_lets_a_public_address_through_and_says_when_a_nam
 
     def resolve(host: str, port: int) -> list[str]:
         looked_up.append((host, port))
-        return ["93.184.215.14", "2606:2800:21f:cb07:6820:80da:af6b:8b2c"]
+        # The last is what DNS64 gives an IPv6-only network for the first: NAT64's prefix with a public IPv4 inside.
+        return ["93.184.215.14", "2606:2800:21f:cb07:6820:80da:af6b:8b2c", "64:ff9b::5db8:d70e"]
 
     require_public_address("https://shop.example/cake", resolve)
     require_public_address("http://shop.example:8080/cake", resolve)
