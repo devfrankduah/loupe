@@ -1,7 +1,8 @@
-"""Property-based tests, with Hypothesis, of what loupe writes for people and tools.
+"""Property-based tests, with Hypothesis, of what loupe reads from files and what it writes for people and tools.
 
-The HTML report, SARIF and the terminal's text each carry text a page chose. As in test_fuzz.py, the CI profile
-runs a fixed set of examples; for a longer search, run: pytest tests/test_fuzz_outputs.py --hypothesis-profile=fuzz
+What it reads: settings files, which a project may have written. What it writes: the HTML report, SARIF and the
+terminal's text, each of which carries text a page chose. As in test_fuzz.py, the CI profile runs a fixed set of
+examples; for a longer search, run: pytest tests/test_fuzz_outputs.py --hypothesis-profile=fuzz
 """
 
 from __future__ import annotations
@@ -10,12 +11,14 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 from bs4 import BeautifulSoup, Tag
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from jsonschema import Draft4Validator
 
 from loupe_scan.backend import Backend
+from loupe_scan.config import ConfigError, load_config
 from loupe_scan.html_report import render_html_report
 from loupe_scan.report import CheckedFinding, PageReport, render_text, summary_table
 from loupe_scan.sarif import sarif_log
@@ -71,6 +74,25 @@ pages = st.builds(
 SARIF_SCHEMA = json.loads((Path(__file__).parent / "fixtures" / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
 # What loupe's own terminal text may hold: no control character but a newline, and no direction override.
 UNPRINTABLE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+# Reading settings files
+
+
+@given(st.binary(max_size=200) | texts.map(str.encode) | st.just(b"[tool.loupe]\n"))
+@example(b'[tool.loupe]\nscan = "\xff"\n')
+@example(b"x = " + b"[" * 5_000 + b"]" * 5_000)
+@example(b"x = " + b"{a = " * 5_000 + b"1" + b"}" * 5_000)
+def test_any_settings_file_is_read_or_refused_with_loupes_message(
+    tmp_path_factory: pytest.TempPathFactory, content: bytes
+) -> None:
+    # A settings file can come with a project loupe is asked to check, so its bytes are anyone's.
+    path = tmp_path_factory.getbasetemp() / "loupe.toml"
+    path.write_bytes(content)
+    try:
+        load_config(path, path.parent)
+    except ConfigError as error:
+        assert str(error)
 
 
 # Writing reports

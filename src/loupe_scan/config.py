@@ -148,6 +148,10 @@ def _read_toml(path: Path) -> dict[str, object]:
         raise ConfigError(f"could not read {path}: {error.strerror or error}") from None
     except tomllib.TOMLDecodeError as error:
         raise ConfigError(f"{path} isn't valid TOML: {error}") from None
+    except UnicodeDecodeError:
+        raise ConfigError(f"{path} isn't valid TOML: TOML is UTF-8, and this file isn't") from None
+    except RecursionError:
+        raise ConfigError(f"{path} isn't a settings file loupe reads: its arrays or tables nest too deeply") from None
 
 
 def _tool_table(document: Mapping[str, object], path: Path) -> Mapping[str, object] | None:
