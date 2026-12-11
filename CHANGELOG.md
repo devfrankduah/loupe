@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.12.1 (11 December 2026)
+
+0.12.1 closes the two resource limits the 0.12.0 security review left open. A page can no longer use up a markup scan: one with more than 200,000 elements, nested more than 512 deep, or taking more than 30 seconds to judge is reported as too large to judge, so 10 MB of tags stops in 0.6 seconds with 183 MB, where it took 53 seconds and 2.2 GB. A rendered scan holds the page to limits in Chromium too: the same 200,000 elements in the page the browser built, 1,024 MB of heap for its scripts, and, on Linux and macOS, 4,096 MB across the render's processes, with a crashed tab ending the render at once instead of holding it for five minutes. The JSON has one new error kind, `too-large`, and upgrading needs no other change.
 
 - A page too large to judge is reported as one, instead of read to the end. A markup scan stops at the first element past 200,000, or nested inside more than 512 others, as deep as Chromium's parser nests, or once it has run 30 seconds. The page counts as not scanned, with `too-large` as its error's kind in the JSON, so the command line exits 2, and `loupe mcp`'s tools refuse it and say why, as `--upstream` withholds it. The scan's time grew with a page's elements times their depth and its memory with the elements: 50 KB of unclosed tags took 48 seconds, and 10 MB of `<br>` took 53 seconds and 2.2 GB. That page now stops in 0.6 seconds with 183 MB at most, and the most memory any page tried within the limits took was 364 MB. Of 92 public pages saved in December, the largest had 10,690 elements and the deepest nested 54. A reader of the JSON should treat an error kind it doesn't know as a page that wasn't scanned.
 - When `loupe mcp`'s auto mode falls back to the markup because the browser couldn't load the page, or the page it built was too large to judge, its note no longer tells the agent to install the render extra, which helps only when Chromium is missing.

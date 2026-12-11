@@ -10,8 +10,8 @@ Every file on PyPI, every file attached to a GitHub release and every container 
 
 ```
 python -m pip install pypi-attestations
-pypi-attestations verify pypi --repository https://github.com/devfrankduah/loupe pypi:loupe_scan-0.12.0-py3-none-any.whl
-pypi-attestations verify pypi --repository https://github.com/devfrankduah/loupe pypi:loupe_scan-0.12.0.tar.gz
+pypi-attestations verify pypi --repository https://github.com/devfrankduah/loupe pypi:loupe_scan-0.12.1-py3-none-any.whl
+pypi-attestations verify pypi --repository https://github.com/devfrankduah/loupe pypi:loupe_scan-0.12.1.tar.gz
 ```
 
 Each prints `OK:` and the file's name. If a different repository signed the file, it fails with the name of the one that did:
@@ -25,14 +25,14 @@ Verification failed: provenance was signed by repository "someone-else/loupe", e
 From 0.10.0 on, once PyPI has the wheel and the sdist, the release workflow signs each one with Sigstore and attaches both to the GitHub release, each with its Sigstore bundle beside it as `FILE.sigstore.json`. The bundle holds the signature and a short-lived certificate naming the workflow and the tag it ran for, so a file from the release page can be checked without PyPI. With cosign 3 installed, in an empty folder:
 
 ```
-gh release download v0.12.0 --repo devfrankduah/loupe
-cosign verify-blob loupe_scan-0.12.0-py3-none-any.whl \
-  --bundle loupe_scan-0.12.0-py3-none-any.whl.sigstore.json \
-  --certificate-identity https://github.com/devfrankduah/loupe/.github/workflows/release.yml@refs/tags/v0.12.0 \
+gh release download v0.12.1 --repo devfrankduah/loupe
+cosign verify-blob loupe_scan-0.12.1-py3-none-any.whl \
+  --bundle loupe_scan-0.12.1-py3-none-any.whl.sigstore.json \
+  --certificate-identity https://github.com/devfrankduah/loupe/.github/workflows/release.yml@refs/tags/v0.12.1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-and the same for `loupe_scan-0.12.0.tar.gz`. Each prints `Verified OK`. A file with a single byte changed fails with `invalid signature when validating ASN.1 encoded signature`, and one signed by any other workflow or tag fails on the identity. Releases before 0.10.0 have no files attached.
+and the same for `loupe_scan-0.12.1.tar.gz`. Each prints `Verified OK`. A file with a single byte changed fails with `invalid signature when validating ASN.1 encoded signature`, and one signed by any other workflow or tag fails on the identity. Releases before 0.10.0 have no files attached.
 
 ## The container images
 
@@ -43,19 +43,19 @@ and the same for `loupe_scan-0.12.0.tar.gz`. Each prints `Verified OK`. A file w
 The certificate in a keyless signature names the workflow that signed and the tag it ran for, so check both. With cosign 3 installed:
 
 ```
-cosign verify ghcr.io/devfrankduah/loupe:0.12.0 \
-  --certificate-identity https://github.com/devfrankduah/loupe/.github/workflows/docker.yml@refs/tags/v0.12.0 \
+cosign verify ghcr.io/devfrankduah/loupe:0.12.1 \
+  --certificate-identity https://github.com/devfrankduah/loupe/.github/workflows/docker.yml@refs/tags/v0.12.1 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-and the same again for `0.12.0-slim`. cosign looks the tag up, then checks the signature of the digest it points to. To run exactly what you checked, run the image by that digest, as in `ghcr.io/devfrankduah/loupe@sha256:...`, since a tag can be moved and a digest can't.
+and the same again for `0.12.1-slim`. cosign looks the tag up, then checks the signature of the digest it points to. To run exactly what you checked, run the image by that digest, as in `ghcr.io/devfrankduah/loupe@sha256:...`, since a tag can be moved and a digest can't.
 
 ### The SBOM
 
 `docker buildx imagetools inspect` reads attestations from the registry without pulling the image. This lists every package in the image with its version, loupe's dependencies and Debian's packages alike:
 
 ```
-docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.12.0 \
+docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.12.1 \
   --format "{{ range .SBOM.SPDX.packages }}{{ .name }}@{{ .versionInfo }}{{ println }}{{ end }}"
 ```
 
@@ -66,11 +66,11 @@ docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.12.0 \
 The provenance is at BuildKit's max level. It holds the Dockerfile, every build step, the digest of each image the build pulled and the commit it built from. This prints the commit:
 
 ```
-docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.12.0 \
+docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.12.1 \
   --format "{{ .Provenance.SLSA.runDetails.metadata.buildkit_metadata.vcs.revision }}"
 ```
 
-It should be the commit the release's tag names, which `git rev-list -n 1 v0.12.0` prints in a clone. `--format "{{ json .Provenance.SLSA }}"` prints all of it.
+It should be the commit the release's tag names, which `git rev-list -n 1 v0.12.1` prints in a clone. `--format "{{ json .Provenance.SLSA }}"` prints all of it.
 
 ## OpenSSF Scorecard
 
