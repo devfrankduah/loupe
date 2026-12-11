@@ -1,0 +1,62 @@
+# Every Tuesday, every check for what's newly known to be unsafe, then one verdict on them all: zizmor over the
+# workflows, gitleaks over every branch's history, pip-audit over every lock, gitleaks and Trivy over the latest
+# release's files and images, all from tests.yml, and CodeQL's analysis, from codeql.yml. The summary job fails when
+# any of them didn't pass, which fails the run, so GitHub emails whoever last changed this schedule, and the run's
+# summary names each check with its result. docs/security-review.md describes it.
+name: security
+
+on:
+  schedule:
+    - cron: "23 5 * * 2"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+# bash -eo pipefail, as in the other workflows, so a step fails when a command before a pipe does.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  checks:
+    name: zizmor, gitleaks, pip-audit and the latest release
+    permissions:
+      contents: read
+    uses: $/.github/workflows/tests.yml
+    with:
+      audit: true
+      weekly: true
+
+  codeql:
+    name: CodeQL
+    permissions:
+      contents: read
+      security-events: write # the analysis uploads its results to code scanning
+    uses: $/.github/workflows/codeql.yml
+
+  summary:
+    name: Weekly security verdict
+    if: always()
+    needs: [checks, codeql]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Name each check's result, and fail unless every one passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          {
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<< "$RESULTS"
+          } >> "$GITHUB_STEP_SUMMARY"
+          failed="$(jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")' <<< "$RESULTS")"
+          if [ -n "$failed" ]; then
+            echo "::error title=Weekly security checks failed::Not passed: $failed. The run's summary has each result."
+            exit 1
+          fi

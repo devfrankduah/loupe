@@ -1,18 +1,18 @@
 # Runs GitHub's CodeQL analysis of loupe's Python, the extension's and the renderer's JavaScript, and these workflows,
-# once a week and by hand, and uploads the results to the repository's code scanning alerts. It doesn't run on pushes
-# or pull requests, to keep Actions minutes down: one job analyzes all three languages. docs/verifying-releases.md
-# says where to find the results.
+# once a week, when security.yml calls it, and by hand, and uploads the results to the repository's code scanning
+# alerts. It doesn't run on pushes or pull requests, to keep Actions minutes down: one job analyzes all three
+# languages. docs/verifying-releases.md says where to find the results.
 name: CodeQL
 
 on:
-  schedule:
-    - cron: "41 6 * * 3"
+  workflow_call:
   workflow_dispatch:
 
 permissions: {}
 
+# Named outright: called from security.yml, github.workflow is that workflow's name.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: codeql-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

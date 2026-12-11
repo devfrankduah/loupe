@@ -5,6 +5,8 @@ zizmor checks these too, in CI. These keep each rule in place where zizmor's ver
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -50,12 +52,12 @@ def _triggers(text: str) -> set[str]:
 
 
 def test_every_workflow_grants_nothing_by_default_and_each_job_states_what_it_needs() -> None:
-    assert len(WORKFLOWS) == 5
+    assert len(WORKFLOWS) == 6
     for path in WORKFLOWS:
         text = path.read_text(encoding="utf-8")
         assert re.search(r"^permissions: \{\}$", text, re.MULTILINE), path.name
         for job, lines in _jobs(text).items():
-            assert "    permissions:" in lines, (path.name, job)
+            assert "    permissions:" in lines or "    permissions: {}" in lines, (path.name, job)
 
 
 def test_every_permission_to_write_says_why_on_its_line() -> None:
@@ -66,7 +68,8 @@ def test_every_permission_to_write_says_why_on_its_line() -> None:
 
 
 def test_no_workflow_runs_on_a_trigger_that_hands_a_fork_secrets_or_a_token_that_can_write() -> None:
-    allowed = {"push", "pull_request", "workflow_dispatch", "schedule", "release"}
+    # A workflow that calls one runs it in its own context, with its own token and secrets, never this repository's.
+    allowed = {"push", "pull_request", "workflow_dispatch", "schedule", "release", "workflow_call"}
     for path in WORKFLOWS:
         text = path.read_text(encoding="utf-8")
         assert _triggers(text) <= allowed, (path.name, _triggers(text))
@@ -197,16 +200,57 @@ def test_ci_scans_both_images_it_builds_and_fails_on_a_fixable_high_or_a_secret(
     assert job.index("--input loupe-full.tar") < job.index("Serve the test page from this job")
 
 
+SECURITY = ROOT / ".github" / "workflows" / "security.yml"
+
+
 def test_the_weekly_run_audits_the_release_and_skips_the_tests() -> None:
     text = TESTS.read_text(encoding="utf-8")
     jobs = _jobs(text)
-    assert re.search(r"^  schedule:\n    - cron: \"[^\"]+\"$", text, re.MULTILINE)
+    assert "schedule" not in _triggers(text) and "workflow_call" in _triggers(text)
+    call = text[text.index("  workflow_call:\n") : text.index("\npermissions:")]
+    for name in ("audit", "weekly"):
+        assert re.search(
+            rf"^      {name}:\n        description: .+\n        type: boolean\n        default: false$", call, re.M
+        )
     for job in ("pytest", "action", "docker"):
-        assert "    if: github.event_name != 'schedule'" in jobs[job], job
+        assert "    if: ${{ !inputs.weekly }}" in jobs[job], job
     for job in ("secrets", "pip-audit", "zizmor"):
         assert not [line for line in jobs[job] if line.startswith("    if:")], job
     audit = "\n".join(jobs["release-audit"])
-    assert "    if: github.event_name == 'schedule' || inputs.audit" in audit
+    assert "    if: inputs.audit" in audit
     assert "args: dir --redact --no-banner --exit-code 1 unpacked" in audit
     for image in ("slim", "full"):
         assert f"args: image --input loupe-{image}.tar {TRIVY_GATE}" in audit
+
+
+@pytest.mark.skipif(
+    shutil.which("bash") is None or shutil.which("jq") is None,
+    reason="the summary reads the results with jq, as runners do",
+)
+def test_every_weekly_check_runs_from_one_workflow_whose_summary_fails_unless_all_passed(tmp_path: Path) -> None:
+    text = SECURITY.read_text(encoding="utf-8")
+    assert _triggers(text) == {"schedule", "workflow_dispatch"}
+    assert re.search(r'^  schedule:\n    - cron: "\d+ \d+ \* \* \d"$', text, re.MULTILINE)
+    jobs = {job: "\n".join(lines) for job, lines in _jobs(text).items()}
+    assert set(jobs) == {"checks", "codeql", "summary"}
+    assert "    uses: $/.github/workflows/tests.yml\n    with:\n      audit: true\n      weekly: true" in jobs["checks"]
+    assert "    uses: $/.github/workflows/codeql.yml" in jobs["codeql"]
+    assert "    if: always()\n    needs: [checks, codeql]" in jobs["summary"]
+    # The summary's script, run on each result it can get: it passes only when both passed.
+    script = jobs["summary"].split("        run: |\n", 1)[1]
+    script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
+    for checks, codeql, passes in (
+        ("success", "success", True),
+        ("failure", "success", False),
+        ("success", "cancelled", False),
+        ("skipped", "success", False),
+    ):
+        summary = tmp_path / "summary.md"
+        results = json.dumps({"checks": {"result": checks}, "codeql": {"result": codeql}})
+        environment = {"PATH": os.environ["PATH"], "RESULTS": results, "GITHUB_STEP_SUMMARY": str(summary)}
+        ran = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=environment, capture_output=True, text=True)
+        assert (ran.returncode == 0) is passes, (checks, codeql, ran.stderr)
+        assert f"| checks | {checks} |" in summary.read_text(encoding="utf-8")
+        if not passes:
+            assert "::error title=Weekly security checks failed::Not passed: " in ran.stdout
+        summary.unlink()

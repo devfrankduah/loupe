@@ -152,8 +152,13 @@ def test_every_action_is_pinned_to_a_commit_with_its_release_in_a_comment() -> N
     for path in workflows:
         for line in path.read_text(encoding="utf-8").splitlines():
             match = re.match(r"^\s*(?:- )?uses: (\S+)(.*)$", line)
-            # $/ is this repository at the commit that's running, so it needs no pin.
-            if match is None or match.group(1) == "$/":
+            # $/ is this repository at the commit that's running, as is a workflow of its own that a job calls, so
+            # neither needs a pin.
+            if (
+                match is None
+                or match.group(1) == "$/"
+                or re.fullmatch(r"\$/\.github/workflows/[a-z]+\.yml", match.group(1))
+            ):
                 continue
             # owner/repository, then any folder the action is in, such as github/codeql-action/upload-sarif, at a commit,
             # or a container image at its digest.

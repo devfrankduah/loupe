@@ -1,5 +1,5 @@
-"""The CodeQL workflow: it runs weekly and by hand only, to keep Actions minutes down, analyzes the Python, the
-JavaScript and the workflows, and may write only code scanning alerts."""
+"""The CodeQL workflow: it runs when security.yml calls it each week and by hand only, to keep Actions minutes down,
+analyzes the Python, the JavaScript and the workflows, and may write only code scanning alerts."""
 
 from __future__ import annotations
 
@@ -14,13 +14,14 @@ def _text() -> str:
     return CODEQL.read_text(encoding="utf-8")
 
 
-def test_it_runs_weekly_and_by_hand_and_on_nothing_else() -> None:
+def test_it_runs_when_the_weekly_security_workflow_calls_it_and_by_hand_and_on_nothing_else() -> None:
     text = _text()
     triggers = text[text.index("\non:\n") : text.index("\npermissions:")]
-    assert re.findall(r"^  ([\w-]+):", triggers, re.MULTILINE) == ["schedule", "workflow_dispatch"]
-    assert len(re.findall(r'- cron: "\d+ \d+ \* \* \d"', triggers)) == 1
-    for trigger in ("push:", "pull_request", "workflow_run", "workflow_call", "release:"):
+    assert re.findall(r"^  ([\w-]+):", triggers, re.MULTILINE) == ["workflow_call", "workflow_dispatch"]
+    for trigger in ("push:", "pull_request", "workflow_run", "schedule:", "release:"):
         assert trigger not in text, trigger
+    security = (ROOT / ".github" / "workflows" / "security.yml").read_text(encoding="utf-8")
+    assert "    uses: $/.github/workflows/codeql.yml\n" in security
 
 
 def test_it_can_read_the_code_and_write_only_code_scanning_alerts() -> None:

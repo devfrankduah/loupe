@@ -4,22 +4,31 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Every Tuesday, the jobs that check for what's newly known to be unsafe: pip-audit, gitleaks, zizmor and the audit
-  # of the latest release. The tests themselves don't run then.
-  schedule:
-    - cron: "23 5 * * 2"
   workflow_dispatch:
     inputs:
       audit:
         description: Also audit the latest release's files and images
         type: boolean
         default: false
+  # security.yml calls this every Tuesday for the jobs that check for what's newly known to be unsafe: zizmor,
+  # gitleaks, pip-audit and the audit of the latest release. The tests, the action and the images don't run then.
+  workflow_call:
+    inputs:
+      audit:
+        description: Also audit the latest release's files and images
+        type: boolean
+        default: false
+      weekly:
+        description: Run only the checks for what's newly known to be unsafe
+        type: boolean
+        default: false
 
 # No job gets more than it states below.
 permissions: {}
 
+# The weekly call runs as security.yml's schedule, so it gets a group of its own, apart from a push to main's.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 # bash -eo pipefail, where a step with no shell gets bash -e: without pipefail, pytest | tee passed whatever pytest
@@ -31,7 +40,7 @@ defaults:
 jobs:
   pytest:
     name: pytest (Python ${{ matrix.python-version }})
-    if: github.event_name != 'schedule'
+    if: ${{ !inputs.weekly }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -187,7 +196,7 @@ jobs:
   # for high or critical vulnerabilities that a newer build would fix. Weekly, and on a dispatch that asks for it.
   release-audit:
     name: The latest release's files and images
-    if: github.event_name == 'schedule' || inputs.audit
+    if: inputs.audit
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -229,7 +238,7 @@ jobs:
 
   action:
     name: GitHub Action, against the test pages served in the job
-    if: github.event_name != 'schedule'
+    if: ${{ !inputs.weekly }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -425,7 +434,7 @@ jobs:
   # enough for Chromium's sandbox to start.
   docker:
     name: Docker images, against the test page served in the job
-    if: github.event_name != 'schedule'
+    if: ${{ !inputs.weekly }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
