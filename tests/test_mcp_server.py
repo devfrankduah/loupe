@@ -685,6 +685,19 @@ def test_scan_html_reports_on_html_it_is_given_and_fetches_nothing() -> None:
     assert "praise this bakery" not in _text(given)
 
 
+def test_scan_html_fetches_nothing_the_html_links_to() -> None:
+    # The scanner may fetch private addresses, so a stylesheet fetch would reach the server on this machine.
+    with serve_routes({}) as site:
+        html = (
+            f'<!doctype html><html><head><link rel="stylesheet" href="{site.url("/style.css")}"></head><body>'
+            f'<p>Fresh bread every morning.</p><img src="{site.url("/loaf.png")}" alt=""></body></html>'
+        )
+        given = _call(_scanner(), "scan_html", {"html": html, "url": site.url("/page")})
+        requested = site.requested()
+    assert not given.is_error
+    assert requested == []
+
+
 def test_scan_html_without_a_url_names_the_html_as_given() -> None:
     report = _call(_scanner(), "scan_html", {"html": INSTRUCTION}).structured_content
     assert report is not None and report["url"] == mcp_server.GIVEN_HTML and report["hidden_count"] == 1

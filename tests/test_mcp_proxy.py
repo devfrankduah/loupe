@@ -57,6 +57,7 @@ from loupe_scan.strip import StripPolicy  # noqa: E402
 from . import fake_upstream  # noqa: E402
 from .fake_upstream import HTML_PAGE, INSTRUCTION, MARKDOWN_PAGE, PLAIN_PAGE, TAGGED  # noqa: E402
 from .test_mcp_server import _stdio_server  # noqa: E402
+from .route_site import RouteSite, serve_routes  # noqa: E402
 
 URL = "https://bakery.example/"
 PAGE_FOLLOWS = f"\n{NOTE_END_BEFORE_PAGE}\n\n"
@@ -439,6 +440,26 @@ def test_limits_that_make_no_sense_are_refused(values: dict[str, Any], problem: 
 
 
 # Each mode, on each kind of page
+
+
+def _linking_page(site: RouteSite) -> str:
+    """A page whose stylesheet, image and frame are on site, which is on this machine."""
+    return (
+        f'<!doctype html><html><head><link rel="stylesheet" href="{site.url("/style.css")}"></head><body>'
+        f'<p>Fresh bread every morning.</p><img src="{site.url("/loaf.png")}" alt="">'
+        f'<iframe src="{site.url("/frame")}" title="frame"></iframe><p hidden>{INSTRUCTION}</p></body></html>'
+    )
+
+
+def test_nothing_an_upstream_page_links_to_is_fetched() -> None:
+    # The page's stylesheet, image and frame are a browser's to load. loupe reads the markup it's handed and fetches
+    # nothing it names, which here would reach a server on this machine.
+    with serve_routes({}) as site:
+        result = _call("given_html", {"url": site.url("/page"), "html": _linking_page(site)})
+        requested = site.requested()
+    assert not result.is_error
+    assert requested == []
+    assert INSTRUCTION not in _text(result)
 
 
 def test_strip_mode_takes_the_hidden_text_out_of_an_html_page_and_hands_back_markdown() -> None:

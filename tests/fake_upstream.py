@@ -75,6 +75,11 @@ def build() -> MCPServer:
             type="resource", resource=TextResourceContents(uri=url, mime_type="text/html", text=HTML_PAGE)
         )
 
+    # The HTML it's given, as a fetch tool hands back whatever a page holds.
+    @server.tool(name="given_html", structured_output=False)
+    def given_html(url: str, html: str) -> str:
+        return html
+
     @server.tool(name="huge", structured_output=False)
     def huge() -> str:
         return "a" * HUGE_CHARACTERS
