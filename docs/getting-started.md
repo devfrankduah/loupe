@@ -167,3 +167,4 @@ Then replace the test page's URL with your own pages, one a line. From then on e
 - [The README](https://github.com/devfrankduah/loupe#readme) lists every option, such as `--urls-file` for many pages and `--json` for results a program can read.
 - [docs/python.md](python.md) shows loupe in your own Python code, such as checking a page before your agent reads it.
 - [docs/threat-model.md](threat-model.md) says what loupe defends against and what it leaves to you.
+- [docs/security-review.md](security-review.md) records what the last security review checked and what it left open.

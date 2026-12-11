@@ -1,0 +1,59 @@
+# Security review, December 2026
+
+Before 0.12.0, the repository and loupe itself were reviewed for anything a page, a pull request or a dependency could use against the people who run loupe. The review ran on 10 and 11 December 2026, against the branch that became 0.12.0, and each fix it led to is in that release's [CHANGELOG](../CHANGELOG.md). This page records what was checked, with what, and what's still open, so the next review can start from it. [threat-model.md](threat-model.md) says what loupe defends against; [SECURITY.md](../SECURITY.md) says how to report a problem.
+
+Every guard a fix added was mutation tested: the guard was broken by hand, one change at a time, and a test had to fail. One change survived. It widened the rule that withholds markdown strip can't clean to HTML pages, where that rule can never fire, so it changed nothing a test could see.
+
+## The workflows
+
+[zizmor](https://github.com/zizmorcore/zizmor) 1.33.1 read every workflow and the composite action, and what it found was fixed. No workflow grants a permission by default now, each job asks for what it needs with the reason beside each permission to write, every checkout drops its credential, and the steps that test the action run it as `$/`, this repository at the commit that's running, where `./` would run whatever an earlier step left in the workspace. No workflow has a `pull_request_target` or `workflow_run` trigger, and none that a fork's pull request runs gets a secret or a token that can write. zizmor runs in CI on every push, from a lock checked by hash, and found nothing more. `tests/test_workflows.py` fails if any of these rules is broken.
+
+## Secrets
+
+[gitleaks](https://github.com/gitleaks/gitleaks), its image pinned by digest, read every commit on every branch, the files as checked out with `results/` and `datasets/`, the files attached to every GitHub release, and every file PyPI holds for loupe-scan. [Trivy](https://trivy.dev/) read the layers and the history of both published 0.11.0 images. Neither found a secret. CI now runs gitleaks over the history and the checkout on every push, and fails without printing what it found.
+
+## Dependencies and images
+
+pip-audit 2.10.1 read every lock and found no known vulnerability. Trivy found 21 high-severity issues with a fix available in each published 0.11.0 image: 16 in Debian packages, since the base image has security fixes only as of its last rebuild, and 5 in the copies of urllib3, msgpack and setuptools that pip carries. The images now take Debian's fixes when they're built and drop pip once loupe is installed, and Trivy found none in either image built from the branch. CI runs pip-audit over every lock, and Trivy over both images it builds, failing on a high or critical issue that has a fix. Each Tuesday it runs them again against the latest release, so an advisory published after a release shows up within a week.
+
+## Releases
+
+The release and image workflows run only when a GitHub release is published, never on a push, a pull request or a dispatch from a fork. A release can be published on a tag at any commit, though, and both workflows used to build whatever the tag pointed at. Each now checks that the commit is on `main` before it builds, and every job that publishes or signs waits for that check. PyPI trusts the release workflow through OpenID Connect, and no workflow uses a secret other than the run's own `GITHUB_TOKEN`, which `tests/test_workflows.py` checks.
+
+Some of this depends on settings only the repository's owner can change, which this review didn't. When it ran, `main` already refused force pushes and deletion, but no ruleset kept a release tag from being moved or deleted, the `pypi` environment needed no approval, and Dependabot security updates were off. [releasing.md](releasing.md#settings-that-protect-releases) gives the command for each.
+
+## Regular expressions
+
+Every regular expression in loupe, the extension and the harness was listed and checked for patterns that read a long run of one character again from each character in it, by reading each pattern and timing it on the input that would hurt it most, in Python or in Chromium and Firefox, wherever it runs. Patterns in all of them took time growing with the square of their input, among them the check for "you are" (21 seconds over 100,000 dots), strip's tidying of trailing spaces (18 seconds), a link's target (42 seconds over 50,000 links on a line) and a media query split on `and` (20 seconds). Each now reads its input once, and `tests/test_regex_worst_cases.py` times each on its worst input and checks it gives the answer the old pattern gave.
+
+## Reaching private addresses
+
+Each way loupe fetches was traced to the check that keeps it to public addresses: the command line, the Python API, `loupe mcp`, redirects, sitemap entries, stylesheets, the proxy that a rendered page's requests go through, and the Bright Data path. A host that a sitemap names and that resolves to a private address is refused, as is one that answers publicly and then privately. Nothing in an upstream tool's result, and nothing in the HTML given to `scan_html`, is ever fetched. One gap was found: Python counts an IPv6 address that carries a private IPv4 address as global, so NAT64's `64:ff9b::/96`, the IPv4-compatible and IPv4-translated forms, and site-local addresses got through. Each is now judged by the IPv4 address inside it. A fetch through a proxy that the environment names stays best effort, as the threat model says, since the proxy looks the name up again.
+
+## What loupe writes
+
+The HTML report's Content-Security-Policy now allows its stylesheet by hash, where it allowed any inline style, and a test checks in Chromium that a script, an image and a stylesheet written into a report as markup don't run, load or apply. The extension's popup already showed a page's markup as text, which a test checks, and its outlines on the page show only numbers. Outputs no longer follow a symbolic link at the path they're given, and a scan refuses two options that name one file. Fuzz tests, below, cover the CSV export, SARIF, the Markdown job summary and the terminal's text.
+
+## Resource limits
+
+A page whose script never yields held a rendered scan, and `loupe mcp` with it, for good: the browser stops answering every call Playwright makes, its request to stop the script included. Each render now runs in a process of its own, stopped with its browser after 300 seconds. The audit log grew without limit unless given a size, and now rotates at 100 MB by default, keeping five old logs. The upstream cache is bounded by size, every upstream call times out after 300 seconds, and compressed bodies were already checked against their expanded size. Chromium's launch flags were reviewed: it starts in its sandbox where the system allows one, says so where it can't, and gets no heap limit, since a page's ArrayBuffers sit outside the heap such a limit caps; the render deadline is what bounds a page.
+
+## Fuzzing
+
+Hypothesis now builds inputs for the settings file reader, the audit log reader, the way `loupe mcp --upstream` reads a tool's text, and every report loupe writes, as well as for the scan it already covered. Run long, these found:
+
+- the markdown an upstream tool returns was scanned as HTML with what looked like code taken out, so hidden HTML got past wrapped in seven kinds of fake code, and text that only looked like a tag could swallow the hidden element after it. Markdown is now read as a CommonMark reader with tables reads it, with markdown-it-py, and a fuzz test checks every hidden element that reader makes is among loupe's findings. 10 MB of crafted markdown took that reader 4 GB, so markdown over 2,000,000 characters is withheld.
+- strip couldn't find hidden text that the markdown spells one way and the page reads another, as with `&amp;`, and passed it on. Such markdown is now withheld.
+- strip counted a hidden text's places again for every finding with that text, so many copies of one word cost the square of their number.
+- a settings file that wasn't UTF-8 or nested thousands deep, and an audit log line nested past Python's stack, ended loupe with a traceback.
+- a URL with a backslash before a pipe broke out of its cell in GitHub's rendering of the job summary.
+- a stylesheet with `font: /` stopped its page's scan.
+
+`pytest tests/test_fuzz*.py --hypothesis-profile=fuzz` runs the long search.
+
+## Still open
+
+- A 10 MB page of nothing but tags took 37 seconds and 2 GB to scan. The 10 MB limit bounds it, and no memory cap does.
+- Markdown is read the way markdown-it-py reads it, as CommonMark with tables. A reader that parses it differently can make different HTML of it, and hidden text in HTML only that reader makes isn't found.
+- Chromium has no memory limit of its own. The render deadline bounds how long a page runs, not how much it holds.
+- The repository settings in [Releases](#releases) wait for the owner.
