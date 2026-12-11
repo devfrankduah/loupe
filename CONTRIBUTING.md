@@ -30,7 +30,7 @@ CI also measures how much of `loupe_scan` the tests run, with coverage.py, and f
 
 `ruff check` runs pyflakes and pycodestyle's error rules, the ones `pyproject.toml` names, and `ruff format` lays the code out, with lines up to 120 characters: run `ruff format .` before you commit. The commit that first formatted everything is listed in `.git-blame-ignore-revs`, which `git config blame.ignoreRevsFile .git-blame-ignore-revs` tells `git blame` to skip.
 
-`tests/test_fuzz.py` checks the HTML scan, the stylesheet check and strip against inputs Hypothesis builds, 150 of them a test, the same ones every run. `pytest tests/test_fuzz.py --hypothesis-profile=fuzz` searches 20,000 a test instead, picked afresh each time, and keeps any it finds failing in `.hypothesis/` to try first next time.
+`tests/test_fuzz.py` checks the HTML scan, the stylesheet check and strip against inputs Hypothesis builds, 150 of them a test, the same ones every run. `tests/test_fuzz_proxy.py` checks how `loupe mcp --upstream` reads a tool's text, judging markdown by what markdown-it-py makes of it, and `tests/test_fuzz_outputs.py` checks the settings file and audit log readers and the reports loupe writes. `pytest tests/test_fuzz*.py --hypothesis-profile=fuzz` searches 20,000 a test instead, picked afresh each time, and keeps any it finds failing in `.hypothesis/` to try first next time.
 
 The tests run on the local backend against fixtures served from 127.0.0.1 and never need a Bright Data token. `tests/conftest.py` removes `BRIGHTDATA_API_TOKEN` and `BRIGHTDATA_BROWSER_WSS` from every test's environment, so a token in your shell can't reach a test run, and it fails any test that tries to connect beyond this machine.
 
