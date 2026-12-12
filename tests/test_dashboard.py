@@ -23,7 +23,7 @@ from loupe_scan.dashboard import (
     render_dashboard,
 )
 
-BREAKOUT = "https://evil.example/</th><script>alert(1)</script>‮gpj.exe"
+BREAKOUT = "https://evil.example/</th><script>alert(1)</script>\u202egpj.exe"
 
 
 def _record(**fields: Any) -> str:
@@ -123,7 +123,7 @@ def test_text_from_the_log_is_shown_as_text_and_the_page_allows_no_script(tmp_pa
                 outcome="stripped", stripped=[{}]),
     )  # fmt: skip
     page = render_dashboard(gather([log]))
-    assert "<script" not in page and "<img" not in page and "‮" not in page
+    assert "<script" not in page and "<img" not in page and "\u202e" not in page
     assert "&lt;/th&gt;&lt;script&gt;alert(1)&lt;/script&gt;\\u202egpj.exe" in page
     assert "&lt;img src=x onerror=alert(1)&gt;" in page
     # The policy allows the page's own stylesheet, by its hash, and nothing else.
