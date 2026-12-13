@@ -45,7 +45,7 @@ uv pip compile pyproject.toml .github/action-requirements.in --extra render --co
 
 `tests/test_action.py` fails if either lock misses a dependency, pins one outside `pyproject.toml`'s range, has a package without a hash, or disagrees with the other.
 
-CI's test jobs and the release workflow install from locks pinned by hash too: `.github/test-requirements.txt` holds the test, render and mcp extras with the type checker, the linter and coverage, and `.github/release-requirements.txt` holds build, twine and the setuptools the release builds with. Compile them again the same way:
+CI's test jobs and the release workflow install from locks pinned by hash too: `.github/test-requirements.txt` holds the test, render and mcp extras with the type checker, the linter and coverage, and `.github/release-requirements.txt` holds build, twine, the setuptools the release builds with and cyclonedx-bom, which writes the package's SBOM. Compile them again the same way:
 
 ```
 uv pip compile pyproject.toml .github/test-requirements.in --extra test --extra render --extra mcp --generate-hashes --universal --python-version 3.10 -o .github/test-requirements.txt

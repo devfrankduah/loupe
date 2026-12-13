@@ -1,9 +1,9 @@
 # Publishes loupe-scan to PyPI when a GitHub release is published, and at no
 # other time. It uses PyPI's trusted publishing: PyPI trusts this workflow,
 # running in this repository's "pypi" environment, to upload the project, so
-# no token is stored anywhere. Once PyPI has the files, a last job signs each with Sigstore and attaches it and its
-# bundle to the GitHub release. docs/releasing.md has the one-time setup, and docs/verifying-releases.md says how to
-# check a published file's attestation and a release file's signature.
+# no token is stored anywhere. Once PyPI has the files, a last job signs each, and the package's CycloneDX SBOM, with
+# Sigstore and attaches it and its bundle to the GitHub release. docs/releasing.md has the one-time setup, and
+# docs/verifying-releases.md says how to check a published file's attestation and a release file's signature.
 name: Release
 
 on:
@@ -58,10 +58,23 @@ jobs:
           python -m pip install --require-hashes -r .github/release-requirements.txt
           bash .github/scripts/build_twice.sh dist
           python -m twine check --strict dist/*
+      # The CycloneDX SBOM of the wheel and the dependencies the Action's lock pins for it, outside dist/, since
+      # PyPI takes everything in dist/ and an SBOM isn't a distribution.
+      - name: Write the package's SBOM and check it
+        run: |
+          version="$(python -I -c 'import runpy; print(runpy.run_path("src/loupe_scan/_version.py")["__version__"])')"
+          mkdir sbom
+          bash .github/scripts/make_sbom.sh dist "sbom/loupe_scan-$version.cdx.json"
+          python -I .github/scripts/sbom.py check "sbom/loupe_scan-$version.cdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: distributions
           path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom/
           if-no-files-found: error
 
   publish:
@@ -104,16 +117,20 @@ jobs:
         with:
           name: distributions
           path: dist/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: sbom/
       # Writes FILE.sigstore.json beside each file and checks it against this workflow's identity at this tag. The
       # next step attaches them, so the action's own attaching is off.
       - uses: sigstore/gh-action-sigstore-python@790bc6befb9d733738f18d8f895854b453640ec9 # v3.5.0
         with:
-          inputs: ./dist/*.tar.gz ./dist/*.whl
+          inputs: ./dist/*.tar.gz ./dist/*.whl ./sbom/*.cdx.json
           verify: true
           verify-cert-identity: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
           verify-oidc-issuer: https://token.actions.githubusercontent.com
           release-signing-artifacts: false
-      - name: Attach the distributions and their Sigstore bundles to the release
+      - name: Attach the distributions, the SBOM and their Sigstore bundles to the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
@@ -124,6 +141,12 @@ jobs:
             echo "Expected an sdist and a wheel in dist/, found ${#files[@]} files."
             exit 1
           fi
+          sboms=(sbom/*.cdx.json)
+          if [ "${#sboms[@]}" -ne 1 ]; then
+            echo "Expected one SBOM in sbom/, found ${#sboms[@]}."
+            exit 1
+          fi
+          files+=("${sboms[@]}")
           bundles=()
           for file in "${files[@]}"; do
             if [ ! -s "$file.sigstore.json" ]; then

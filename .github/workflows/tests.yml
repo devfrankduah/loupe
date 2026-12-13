@@ -169,9 +169,10 @@ jobs:
           args: dir --redact --no-banner --exit-code 1 .
 
   # The sdist and wheel as the release workflow builds them, with build_twice.sh, which builds them again from another
-  # copy of the checkout and fails unless the two wheels are the same, byte for byte, then checks them as it does.
+  # copy of the checkout and fails unless the two wheels are the same, byte for byte, then checks them as it does,
+  # and writes and checks the package's SBOM as it does.
   distributions:
-    name: The distributions, built twice to the same wheel
+    name: The distributions, built twice to the same wheel, and the SBOM
     if: ${{ !inputs.weekly }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -190,6 +191,10 @@ jobs:
         run: |
           bash .github/scripts/build_twice.sh dist
           python -m twine check --strict dist/*
+      - name: Write the package's SBOM and check it
+        run: |
+          bash .github/scripts/make_sbom.sh dist "$RUNNER_TEMP/loupe-scan.cdx.json"
+          python -I .github/scripts/sbom.py check "$RUNNER_TEMP/loupe-scan.cdx.json"
 
   # pip-audit checks every package each lock pins against the published advisories, so a known vulnerability in a
   # dependency fails a pull request, and the weekly run catches one published after the lock last changed.

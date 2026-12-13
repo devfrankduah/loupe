@@ -34,6 +34,8 @@ cosign verify-blob loupe_scan-0.12.1-py3-none-any.whl \
 
 and the same for `loupe_scan-0.12.1.tar.gz`. Each prints `Verified OK`. A file with a single byte changed fails with `invalid signature when validating ASN.1 encoded signature`, and one signed by any other workflow or tag fails on the identity. Releases before 0.10.0 have no files attached.
 
+From 0.13.0 on, the release has the package's CycloneDX SBOM as well, `loupe_scan-VERSION.cdx.json`, signed the same way, so check it with the same command and its own bundle. It lists the wheel, as `pkg:pypi/loupe-scan@VERSION`, and each package the GitHub Action's lock, `.github/action-requirements.txt`, pins for it, at the version pinned, with what each depends on: what `pip install loupe-scan` held when the lock was compiled. `pip install` resolves the dependencies again for you, so yours may be newer. The extras aren't in it. The release workflow writes it with [`.github/scripts/make_sbom.sh`](../.github/scripts/make_sbom.sh) and fails unless it lists exactly those packages. It holds no time or serial number, so the same wheel and lock always give the same file, and CI writes and checks one on every run.
+
 ## Building the wheel yourself
 
 From 0.13.0 on, the wheel is reproducible. The release workflow builds it with `SOURCE_DATE_EPOCH` set to the tagged commit's time, so every file in it carries that time, then builds it again from another copy of the checkout and stops unless the two wheels are the same, byte for byte. CI does the same on every run, with [`.github/scripts/build_twice.sh`](../.github/scripts/build_twice.sh). So you can build a release's wheel from its tag, with the tools its lock pins, and get the file PyPI serves:

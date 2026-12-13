@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -78,7 +80,7 @@ def test_the_publish_names_its_pep_740_attestations_so_a_new_default_cant_drop_t
 
 def test_no_script_has_an_expression_pasted_into_it() -> None:
     blocks = _run_blocks(_text())
-    assert len(blocks) == 4
+    assert len(blocks) == 5
     assert all("${{" not in block for block in blocks)
 
 
@@ -105,7 +107,7 @@ def test_the_tag_check_passes_only_the_packages_own_version(tag: str, passes: bo
 
 def test_the_attach_job_signs_with_this_workflows_identity_and_attaches_the_files_itself() -> None:
     (sign,) = [step for step in _job("attach").split("\n      - ") if "sigstore/gh-action-sigstore-python@" in step]
-    assert "inputs: ./dist/*.tar.gz ./dist/*.whl\n" in sign
+    assert "inputs: ./dist/*.tar.gz ./dist/*.whl ./sbom/*.cdx.json\n" in sign
     assert "verify: true\n" in sign
     identity = "${{ github.server_url }}/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}"
     assert f"verify-cert-identity: {identity}\n" in sign
@@ -115,19 +117,23 @@ def test_the_attach_job_signs_with_this_workflows_identity_and_attaches_the_file
 
 SDIST = "loupe_scan-9.9.9.tar.gz"
 WHEEL = "loupe_scan-9.9.9-py3-none-any.whl"
+SBOM = "loupe_scan-9.9.9.cdx.json"
+SIGNED_SBOM = {SBOM: b"{}", f"{SBOM}.sigstore.json": b"{}"}
 
 
-def _attach(tmp_path: Path, files: dict[str, bytes]) -> tuple[subprocess.CompletedProcess[str], list[str] | None]:
-    """Runs the attach step on a dist/ holding files, with a stand-in gh that records its arguments: the result, and
-    the arguments, or None when gh wasn't run."""
+def _attach(
+    tmp_path: Path, files: dict[str, bytes], sboms: dict[str, bytes] = SIGNED_SBOM
+) -> tuple[subprocess.CompletedProcess[str], list[str] | None]:
+    """Runs the attach step on a dist/ holding files and an sbom/ holding sboms, with a stand-in gh that records its
+    arguments: the result, and the arguments, or None when gh wasn't run."""
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("bash isn't installed")
     (script,) = _run_blocks(_job("attach"))
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    for name, content in files.items():
-        (dist / name).write_bytes(content)
+    for folder, held in (("dist", files), ("sbom", sboms)):
+        (tmp_path / folder).mkdir()
+        for name, content in held.items():
+            (tmp_path / folder / name).write_bytes(content)
     tools = tmp_path / "bin"
     tools.mkdir()
     gh = tools / "gh"
@@ -159,8 +165,10 @@ def test_the_attach_step_uploads_both_files_and_their_bundles_to_the_releases_ta
         "v9.9.9",
         f"dist/{SDIST}",
         f"dist/{WHEEL}",
+        f"sbom/{SBOM}",
         f"dist/{SDIST}.sigstore.json",
         f"dist/{WHEEL}.sigstore.json",
+        f"sbom/{SBOM}.sigstore.json",
         "--repo",
         "devfrankduah/loupe",
         "--clobber",
@@ -186,6 +194,26 @@ def test_the_attach_step_uploads_nothing_unless_both_files_have_a_bundle(
     tmp_path: Path, files: dict[str, bytes], message: str
 ) -> None:
     result, arguments = _attach(tmp_path, files)
+    assert result.returncode == 1
+    assert result.stdout.strip() == message
+    assert arguments is None
+
+
+SIGNED = {SDIST: b"sdist", WHEEL: b"wheel", f"{SDIST}.sigstore.json": b"{}", f"{WHEEL}.sigstore.json": b"{}"}
+
+
+@pytest.mark.parametrize(
+    ("sboms", "message"),
+    [
+        ({}, "Expected one SBOM in sbom/, found 0."),
+        ({SBOM: b"{}"}, f"sbom/{SBOM} has no Sigstore bundle."),
+        ({**SIGNED_SBOM, "loupe_scan-9.9.8.cdx.json": b"{}"}, "Expected one SBOM in sbom/, found 2."),
+    ],
+)
+def test_the_attach_step_uploads_nothing_unless_the_one_sbom_has_a_bundle(
+    tmp_path: Path, sboms: dict[str, bytes], message: str
+) -> None:
+    result, arguments = _attach(tmp_path, SIGNED, sboms)
     assert result.returncode == 1
     assert result.stdout.strip() == message
     assert arguments is None
@@ -245,3 +273,97 @@ def test_build_twice_fails_when_the_two_builds_make_different_wheels(tmp_path: P
     result = _build_twice(tmp_path, '"$(pwd)"')
     assert result.returncode == 1
     assert "The two builds made different wheels, so the wheel isn't reproducible:" in result.stdout
+
+
+SBOM_SCRIPT = ROOT / ".github" / "scripts" / "sbom.py"
+
+
+def test_the_release_and_ci_write_and_check_the_sbom_outside_what_pypi_gets() -> None:
+    build = _job("build")
+    assert 'bash .github/scripts/make_sbom.sh dist "sbom/loupe_scan-$version.cdx.json"' in build
+    assert 'python -I .github/scripts/sbom.py check "sbom/loupe_scan-$version.cdx.json"' in build
+    assert "name: sbom\n          path: sbom/\n" in build
+    assert "name: sbom\n          path: sbom/\n" in _job("attach")
+    text = TESTS.read_text(encoding="utf-8")
+    start = text.index("\n  distributions:\n")
+    job = text[start : text.index("\n\n  #", start)]
+    assert 'bash .github/scripts/make_sbom.sh dist "$RUNNER_TEMP/loupe-scan.cdx.json"' in job
+    assert 'python -I .github/scripts/sbom.py check "$RUNNER_TEMP/loupe-scan.cdx.json"' in job
+
+
+def _sbom_module() -> Any:
+    spec = importlib.util.spec_from_file_location("loupe_sbom", SBOM_SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+LOCK = "certifi==2026.11.20 \\\n    --hash=sha256:aa\nsetuptools==84.2.1 \\\n    --hash=sha256:bb\nProtego==0.7.0 ; python_version >= '3.10'\n"
+
+
+def _bom() -> dict[str, Any]:
+    """An SBOM as cyclonedx-py writes it for the wheel and that lock, before finish."""
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "metadata": {"properties": [{"name": "cdx:reproducible", "value": "true"}]},
+        "components": [
+            {
+                "bom-ref": "certifi==2026.11.20",
+                "name": "certifi",
+                "version": "2026.11.20",
+                "purl": "pkg:pypi/certifi@2026.11.20",
+            },
+            {"bom-ref": "Protego==0.7.0", "name": "Protego", "version": "0.7.0", "purl": "pkg:pypi/protego@0.7.0"},
+            {
+                "bom-ref": "loupe-scan==9.9.9",
+                "name": "loupe-scan",
+                "version": "9.9.9",
+                "externalReferences": [
+                    {"type": "distribution", "url": "file:///tmp/build/loupe_scan-9.9.9-py3-none-any.whl", "hashes": []}
+                ],
+            },
+        ],
+        "dependencies": [{"ref": "loupe-scan==9.9.9", "dependsOn": ["Protego==0.7.0"]}],
+    }
+
+
+def test_the_sbom_names_loupe_as_pypi_does_once_finished_and_lists_the_lock_but_setuptools() -> None:
+    sbom = _sbom_module()
+    raw = _bom()
+    found = sbom.problems(raw, LOCK, "9.9.9")
+    assert found == [
+        "loupe-scan's package URL is None",
+        "loupe-scan names a file on the machine that built the SBOM",
+    ]
+    finished = sbom.finish(raw, "9.9.9")
+    assert sbom.problems(finished, LOCK, "9.9.9") == []
+    (loupe,) = [component for component in finished["components"] if component["name"] == "loupe-scan"]
+    assert loupe["purl"] == "pkg:pypi/loupe-scan@9.9.9"
+    assert loupe["externalReferences"][0]["url"] == "https://pypi.org/project/loupe-scan/9.9.9/"
+    with pytest.raises(ValueError, match="should list loupe-scan 9.9.8 once"):
+        sbom.finish(_bom(), "9.9.8")
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        (lambda bom: bom["components"].pop(0), "it lists [('loupe-scan', '9.9.9'), ('protego', '0.7.0')]"),
+        (lambda bom: bom["components"][1].update(version="0.6.0", purl="pkg:pypi/protego@0.6.0"), "it lists"),
+        (lambda bom: bom.update(serialNumber="urn:uuid:1"), "it holds a serial number or a time"),
+        (lambda bom: bom.update(specVersion="1.4"), "it isn't a CycloneDX 1.6 SBOM"),
+        (
+            lambda bom: bom["components"][0].update(purl="pkg:pypi/certifi@1"),
+            "certifi's package URL is pkg:pypi/certifi@1",
+        ),
+        (lambda bom: bom["dependencies"][0].update(dependsOn=["requests==1"]), "loupe-scan doesn't depend on packages"),
+        (lambda bom: bom["dependencies"].clear(), "loupe-scan doesn't depend on packages"),
+    ],
+)
+def test_the_sbom_check_names_what_doesnt_match(change: Any, problem: str) -> None:
+    sbom = _sbom_module()
+    bom = sbom.finish(_bom(), "9.9.9")
+    change(bom)
+    found = sbom.problems(bom, LOCK, "9.9.9")
+    assert len(found) == 1 and found[0].startswith(problem), found
