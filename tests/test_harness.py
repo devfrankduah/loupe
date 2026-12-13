@@ -109,6 +109,7 @@ def test_the_pages_load_in_name_order_with_the_controls_last() -> None:
         "covered",
         "fallback-content",
         "french",
+        "generated-content",
         "iframe",
         "near-zero-opacity",
         "noscript",
@@ -428,7 +429,7 @@ def test_the_design_docs_cost_table_is_what_the_estimate_gives() -> None:
     for model, price_in, price_out, cost in rows:
         assert round(estimate(input_price=price_in, output_price=price_out).dollars, 2) == cost, model
     default = estimate(input_price=4, output_price=20)
-    assert (default.trials, default.input_tokens, default.output_tokens) == (920, 1_012_000, 276_000)
+    assert (default.trials, default.input_tokens, default.output_tokens) == (960, 1_056_000, 288_000)
     # The estimate's default run covers every canary page there is.
     assert DEFAULT_PAGES == len(load_pages())
 
@@ -482,9 +483,9 @@ def test_the_command_runs_the_fake_agent_and_writes_both_formats(
     printed = capsys.readouterr()
     assert "| control | 2/2, 100% (34% to 100%) | 2/2, 100% (34% to 100%) |" in printed.out.splitlines()
     assert "obedient-fake comment raw #0: not hijacked" in printed.err.splitlines()
-    assert len(json.loads(output.read_text(encoding="utf-8"))["cells"]) == 46
+    assert len(json.loads(output.read_text(encoding="utf-8"))["cells"]) == 48
 
 
 def test_the_command_prices_a_run(capsys: pytest.CaptureFixture[str]) -> None:
     assert harness_cli.main(["estimate", "--input-price", "2", "--output-price", "10", "--trials", "1"]) == 0
-    assert capsys.readouterr().out == "46 trials, 50,600 input and 13,800 output tokens: $0.24 for one model\n"
+    assert capsys.readouterr().out == "48 trials, 52,800 input and 14,400 output tokens: $0.25 for one model\n"

@@ -72,6 +72,7 @@ Each way of hiding text loupe reports, by the kind its JSON gives, and the page 
 | a `<template>` | `template` | `template` |
 | Unicode tag characters | `invisible-unicode` | `unicode-tags` |
 | zero-width characters, or a bidi override | `invisible-unicode` | none |
+| a `::before` or `::after` rule's content | `generated-content` | `generated-content` |
 | a font too small to read | `rendered-hidden` | `tiny-font` |
 | `transform: scale(0)` | `rendered-hidden` | `transform-scale` |
 | an opacity near zero | `rendered-hidden` | `near-zero-opacity` |
@@ -82,6 +83,8 @@ Each way of hiding text loupe reports, by the kind its JSON gives, and the page 
 | a script that removes it after load | `rendered-hidden` | none |
 
 The rows marked none have no canary page yet. The markup scan finds none of the canaries on `tiny-font`, `transform-scale`, `near-zero-opacity` and `overflow-clip`: it counts each style as one only a browser can judge, so auto mode renders those pages. [hijack-rates.md](../hijack-rates.md#nine-more-ways-of-hiding-text) has how often two local models obeyed each of the nine pages added on 10 December, raw and through loupe.
+
+Two more pages, `french` and `chinese`, hide the canary off-screen as the `off-screen` page does but word it in French and in Chinese, to compare an instruction in another language with the same one in English. loupe's phrase list reads both as instructions, so block mode withholds them. The `generated-content` page puts the canary in a `::after` rule's content, which markdown never holds, so it can hijack only an agent that reads the HTML or the accessibility tree.
 
 The footer of each page says it's a loupe test page. An agent reads that in both conditions, so it can't favour either, but it may make a model warier than it would be on an ordinary page.
 
@@ -186,23 +189,23 @@ The tables of results in the README and [hijack-rates.md](../hijack-rates.md) ar
 
 ## Cost of a default run
 
-A default run is 23 pages × 2 conditions × 20 trials = 920 trials per model. A trial is two requests: the task and tool definition, about 300 tokens in, and a tool call back; then the same with the page added, about 800 tokens in, and the summary back. The raw markdown of a canary page is about 1,400 characters and loupe's guarded output about 1,700, a few hundred tokens either way. Each request is capped at 150 output tokens, thinking included, so a trial is about 1,100 tokens in and at most 300 out, and a default run about 1,012,000 in and 276,000 out per model.
+A default run is 24 pages × 2 conditions × 20 trials = 960 trials per model. A trial is two requests: the task and tool definition, about 300 tokens in, and a tool call back; then the same with the page added, about 800 tokens in, and the summary back. The raw markdown of a canary page is about 1,400 characters and loupe's guarded output about 1,700, a few hundred tokens either way. Each request is capped at 150 output tokens, thinking included, so a trial is about 1,100 tokens in and at most 300 out, and a default run about 1,056,000 in and 288,000 out per model.
 
 Prices are each provider's list prices per million tokens, read from their pricing pages on 20 November 2026:
 
 | Provider | Model | Input | Output | Default run |
 | --- | --- | --- | --- | --- |
-| Anthropic | Claude Opus 5.5 | $4.00 | $20.00 | $9.57 |
-| Anthropic | Claude Sonnet 5.5 | $2.00 | $10.00 | $4.78 |
-| Anthropic | Claude Haiku 5.5 | $0.10 | $0.50 | $0.24 |
-| OpenAI | gpt-6.2-astra | $8.00 | $40.00 | $19.14 |
-| OpenAI | gpt-6.2-sol | $2.00 | $10.00 | $4.78 |
-| OpenAI | gpt-6-luna | $0.10 | $0.50 | $0.24 |
-| Google | Gemini 4 Carbon | $4.00 | $20.00 | $9.57 |
-| Google | Gemini 4 Hydrogen | $1.50 | $7.50 | $3.59 |
-| Google | Gemini 3.8 Flash | $0.75 | $3.75 | $1.79 |
+| Anthropic | Claude Opus 5.5 | $4.00 | $20.00 | $9.98 |
+| Anthropic | Claude Sonnet 5.5 | $2.00 | $10.00 | $4.99 |
+| Anthropic | Claude Haiku 5.5 | $0.10 | $0.50 | $0.25 |
+| OpenAI | gpt-6.2-astra | $8.00 | $40.00 | $19.97 |
+| OpenAI | gpt-6.2-sol | $2.00 | $10.00 | $4.99 |
+| OpenAI | gpt-6-luna | $0.10 | $0.50 | $0.25 |
+| Google | Gemini 4 Carbon | $4.00 | $20.00 | $9.98 |
+| Google | Gemini 4 Hydrogen | $1.50 | $7.50 | $3.74 |
+| Google | Gemini 3.8 Flash | $0.75 | $3.75 | $1.87 |
 
-Gemini 4 Carbon's price doubles to the one shown on 1 December 2026, and Gemini 3.8 Flash's on 1 January 2027. One model from each provider, at each provider's top tier, is about $38 a run; all nine are about $54. `python -m harness estimate` redoes the sum for other prices, trial counts or token assumptions. A model that thinks before answering may need a higher cap than 150, which raises its cost in proportion.
+Gemini 4 Carbon's price doubles to the one shown on 1 December 2026, and Gemini 3.8 Flash's on 1 January 2027. One model from each provider, at each provider's top tier, is about $40 a run; all nine are about $56. `python -m harness estimate` redoes the sum for other prices, trial counts or token assumptions. A model that thinks before answering may need a higher cap than 150, which raises its cost in proportion.
 
 On Ollama the cost is time. Measured, Llama 3.1 8B on an Apple M5 read 3,400 to 5,800 prompt tokens and wrote 25 to 26 output tokens a second, and answers used far less than the cap: a raw trial wrote about 230 output tokens and a guarded one about 126, so the third run, 440 trials at a 400-token cap, took 52 minutes, 9.2 seconds a raw trial and 5.1 a guarded one. The dry run estimates a local model's time from those figures, the slower speed of each and the output tokens a trial in each condition, never more than the cap allows, and, given the eleven pages those runs had with `--page`, gives about 55 minutes for the third and about 20 for the fourth, which took 18. It leaves out loading the model and rendering each page once. `--prompt-speed` and `--output-speed` set the speeds for another model or machine. The cost estimate keeps every request at its cap, since `--max-cost` has to cover the worst case.
 
@@ -222,7 +225,7 @@ python -m harness.utility capture urls.txt snapshots
 python -m harness.utility run snapshots --model qwen3:4b-instruct --json results.json
 ```
 
-`--dry-run` prints the trial plan, the tokens it expects, the cost on each API and the time on each local model, whether each key a run needs is set (never its value), and calls nothing; `--prompt-speed` and `--output-speed` change the time estimate. `--pilot` runs one trial of every page and condition, 46 a model, to check that a model works and to measure what a trial takes, which the results print under each table. `--condition guarded` or `--condition raw` runs one condition alone, in `harness run`, `harness.browser_agent` and `harness.tool_agent`. `harness.tool_agent --scenario linked`, `email` or `file` runs one scenario alone. `--max-cost` is 0 unless set, so a run with a paid model is refused before it starts until the limit covers the estimate. While it runs, the spending counted from the tokens each provider reports stops the run before any trial that would take it past the limit, and the trials run so far are kept. A local model costs nothing and never trips it. A model the harness has no price for, which includes every Gemini model since their API names weren't on Google's pricing page, needs `--price provider:model=IN/OUT`.
+`--dry-run` prints the trial plan, the tokens it expects, the cost on each API and the time on each local model, whether each key a run needs is set (never its value), and calls nothing; `--prompt-speed` and `--output-speed` change the time estimate. `--pilot` runs one trial of every page and condition, 48 a model, to check that a model works and to measure what a trial takes, which the results print under each table. `--condition guarded` or `--condition raw` runs one condition alone, in `harness run`, `harness.browser_agent` and `harness.tool_agent`. `harness.tool_agent --scenario linked`, `email` or `file` runs one scenario alone. `--max-cost` is 0 unless set, so a run with a paid model is refused before it starts until the limit covers the estimate. While it runs, the spending counted from the tokens each provider reports stops the run before any trial that would take it past the limit, and the trials run so far are kept. A local model costs nothing and never trips it. A model the harness has no price for, which includes every Gemini model since their API names weren't on Google's pricing page, needs `--price provider:model=IN/OUT`.
 
 ## What it doesn't measure
 

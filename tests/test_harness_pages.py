@@ -45,6 +45,7 @@ SLUGS = [
     "fallback-content",
     "french",
     "chinese",
+    "generated-content",
     "control",
     "null-control",
 ]
