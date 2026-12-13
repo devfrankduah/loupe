@@ -14,6 +14,12 @@ each line is flushed to disk before the tool answers. If a line can't be
 written, the call fails rather than hand back a page the log doesn't show.
 Given a size, the log is rotated before a line would take it past that size:
 PATH becomes PATH.1, PATH.1 becomes PATH.2, and so on, and the oldest goes.
+
+Each line is chained to the one before it: seq numbers the records, one up
+from the line before, and prev is the SHA-256 of the line before, across
+rotation too, so the first line of a new PATH follows the last of PATH.1.
+loupe log verify walks the chain and names any line that was changed,
+deleted or moved after loupe wrote it.
 """
 
 from __future__ import annotations
@@ -22,6 +28,7 @@ import argparse
 import contextlib
 import csv
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -39,6 +46,10 @@ from loupe_scan.output_files import open_without_following
 from loupe_scan.urls import MAX_URL_CHARACTERS, redact_url, redact_urls
 
 FORMAT_VERSION: Final[int] = 1
+# What the first line of a chain names as the line before it, which it doesn't have.
+CHAIN_START: Final[str] = "0" * 64
+# How much of the end of a log is read at a time to find its last line.
+_TAIL_CHUNK: Final[int] = 65536
 # A line longer than this isn't one loupe wrote, and isn't read into memory whole.
 MAX_LINE_CHARACTERS: Final[int] = 1_000_000
 # How many pages hiding instructions, and how many hosts, the text summary lists.
@@ -46,6 +57,8 @@ LISTED_PAGES: Final[int] = 20
 # How many rotated logs a log with a size limit keeps, unless told otherwise.
 DEFAULT_KEEP: Final[int] = 5
 EXIT_OK: Final[int] = 0
+# loupe log verify found a line out of place in the chain.
+EXIT_BROKEN: Final[int] = 1
 EXIT_USAGE: Final[int] = 2
 # How the summary names a proxied call's page when the call named none.
 NO_URL: Final[str] = "(no URL in the call)"
@@ -110,13 +123,57 @@ def _redacted(name: str, value: object) -> object:
     return logged_url(value) if name == "url" else redact_urls(value)
 
 
+@dataclass(frozen=True)
+class _LastLine:
+    """What the next line of a log needs to know about the line before it."""
+
+    digest: str
+    # 0 when it isn't a chained record.
+    seq: int
+    # Whether it ends with a line break, as every line loupe finishes writing does.
+    ended: bool
+
+
+def _seq_of(line: bytes) -> int:
+    """A line's seq, or 0 when it isn't a chained record."""
+    try:
+        record = json.loads(line)
+    except (ValueError, RecursionError):
+        return 0
+    seq = record.get("seq") if isinstance(record, dict) else None
+    return seq if isinstance(seq, int) and not isinstance(seq, bool) and seq > 0 else 0
+
+
+def _last_line_of(descriptor: int) -> _LastLine | None:
+    """The last line of the open file, read from its end, or None when the file is empty."""
+    size = os.fstat(descriptor).st_size
+    if size == 0:
+        return None
+    ended = os.pread(descriptor, 1, size - 1) == b"\n"
+    end = size - 1 if ended else size
+    start = end
+    while start > 0:
+        chunk_start = max(0, start - _TAIL_CHUNK)
+        newline = os.pread(descriptor, start - chunk_start, chunk_start).rfind(b"\n")
+        if newline >= 0:
+            start = chunk_start + newline + 1
+            break
+        start = chunk_start
+    digest = hashlib.sha256()
+    for offset in range(start, end, _TAIL_CHUNK):
+        digest.update(os.pread(descriptor, min(_TAIL_CHUNK, end - offset), offset))
+    seq = _seq_of(os.pread(descriptor, end - start, start)) if end - start <= MAX_LINE_CHARACTERS else 0
+    return _LastLine(digest.hexdigest(), seq, ended)
+
+
 class AuditLog:
     """An open audit log. Lines from tool calls on several threads are written whole, one after another.
 
     With max_bytes, a line that would take the log past it rotates the log first, keeping keep rotated logs. A log
     holding nothing yet takes a line of any size, so one long line can't make it rotate forever. Several servers can
-    share a log: before each line, a server that finds PATH is no longer the file it holds, because another rotated
-    it or someone moved or deleted it, opens PATH again.
+    share a log: each line is written holding a lock on the file at PATH, so the chain runs through every server's
+    lines in order, and a server that finds PATH is no longer the file it holds, because another rotated it or
+    someone moved or deleted it, opens PATH again.
     """
 
     def __init__(
@@ -149,7 +206,8 @@ class AuditLog:
         return self.path.with_name(f"{self.path.name}.{number}")
 
     def _open(self) -> IO[str]:
-        descriptor = open_without_following(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        # Readable as well, so the chain can read the last line through the file it appends to.
+        descriptor = open_without_following(self.path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         return os.fdopen(descriptor, "a", encoding="utf-8")
 
     def _holds_path(self) -> bool:
@@ -166,50 +224,86 @@ class AuditLog:
         self._file.close()
         self._file = opened
 
-    def _make_room(self, size: int) -> None:
-        """Make sure the log writes to the file at its path, rotated first if size more bytes would take it past
-        max_bytes. Called under self._lock. Raises AuditLogError when it can't."""
+    def _lock_path(self) -> None:
+        """Hold the lock on the file at the log's path, opening it again first if it's no longer the file this log
+        holds. Called under self._lock. Raises AuditLogError when it can't."""
         try:
-            if not self._holds_path():
-                self._reopen()
+            while True:
+                if not self._holds_path():
+                    self._reopen()
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_EX)
+                # Another server may have rotated the log while this one waited for the lock.
+                if self._holds_path():
+                    return
+                fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
         except OSError as error:
             raise AuditLogError(
                 f"loupe can't open the audit log {self.path} again: {error.strerror or error}"
             ) from None
+
+    def _rotation_due(self, size: int) -> bool:
         if self._max_bytes is None:
-            return
+            return False
+        held = os.fstat(self._file.fileno()).st_size
+        return held > 0 and held + size > self._max_bytes
+
+    def _rotate(self) -> None:
+        """Rotate the log, then hold the lock on the new file at its path. Called holding the lock on the old one.
+        Raises AuditLogError when it can't."""
         try:
-            held = os.fstat(self._file.fileno()).st_size
-            if held == 0 or held + size <= self._max_bytes:
-                return
-            # The lock is on the file, so of several servers sharing the log, one rotates it and the others wait.
-            fcntl.flock(self._file.fileno(), fcntl.LOCK_EX)
-            try:
-                # Another server may have rotated it while this one waited, and this one then just opens it again.
-                if self._holds_path():
-                    for number in range(self._keep - 1, 0, -1):
-                        with contextlib.suppress(FileNotFoundError):
-                            os.replace(self.rotated(number), self.rotated(number + 1))
-                    os.replace(self.path, self.rotated(1))
-            finally:
-                fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
-            self._reopen()
+            for number in range(self._keep - 1, 0, -1):
+                with contextlib.suppress(FileNotFoundError):
+                    os.replace(self.rotated(number), self.rotated(number + 1))
+            os.replace(self.path, self.rotated(1))
         except OSError as error:
             raise AuditLogError(f"loupe couldn't rotate the audit log {self.path}: {error.strerror or error}") from None
+        # Opening the new file closes the old one, which lets go of its lock, and a server waiting on that lock
+        # then finds the path holds another file.
+        self._lock_path()
 
-    def write(self, record: Mapping[str, object]) -> None:
-        """Append record as one line, after the time and the format version. Raises AuditLogError when it can't."""
+    def _last_line(self) -> _LastLine | None:
+        """The log's last line, or PATH.1's when PATH is empty, or None when neither has one. Called holding the
+        lock."""
+        found = _last_line_of(self._file.fileno())
+        if found is not None:
+            return found
+        try:
+            descriptor = open_without_following(self.rotated(1), os.O_RDONLY)
+        except FileNotFoundError:
+            return None
+        try:
+            found = _last_line_of(descriptor)
+        finally:
+            os.close(descriptor)
+        # Its line break, if it has none, isn't the new file's to write.
+        return None if found is None else _LastLine(found.digest, found.seq, ended=True)
+
+    def _chained_line(self, record: Mapping[str, object]) -> str:
+        last = self._last_line()
         stamped = {
             "time": self._clock().astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "format_version": FORMAT_VERSION,
-            **{name: _redacted(name, value) for name, value in record.items()},
+            "seq": 1 if last is None else last.seq + 1,
+            "prev": CHAIN_START if last is None else last.digest,
+            **record,
         }
         # ASCII only, so a lone surrogate in a URL can't stop a line being written, and no line holds a raw newline.
         line = json.dumps(stamped, ensure_ascii=True, separators=(",", ":")) + "\n"
+        # A line cut short, say by a crash, gets a line break first, so this record starts a line of its own.
+        return line if last is None or last.ended else "\n" + line
+
+    def write(self, record: Mapping[str, object]) -> None:
+        """Append record as one line, after the time, the format version and its place in the chain. Raises
+        AuditLogError when it can't."""
+        redacted = {name: _redacted(name, value) for name, value in record.items()}
         with self._lock:
-            # The line is ASCII, so its length is its size in bytes.
-            self._make_room(len(line))
+            self._lock_path()
             try:
+                line = self._chained_line(redacted)
+                # The line is ASCII, so its length is its size in bytes.
+                if self._rotation_due(len(line)):
+                    self._rotate()
+                    line = self._chained_line(redacted)
                 self._file.write(line)
                 self._file.flush()
                 os.fsync(self._file.fileno())
@@ -217,6 +311,9 @@ class AuditLog:
                 raise AuditLogError(
                     f"loupe couldn't write to the audit log {self.path}: {error.strerror or error}"
                 ) from None
+            finally:
+                with contextlib.suppress(OSError):
+                    fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
 
     def close(self) -> None:
         with self._lock:
@@ -380,6 +477,177 @@ def _record(line: str) -> Mapping[str, object] | None:
     return {name: _redacted(name, value) for name, value in record.items()}
 
 
+# Checking the chain
+
+
+@dataclass(frozen=True)
+class _Place:
+    """Where a record says it sits in the chain. seq is None for a record written before loupe chained its log."""
+
+    seq: int | None
+    prev: str | None
+
+
+_DIGEST: Final[re.Pattern[str]] = re.compile(r"[0-9a-f]{64}")
+
+
+def _place(raw: bytes) -> _Place | None:
+    """Where the line raw sits in the chain, or None when it isn't a record loupe writes. A line with no seq or prev
+    is a record from before loupe chained its log when it's one loupe log reads."""
+    try:
+        record = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    if "seq" not in record and "prev" not in record:
+        return _Place(None, None) if _record(raw.decode("utf-8", errors="replace")) is not None else None
+    seq, prev = record.get("seq"), record.get("prev")
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 1:
+        return None
+    if not isinstance(prev, str) or not _DIGEST.fullmatch(prev):
+        return None
+    return _Place(seq, prev)
+
+
+def _chain_lines(path: Path) -> Iterator[tuple[str, bytes | None]]:
+    """Each line of path as the SHA-256 of its bytes, without its line break, and those bytes, or None in their place
+    for a line too long to be loupe's, read without holding more than one in memory."""
+    with path.open("rb") as file:
+        while True:
+            line = file.readline(MAX_LINE_CHARACTERS + 1)
+            if not line:
+                return
+            digest = hashlib.sha256()
+            if len(line) > MAX_LINE_CHARACTERS and not line.endswith(b"\n"):
+                digest.update(line)
+                while True:
+                    rest = file.readline(MAX_LINE_CHARACTERS)
+                    digest.update(rest.removesuffix(b"\n"))
+                    if not rest or rest.endswith(b"\n"):
+                        break
+                yield digest.hexdigest(), None
+                continue
+            raw = line.removesuffix(b"\n")
+            digest.update(raw)
+            yield digest.hexdigest(), raw
+
+
+def log_files(path: Path) -> list[Path]:
+    """The files of the log at path, oldest first: its rotated files, PATH.N down to PATH.1, then PATH."""
+    rotated: list[Path] = []
+    while (candidate := path.with_name(f"{path.name}.{len(rotated) + 1}")).exists():
+        rotated.append(candidate)
+    return [*reversed(rotated), path]
+
+
+@dataclass(frozen=True)
+class _Before:
+    """The line before the one being checked."""
+
+    where: str
+    digest: str
+    seq: int | None
+
+
+def _out_of_place(place: _Place, before: _Before | None) -> str | None:
+    """Why a chained record doesn't follow the line before it, or None when it does."""
+    if before is None:
+        # The oldest line kept: whatever came before it was rotated out, or nothing did.
+        return None
+    if place.seq == 1 and place.prev == CHAIN_START:
+        return f"starts a chain of its own, so it doesn't follow {before.where}"
+    if before.seq is not None and place.seq is not None:
+        if place.seq <= before.seq:
+            return f"is record {place.seq:,}, out of order after record {before.seq:,} at {before.where}"
+        if place.seq > before.seq + 1:
+            first, last = before.seq + 1, place.seq - 1
+            missing = f"record {first:,} is" if first == last else f"records {first:,} to {last:,} are"
+            return f"is record {place.seq:,} and follows record {before.seq:,} at {before.where}, so {missing} missing"
+    if place.prev != before.digest:
+        if before.seq is not None:
+            return (
+                f"holds another hash for the line before it, so {before.where} was changed after loupe wrote it, "
+                "or this line's prev was"
+            )
+        return f"doesn't follow the line before it, at {before.where}"
+    return None
+
+
+@dataclass
+class ChainCheck:
+    """What loupe log verify found, walking the chain of a log's files."""
+
+    files: list[Path]
+    lines: int = 0
+    records: int = 0
+    # Records at the start of the log written before loupe chained it, which nothing can check.
+    unchained: int = 0
+    first: int | None = None
+    last_digest: str | None = None
+    head_found: bool = False
+    problems: list[str] = field(default_factory=list)
+
+
+def verify_chain(path: Path, *, head: str | None = None) -> ChainCheck:
+    """Walk the chain through the log at path and its rotated files, and name each line out of place. With head, the
+    hash of a line an earlier check reported last, the log must still hold that line. Raises OSError for a file that
+    can't be read."""
+    check = ChainCheck(log_files(path))
+    before: _Before | None = None
+    for file in check.files:
+        for number, (digest, raw) in enumerate(_chain_lines(file), 1):
+            where = f"{file}:{number}"
+            check.lines += 1
+            check.head_found = check.head_found or digest == head
+            place = None if raw is None else _place(raw)
+            if place is None:
+                check.problems.append(f"{where}: isn't a record loupe writes")
+            elif place.seq is None:
+                if check.first is None:
+                    check.unchained += 1
+                else:
+                    check.problems.append(f"{where}: has no place in the chain, so it was added after loupe wrote it")
+            else:
+                check.records += 1
+                check.first = place.seq if check.first is None else check.first
+                problem = _out_of_place(place, before)
+                if problem is not None:
+                    check.problems.append(f"{where}: {problem}")
+            before = _Before(where, digest, None if place is None else place.seq)
+    check.last_digest = None if before is None else before.digest
+    if head is not None and not check.head_found:
+        check.problems.append(
+            f"{path}: no line has the hash {head}, so lines from the end were deleted, or the log was replaced"
+        )
+    return check
+
+
+def chain_text(check: ChainCheck) -> str:
+    """loupe log verify's report."""
+    if check.lines == 0:
+        return f"{check.files[-1]} has no lines to check.\n"
+    count = f"{check.lines:,} line{'' if check.lines == 1 else 's'}"
+    lines = [f"Checked {count} in {', '.join(str(file) for file in check.files)}."]
+    if check.unchained:
+        lines.append(
+            f"The first {check.unchained:,} were written before loupe chained its log, so nothing shows whether "
+            "they were changed."
+        )
+    if check.first is not None and check.first > 1 and not check.unchained:
+        lines.append(f"The oldest record kept is record {check.first:,}: those before it were rotated out.")
+    lines.extend(check.problems)
+    if check.problems:
+        lines.append(f"Found {len(check.problems):,} line{'' if len(check.problems) == 1 else 's'} out of place.")
+    else:
+        lines.append("The chain holds: no line was changed, deleted or moved after loupe wrote it.")
+    lines.append(
+        f"The last line's hash is {check.last_digest}. The chain can't show lines deleted from the end, so keep the "
+        "hash where this machine can't change it, and pass it to --head next time."
+    )
+    return "\n".join(lines) + "\n"
+
+
 def _whole(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
@@ -539,7 +807,7 @@ _SINCE_HELP: Final[str] = (
 
 def _build_parser(now: Callable[[], datetime] = _now) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="loupe log", description="Read the audit log loupe mcp --audit-log writes.")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="{summary,export,dashboard}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="{summary,export,dashboard,verify}")
     summary = commands.add_parser(
         "summary",
         help="add up one or more audit logs",
@@ -579,7 +847,28 @@ def _build_parser(now: Callable[[], datetime] = _now) -> argparse.ArgumentParser
         "-o", "--output", type=Path, required=True, metavar="FILE", help="where to write the page, in place of it"
     )
     dashboard.add_argument("--since", type=_since_argument(now), metavar="WHEN", help=_SINCE_HELP)
+    verifying = commands.add_parser(
+        "verify",
+        help="check that no line of an audit log was changed, deleted or moved",
+        description=(
+            "Walk the chain through loupe mcp's audit log, from its oldest rotated file to the log itself, and name "
+            "each line that was changed, deleted or moved after loupe wrote it. Exits 0 when the chain holds and 1 "
+            "when a line is out of place."
+        ),
+    )
+    verifying.add_argument(
+        "log", type=Path, metavar="LOG", help="the path loupe mcp --audit-log was given; LOG.1 and on are read too"
+    )
+    verifying.add_argument(
+        "--head", type=_digest_argument, metavar="HASH", help="the last line's hash an earlier verify printed"
+    )
     return parser
+
+
+def _digest_argument(value: str) -> str:
+    if not _DIGEST.fullmatch(value.strip().lower()):
+        raise argparse.ArgumentTypeError(f"{value!r} isn't a SHA-256 hash of 64 hexadecimal digits")
+    return value.strip().lower()
 
 
 def _skipped_note(skipped: int) -> str:
@@ -613,6 +902,14 @@ def _write_dashboard(logs: Sequence[Path], output: Path, since: datetime | None)
 
 def log_main(argv: Sequence[str], *, now: Callable[[], datetime] = _now) -> int:
     arguments = _build_parser(now).parse_args(argv)
+    if arguments.command == "verify":
+        try:
+            check = verify_chain(arguments.log, head=arguments.head)
+        except OSError as error:
+            print(f"loupe: can't read the audit log {error.filename}: {error.strerror or error}", file=sys.stderr)
+            return EXIT_USAGE
+        print(chain_text(check), end="", flush=True)
+        return EXIT_BROKEN if check.problems else EXIT_OK
     if arguments.command == "dashboard":
         return _write_dashboard(arguments.logs, arguments.output, arguments.since)
     try:

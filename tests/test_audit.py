@@ -23,6 +23,7 @@ from mcp.client import Client  # noqa: E402
 
 from loupe_scan import cli, mcp_server  # noqa: E402
 from loupe_scan.audit import (  # noqa: E402
+    CHAIN_START,
     DEFAULT_KEEP,
     EXPORT_FIELDS,
     FORMAT_VERSION,
@@ -110,11 +111,18 @@ def test_a_log_that_cant_be_opened_or_written_says_so(tmp_path: Path, monkeypatc
     log.close()
 
 
-# One line of {"call": n} for a single digit n, at NOON.
+# One line of {"call": n} for a single digit n, at NOON, with a seq of one digit.
 LINE_BYTES = (
     len(
         json.dumps(
-            {"time": "2026-12-08T12:00:00.250Z", "format_version": FORMAT_VERSION, "call": 0}, separators=(",", ":")
+            {
+                "time": "2026-12-08T12:00:00.250Z",
+                "format_version": FORMAT_VERSION,
+                "seq": 1,
+                "prev": CHAIN_START,
+                "call": 0,
+            },
+            separators=(",", ":"),
         )
     )
     + 1
@@ -325,6 +333,8 @@ def test_fetch_page_logs_what_it_found_and_where_it_took_text_out_never_the_text
     assert fetched == {
         "time": "2026-12-08T12:00:00.250Z",
         "format_version": FORMAT_VERSION,
+        "seq": 1,
+        "prev": CHAIN_START,
         "tool": "fetch_page",
         "url": site.url("/page"),
         "backend": "local",

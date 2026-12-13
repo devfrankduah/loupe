@@ -131,6 +131,17 @@ The server rotates the log before a line would take it past 100 MB, or the MB `-
 loupe mcp --audit-log ~/loupe-audit.jsonl --audit-log-max-mb 50 --audit-log-keep 10
 ```
 
+Each line is chained to the one before it. `seq` numbers the records, one more than the line before, and `prev` is the SHA-256 of the line before, as written without its line break; the first line of a log has 64 zeros there. The chain runs on across rotation, so the first line of a new PATH names the last line of PATH.1, and through every server sharing the log, since each takes a lock on the file before it reads the last line and adds its own. A line cut short, say by a crash, gets a line break before the next record, so the next record starts a line of its own.
+
+`loupe log verify LOG` walks the chain from the oldest rotated file to LOG and names each line out of place, by file and line number: one changed after loupe wrote it (the line after it holds another hash for it), records deleted (the numbers skip), lines moved or copied (a number comes again or goes back), and lines loupe didn't write. It exits 0 when the chain holds and 1 when it doesn't. Give it the path `--audit-log` was given: it reads LOG.1 and on itself, oldest first.
+
+The chain can't show lines deleted from the end of the log, or from the start of its oldest file, which looks like rotation. `verify` prints the last line's hash: keep it where this machine can't change it, such as another machine's log, and pass it to `--head` next time, and `verify` fails if the log no longer holds that line, which also catches a log written anew from the start. Anyone who can write the log can also rewrite every line after the one they change, so the chain shows changes only up to the last hash kept elsewhere. Lines from before 0.13.0 have no chain: `verify` counts those at the start of a log and checks from the first chained line on.
+
+```
+loupe log verify ~/loupe-audit.jsonl
+loupe log verify --head 3f6c...e1 ~/loupe-audit.jsonl
+```
+
 `loupe log summary` adds one or more logs up: the calls and when they were made, the tools and backends, how many pages hid instructions or other text, what loupe did with them, the hidden text found by technique, the pages that hid instructions, most often fetched first, and each host's calls by verdict, the host with most calls first. `--json` prints the same as JSON, with every page and host listed. It skips any line that isn't a record this version of loupe writes, and says how many it skipped.
 
 `--since WHEN` keeps only the calls from WHEN on. WHEN is a span back from now, such as `30m`, `12h`, `7d` or `2w`, or a date or time in ISO 8601, such as `2026-12-01` or `2026-12-01T09:30Z`, taken as UTC when it has no offset. The summary says how many earlier calls it left out.
