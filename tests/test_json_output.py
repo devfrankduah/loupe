@@ -10,6 +10,7 @@ import pytest
 
 from loupe_scan import cli
 from loupe_scan.report import SCHEMA_VERSION
+from loupe_scan.scan import Kind
 
 from .results_schema import check_results, published_schema
 from .route_site import Route, html_route, serve_routes
@@ -22,6 +23,10 @@ def test_the_schema_is_valid_and_names_the_version_loupe_writes() -> None:
     jsonschema.Draft202012Validator.check_schema(schema)
     assert schema["$defs"]["page"]["properties"]["schema_version"] == {"const": SCHEMA_VERSION}
     assert schema["$id"].endswith(f"/results-v{SCHEMA_VERSION}.json")
+
+
+def test_the_schema_names_every_kind_a_finding_or_a_count_by_kind_can_have() -> None:
+    assert published_schema()["$defs"]["kind"]["enum"] == [kind.value for kind in Kind]
 
 
 def test_readers_accept_a_new_field_but_the_tests_reject_an_undocumented_one(

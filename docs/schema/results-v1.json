@@ -22,7 +22,8 @@
         "fallback-content",
         "svg-label",
         "template",
-        "rendered-hidden"
+        "rendered-hidden",
+        "invisible-unicode"
       ]
     },
     "landing": { "enum": ["visible at load", "revealed on scroll", "still hidden", "not matched"] },
