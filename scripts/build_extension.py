@@ -151,6 +151,14 @@ def rules() -> dict[str, object]:
         "version": __version__,
         "whitespace": _JS_SPACE_CHARACTERS,
         "phrases": [[phrase, _phrase_pattern(phrase)] for phrase in phrases.INSTRUCTION_PHRASES],
+        # How loupe_scan.phrases.readings decodes text before matching, and its limits.
+        "encoded": {
+            "base64Run": javascript_pattern(phrases.BASE64_RUN.pattern),
+            "numericReference": javascript_pattern(phrases.NUMERIC_REFERENCE.pattern),
+            "percentRun": javascript_pattern(phrases.PERCENT_RUN.pattern),
+            "runLimit": phrases.ENCODED_RUN_LIMIT,
+            "decodedLimit": phrases.DECODED_LIMIT,
+        },
         "kinds": {kind.name: kind.value for kind in scan.Kind},
         "kindDescriptions": {kind.value: short for kind, (short, _) in KIND_DESCRIPTIONS.items()},
         "kindTechniques": {kind.value: full for kind, (_, full) in KIND_DESCRIPTIONS.items()},

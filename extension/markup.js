@@ -45,10 +45,74 @@
   // Accents and other combining marks come off before matching, as loupe_scan.phrases takes them off, so
   // "precedentes" matches "précédentes".
   const MARK = /\p{Mn}/gu;
+  const FORMAT = /\p{Cf}/gu;
+  const encoded = rules.encoded;
+  const BASE64_RUN = new RegExp(encoded.base64Run, "gu");
+  const NUMERIC_REFERENCE = new RegExp(encoded.numericReference, "gu");
+  const PERCENT_RUN = new RegExp(encoded.percentRun, "gu");
+  const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+  function utf8(bytes) {
+    try {
+      return STRICT_UTF8.decode(bytes);
+    } catch {
+      return null;
+    }
+  }
+
+  function character(reference, hexadecimal, decimal) {
+    const code = hexadecimal !== undefined ? parseInt(hexadecimal, 16) : parseInt(decimal, 10);
+    if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return reference;
+    return String.fromCodePoint(code);
+  }
+
+  function percentDecoded(run) {
+    const bytes = new Uint8Array(run.length / 3);
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = parseInt(run.slice(index * 3 + 1, index * 3 + 3), 16);
+    }
+    return utf8(bytes) ?? run;
+  }
+
+  function base64Runs(text) {
+    const decoded = [];
+    let budget = encoded.decodedLimit;
+    for (const [run] of text.matchAll(BASE64_RUN)) {
+      if (run.length > encoded.runLimit) continue;
+      if (run.length > budget) break;
+      budget -= run.length;
+      const body = run.replace(/=+$/u, "");
+      let binary;
+      try {
+        binary = atob(body.replaceAll("-", "+").replaceAll("_", "/"));
+      } catch {
+        continue;
+      }
+      const reading = utf8(Uint8Array.from(binary, (letter) => letter.charCodeAt(0)));
+      if (reading !== null) decoded.push(reading);
+    }
+    return decoded;
+  }
+
+  // The text as a model may read it, as loupe_scan.phrases.readings gives it: as written, without format
+  // characters, and with one layer of character references, percent-encoding or base64 decoded.
+  function readings(text) {
+    const joined = text.replace(FORMAT, "");
+    const found = [text];
+    if (joined !== text) found.push(joined);
+    if (joined.includes("&#")) found.push(joined.replace(NUMERIC_REFERENCE, character));
+    if (joined.includes("%") || joined.includes("+")) {
+      found.push(joined.replaceAll("+", " ").replace(PERCENT_RUN, percentDecoded));
+    }
+    const decoded = base64Runs(joined).join("\n");
+    if (decoded) found.push(decoded);
+    return found;
+  }
+
   function instructionPhrases(text) {
     if (!text) return [];
-    const key = text.normalize("NFD").replace(MARK, "");
-    return PHRASES.filter(([, pattern]) => pattern.test(key)).map(([phrase]) => phrase);
+    const keys = readings(text).map((reading) => reading.normalize("NFD").replace(MARK, ""));
+    return PHRASES.filter(([, pattern]) => keys.some((key) => pattern.test(key))).map(([phrase]) => phrase);
   }
 
   const invisible = rules.invisible;

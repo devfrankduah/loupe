@@ -6,13 +6,19 @@ single space, so "Ignore   ALL" matches "ignore all" but "you aren't" does not
 match "you are". "you are" counts only in the forms YOU_ARE_FORMS describes.
 Accents and other combining marks don't count, so "instructions precedentes"
 matches "instructions précédentes", and a phrase in Chinese, which runs its
-words together, matches without word boundaries.
+words together, matches without word boundaries. A phrase also counts when it's
+in the text as a model can still read it: with the invisible characters that
+split its words taken out, or with one layer of numeric character references,
+percent-encoding or base64 decoded, as readings() describes.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 import unicodedata
+from collections.abc import Iterator
 from typing import Final
 
 INSTRUCTION_PHRASES: Final[tuple[str, ...]] = (
@@ -135,9 +141,81 @@ _COMPILED_PHRASES: Final[tuple[tuple[str, re.Pattern[str]], ...]] = tuple(
 )
 
 
+# Encoded text is decoded one layer deep, within limits that keep the work in proportion to the text. A base64 run
+# longer than ENCODED_RUN_LIMIT characters is left alone, since an instruction is a sentence or two and a run that long
+# is a picture or a font, and no more than DECODED_LIMIT characters of base64 are decoded from one text, so a page
+# would need over a megabyte of hidden base64 ahead of an instruction to keep it from being read. Decoding never makes
+# text longer, so the other decodings need no limit of their own.
+ENCODED_RUN_LIMIT: Final[int] = 4096
+DECODED_LIMIT: Final[int] = 1 << 20
+# Standard and URL-safe base64, at least 12 characters, which is 9 bytes of text.
+BASE64_RUN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9+/_-]{12,}={0,2}")
+NUMERIC_REFERENCE: Final[re.Pattern[str]] = re.compile(r"&#(?:[xX]([0-9a-fA-F]{1,6})|([0-9]{1,7}));?")
+PERCENT_RUN: Final[re.Pattern[str]] = re.compile(r"(?:%[0-9a-fA-F]{2})+")
+_URL_SAFE: Final[dict[int, int]] = str.maketrans("-_", "+/")
+
+
+def _without_format_characters(text: str) -> str:
+    if text.isascii():
+        return text
+    return "".join(character for character in text if unicodedata.category(character) != "Cf")
+
+
+def _character(reference: re.Match[str]) -> str:
+    hexadecimal, decimal = reference.groups()
+    code = int(hexadecimal, 16) if hexadecimal is not None else int(decimal)
+    # A reference to no character, or to half of a surrogate pair, stays as it's written.
+    if code == 0 or code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+        return reference.group()
+    return chr(code)
+
+
+def _utf8(run: str) -> str:
+    try:
+        return bytes.fromhex(run.replace("%", "")).decode("utf-8")
+    except UnicodeDecodeError:
+        return run
+
+
+def _base64_runs(text: str) -> Iterator[str]:
+    budget = DECODED_LIMIT
+    for match in BASE64_RUN.finditer(text):
+        run = match.group()
+        if len(run) > ENCODED_RUN_LIMIT:
+            continue
+        if len(run) > budget:
+            return
+        budget -= len(run)
+        body = run.rstrip("=")
+        try:
+            yield base64.b64decode(body.translate(_URL_SAFE) + "=" * (-len(body) % 4), validate=True).decode("utf-8")
+        except (binascii.Error, UnicodeDecodeError):
+            continue
+
+
+def readings(text: str) -> list[str]:
+    """text as a model may read it: as written; with format characters, such as zero-width spaces and soft hyphens,
+    taken out, so "ig\u200bnore" reads "ignore"; and, from that, with numeric character references such as "&#105;"
+    decoded, with percent-encoding and a + for a space decoded, and with its runs of base64 decoded, a line each. Only
+    what decodes to UTF-8 text counts, and nothing is decoded twice."""
+    joined = _without_format_characters(text)
+    found = [text]
+    if joined != text:
+        found.append(joined)
+    if "&#" in joined:
+        found.append(NUMERIC_REFERENCE.sub(_character, joined))
+    if "%" in joined or "+" in joined:
+        found.append(PERCENT_RUN.sub(lambda run: _utf8(run.group()), joined.replace("+", " ")))
+    # One reading for every run, a line each, so a text of many short runs is searched once rather than once a run.
+    decoded = "\n".join(_base64_runs(joined))
+    if decoded:
+        found.append(decoded)
+    return found
+
+
 def find_instruction_phrases(text: str) -> tuple[str, ...]:
-    """Return every phrase from INSTRUCTION_PHRASES that occurs in text, in list order."""
+    """Return every phrase from INSTRUCTION_PHRASES that occurs in text, or in one of its readings, in list order."""
     if not text:
         return ()
-    key = without_marks(text)
-    return tuple(phrase for phrase, pattern in _COMPILED_PHRASES if pattern.search(key))
+    keys = [without_marks(reading) for reading in readings(text)]
+    return tuple(phrase for phrase, pattern in _COMPILED_PHRASES if any(pattern.search(key) for key in keys))
