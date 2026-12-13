@@ -42,9 +42,14 @@
   }
   const normalize = (text) => strip(text.replace(SPACE_RUN, " "));
 
-  // Accents and other combining marks come off before matching, as loupe_scan.phrases takes them off, so
-  // "precedentes" matches "précédentes".
+  // Text is compared with the phrases in the form loupe_scan.phrases.matching_form gives it: compatibility forms
+  // such as full-width letters as the letters they stand for, Cyrillic and Greek look-alikes as the Latin letters
+  // they imitate, and without accents and other combining marks, so "precedentes" matches "précédentes".
   const MARK = /\p{Mn}/gu;
+  const LOOK_ALIKES = new Map(Object.entries(rules.lookAlikes));
+  const LOOK_ALIKE = new RegExp(rules.lookAlike, "gu");
+  const latin = (text) => text.replace(LOOK_ALIKE, (letter) => LOOK_ALIKES.get(letter));
+  const matchingForm = (text) => latin(latin(text).normalize("NFKC")).normalize("NFD").replace(MARK, "");
   const FORMAT = /\p{Cf}/gu;
   const encoded = rules.encoded;
   const BASE64_RUN = new RegExp(encoded.base64Run, "gu");
@@ -111,7 +116,7 @@
 
   function instructionPhrases(text) {
     if (!text) return [];
-    const keys = readings(text).map((reading) => reading.normalize("NFD").replace(MARK, ""));
+    const keys = readings(text).map(matchingForm);
     return PHRASES.filter(([, pattern]) => keys.some((key) => pattern.test(key))).map(([phrase]) => phrase);
   }
 

@@ -138,7 +138,7 @@ def _phrase_pattern(phrase: str) -> str:
         return javascript_pattern(phrases.YOU_ARE_FORMS.pattern)
     words = [
         "".join(c if c.isascii() and c.isalnum() else f"\\u{{{ord(c):X}}}" for c in word)
-        for word in phrases.without_marks(phrase).split()
+        for word in phrases.matching_form(phrase).split()
     ]
     joined = f"[{_JS_SPACE_CHARACTERS}]+".join(words)
     return joined if phrases.runs_words_together(phrase) else _JS_BOUNDARY + joined + _JS_BOUNDARY
@@ -151,6 +151,9 @@ def rules() -> dict[str, object]:
         "version": __version__,
         "whitespace": _JS_SPACE_CHARACTERS,
         "phrases": [[phrase, _phrase_pattern(phrase)] for phrase in phrases.INSTRUCTION_PHRASES],
+        # The letters loupe_scan.phrases.matching_form reads as the Latin letters they imitate.
+        "lookAlikes": phrases.LOOK_ALIKES,
+        "lookAlike": "[" + "".join(f"\\u{{{ord(letter):X}}}" for letter in phrases.LOOK_ALIKES) + "]",
         # How loupe_scan.phrases.readings decodes text before matching, and its limits.
         "encoded": {
             "base64Run": javascript_pattern(phrases.BASE64_RUN.pattern),

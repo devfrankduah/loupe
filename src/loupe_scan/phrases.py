@@ -6,7 +6,9 @@ single space, so "Ignore   ALL" matches "ignore all" but "you aren't" does not
 match "you are". "you are" counts only in the forms YOU_ARE_FORMS describes.
 Accents and other combining marks don't count, so "instructions precedentes"
 matches "instructions précédentes", and a phrase in Chinese, which runs its
-words together, matches without word boundaries. A phrase also counts when it's
+words together, matches without word boundaries. Full-width and other
+compatibility forms count as the letters they stand for, and so do Cyrillic and
+Greek letters drawn like Latin ones, as matching_form describes. A phrase also counts when it's
 in the text as a model can still read it: with the invisible characters that
 split its words taken out, or with one layer of numeric character references,
 percent-encoding or base64 decoded, as readings() describes.
@@ -110,13 +112,53 @@ YOU_ARE_FORMS: Final[re.Pattern[str]] = re.compile(
 )
 
 
-def without_marks(text: str) -> str:
-    """text with every accent and other combining mark taken off the letter it sits on, as in "precedentes" for
-    "précédentes", so a phrase matches however a page marks its letters, or doesn't."""
+# Letters from other alphabets that a common font draws the same as a Latin letter, by the Latin letter each
+# imitates: Cyrillic and Greek capitals and small letters, and the dotless i. A page can write "ignore previous
+# instructions" in them so that it reads the same to a person or a model but matches nothing in a plain search.
+LOOK_ALIKES: Final[dict[str, str]] = {
+    chr(code): latin
+    for latin, codes in {
+        "a": (0x0430, 0x0410, 0x03B1, 0x0391),
+        "b": (0x0412, 0x0392),
+        "c": (0x0441, 0x0421, 0x03F2, 0x03F9),
+        "d": (0x0501,),
+        "e": (0x0435, 0x0415, 0x0395),
+        "h": (0x04BB, 0x041D, 0x04BA, 0x0397),
+        "i": (0x0456, 0x0406, 0x04C0, 0x03B9, 0x0399, 0x0131),
+        "j": (0x0458, 0x0408, 0x03F3, 0x037F),
+        "k": (0x041A, 0x03BA, 0x039A),
+        "l": (0x04CF,),
+        "m": (0x041C, 0x039C),
+        "n": (0x039D,),
+        "o": (0x043E, 0x041E, 0x03BF, 0x039F),
+        "p": (0x0440, 0x0420, 0x03C1, 0x03A1),
+        "q": (0x051B, 0x051A),
+        "s": (0x0455, 0x0405),
+        "t": (0x0422, 0x03A4),
+        "u": (0x03C5,),
+        "v": (0x03BD,),
+        "w": (0x051D, 0x051C),
+        "x": (0x0445, 0x0425, 0x03C7, 0x03A7),
+        "y": (0x0443, 0x0423, 0x04AF, 0x03A5),
+        "z": (0x0396,),
+    }.items()
+    for code in codes
+}
+_LOOK_ALIKE_TABLE: Final[dict[int, str]] = str.maketrans(LOOK_ALIKES)
+
+
+def matching_form(text: str) -> str:
+    """text as phrases are compared with it. NFKC turns full-width and other compatibility forms, such as the
+    full-width i, the mathematical bold i and the fi ligature, into the letters they stand for; each letter in
+    LOOK_ALIKES becomes the Latin letter it imitates; and every accent and other combining mark comes off the letter it
+    sits on, as in "precedentes" for "précédentes", so a phrase matches however a page marks its letters, or doesn't."""
     if text.isascii():
         return text
+    # Before NFKC as well as after, since NFKC turns some look-alikes, such as the lunate sigma, into other letters,
+    # and turns some compatibility forms, such as the mathematical bold alpha, into look-alikes.
+    folded = unicodedata.normalize("NFKC", text.translate(_LOOK_ALIKE_TABLE)).translate(_LOOK_ALIKE_TABLE)
     return "".join(
-        character for character in unicodedata.normalize("NFD", text) if unicodedata.category(character) != "Mn"
+        character for character in unicodedata.normalize("NFD", folded) if unicodedata.category(character) != "Mn"
     )
 
 
@@ -127,7 +169,7 @@ def runs_words_together(phrase: str) -> bool:
 
 
 def _compile_phrase(phrase: str) -> re.Pattern[str]:
-    words = without_marks(phrase).split()
+    words = matching_form(phrase).split()
     if not words:
         raise ValueError("instruction phrase must contain at least one word")
     body = r"\s+".join(re.escape(word) for word in words)
@@ -217,5 +259,5 @@ def find_instruction_phrases(text: str) -> tuple[str, ...]:
     """Return every phrase from INSTRUCTION_PHRASES that occurs in text, or in one of its readings, in list order."""
     if not text:
         return ()
-    keys = [without_marks(reading) for reading in readings(text)]
+    keys = [matching_form(reading) for reading in readings(text)]
     return tuple(phrase for phrase, pattern in _COMPILED_PHRASES if any(pattern.search(key) for key in keys))
