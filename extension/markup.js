@@ -42,9 +42,13 @@
   }
   const normalize = (text) => strip(text.replace(SPACE_RUN, " "));
 
+  // Accents and other combining marks come off before matching, as loupe_scan.phrases takes them off, so
+  // "precedentes" matches "précédentes".
+  const MARK = /\p{Mn}/gu;
   function instructionPhrases(text) {
     if (!text) return [];
-    return PHRASES.filter(([, pattern]) => pattern.test(text)).map(([phrase]) => phrase);
+    const key = text.normalize("NFD").replace(MARK, "");
+    return PHRASES.filter(([, pattern]) => pattern.test(key)).map(([phrase]) => phrase);
   }
 
   const invisible = rules.invisible;

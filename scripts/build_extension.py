@@ -137,9 +137,11 @@ def _phrase_pattern(phrase: str) -> str:
     if phrase == "you are":
         return javascript_pattern(phrases.YOU_ARE_FORMS.pattern)
     words = [
-        "".join(c if c.isascii() and c.isalnum() else f"\\u{{{ord(c):X}}}" for c in word) for word in phrase.split()
+        "".join(c if c.isascii() and c.isalnum() else f"\\u{{{ord(c):X}}}" for c in word)
+        for word in phrases.without_marks(phrase).split()
     ]
-    return _JS_BOUNDARY + f"[{_JS_SPACE_CHARACTERS}]+".join(words) + _JS_BOUNDARY
+    joined = f"[{_JS_SPACE_CHARACTERS}]+".join(words)
+    return joined if phrases.runs_words_together(phrase) else _JS_BOUNDARY + joined + _JS_BOUNDARY
 
 
 def rules() -> dict[str, object]:
