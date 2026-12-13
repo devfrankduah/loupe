@@ -4,6 +4,7 @@ is written out with its secrets taken out."""
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Final
 from urllib.parse import unquote_plus, urlsplit
 
@@ -141,3 +142,62 @@ def redact_urls(text: str) -> str:
         return redact_url(url[:kept]) + url[kept:]
 
     return _URL_IN_TEXT.sub(redacted, text)
+
+
+# A domain name in ASCII, or an IPv4 address, which matches the same way. Each label is unambiguous where the next
+# starts, so matching is linear.
+_DOMAIN: Final[re.Pattern[str]] = re.compile(
+    r"(?=.{1,253}\Z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*"
+)
+
+
+def _ascii_host(name: str) -> str | None:
+    """name in lower case and ASCII, as IDNA writes a name in another script, without a trailing dot, or None when
+    it can't be written so."""
+    try:
+        return name.strip().lower().rstrip(".").encode("idna").decode("ascii")
+    except UnicodeError:
+        return None
+
+
+def domain_name(value: str) -> str:
+    """value, a domain such as example.com an operator gave, as DomainPolicy matches it. Raises ValueError for anything
+    else, such as a URL, a port or a wildcard."""
+    name = _ascii_host(value)
+    if name is None or not _DOMAIN.fullmatch(name):
+        raise ValueError(
+            f"{value[:200]!r} isn't a domain such as example.com: give the name alone, without a scheme, a port, a "
+            "path or a wildcard, and it covers every subdomain too"
+        )
+    return name
+
+
+@dataclass(frozen=True)
+class DomainPolicy:
+    """Which hosts whoever runs loupe mcp lets it fetch, given as domains, each covering its subdomains.
+
+    With allowed, only hosts under one of them are fetched. A host under one of denied never is, even if it's under
+    an allowed domain too. Both empty, the default, lets loupe fetch any host.
+    """
+
+    allowed: tuple[str, ...] = ()
+    denied: tuple[str, ...] = ()
+
+    def refusal(self, url: str) -> str | None:
+        """Why url's host isn't one to fetch, naming the option that says so, or None when it is."""
+        if not self.allowed and not self.denied:
+            return None
+        try:
+            hostname = urlsplit(url).hostname
+        except ValueError:
+            hostname = None
+        host = None if hostname is None else _ascii_host(hostname)
+        if host is not None and any(_under(host, domain) for domain in self.denied):
+            return "its host is under a domain this server was told not to fetch (--deny-domain)"
+        if self.allowed and (host is None or not any(_under(host, domain) for domain in self.allowed)):
+            return "its host isn't under a domain this server was told to fetch (--allow-domain)"
+        return None
+
+
+def _under(host: str, domain: str) -> bool:
+    return host == domain or host.endswith(f".{domain}")

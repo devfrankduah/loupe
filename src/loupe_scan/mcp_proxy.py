@@ -678,9 +678,12 @@ def build_proxy_server(
         nonlocal calls
         arguments: dict[str, Any] = dict(params.arguments or {})
         url = call_url(arguments)
-        if calls >= settings.calls_at_once:
+        # A call naming no page can't be held to the domains, and goes on.
+        refusal = None if url is None else settings.domains.refusal(url)
+        if refusal is None and calls >= settings.calls_at_once:
             limit = settings.calls_at_once
             refusal = f"it's already handling {limit} call{'s' if limit > 1 else ''}, as many as it takes at once"
+        if refusal is not None:
             await log_failure(params.name, url, refusal)
             return _failure(f"loupe didn't call {params.name}: {refusal}")
         calls += 1

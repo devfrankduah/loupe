@@ -77,7 +77,13 @@ from loupe_scan.backend import Backend, choose_backend
 from loupe_scan.config import ConfigError, load_config
 from loupe_scan.errors import BlockedError, PageFetchError, SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, BrightDataClient
-from loupe_scan.local_fetch import FetchLimits, LocalFetcher, NonPublicAddressError, RobotsDisallowedError
+from loupe_scan.local_fetch import (
+    DomainRefusedError,
+    FetchLimits,
+    LocalFetcher,
+    NonPublicAddressError,
+    RobotsDisallowedError,
+)
 from loupe_scan.render import PLAYWRIGHT_INSTALL_HINT, open_renderer
 from loupe_scan.report import (
     DEFAULT_QUOTE_CHARACTERS,
@@ -95,7 +101,7 @@ from loupe_scan.session import bright_data_client, endpoint_redactor, fetch_with
 from loupe_scan.signals import Signal, describe
 from loupe_scan.strip import StripPolicy, left_in, strip_hidden_text
 from loupe_scan.survival import normalize_words
-from loupe_scan.urls import redact_url, redact_urls, url_problem
+from loupe_scan.urls import DomainPolicy, domain_name, redact_url, redact_urls, url_problem
 
 # About 15,000 tokens of English, which a model can read in one tool result.
 DEFAULT_MAX_CHARACTERS: Final[int] = 60_000
@@ -134,6 +140,8 @@ class ServerSettings:
     max_characters: int = DEFAULT_MAX_CHARACTERS
     # Lets the local backend fetch this machine and its network: for testing, or a network you trust.
     allow_private_addresses: bool = False
+    # Which hosts the tools fetch, and with --upstream, which pages a call may name.
+    domains: DomainPolicy = DomainPolicy()
     # How many tool calls the server takes at once, those waiting their turn included. Each holds a request, and
     # its arguments, in memory, so an agent can't pile up calls without end.
     calls_at_once: int = DEFAULT_CALLS_AT_ONCE
@@ -219,6 +227,12 @@ def _fetch_problem(error: PageFetchError) -> str:
     """Why a fetch failed, in loupe's words only."""
     if isinstance(error, NonPublicAddressError):
         return "its address is private, loopback or otherwise not public, and this server fetches only public ones"
+    if isinstance(error, DomainRefusedError):
+        # The URL a call names is checked before any fetch, so this is where a redirect led.
+        return (
+            "it redirects to a host this server wasn't told to fetch, or was told not to (--allow-domain, "
+            "--deny-domain)"
+        )
     if isinstance(error, RobotsDisallowedError):
         return "the site's robots.txt asks loupe not to fetch it, or couldn't be read"
     if isinstance(error, BlockedError):
@@ -531,7 +545,10 @@ class PageScanner:
         self._source: HtmlSource
         if self.backend is Backend.LOCAL:
             self._source = LocalFetcher(
-                limits=limits, on_wait=on_note, public_only=not settings.allow_private_addresses
+                limits=limits,
+                on_wait=on_note,
+                public_only=not settings.allow_private_addresses,
+                domains=settings.domains,
             )
         else:
             self._source = bright_data_client(environment, settings.zone, max_body_bytes=limits.max_page_bytes)
@@ -561,6 +578,10 @@ class PageScanner:
         problem = url_problem(url)
         if problem is not None:
             raise ToolError(problem)
+        # Checked here for every backend. The local fetcher checks each redirect too; Bright Data follows its own.
+        refusal = self.settings.domains.refusal(url)
+        if refusal is not None:
+            raise ToolError(f"loupe didn't fetch {url}: {refusal}")
         with self._lock:
             return self._scan(url, render)
 
@@ -1011,6 +1032,13 @@ def _megabytes(value: str) -> int:
     return max(1, round(number * 1_000_000))
 
 
+def _domain(value: str) -> str:
+    try:
+        return domain_name(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
 def _build_parser() -> argparse.ArgumentParser:
     # Imported here, as it imports this module.
     from loupe_scan.mcp_proxy import ProxyLimits
@@ -1103,6 +1131,25 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--allow-domain",
+        type=_domain,
+        action="append",
+        default=[],
+        metavar="DOMAIN",
+        help=(
+            "fetch only pages whose host is DOMAIN or under it, redirects included; give it once for each domain. "
+            "With --upstream, refuse a call naming a page anywhere else"
+        ),
+    )
+    parser.add_argument(
+        "--deny-domain",
+        type=_domain,
+        action="append",
+        default=[],
+        metavar="DOMAIN",
+        help="never fetch a page whose host is DOMAIN or under it, even under an allowed domain; give it once each",
+    )
+    parser.add_argument(
         "--calls-at-once",
         type=_positive_int,
         default=DEFAULT_CALLS_AT_ONCE,
@@ -1143,7 +1190,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "serve another MCP server's tools in place of loupe's own: loupe starts COMMAND, split as a shell "
             "splits it, with this environment, and checks every text its tools hand back, in --mode, before the "
             "agent reads it. loupe fetches nothing itself, so it takes only --mode, --strip, --config, "
-            "--max-characters, --calls-at-once and --audit-log"
+            "--max-characters, --allow-domain, --deny-domain, --calls-at-once and --audit-log"
         ),
     )
     proxy = parser.add_argument_group(
@@ -1238,14 +1285,15 @@ def main(argv: Sequence[str]) -> int:
         quote_hidden_text=arguments.quote_hidden_text,
         max_characters=arguments.max_characters,
         allow_private_addresses=arguments.allow_private_addresses,
+        domains=DomainPolicy(tuple(arguments.allow_domain), tuple(arguments.deny_domain)),
         calls_at_once=arguments.calls_at_once,
     )
     if arguments.upstream is not None:
         given = [option for option, name, unset in _FETCHING_OPTIONS if getattr(arguments, name) != unset]
         if given:
             _note(
-                "--upstream takes --mode, --strip, --config, --max-characters, --calls-at-once, --audit-log and its "
-                "own limits only, "
+                "--upstream takes --mode, --strip, --config, --max-characters, --allow-domain, --deny-domain, "
+                "--calls-at-once, --audit-log and its own limits only, "
                 f"not {', '.join(given)}"
             )
             return EXIT_SETUP_FAILED

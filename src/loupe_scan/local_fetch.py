@@ -72,6 +72,7 @@ from urllib3.response import BaseHTTPResponse
 from loupe_scan._version import __version__
 from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import BlockedError, PageFetchError
+from loupe_scan.urls import DomainPolicy
 
 REPOSITORY_URL: Final[str] = "https://github.com/devfrankduah/loupe"
 USER_AGENT: Final[str] = f"loupe/{__version__} (+{REPOSITORY_URL})"
@@ -118,6 +119,10 @@ class RobotsDisallowedError(FetchError):
 
 class NonPublicAddressError(FetchError):
     """The page is on a private, loopback or other non-public address, and the fetcher only fetches public ones."""
+
+
+class DomainRefusedError(FetchError):
+    """The page, or a page it redirects to, has a host its DomainPolicy refuses."""
 
 
 Resolver = Callable[[str, int], Sequence[str]]
@@ -505,9 +510,11 @@ class LocalFetcher:
         public_only: bool = False,
         resolve: Resolver = resolve_addresses,
         use_environment_proxy: bool = False,
+        domains: DomainPolicy = DomainPolicy(),
     ) -> None:
         self._respect_robots = respect_robots
         self._public_only = public_only
+        self._domains = domains
         self._use_environment_proxy = use_environment_proxy
         self._resolve = resolve
         self._limits = limits
@@ -542,9 +549,13 @@ class LocalFetcher:
     def admit(self, url: str) -> None:
         """Check robots.txt allows url and wait out any Crawl-delay; raise RobotsDisallowedError if it doesn't.
 
-        With public_only, raises NonPublicAddressError first for an address that isn't public.
+        With public_only, raises NonPublicAddressError first for an address that isn't public, and before that,
+        DomainRefusedError for a host the fetcher's DomainPolicy refuses.
         """
         _require_http_url(url)
+        refusal = self._domains.refusal(url)
+        if refusal is not None:
+            raise DomainRefusedError(f"Not fetching {url}: {refusal}")
         if self._public_only:
             self._check_address(url)
         if not self._respect_robots:
