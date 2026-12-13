@@ -68,7 +68,7 @@ else:
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from loupe_scan._version import __version__
 from loupe_scan.audit import DEFAULT_KEEP, AuditLog, AuditLogError, logged_url
@@ -849,6 +849,17 @@ def _instructions(settings: ServerSettings) -> str:
     )
 
 
+def _unfit_arguments(tool: str, error: ValidationError) -> str:
+    """Why a call's arguments don't fit the tool's schema, naming each argument and what it should be, and never what
+    the call gave. pydantic's own message repeats the input, cut short in the middle, which can leave a secret from a
+    URL with the start of the URL cut off, where nothing can tell it's one."""
+    problems = (
+        f"{'.'.join(str(part) for part in problem['loc']) or 'the arguments'}: {problem['msg']}"
+        for problem in error.errors()
+    )
+    return f"Error executing tool {tool}: its arguments don't fit: {'; '.join(problems)}"
+
+
 class _StrictServer(MCPServer):
     """An MCPServer that refuses a call giving an argument its tool doesn't take, where the SDK would drop it unread.
 
@@ -878,6 +889,8 @@ class _StrictServer(MCPServer):
             # Its message names only the tool, and the SDK withholds the rest from the client.
             raise
         except ToolError as error:
+            if isinstance(error.__cause__, ValidationError):
+                raise ToolError(_unfit_arguments(name, error.__cause__)) from None
             raise ToolError(redact_urls(str(error))) from None
 
 
