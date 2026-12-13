@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Final
@@ -23,8 +24,11 @@ from loupe_scan.phrases import find_instruction_phrases
 from loupe_scan.signals import Signal, in_order
 from loupe_scan.stylesheets import (
     PageStyles,
+    PseudoRule,
     StylesheetCheck,
     StylesheetSource,
+    content_text,
+    pseudo_hiding,
     read_page_styles,
 )
 from loupe_scan.survival import PageWords, PageWordsBuilder
@@ -126,6 +130,9 @@ class Kind(str, Enum):
     # Tag characters, zero-width characters or a bidi override, as loupe_scan.invisible describes: drawn as nothing,
     # or out of order, though a model reads them. Found in the text itself, so both scans find it the same way.
     INVISIBLE_UNICODE = "invisible-unicode"
+    # Text a ::before or ::after rule's content shows where no reader sees it, as _generated_findings describes. The
+    # markup scan finds it in the page's styles, and a rendered scan keeps what the markup scan found.
+    GENERATED_CONTENT = "generated-content"
 
 
 class ScanMode(str, Enum):
@@ -543,7 +550,93 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         signals.add(Signal.UNSETTLED_RULES)
     while titled_links:
         page_text.add_place(titled_links.pop()[1])
+    findings.extend(_generated_findings(soup, styles, unseen, limits.check_time))
     return MarkupScan(findings, check, in_order(signals), page_text.build())
+
+
+# How many elements a rule styling a ::before or ::after box is matched on, past which only its own declarations judge
+# it, and how many such rules with text are judged on a page. shortcut: rules past the second limit go unjudged, which
+# only a page with hundreds of worded ::before and ::after rules reaches; raise it if real pages come near.
+_MAX_GENERATED_MATCHES: Final[int] = 50
+_MAX_GENERATED_RULES: Final[int] = 500
+# Elements a browser never draws, nor anything inside them.
+_UNDRAWN_TAGS: Final[frozenset[str]] = frozenset(
+    {"head", "title", "meta", "link", "style", "script", "base", "template"}
+)
+
+
+def _undrawn(element: Tag, unseen: set[int]) -> bool:
+    return any(
+        id(node) in unseen or node.name.lower() in _UNDRAWN_TAGS
+        for node in (element, *element.parents)
+        if isinstance(node, Tag)
+    )
+
+
+def _page_matches(
+    rule: PseudoRule, soup: BeautifulSoup, styles: PageStyles, check_time: Callable[[], None]
+) -> list[Tag] | None:
+    """The page's own elements rule's selector matches, or None when it can't be matched or matches more than
+    _MAX_GENERATED_MATCHES. Elements in a template or a shadow root aren't the page's, so its rules don't reach them."""
+    if rule.compiled is None:
+        return None
+    found: list[Tag] = []
+    for element in rule.compiled.iselect(soup):
+        check_time()
+        if id(element) in styles.scopes:
+            continue
+        found.append(element)
+        if len(found) > _MAX_GENERATED_MATCHES:
+            return None
+    return found
+
+
+def _has_letters(text: str) -> bool:
+    return any(character.isalpha() for character in text)
+
+
+def _generated_findings(
+    soup: BeautifulSoup, styles: PageStyles, unseen: set[int], check_time: Callable[[], None]
+) -> list[Finding]:
+    """A finding for the text each ::before or ::after rule's content shows where no reader sees it: in a box the
+    rule's own declarations hide for certain, on no element, or only on elements that are hidden themselves.
+
+    Generated content is in no element's text, so markdown never holds it, but an agent reading the HTML gets it from
+    the stylesheet, and one reading the accessibility tree gets it from the box. Content without a letter, such as an
+    icon font's code point or a quotation mark, is left alone, and so is content a reader may see.
+    """
+    findings: list[Finding] = []
+    reported: set[tuple[str, str]] = set()
+    worded = [
+        rule
+        for rule in styles.pseudo_rules
+        if rule.content is not None
+        and (_has_letters(content_text(rule.content, None)) or "attr(" in rule.content.lower())
+    ]
+    for rule in worded[:_MAX_GENERATED_RULES]:
+        content = rule.content
+        if content is None:
+            continue
+        check_time()
+        elements = _page_matches(rule, soup, styles, check_time)
+        hiding = pseudo_hiding(rule, styles.pseudo_rules, elements)
+        targets: list[Tag | None]
+        if hiding:
+            where = ", ".join(hiding)
+            targets = [*elements] if elements else [None]
+        elif elements is not None and not elements:
+            where, targets = "on no element", [None]
+        elif elements and all(_undrawn(element, unseen) for element in elements):
+            where, targets = "on hidden elements", [*elements]
+        else:
+            continue
+        detail = f"{rule.pseudo_element} content, {where}"
+        for target in targets:
+            text = normalize_whitespace(content_text(content, target))
+            if _has_letters(text) and (detail, text) not in reported:
+                reported.add((detail, text))
+                findings.append(make_finding(Kind.GENERATED_CONTENT, detail, "style", text))
+    return findings
 
 
 def _invisible_findings(text: str, holder: Tag, where: str, styles: PageStyles) -> list[Finding]:

@@ -83,6 +83,12 @@ KIND_DESCRIPTIONS: Final[dict[Kind, tuple[str, str]]] = {
         "Unicode tag characters, runs of zero-width characters or a bidi override draw nothing or show letters out "
         "of order, though a model reads them.",
     ),
+    Kind.GENERATED_CONTENT: (
+        "Text a stylesheet adds where readers don't see it",
+        "A ::before or ::after rule's content adds text that's in no element, so markdown never holds it, but an agent "
+        "reading the HTML gets it from the stylesheet and one reading the accessibility tree gets it from the page. "
+        "loupe reports it where the rule hides it, matches no element, or matches only hidden ones.",
+    ),
 }
 _RULE_INDEX: Final[dict[Kind, int]] = {kind: index for index, kind in enumerate(Kind)}
 # HTML's own tag names, and loupe's names for what isn't an element, such as comment. A custom element's name is the

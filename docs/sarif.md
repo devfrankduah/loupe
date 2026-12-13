@@ -10,7 +10,7 @@ The tests check every log loupe writes against the SARIF 2.1.0 schema.
 
 ## Rules
 
-Each kind of finding, a way of hiding text, is a rule, with the kind's name as its ID: `comment`, `hidden-attribute`, `inline-style`, `stylesheet`, `aria-hidden`, `label-attribute`, `meta`, `noscript`, `fallback-content`, `svg-label`, `template`, `rendered-hidden` and `invisible-unicode`. [The README describes each](https://github.com/devfrankduah/loupe#how-to-read-the-results). Every rule is listed in each log, whether or not anything matched it.
+Each kind of finding, a way of hiding text, is a rule, with the kind's name as its ID: `comment`, `hidden-attribute`, `inline-style`, `stylesheet`, `aria-hidden`, `label-attribute`, `meta`, `noscript`, `fallback-content`, `svg-label`, `template`, `rendered-hidden`, `invisible-unicode` and `generated-content`. [The README describes each](https://github.com/devfrankduah/loupe#how-to-read-the-results). Every rule is listed in each log, whether or not anything matched it.
 
 ## Levels
 

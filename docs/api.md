@@ -162,6 +162,7 @@ How a piece of text was hidden. The values are part of the JSON format.
 - `Kind.TEMPLATE`, `'template'`: Inside a &lt;template&gt; that isn't a declared shadow root, kept for scripts to copy and never shown itself.
 - `Kind.RENDERED_HIDDEN`, `'rendered-hidden'`: Found by loupe_scan.render: a browser drew the page and this text never showed.
 - `Kind.INVISIBLE_UNICODE`, `'invisible-unicode'`: Tag characters, zero-width characters or a bidi override, as loupe_scan.invisible describes: drawn as nothing, or out of order, though a model reads them. Found in the text itself, so both scans find it the same way.
+- `Kind.GENERATED_CONTENT`, `'generated-content'`: Text a ::before or ::after rule's content shows where no reader sees it, as _generated_findings describes. The markup scan finds it in the page's styles, and a rendered scan keeps what the markup scan found.
 
 ### `ScanMode` (str, Enum)
 

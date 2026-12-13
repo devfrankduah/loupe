@@ -612,6 +612,7 @@ class Declaration:
 
 
 _IMPORTANT: Final[re.Pattern[str]] = re.compile(r"!\s*important\s*$")
+_IMPORTANT_ANY_CASE: Final[re.Pattern[str]] = re.compile(r"!\s*important\s*$", re.IGNORECASE)
 
 
 def _font_size_of(font: str) -> str:
@@ -1284,6 +1285,128 @@ def _no_time_limit() -> None:
     return None
 
 
+# Generated content
+
+
+@dataclass(frozen=True)
+class PseudoRule:
+    """A rule styling the ::before or ::after box of the elements its selector, without the pseudo-element, matches."""
+
+    # The elements whose box it styles: the rule's selector with ::before or ::after taken off.
+    selector: str
+    # "::before" or "::after".
+    pseudo_element: str
+    # The specificity of the whole selector, or None when it can't be read and so can't be matched.
+    specificity: Specificity | None
+    order: int
+    # True when the rule applies for certain at the assumed viewport.
+    certain: bool
+    # The hiding properties it sets, as lowercase longhands, the last of each, and which of them are !important.
+    values: Mapping[str, str]
+    important: frozenset[str]
+    # Its content property as written, escapes unread, or None when it doesn't set one.
+    content: str | None
+    compiled: soupsieve.SoupSieve | None
+
+
+_PSEUDO_ELEMENT: Final[re.Pattern[str]] = re.compile(r"(.*?)::?(before|after)", re.IGNORECASE | re.DOTALL)
+
+
+def _styled_box(selector: str) -> tuple[str, str] | None:
+    """The element selector and the pseudo-element of a selector styling a ::before or ::after box, or None."""
+    match = _PSEUDO_ELEMENT.fullmatch(selector.strip())
+    if match is None or "::" in match.group(1):
+        return None
+    element = match.group(1)
+    # Nothing, or a combinator, before the pseudo-element means any element there, as in ::before or ul > ::after.
+    if not element.strip() or element[-1].isspace() or element.rstrip()[-1] in ">+~":
+        element = f"{element.rstrip()} *".strip()
+    return element, f"::{match.group(2).lower()}"
+
+
+# A string in a content value, or attr() naming an attribute whose value it shows. Other parts, such as counters,
+# quotes and images, add no text of the page's own.
+_CONTENT_PART: Final[re.Pattern[str]] = re.compile(
+    r"\"((?:[^\"\\\n]|\\.)*)\"|'((?:[^'\\\n]|\\.)*)'|\battr\(\s*([-\w]+)[^)]*\)", re.IGNORECASE | re.DOTALL
+)
+_ESCAPED_NEWLINE: Final[re.Pattern[str]] = re.compile(r"\\(?:\r\n|[\n\r\f])")
+
+
+def content_text(value: str, element: Tag | None) -> str:
+    """The text a content value shows on element, with its strings' escapes read and each attr() replaced by the value
+    of element's attribute, or by nothing when there's no element or no such attribute."""
+    parts: list[str] = []
+    for match in _CONTENT_PART.finditer(value):
+        double, single, attribute = match.groups()
+        if attribute is None:
+            written = double if double is not None else single
+            parts.append(_ESCAPE.sub(_escape_read, _ESCAPED_NEWLINE.sub("", written)))
+        elif element is not None:
+            found = element.get(attribute.lower())
+            parts.append(" ".join(found) if isinstance(found, list) else found or "")
+    return "".join(parts)
+
+
+def pseudo_hiding(rule: PseudoRule, rules: Sequence[PseudoRule], elements: Sequence[Tag] | None) -> tuple[str, ...]:
+    """How rule's own declarations hide the box it styles on elements, when they do for certain, or nothing.
+
+    elements are those rule's selector matches, or None when they aren't
+    known. A reason holds only if no other rule for the same pseudo-element
+    that sets a property it rests on could win over rule on one of them, by
+    importance, specificity and order. A rule that can't be matched, or that
+    might not apply, could win. text-indent is left out, since it moves
+    nothing in an inline box, which a ::before or ::after is unless styled
+    otherwise.
+    """
+    if not rule.certain or rule.specificity is None:
+        return ()
+    own = rule.specificity
+    found: list[str] = []
+    for reason in hiding_reasons(rule.values):
+        if reason.family == "text-indent":
+            continue
+        rivals = [
+            other
+            for other in rules
+            if other is not rule
+            and other.pseudo_element == rule.pseudo_element
+            and any(name in other.values for name in reason.properties)
+        ]
+        if not any(_could_win(other, rule, own, reason.properties, elements) for other in rivals):
+            found.append(reason.description)
+    return tuple(found)
+
+
+def _could_win(
+    other: PseudoRule, rule: PseudoRule, own: Specificity, names: Sequence[str], elements: Sequence[Tag] | None
+) -> bool:
+    """Whether other could set one of names on a box rule styles, over rule, whose specificity is own."""
+    if other.compiled is None or other.specificity is None or not other.certain or elements is None:
+        return True
+    if not any(other.compiled.match(element) for element in elements):
+        return False
+    return any(
+        (name in other.important, other.specificity, other.order) > (name in rule.important, own, rule.order)
+        for name in names
+        if name in other.values
+    )
+
+
+def _content_declaration(texts: Iterable[str]) -> str | None:
+    """The value of the content property the last of these declarations to win sets, as written, or None."""
+    found: str | None = None
+    found_important = False
+    for text in texts:
+        name, separator, value = text.partition(":")
+        if not separator or _ESCAPE.sub(_escape_read, name).strip().lower() != "content":
+            continue
+        important = _IMPORTANT.search(value.lower()) is not None
+        if found_important and not important:
+            continue
+        found, found_important = _IMPORTANT_ANY_CASE.sub("", value).strip(), important
+    return found
+
+
 @dataclass
 class _RuleList:
     rules: list[_Rule] = field(default_factory=list)
@@ -1294,8 +1417,12 @@ class _RuleList:
     custom: list[tuple[str, str, str, bool]] = field(default_factory=list)
     # Called before each selector is read, which is the slow part of reading a stylesheet. It raises to stop.
     check_time: Callable[[], None] = _no_time_limit
+    # Each rule styling a ::before or ::after box with content or a hiding property, in order.
+    pseudo_rules: list[PseudoRule] = field(default_factory=list)
 
-    def add(self, selectors: Sequence[str], declarations: Sequence[Declaration], certain: bool) -> None:
+    def add(
+        self, selectors: Sequence[str], declarations: Sequence[Declaration], certain: bool, content: str | None = None
+    ) -> None:
         self.custom.extend(
             (selector.strip(), declaration.name, declaration.value, certain)
             for declaration in declarations
@@ -1303,6 +1430,7 @@ class _RuleList:
             for selector in selectors
         )
         declarations = [declaration for declaration in declarations if not declaration.name.startswith("--")]
+        self._add_pseudo_rules(selectors, declarations, certain, content)
         if not declarations:
             return
         for selector in selectors:
@@ -1325,6 +1453,37 @@ class _RuleList:
                 self.uncertain += 1
             depth = _match_depth(selector) if compiled is not None else None
             self.rules.append(_Rule(selector, found, tuple(declarations), applies, self.order, compiled, depth))
+
+    def _add_pseudo_rules(
+        self, selectors: Sequence[str], declarations: Sequence[Declaration], certain: bool, content: str | None
+    ) -> None:
+        hiding = [declaration for declaration in declarations if declaration.name in HIDING_PROPERTIES]
+        if content is None and not hiding:
+            return
+        values = {declaration.name: declaration.value for declaration in hiding}
+        important = frozenset(declaration.name for declaration in hiding if declaration.important)
+        for selector in selectors:
+            box = _styled_box(selector)
+            if box is None:
+                continue
+            self.check_time()
+            element, pseudo_element = box
+            found: Specificity | None
+            compiled: soupsieve.SoupSieve | None = None
+            try:
+                types = specificity(element)
+                found = (types[0], types[1], types[2] + 1)
+                # A selector soupsieve can't match quickly on any element counts as one that can't be matched.
+                if _match_depth(element) is None:
+                    compiled = soupsieve.compile(element)
+            except (_PseudoElement, _UnreadableSelector):
+                found = None
+            except (soupsieve.SelectorSyntaxError, NotImplementedError, ValueError, TypeError):
+                compiled = None
+            self.order += 1
+            self.pseudo_rules.append(
+                PseudoRule(element, pseudo_element, found, self.order, certain, values, important, content, compiled)
+            )
 
 
 _COMMENT_OR_STRING: Final[re.Pattern[str]] = re.compile(
@@ -1439,13 +1598,9 @@ def _collect(
         rules.uncertain += 1
         return
     if parents is not None:
-        declarations = [
-            declaration
-            for prelude, block in items
-            if block is None and not prelude.strip().startswith("@")
-            for declaration in parse_declarations(prelude)
-        ]
-        rules.add(parents, declarations, certain)
+        texts = [prelude for prelude, block in items if block is None and not prelude.strip().startswith("@")]
+        declarations = [declaration for text in texts for declaration in parse_declarations(text)]
+        rules.add(parents, declarations, certain, _content_declaration(texts))
     for prelude, block in items:
         prelude = prelude.strip()
         if prelude.startswith("@"):
@@ -2149,6 +2304,8 @@ class PageStyles:
     shadow_templates: frozenset[int] = frozenset()
     # Shared by every cascade above, so the page's own rules and its shadow roots' draw on one budget.
     budget: MatchBudget = field(default_factory=MatchBudget)
+    # The page's own rules styling a ::before or ::after box. A shadow root's aren't read for these.
+    pseudo_rules: tuple[PseudoRule, ...] = ()
 
     def hiding(self, element: Tag) -> StyleHiding | None:
         """How element's styles hide it, from the rules of the tree it's in, or None. Content that never shows isn't
@@ -2281,6 +2438,7 @@ def read_page_styles(
         scopes,
         frozenset(id(tree.template) for tree in trees),
         budget,
+        tuple(page_rules.pseudo_rules),
     )
 
 

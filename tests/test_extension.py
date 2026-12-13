@@ -714,8 +714,12 @@ def test_the_extensions_markup_checks_find_what_a_rendered_scan_keeps_from_the_m
         ".map((f) => [f.kind, f.detail, f.tag, f.text, f.instruction_phrases])"
     )
     assert len(expected) > 20
+    # The extension doesn't report what ::before and ::after rules add, as docs/extension.md says, so that kind has
+    # nothing to agree with.
     assert {kind for kind, *_ in expected} >= {
-        kind.value for kind in Kind if kind not in SUPERSEDED_BY_RENDERING and kind is not Kind.RENDERED_HIDDEN
+        kind.value
+        for kind in Kind
+        if kind not in SUPERSEDED_BY_RENDERING and kind not in (Kind.RENDERED_HIDDEN, Kind.GENERATED_CONTENT)
     }
     assert found == expected
 
