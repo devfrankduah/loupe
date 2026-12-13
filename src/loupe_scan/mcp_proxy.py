@@ -672,17 +672,32 @@ def build_proxy_server(
         tools = [tool.model_copy(update={"output_schema": None}) for tool in listing.tools]
         return ListToolsResult(tools=tools, next_cursor=listing.next_cursor)
 
+    calls = 0
+
     async def call_tool(context: ServerRequestContext[Any, Any], params: CallToolRequestParams) -> CallToolResult:
+        nonlocal calls
         arguments: dict[str, Any] = dict(params.arguments or {})
         url = call_url(arguments)
+        if calls >= settings.calls_at_once:
+            limit = settings.calls_at_once
+            refusal = f"it's already handling {limit} call{'s' if limit > 1 else ''}, as many as it takes at once"
+            await log_failure(params.name, url, refusal)
+            return _failure(f"loupe didn't call {params.name}: {refusal}")
+        calls += 1
+        try:
+            return await answer(params.name, arguments, url)
+        finally:
+            calls -= 1
+
+    async def answer(tool: str, arguments: dict[str, Any], url: str | None) -> CallToolResult:
         # Only a call naming a page is kept: one that names none, such as a status check, may answer differently.
-        key = None if url is None else CallGate.key(params.name, arguments)
+        key = None if url is None else CallGate.key(tool, arguments)
         async with gate.first(key) as hit:
             if hit is None:
-                return await call_upstream(params.name, arguments, url, key)
+                return await call_upstream(tool, arguments, url, key)
             try:
                 await anyio.to_thread.run_sync(
-                    lambda: record(params.name, url, hit.blocks, failed=False, error=None, cached=True)
+                    lambda: record(tool, url, hit.blocks, failed=False, error=None, cached=True)
                 )
             except AuditLogError as problem:
                 on_note(str(problem))

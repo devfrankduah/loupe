@@ -65,6 +65,7 @@ else:
     # Python 3.12, and requires typing_extensions itself, so it's always installed with the SDK.
     from typing_extensions import TypedDict
 
+import anyio
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
@@ -117,6 +118,9 @@ class ScanChoice(str, Enum):
     RENDER = "render"
 
 
+DEFAULT_CALLS_AT_ONCE: Final[int] = 8
+
+
 @dataclass(frozen=True)
 class ServerSettings:
     mode: Mode = Mode.STRIP
@@ -130,10 +134,15 @@ class ServerSettings:
     max_characters: int = DEFAULT_MAX_CHARACTERS
     # Lets the local backend fetch this machine and its network: for testing, or a network you trust.
     allow_private_addresses: bool = False
+    # How many tool calls the server takes at once, those waiting their turn included. Each holds a request, and
+    # its arguments, in memory, so an agent can't pile up calls without end.
+    calls_at_once: int = DEFAULT_CALLS_AT_ONCE
 
     def __post_init__(self) -> None:
         if self.max_characters < 1:
             raise ValueError("max_characters must be at least 1")
+        if self.calls_at_once < 1:
+            raise ValueError("calls_at_once must be at least 1")
 
 
 @dataclass(frozen=True)
@@ -865,8 +874,13 @@ class _StrictServer(MCPServer):
 
     An agent that adds one, say to ask for the page unstripped, would otherwise read the answer as if it had been
     granted. A failed call's message has the secrets in any URL in it replaced, as the SDK logs it as well as sending
-    it to the client.
+    it to the client. A call past ServerSettings.calls_at_once is refused at once, with a line in the audit log.
     """
+
+    def __init__(self, scanner: PageScanner) -> None:
+        super().__init__(name="loupe", version=__version__, instructions=_instructions(scanner.settings))
+        self._scanner = scanner
+        self._calls = 0
 
     # Any, as the SDK's own signature has it: arguments are whatever JSON the client sent.
     async def call_tool(
@@ -883,6 +897,18 @@ class _StrictServer(MCPServer):
                         f"Error executing tool {name}: it takes {' and '.join(taken)} only, and the call gave "
                         f"{others} other argument{'s' if others > 1 else ''}"
                     )
+                limit = self._scanner.settings.calls_at_once
+                if self._calls >= limit:
+                    refusal = (
+                        f"it's already handling {limit} call{'s' if limit > 1 else ''}, as many as it takes at once"
+                    )
+                    target = arguments.get("url")
+                    logged = target if isinstance(target, str) else GIVEN_HTML if name == "scan_html" else ""
+                    await anyio.to_thread.run_sync(
+                        lambda: self._scanner.record(name, logged, outcome=FAILED, error=refusal)
+                    )
+                    raise ToolError(f"loupe didn't answer this call: {refusal}. Call again once one has finished")
+        self._calls += 1
         try:
             return await super().call_tool(name, arguments, context)
         except UnexpectedToolError:
@@ -892,11 +918,13 @@ class _StrictServer(MCPServer):
             if isinstance(error.__cause__, ValidationError):
                 raise ToolError(_unfit_arguments(name, error.__cause__)) from None
             raise ToolError(redact_urls(str(error))) from None
+        finally:
+            self._calls -= 1
 
 
 def build_server(scanner: PageScanner) -> MCPServer:
     settings = scanner.settings
-    server = _StrictServer(name="loupe", version=__version__, instructions=_instructions(settings))
+    server = _StrictServer(scanner)
     reading = ToolAnnotations(read_only_hint=True, open_world_hint=True, idempotent_hint=True)
     quote_with: Callable[[str], str] | None = None
     if settings.quote_hidden_text:
@@ -1075,6 +1103,16 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--calls-at-once",
+        type=_positive_int,
+        default=DEFAULT_CALLS_AT_ONCE,
+        metavar="N",
+        help=(
+            "take at most N tool calls at once, those waiting their turn included, and refuse more until one "
+            f"finishes (default: {DEFAULT_CALLS_AT_ONCE})"
+        ),
+    )
+    parser.add_argument(
         "--audit-log",
         type=Path,
         metavar="PATH",
@@ -1105,7 +1143,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "serve another MCP server's tools in place of loupe's own: loupe starts COMMAND, split as a shell "
             "splits it, with this environment, and checks every text its tools hand back, in --mode, before the "
             "agent reads it. loupe fetches nothing itself, so it takes only --mode, --strip, --config, "
-            "--max-characters and --audit-log"
+            "--max-characters, --calls-at-once and --audit-log"
         ),
     )
     proxy = parser.add_argument_group(
@@ -1200,12 +1238,14 @@ def main(argv: Sequence[str]) -> int:
         quote_hidden_text=arguments.quote_hidden_text,
         max_characters=arguments.max_characters,
         allow_private_addresses=arguments.allow_private_addresses,
+        calls_at_once=arguments.calls_at_once,
     )
     if arguments.upstream is not None:
         given = [option for option, name, unset in _FETCHING_OPTIONS if getattr(arguments, name) != unset]
         if given:
             _note(
-                "--upstream takes --mode, --strip, --config, --max-characters, --audit-log and its own limits only, "
+                "--upstream takes --mode, --strip, --config, --max-characters, --calls-at-once, --audit-log and its "
+                "own limits only, "
                 f"not {', '.join(given)}"
             )
             return EXIT_SETUP_FAILED

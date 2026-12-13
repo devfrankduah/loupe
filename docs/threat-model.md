@@ -98,7 +98,7 @@ A rendered scan runs the page's scripts in Chromium. loupe starts local Chromium
 
 ### Calls that keep coming
 
-`loupe mcp` answers one page at a time but doesn't limit how many calls an agent makes, so an agent caught in a loop keeps fetching until something else stops it. Each site still gets its robots.txt obeyed and its crawl delay waited out. Under `--upstream`, loupe sends the other server at most 60 calls a minute and answers a repeated call from its cache, so a looping agent can't spend more of that server's calls than that, though it can still keep itself busy.
+`loupe mcp` answers one page at a time, and takes at most 8 calls at once, those waiting included, or as many as `--calls-at-once` says, refusing the rest at once. So an agent can't pile up calls that each hold memory, but it can still make them one after another: an agent caught in a loop keeps fetching until something else stops it. Each site still gets its robots.txt obeyed and its crawl delay waited out. Under `--upstream`, loupe sends the other server at most 60 calls a minute and answers a repeated call from its cache, so a looping agent can't spend more of that server's calls than that, though it can still keep itself busy.
 
 ### Everything outside loupe
 
