@@ -16,6 +16,10 @@
   const MAX_FINDINGS = 500;
   const MAX_TEXT = 2000;
   const HOST_TAG = "loupe-extension-outlines";
+  // The outlines this extension drew on the page, kept in the isolated world, where the page can't add to them, and
+  // across the scans that inject this script again. A page can make an element with HOST_TAG too, and clear() leaves
+  // that one alone.
+  const drawn = (globalThis.loupeOutlines ??= new Set());
 
   const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
   // Python counts a string's characters by code point, so a Unicode tag character counts once, not twice.
@@ -83,7 +87,8 @@
   }
 
   function clear() {
-    for (const host of document.querySelectorAll(HOST_TAG)) host.remove();
+    for (const host of drawn) host.remove();
+    drawn.clear();
   }
 
   function boxOf(node) {
@@ -131,6 +136,7 @@
       root.append(box);
     }
     document.documentElement.append(host);
+    drawn.add(host);
   }
 
   async function scan() {
