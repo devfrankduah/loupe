@@ -37,7 +37,7 @@ loupe reads the sitemap as [the sitemaps protocol](https://www.sitemaps.org/prot
 
 The sitemap is fetched under the same rules as a page: robots.txt and its Crawl-delay, public addresses only unless you add `--allow-private-addresses`, a 10 MB and 60-second limit, and redirects only on its own host. loupe fetches it from your machine whatever the backend, then scans the pages with the backend you chose. Pages are scanned one at a time, so a site never has two requests from loupe open at once, and on the local backend the Crawl-delay holds between the sitemap and the first page too.
 
-A sitemap that declares a document type is refused, since a sitemap has no use for one, and so is XML that isn't well-formed, a root element other than `<urlset>` or `<sitemapindex>`, and a sitemap compressed as a `.gz` file. When loupe can't read the sitemap, it says why on stderr and exits 2 without scanning anything.
+A sitemap that declares a document type is refused, since a sitemap has no use for one, whatever encoding it's in: the XML parser refuses it where the document type starts, before any entity declared in it can expand. So is XML that isn't well-formed, a root element other than `<urlset>` or `<sitemapindex>`, and a sitemap compressed as a `.gz` file. When loupe can't read the sitemap, it says why on stderr and exits 2 without scanning anything.
 
 ## Exit codes
 

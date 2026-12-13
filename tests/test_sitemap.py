@@ -53,7 +53,9 @@ def test_an_index_lists_sitemaps_and_a_text_sitemap_lists_one_url_a_line() -> No
             b"<urlset><url><loc>&lol2;</loc></url></urlset>",
             "declares a document type",
         ),
-        (b'<!doctype urlset SYSTEM "file:///etc/passwd"><urlset/>', "declares a document type"),
+        (b'<!DOCTYPE urlset SYSTEM "file:///etc/passwd"><urlset/>', "declares a document type"),
+        # XML spells it in capitals, so this one isn't XML at all.
+        (b'<!doctype urlset SYSTEM "file:///etc/passwd"><urlset/>', "isn't well-formed XML"),
         (b"<urlset><url><loc>https://bakery.example/a</loc>", "isn't well-formed XML"),
         (b"<html><body>Not a sitemap</body></html>", "its root element is <html>, not <urlset> or <sitemapindex>"),
     ],
@@ -61,6 +63,28 @@ def test_an_index_lists_sitemaps_and_a_text_sitemap_lists_one_url_a_line() -> No
 def test_xml_loupe_wont_read_as_a_sitemap_is_refused(body: bytes, message: str) -> None:
     with pytest.raises(SitemapError, match=message):
         read_sitemap(body)
+
+
+ENTITY_SITEMAP = (
+    '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE urlset [<!ENTITY page "https://bakery.example/a">]>'
+    "<urlset><url><loc>&page;</loc></url></urlset>"
+)
+
+
+def test_a_document_type_in_utf_16_is_refused_too_and_no_entity_expands() -> None:
+    # expat reads this as UTF-16, so its bytes never spell <!DOCTYPE: a search of them let it through, and the entity
+    # expanded into a page to scan.
+    with pytest.raises(SitemapError, match="declares a document type"):
+        read_sitemap(ENTITY_SITEMAP.encode("utf-16-le"))
+    with pytest.raises(SitemapError, match="declares a document type"):
+        read_sitemap(ENTITY_SITEMAP.replace("UTF-16", "UTF-8").encode())
+
+
+def test_a_sitemap_without_a_document_type_reads_as_before_in_utf_8_or_utf_16() -> None:
+    page = f"{SITE}/caf\u00e9"
+    sitemap = f'<?xml version="1.0" encoding="UTF-16"?><urlset><url><loc>{page}</loc></url></urlset>'
+    assert read_sitemap(sitemap.encode("utf-16-le")) == ([page], [])
+    assert read_sitemap(sitemap.replace("UTF-16", "UTF-8").encode()) == ([page], [])
 
 
 def _pages(

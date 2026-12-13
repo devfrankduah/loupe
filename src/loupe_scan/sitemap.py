@@ -18,7 +18,6 @@ DEFAULT_SITEMAP_LIMIT: Final[int] = 50
 # Sitemap files read in one run, an index and the sitemaps it lists counted together, so an index of thousands of
 # sitemaps costs a bounded number of requests.
 MAX_SITEMAP_FILES: Final[int] = 20
-_DOCTYPE: Final[bytes] = b"<!doctype"
 
 
 class SitemapError(ValueError):
@@ -39,6 +38,13 @@ class SitemapPages:
     not_urls: int
 
 
+class _NoDocumentType(ElementTree.TreeBuilder):
+    """Builds the tree as ElementTree does, and refuses a document type as soon as the parser reaches one."""
+
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        raise SitemapError("declares a document type, which a sitemap has no use for")
+
+
 def _local_name(tag: str) -> str:
     """An element's name without its namespace, so <urlset> reads the same in the sitemaps namespace or none."""
     return tag.rsplit("}", 1)[-1]
@@ -47,17 +53,16 @@ def _local_name(tag: str) -> str:
 def read_sitemap(body: bytes) -> tuple[list[str], list[str]]:
     """The page URLs and the further sitemap URLs body lists, in order. Raises SitemapError for one loupe can't read.
 
-    A sitemap has no use for a document type, so one that declares it is refused before parsing: entities declared
-    there are how XML is made to expand without end.
+    A sitemap has no use for a document type, so the parser refuses one where it starts, before any entity declared
+    in it can expand: entities are how XML is made to expand without end. The parser does it, not a search of the
+    bytes, as it reads the document in whatever encoding it detects: in UTF-16, the bytes don't spell <!DOCTYPE.
     """
     text = body.lstrip(b"\xef\xbb\xbf \t\r\n")
     if not text.startswith(b"<"):
         lines = (line.strip() for line in body.decode("utf-8", errors="replace").splitlines())
         return [line for line in lines if line], []
-    if _DOCTYPE in text.lower():
-        raise SitemapError("declares a document type, which a sitemap has no use for")
     try:
-        root = ElementTree.fromstring(text)
+        root = ElementTree.fromstring(text, parser=ElementTree.XMLParser(target=_NoDocumentType()))
     except ElementTree.ParseError:
         raise SitemapError("isn't well-formed XML") from None
     kind = _local_name(root.tag)
