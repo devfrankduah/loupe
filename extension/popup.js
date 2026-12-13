@@ -22,6 +22,76 @@ function setStatus(text) {
   element("status").textContent = text;
 }
 
+// The page script's result crosses from the tab into the popup, so the popup checks its shape before it shows it or
+// saves it: a known kind for every piece, whole numbers that add up, and no more pieces or text than the page script
+// ever returns. Anything else is refused whole. Returns a copy holding only what the popup reads.
+const MAX_PIECES = 500;
+const MAX_TEXT = 2000;
+const MAX_FIELD = 10_000;
+
+function refuse(why) {
+  throw new Error(`its result didn't hold together (${why})`);
+}
+
+function whole(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0) refuse(`${name} isn't a whole number`);
+  return value;
+}
+
+function short(value, name, limit = MAX_FIELD) {
+  if (typeof value !== "string") refuse(`${name} isn't text`);
+  if ([...value].length > limit) refuse(`${name} is too long`);
+  return value;
+}
+
+function checkedResult(result) {
+  if (result === null || typeof result !== "object" || Array.isArray(result)) refuse("it isn't an object");
+  const known = new Set(Object.values(rules.kinds));
+  const pieces = result.pieces;
+  if (!Array.isArray(pieces) || pieces.length > MAX_PIECES) refuse("pieces isn't a list of at most 500");
+  const byKind = result.by_kind;
+  if (byKind === null || typeof byKind !== "object" || Array.isArray(byKind)) refuse("by_kind isn't an object");
+  const kinds = Object.entries(byKind).map(([kind, count]) => {
+    if (!known.has(kind)) refuse("a kind isn't one loupe has");
+    return [kind, whole(count, "a kind's count")];
+  });
+  const checked = {
+    url: short(result.url, "url"),
+    total: whole(result.total, "total"),
+    instruction_like: whole(result.instruction_like, "instruction_like"),
+    characters: whole(result.characters, "characters"),
+    by_kind: Object.fromEntries(kinds),
+    left_out: whole(result.left_out, "left_out"),
+    scroll_steps: whole(result.scroll_steps, "scroll_steps"),
+    // The scanner gives the window's size as [width, height].
+    viewport:
+      Array.isArray(result.viewport) && result.viewport.length === 2
+        ? [whole(result.viewport[0], "the window's width"), whole(result.viewport[1], "the window's height")]
+        : refuse("the window's size isn't two numbers"),
+    pieces: pieces.map((piece, index) => {
+      if (piece === null || typeof piece !== "object") refuse("a piece isn't an object");
+      if (!known.has(piece.kind)) refuse("a piece's kind isn't one loupe has");
+      if (piece.number !== index + 1) refuse("the pieces aren't numbered in order");
+      const phrases = piece.instruction_phrases;
+      if (!Array.isArray(phrases) || phrases.length > 100) refuse("a piece's phrases aren't a short list");
+      return {
+        number: piece.number,
+        kind: piece.kind,
+        detail: short(piece.detail, "a piece's detail"),
+        tag: short(piece.tag, "a piece's tag", 200),
+        text: short(piece.text, "a piece's text", MAX_TEXT),
+        characters: whole(piece.characters, "a piece's length"),
+        instruction_phrases: phrases.map((phrase) => short(phrase, "a phrase", 200)),
+        outlined: piece.outlined === true,
+      };
+    }),
+  };
+  const counted = kinds.reduce((sum, [, count]) => sum + count, 0);
+  if (counted !== checked.total || checked.instruction_like > checked.total) refuse("its counts don't add up");
+  if (checked.total !== checked.pieces.length + checked.left_out) refuse("its pieces don't add up to the total");
+  return checked;
+}
+
 function describe(piece) {
   const what = rules.kindDescriptions[piece.kind] ?? piece.kind;
   return piece.detail ? `${what} (${piece.detail})` : what;
@@ -106,8 +176,9 @@ async function scanTab(tabId) {
       target: { tabId },
       func: () => globalThis.loupeExtension.scan(),
     });
-    if (scan === latestScan) showResult(injection.result);
-    return injection.result;
+    const result = checkedResult(injection.result);
+    if (scan === latestScan) showResult(result);
+    return result;
   } catch (error) {
     if (scan === latestScan) {
       latestResult = null;
@@ -160,7 +231,7 @@ element("clear").addEventListener("click", async () => {
   setStatus("Outlines removed.");
 });
 
-globalThis.loupePopup = { scanTab };
+globalThis.loupePopup = { scanTab, checkedResult };
 
 activeTabId().then((tabId) => {
   if (tabId !== null) scanTab(tabId).catch(() => {});
