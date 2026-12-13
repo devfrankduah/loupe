@@ -51,7 +51,7 @@ Record the baseline with the scan you check with. A markup scan and a rendered s
 
 Each page holds its `scan_mode` and, for each fingerprint, how many findings had it. The hidden text itself is never written, so the file is safe to commit. A hidden instruction can't reach whoever reads the repository through it, and neither can it reach a coding agent working there. A hash isn't a secret, though: anyone who guesses a piece of hidden text can check whether the file holds it, which tells them no more than the public page does.
 
-loupe refuses a file it didn't write, or one of a version it doesn't read, with exit code 2 before it fetches anything.
+loupe refuses a file it didn't write, or one of a version it doesn't read, with exit code 2 before it fetches anything. It reads only a regular file of 64 MiB or less, room for some 900,000 findings, so a path that names a named pipe or a device, such as a link a pull request put in the baseline's place, fails at once instead of waiting or reading without end.
 
 ## In the GitHub Action
 

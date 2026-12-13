@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+import loupe_scan.baseline as baseline_module
 from loupe_scan import cli
 from loupe_scan.backend import Backend
 from loupe_scan.baseline import (
@@ -137,6 +141,51 @@ def test_a_file_that_isnt_a_baseline_loupe_wrote_is_refused(tmp_path: Path, cont
 def test_a_missing_baseline_file_is_refused(tmp_path: Path) -> None:
     with pytest.raises(BaselineError, match="could not read"):
         load_baseline(tmp_path / "missing.json")
+
+
+def _load_in_a_process(path: Path) -> subprocess.CompletedProcess[str]:
+    """load_baseline(path) in a process of its own, killed after 20 seconds, as opening a named pipe nothing writes to
+    can wait for ever."""
+    code = "import sys\nfrom pathlib import Path\nfrom loupe_scan.baseline import load_baseline\n"
+    code += "try:\n    load_baseline(Path(sys.argv[1]))\nexcept ValueError as error:\n    sys.exit(str(error))\n"
+    environment = {**os.environ, "PYTHONPATH": str(Path(__file__).parent.parent / "src")}
+    return subprocess.run(
+        [sys.executable, "-c", code, str(path)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env=environment,
+        check=False,
+    )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes and /dev/null")
+@pytest.mark.parametrize("kind", ["named pipe", "link to a device"])
+def test_a_baseline_path_naming_a_named_pipe_or_a_device_is_refused_at_once(tmp_path: Path, kind: str) -> None:
+    # Put at the baseline's path by a pull request, a named pipe kept the job waiting, and a link to /dev/zero kept it
+    # reading until memory ran out. /dev/null stands in for /dev/zero here: it's a device too, and without the check
+    # it ends at once instead of filling this machine's memory.
+    path = tmp_path / "loupe-baseline.json"
+    if kind == "named pipe":
+        os.mkfifo(path)
+    else:
+        path.symlink_to("/dev/null")
+    result = _load_in_a_process(path)
+    assert result.returncode == 1, result.stderr
+    assert result.stderr.strip() == f"could not read {path}: it isn't a regular file"
+
+
+def test_a_baseline_larger_than_the_limit_is_refused_and_one_at_it_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "baseline.json"
+    content = json.dumps(baseline_document([_page(_finding("Old note."))]))
+    path.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(baseline_module, "MAX_BASELINE_BYTES", len(content))
+    assert load_baseline(path).pages.keys() == {PAGE}
+    monkeypatch.setattr(baseline_module, "MAX_BASELINE_BYTES", len(content) - 1)
+    with pytest.raises(BaselineError, match=r"could not read .+: it's larger than \d+ MiB$"):
+        load_baseline(path)
 
 
 def test_a_written_baseline_reads_back(tmp_path: Path) -> None:

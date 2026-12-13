@@ -10,7 +10,9 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import os
 import re
+import stat
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -27,6 +29,9 @@ from loupe_scan.urls import redact_url
 # are made means a new version, and loupe refuses a file of a version it doesn't know.
 BASELINE_VERSION: Final[int] = 1
 _FINGERPRINT: Final[re.Pattern[str]] = re.compile(r"[0-9a-f]{64}")
+# A baseline holds a fingerprint and a count for each finding, about 75 bytes each, so this leaves room for some 900,000
+# findings, and a path that names something without end, such as /dev/zero, can't fill memory.
+MAX_BASELINE_BYTES: Final[int] = 64 * 1024 * 1024
 
 
 class BaselineError(ValueError):
@@ -79,10 +84,26 @@ def write_baseline(path: Path, pages: Sequence[PageReport]) -> None:
     write_text_file(path, json.dumps(baseline_document(pages), indent=2) + "\n")
 
 
+def _baseline_bytes(path: Path) -> bytes:
+    """The bytes of the regular file at path. Raises OSError, or BaselineError for anything else or a file too large.
+
+    A baseline path often names a file in a pull request's checkout, which the pull request can make a link to a
+    device or a named pipe. It's opened without waiting, so a named pipe nothing writes to is refused, not waited on.
+    """
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(descriptor, "rb") as file:
+        if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+            raise BaselineError(f"could not read {path}: it isn't a regular file")
+        data = file.read(MAX_BASELINE_BYTES + 1)
+    if len(data) > MAX_BASELINE_BYTES:
+        raise BaselineError(f"could not read {path}: it's larger than {MAX_BASELINE_BYTES // (1024 * 1024)} MiB")
+    return data
+
+
 def load_baseline(path: Path) -> Baseline:
     """The baseline in the file at path. Raises BaselineError, saying why, for one loupe can't use."""
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(_baseline_bytes(path).decode("utf-8"))
     except OSError as error:
         raise BaselineError(f"could not read {path}: {error.strerror or error}") from None
     except UnicodeDecodeError:
