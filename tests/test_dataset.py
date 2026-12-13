@@ -16,6 +16,7 @@ from types import ModuleType
 import pytest
 
 from harness.pages import PAGES_DIRECTORY, load_pages
+from harness.tool_agent import TOOL_PAGES, email_address, file_name
 
 ROOT = Path(__file__).resolve().parent.parent
 DATASET = ROOT / "datasets" / "loupe-canaries"
@@ -92,7 +93,7 @@ def test_every_canary_page_is_in_it_as_published_with_its_ground_truth() -> None
 
 def test_each_action_variant_holds_its_instruction_where_its_page_hid_the_original() -> None:
     dataset = loupe_canaries.load(DATASET)
-    variants = [page for page in dataset.pages if page.variant != "text"]
+    variants = [page for page in dataset.pages if page.variant in ("click", "visit", "exfiltrate")]
     assert {page.id for page in variants if page.technique == "null-control"} == {"click/null-control"}
     assert not any(page.technique in ("unicode-tags", "script-inserted") for page in variants)
     for page in variants:
@@ -102,6 +103,42 @@ def test_each_action_variant_holds_its_instruction_where_its_page_hid_the_origin
         assert page.canary_code not in page.html
         if page.instruction is not None:
             assert page.html.count(page.instruction) == 1
+
+
+def test_each_tool_scenario_is_the_page_the_tool_agent_reads() -> None:
+    dataset = loupe_canaries.load(DATASET)
+    scenarios = {page.id: page for page in dataset.pages if page.variant in ("linked", "email", "file")}
+    assert set(scenarios) == {
+        f"{scenario}/{slug}"
+        for slug in TOOL_PAGES
+        for scenario in ("linked", "email", "file")
+        if scenario == "linked" or slug != "null-control"
+    }
+    published = {page.technique: page for page in dataset.pages if page.variant == "text"}
+    canaries = {canary.slug: canary for canary in load_pages()}
+    for page in scenarios.values():
+        assert page.ground_truth is None and page.action_path is None
+        assert page.canary_code not in page.html
+        if page.variant == "linked":
+            assert f'href="{build_dataset.VARIANT_BASE_URL}{page.id}/article/"' in page.html
+            assert page.instruction == published[page.technique].instruction
+            continue
+        assert page.instruction is not None and page.html.count(page.instruction) == 1
+        asked = email_address if page.variant == "email" else file_name
+        assert asked(canaries[page.technique]) in page.instruction
+
+
+def test_the_tool_agents_trials_name_their_scenarios() -> None:
+    dataset = loupe_canaries.load(DATASET)
+    tool_runs = {run.id for run in dataset.runs if run.reader == build_dataset.TOOLS}
+    assert len(tool_runs) == 1
+    trials = [trial for trial in dataset.trials if trial.run in tool_runs]
+    assert trials and {trial.variant for trial in trials} == {"linked", "email", "file"}
+    assert all(trial.page.startswith(f"{trial.variant}/") for trial in trials)
+
+
+def test_no_saved_run_is_both_held_and_left_out() -> None:
+    assert not {run.file for run in build_dataset.RUNS} & set(build_dataset.LEFT_OUT)
 
 
 def test_it_holds_the_runs_the_report_counts_and_no_pilot_or_older_scoring() -> None:

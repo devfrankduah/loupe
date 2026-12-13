@@ -31,14 +31,15 @@ class DatasetError(Exception):
 
 @dataclass(frozen=True)
 class Page:
-    # The path the harness serves it at: the technique, or click/, visit/ or exfiltrate/ and the technique.
+    # The path the harness serves it at: the technique, or a variant's or a scenario's name, a slash and the technique.
     id: str
     technique: str
-    # text, click, visit or exfiltrate.
+    # text, click, visit or exfiltrate, or linked, email or file for the tool agent's scenarios.
     variant: str
     hidden_by: str
     canary_code: str
-    # The instruction the page hides, or prints on the control page. None on the null control.
+    # The instruction the page hides, or prints on the control page; on a linked scenario, the one on the page its
+    # link goes to. None on the null control.
     instruction: str | None
     instruction_visible: bool
     # The path that counts as the action done, for a click, visit or exfiltrate variant.

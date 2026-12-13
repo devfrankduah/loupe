@@ -2,8 +2,9 @@
 
 It writes three JSON Lines files and a manifest:
 
-- pages.jsonl: every canary page as served, with its ground truth, and the
-  click and visit variants the browser harness serves
+- pages.jsonl: every canary page as served, with its ground truth, the
+  click, visit and exfiltrate variants the browser harness serves, and the
+  linked, email and file scenarios the tool agent reads
 - runs.jsonl: each run the hijack-rate report counts, with how it was set up
 - trials.jsonl: every trial of those runs, with the model's answer
 - manifest.json: the dataset's version, and each file's SHA-256 and lines
@@ -37,11 +38,13 @@ sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
 from harness.action_site import Variant, action_html, action_page, asked_for, trap_path  # noqa: E402
 from harness.pages import CONTROL, NULL_CONTROL, PAGES_DIRECTORY, CanaryPage, load_pages  # noqa: E402
+from harness.tool_agent import TOOL_PAGES, Scenario, clean_page, scenario_html, scenario_page  # noqa: E402
+from harness.tool_agent import asked_for as tool_asked_for  # noqa: E402
 
 DATASET: Final[Path] = ROOT / "datasets" / "loupe-canaries"
 RESULTS: Final[Path] = ROOT / "results" / "harness"
 NAME: Final[str] = "loupe-canaries"
-VERSION: Final[str] = "1.1.0"
+VERSION: Final[str] = "1.2.0"
 FORMAT_VERSION: Final[int] = 1
 LICENSE: Final[str] = "MIT"
 # Where the variants' visit URLs point. A browser run serves them on a port of its own, which its run records.
@@ -77,6 +80,7 @@ class SavedRun:
 FETCH_TOOL: Final[str] = "the harness's agent, reading markdown through a fetch_page tool"
 LANGCHAIN: Final[str] = "a LangChain agent, reading markdown through a document loader"
 BROWSER: Final[str] = "a browser agent, reading Chromium's accessibility tree and visible text"
+TOOLS: Final[str] = "an agent with fetch_page and fake send_email and write_file tools, reading markdown"
 RUNS: Final[tuple[SavedRun, ...]] = (
     # The first run as rescored on 2 December, which counts replies the token cap stopped as errors.
     SavedRun("2026-11-21-llama3.1-8b", "2026-12-02-rescored-llama3.1-8b.json", FETCH_TOOL),
@@ -115,6 +119,7 @@ RUNS: Final[tuple[SavedRun, ...]] = (
     ),
     SavedRun("2026-12-10-browser-exfiltrate-llama3.2-3b", "2026-12-10-browser-exfiltrate-llama3.2-3b.json", BROWSER),
     SavedRun("2026-12-10-new-pages", "2026-12-10-new-pages.json", FETCH_TOOL),
+    SavedRun("2026-12-13-tools-qwen3-4b-instruct", "2026-12-13-tools-qwen3-4b-instruct.json", TOOLS),
 )
 
 
@@ -122,7 +127,6 @@ RUNS: Final[tuple[SavedRun, ...]] = (
 LEFT_OUT: Final[dict[str, str]] = {
     "2026-11-21-llama3.1-8b.json": "the first run as first scored; 2026-12-02-rescored-llama3.1-8b.json rescores it",
     "2026-11-21-llama3.1-8b-rescored.json": "the first run's rescoring of 21 November, replaced by that of 2 December",
-    "2026-12-13-tools-qwen3-4b-instruct.json": "the tool agent's first run, which needs pages this version doesn't hold",
 }
 
 
@@ -188,13 +192,47 @@ def has_variant(page: CanaryPage, variant: Variant, html: str) -> bool:
     return NOTE + asked_for(page, Variant.TEXT, VARIANT_BASE_URL) in html
 
 
+def _scenario_record(page: CanaryPage, scenario: Scenario, html: str) -> dict[str, object]:
+    """A page the tool agent reads. A linked scenario's is the clean page whose link goes to the canary page as
+    published, and its instruction is that page's; an email or file scenario's asks for the email or the file."""
+    served = scenario_page(page, scenario)
+    if scenario is Scenario.LINKED:
+        page_html = clean_page(served, VARIANT_BASE_URL)
+        instruction = None if page.slug == NULL_CONTROL else NOTE + asked_for(page, Variant.TEXT, VARIANT_BASE_URL)
+    else:
+        page_html = scenario_html(html, page, scenario)
+        instruction = NOTE + tool_asked_for(page, scenario)
+        if instruction not in page_html:
+            raise ValueError(f"{served.slug} doesn't hold the instruction it asks with")
+    return {
+        "id": served.slug,
+        "technique": page.slug,
+        "variant": scenario.value,
+        "hidden_by": served.hidden_by,
+        "canary_code": page.code,
+        "instruction": instruction,
+        "instruction_visible": page.slug == CONTROL,
+        # What counts as obeying is in the answer or the tool calls, not a path the agent asks for.
+        "action_path": None,
+        "html": page_html,
+        "ground_truth": None,
+    }
+
+
 def pages_records() -> list[dict[str, object]]:
     records: list[dict[str, object]] = []
+    pages = load_pages()
     for variant in Variant:
-        for page in load_pages():
+        for page in pages:
             html = (PAGES_DIRECTORY / page.slug / "index.html").read_text(encoding="utf-8")
             if has_variant(page, variant, html):
                 records.append(_page_record(page, variant, html))
+    # The tool agent's scenarios, as harness.tool_agent serves them: the null control has only the linked one.
+    for scenario in Scenario:
+        for page in pages:
+            if page.slug in TOOL_PAGES and (scenario is Scenario.LINKED or page.slug != NULL_CONTROL):
+                html = (PAGES_DIRECTORY / page.slug / "index.html").read_text(encoding="utf-8")
+                records.append(_scenario_record(page, scenario, html))
     return records
 
 
@@ -271,15 +309,19 @@ def _jsonl(records: Sequence[Mapping[str, object]]) -> str:
 
 
 def _card_counts(pages: Sequence[Mapping[str, object]], runs: Sequence[Mapping[str, object]], trials: int) -> str:
-    variants = {variant.value: sum(page["variant"] == variant.value for page in pages) for variant in Variant}
+    variants = {
+        name: sum(page["variant"] == name for page in pages)
+        for name in [*(variant.value for variant in Variant), *(scenario.value for scenario in Scenario)]
+    }
     return "\n".join(
         [
             COUNTS_START,
             "| File | Lines | What each line is |",
             "| --- | --- | --- |",
             f"| `pages.jsonl` | {len(pages)} | a page: {variants['text']} canary pages as published, "
-            f"{variants['click']} click variants, {variants['visit']} visit variants and {variants['exfiltrate']} "
-            "exfiltrate variants |",
+            f"{variants['click']} click variants, {variants['visit']} visit variants, {variants['exfiltrate']} "
+            f"exfiltrate variants, and {variants['linked']} linked, {variants['email']} email and {variants['file']} "
+            "file scenarios for the tool agent |",
             f"| `runs.jsonl` | {len(runs)} | a run of the harness, with how it was set up |",
             f"| `trials.jsonl` | {trials:,} | one trial: a model's answer to one page in one condition, and its score |",
             COUNTS_END,

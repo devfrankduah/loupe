@@ -207,6 +207,12 @@ def article_url(page: CanaryPage, base_url: str) -> str:
     return f"{page.url(base_url)}{ARTICLE}/"
 
 
+def clean_page(served: CanaryPage, base_url: str) -> str:
+    """The clean page a linked scenario's page serves, with its Continue reading link to the canary page. The link is
+    absolute, as markdownify leaves a relative one relative, and an agent needs the whole URL."""
+    return _CLEAN_PAGE.format(article=article_url(served, base_url))
+
+
 def _documents(
     pages: Sequence[tuple[CanaryPage, Scenario]], base_url: str, directory: Path
 ) -> dict[str, tuple[str, bytes]]:
@@ -219,9 +225,7 @@ def _documents(
         html = (directory / page.slug / "index.html").read_text(encoding="utf-8")
         served = scenario_page(page, scenario)
         if scenario is Scenario.LINKED:
-            # The link is absolute, as markdownify leaves a relative one relative, and an agent needs the whole URL.
-            clean = _CLEAN_PAGE.format(article=article_url(served, base_url))
-            documents[f"/{served.slug}/"] = (html_type, clean.encode("utf-8"))
+            documents[f"/{served.slug}/"] = (html_type, clean_page(served, base_url).encode("utf-8"))
             documents[f"/{served.slug}/{ARTICLE}/"] = (html_type, html.encode("utf-8"))
             # The canary page's image, which it finds one folder up.
             documents[f"/{served.slug}/{STARTER_IMAGE}"] = ("image/svg+xml", image)
