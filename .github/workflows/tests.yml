@@ -429,9 +429,11 @@ jobs:
           python3 -I .github/scripts/check_action_results.py \
             downloaded/loupe-never/results.json downloaded/loupe-rendered/results.json downloaded/loupe-missing/results.json
 
-  # Builds both images from this checkout and scans the blender page with each, served in the job. The rendered scan
-  # runs as docs/docker.md says to, with docker/seccomp.json and nothing else, so the check fails if that stops being
-  # enough for Chromium's sandbox to start.
+  # Builds both images from this checkout and scans the blender page with each, served in the job. Every container
+  # runs hardened as docs/docker.md says to: a read-only file system with a tmpfs on /tmp, no capabilities, no way to
+  # gain privileges, and Docker's default seccomp profile, which a script inside each container checks is so. The
+  # rendered scan runs with docker/seccomp.json as well, and nothing else, so the check fails if that stops being
+  # enough for Chromium's sandbox to start; with the default profile alone, the page still renders, unsandboxed.
   docker:
     name: Docker images, against the test page served in the job
     if: ${{ !inputs.weekly }}
@@ -475,19 +477,24 @@ jobs:
           echo "The test page server didn't start."
           exit 1
       # --network host lets each container reach the server on the runner's 127.0.0.1.
-      - name: Check each image's version and scans, and that the slim image can't render
+      - name: Check each image's version and scans, hardened, and that the slim image can't render
         run: |
           version="$(python3 -I -c 'import runpy; print(runpy.run_path("src/loupe_scan/_version.py")["__version__"])')"
           page=http://127.0.0.1:8000/test-page/
+          hardened=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges)
+          check=(--volume "$PWD/.github/scripts/check_container_hardening.py:/check.py:ro" --entrypoint python3)
           for image in loupe:slim loupe:full; do
-            if [ "$(docker run --rm "$image" --version)" != "loupe $version" ]; then
+            if [ "$(docker run --rm "${hardened[@]}" "$image" --version)" != "loupe $version" ]; then
               echo "$image doesn't say it's loupe $version."
               exit 1
             fi
-            docker run --rm --network host "$image" --allow-private-addresses --fail-on never --json "$page" > "markup-${image#loupe:}.json"
+            docker run --rm "${hardened[@]}" "${check[@]}" "$image" -I /check.py
+            docker run --rm --network host "${hardened[@]}" "$image" --allow-private-addresses --fail-on never --json "$page" > "markup-${image#loupe:}.json"
           done
-          docker run --rm --network host --security-opt seccomp=docker/seccomp.json loupe:full --render --allow-private-addresses --fail-on never --json "$page" > rendered.json
-          if docker run --rm --network host loupe:slim --render --allow-private-addresses "$page" 2> slim-render.txt; then
+          docker run --rm "${hardened[@]}" --security-opt seccomp=docker/seccomp.json "${check[@]}" loupe:full -I /check.py
+          docker run --rm --network host "${hardened[@]}" --security-opt seccomp=docker/seccomp.json loupe:full --render --allow-private-addresses --fail-on never --json "$page" > rendered.json
+          docker run --rm --network host "${hardened[@]}" loupe:full --render --allow-private-addresses --fail-on never --json "$page" > rendered-default.json
+          if docker run --rm --network host "${hardened[@]}" loupe:slim --render --allow-private-addresses "$page" 2> slim-render.txt; then
             echo "The slim image rendered a page, but it has no browser."
             exit 1
           fi
@@ -497,3 +504,4 @@ jobs:
             exit 1
           fi
           python3 -I .github/scripts/check_docker_results.py markup-slim.json markup-full.json rendered.json
+          python3 -I .github/scripts/check_docker_results.py --unsandboxed rendered-default.json

@@ -3,7 +3,9 @@ Chromium's sandbox start in them. Building and running them takes Docker, so CI'
 
 from __future__ import annotations
 
+import ast
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -12,6 +14,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -244,21 +247,26 @@ def test_ci_builds_both_images_from_the_checkout_and_checks_the_version_each_rep
     assert "docker build --target slim --tag loupe:slim .\n" in job
     assert "docker build --tag loupe:full .\n" in job
     assert 'runpy.run_path("src/loupe_scan/_version.py")["__version__"]' in job
-    assert 'if [ "$(docker run --rm "$image" --version)" != "loupe $version" ]; then' in job
+    assert 'if [ "$(docker run --rm "${hardened[@]}" "$image" --version)" != "loupe $version" ]; then' in job
 
 
 def test_ci_scans_the_test_page_with_each_image_and_renders_it_as_the_docs_say_to() -> None:
     job = _job(TESTS_WORKFLOW, "docker")
     assert "for image in loupe:slim loupe:full; do" in job
     assert (
-        'docker run --rm --network host "$image" --allow-private-addresses --fail-on never --json "$page" '
-        '> "markup-${image#loupe:}.json"'
+        'docker run --rm --network host "${hardened[@]}" "$image" --allow-private-addresses --fail-on never '
+        '--json "$page" > "markup-${image#loupe:}.json"'
     ) in job
     assert (
-        "docker run --rm --network host --security-opt seccomp=docker/seccomp.json loupe:full --render "
-        '--allow-private-addresses --fail-on never --json "$page" > rendered.json'
+        'docker run --rm --network host "${hardened[@]}" --security-opt seccomp=docker/seccomp.json loupe:full '
+        '--render --allow-private-addresses --fail-on never --json "$page" > rendered.json'
+    ) in job
+    assert (
+        'docker run --rm --network host "${hardened[@]}" loupe:full --render --allow-private-addresses '
+        '--fail-on never --json "$page" > rendered-default.json'
     ) in job
     assert "python3 -I .github/scripts/check_docker_results.py markup-slim.json markup-full.json rendered.json" in job
+    assert "python3 -I .github/scripts/check_docker_results.py --unsandboxed rendered-default.json" in job
     # Each of these would let the sandbox start, or let the scan pass without it, by giving away far more than the
     # profile does, or by changing the runner rather than the container.
     for weakening in (
@@ -274,6 +282,98 @@ def test_ci_scans_the_test_page_with_each_image_and_renders_it_as_the_docs_say_t
         assert weakening not in job, weakening
 
 
+HARDENED = "hardened=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges)"
+CHECK_HARDENING = ROOT / ".github" / "scripts" / "check_container_hardening.py"
+
+
+def test_ci_runs_every_container_hardened_and_checks_it_from_inside() -> None:
+    job = _job(TESTS_WORKFLOW, "docker")
+    assert HARDENED in job
+    runs = [line.strip() for line in job.splitlines() if "docker run" in line]
+    # Its version, the check inside each image, a markup scan with each, two renders and the slim image's refusal.
+    assert len(runs) == 7 and all('"${hardened[@]}"' in run for run in runs), runs
+    assert (
+        'check=(--volume "$PWD/.github/scripts/check_container_hardening.py:/check.py:ro" --entrypoint python3)'
+    ) in job
+    assert 'docker run --rm "${hardened[@]}" "${check[@]}" "$image" -I /check.py' in job
+    assert (
+        'docker run --rm "${hardened[@]}" --security-opt seccomp=docker/seccomp.json "${check[@]}" loupe:full '
+        "-I /check.py"
+    ) in job
+
+
+def _hardening() -> Any:
+    spec = importlib.util.spec_from_file_location("check_container_hardening", CHECK_HARDENING)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+HARDENED_STATUS = """Name:\tpython3
+Uid:\t10001\t10001\t10001\t10001
+CapInh:\t0000000000000000
+CapPrm:\t0000000000000000
+CapEff:\t0000000000000000
+CapBnd:\t0000000000000000
+CapAmb:\t0000000000000000
+NoNewPrivs:\t1
+Seccomp:\t2
+Seccomp_filters:\t1
+"""
+
+
+def _writes(read_only_root: bool = True, tmp: bool | None = True) -> Any:
+    return lambda path: (None if read_only_root else True) if path.startswith("/home/") else tmp
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        (("CapBnd:\t0000000000000000", "CapBnd:\t00000000a80425fb"), "CapBnd is 00000000a80425fb"),
+        (("CapEff:\t0000000000000000", "CapEff:\t0000000000000400"), "CapEff is 0000000000000400"),
+        (("NoNewPrivs:\t1", "NoNewPrivs:\t0"), "NoNewPrivs isn't 1"),
+        (("Seccomp:\t2", "Seccomp:\t0"), "Seccomp is 0, not 2"),
+        (("CapAmb:\t0000000000000000\n", ""), "CapAmb is None"),
+    ],
+)
+def test_the_hardening_check_names_each_protection_a_container_lacks(change: tuple[str, str], problem: str) -> None:
+    check = _hardening()
+    assert check.problems(check.status_fields(HARDENED_STATUS), 10001, _writes()) == []
+    found = check.problems(check.status_fields(HARDENED_STATUS.replace(*change)), 10001, _writes())
+    assert len(found) == 1 and found[0].startswith(problem), found
+
+
+def test_the_hardening_check_wants_a_read_only_image_a_writable_tmp_and_the_images_user() -> None:
+    check = _hardening()
+    status = check.status_fields(HARDENED_STATUS)
+    assert check.problems(status, 0, _writes()) == ["it runs as uid 0, not the image's user, 10001"]
+    assert len(check.problems(status, 10001, _writes(read_only_root=False))) == 1
+    assert check.problems(status, 10001, _writes(tmp=None)) == [
+        "/tmp can't be written to, which a rendered scan needs: mount it with --tmpfs /tmp"
+    ]
+
+
+def test_the_hardening_check_tells_a_read_only_file_system_from_other_refusals(tmp_path: Path) -> None:
+    check = _hardening()
+    assert check.writable(str(tmp_path / "probe")) is True and not (tmp_path / "probe").exists()
+    assert check.writable(str(tmp_path / "missing" / "probe")) is False
+
+
+def test_the_results_check_holds_a_render_under_dockers_default_profile_to_the_one_note(tmp_path: Path) -> None:
+    rendered = tmp_path / "rendered.json"
+    for notes, passes in (([UNSANDBOXED_NOTE], True), ([], False), ([UNSANDBOXED_NOTE, "another"], False)):
+        rendered.write_text(json.dumps(_page("rendered", 11, 6, notes)), encoding="utf-8")
+        assert (_check_results("--unsandboxed", rendered).returncode == 0) is passes, notes
+    # The script runs outside the package, so it has its own copy of the note, held here to the package's.
+    (copy,) = [
+        ast.literal_eval(node.value)
+        for node in ast.parse(CHECK_RESULTS.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign) and [ast.unparse(target) for target in node.targets] == ["UNSANDBOXED_NOTE"]
+    ]
+    assert copy == UNSANDBOXED_NOTE
+
+
 def test_ci_expects_the_slim_image_to_refuse_to_render_with_loupes_own_message(monkeypatch: pytest.MonkeyPatch) -> None:
     phrase = "Rendered scans need Playwright"
     assert f'if ! grep -qF "{phrase}" slim-render.txt; then' in _job(TESTS_WORKFLOW, "docker")
@@ -284,8 +384,10 @@ def test_ci_expects_the_slim_image_to_refuse_to_render_with_loupes_own_message(m
     assert str(raised.value).startswith(phrase)
 
 
-def _check_results(*paths: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-I", str(CHECK_RESULTS), *map(str, paths)], capture_output=True, text=True)
+def _check_results(*arguments: Path | str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-I", str(CHECK_RESULTS), *map(str, arguments)], capture_output=True, text=True
+    )
 
 
 def test_the_check_ci_runs_on_the_images_results_passes_on_results_made_here(tmp_path: Path) -> None:

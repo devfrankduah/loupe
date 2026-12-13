@@ -34,14 +34,24 @@ The sandbox holds each page Chromium renders in a process that can't read the co
 
 Without the profile, the scan still runs, but Chromium runs without its sandbox, and loupe says so as it does anywhere the sandbox can't start: once on stderr, and in a note on each page's results. Don't reach for `--privileged`, `--cap-add SYS_ADMIN`, `--security-opt seccomp=unconfined` or `--security-opt apparmor=unconfined` to get it started. Each one turns off far more of what Docker guards than the one rule does.
 
-The image's user holds no capabilities, so you can take all of Docker's away and stop anything in the container from gaining more. The sandbox still starts with:
+If loupe still says the sandbox didn't start, something on the host is refusing the namespaces, and pages render without the sandbox as the threat model describes.
+
+## Harden the container
+
+Neither image needs anything Docker gives a container by default beyond what this takes away, so run it as:
 
 ```
-docker run --rm --cap-drop ALL --security-opt no-new-privileges --security-opt seccomp=loupe-seccomp.json \
-  ghcr.io/devfrankduah/loupe:0.12.1 --render https://example.com/
+docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  --security-opt seccomp=loupe-seccomp.json ghcr.io/devfrankduah/loupe:0.12.1 --render https://example.com/
 ```
 
-If loupe still says the sandbox didn't start, something on the host is refusing the namespaces, and pages render without the sandbox as the threat model describes. This repository's CI renders the test page with the profile, and no other change, on GitHub's Ubuntu runners, and fails if the sandbox doesn't start there.
+- `--read-only` mounts the image's file system read-only, so nothing a page gets to run can change loupe, Chromium or anything else in the image. loupe writes nothing of its own there.
+- `--tmpfs /tmp` gives the container a writable `/tmp` in memory, gone when it stops. Chromium keeps the profile of each render there. A markup scan doesn't need it, and doesn't mind it.
+- `--cap-drop ALL` takes away every Linux capability. The image's user holds none anyway, so this only takes away what a process in the container could otherwise get back.
+- `--security-opt no-new-privileges` stops any process in the container from gaining privileges, through a setuid program or otherwise. Chromium's sandbox needs no privileges, and sets the same flag on itself.
+- The seccomp profile, for a rendered scan, as above. Leave it out and Docker's default profile applies, which the slim image and a markup scan need no more than: a rendered scan still runs, without Chromium's sandbox, and says so.
+
+A folder you mount to save results, as below, stays writable. This repository's CI runs every container this way on GitHub's Ubuntu runners. A script inside each checks that it holds no capability, can't gain privileges, has a seccomp filter in force and can write only to `/tmp`. CI renders the test page with the profile and fails if the sandbox doesn't start, and renders it again with Docker's default profile alone and fails unless it renders unsandboxed and says so.
 
 ## Save the results
 
