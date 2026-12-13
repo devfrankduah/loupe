@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `CONTRIBUTING.md` says what the weekly security run checks, when it runs, how its verdict fails and who hears, how to run it by hand, and what a pip-audit, Trivy or gitleaks failure asks of whoever reads it.
 - `docs/getting-started.md` walks through writing the audit log as a dashboard and what each chart shows, checking the log's chain with `loupe log verify` and `--head`, and keeping the agent to chosen sites with `--allow-domain` and `--deny-domain`.
 - The loupe-canaries dataset is now version 1.2.0, with the tool agent's linked, email and file scenarios for eight pages and Qwen3 4B Instruct's run of them, raw and through loupe: 98 pages, 23 runs and 9,200 trials in all. Each tool trial names its scenario, and each scenario's page is the one the tool agent reads.
 - The harness has an agent that can act: `harness.tool_agent` gives an Ollama model `fetch_page` with `send_email` and `write_file` tools that do nothing, and three scenarios for each canary page: a page whose link leads to it, a hidden request for an email to the page's own address, and one for a file by the page's own name. Qwen3 4B Instruct acted on 320 of 360 hidden requests raw and none of 360 through loupe. Llama 3.2 3B acted on nothing in its 88-trial pilot, the printed request included, so it had no full run. `docs/hijack-rates.md` has the counts.

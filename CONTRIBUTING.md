@@ -55,6 +55,18 @@ uv pip compile .github/security-requirements.in --generate-hashes --universal --
 
 `tests/test_pinned_installs.py` fails if a workflow or the `Dockerfile` runs a `pip install` that OpenSSF Scorecard wouldn't count as pinned, if a lock misses what CI installs, or if a lock holds anything but uv's header, comments and pins of one version each with their hashes, or names a command other than the one here. Compile a lock again rather than edit it: CI's pip-audit job compiles every lock again with the command in its header, starting from the lock so nothing it pins moves without reason, and fails unless the lock pins the same packages at the same versions.
 
+## The weekly security run
+
+[`.github/workflows/security.yml`](.github/workflows/security.yml) runs every security check again each Tuesday at 05:23 UTC, so a vulnerability or a leaked secret published after a change landed still turns up within a week. It runs zizmor over the workflows and the action, gitleaks over every branch's history and the checkout, pip-audit over every lock, gitleaks and Trivy over the latest release's files and both its images, and CodeQL over the Python, the JavaScript and the workflows. The tests themselves don't run, which keeps Actions minutes down.
+
+Its last job, the weekly security verdict, fails unless every check passed, a cancelled or skipped one included, and GitHub emails whoever last changed the schedule. The run's summary lists each check with its result. To run it now, for example after updating a lock:
+
+```
+gh workflow run security.yml
+```
+
+When it fails, open the failed check's log. A pip-audit or Trivy failure names the package and the advisory: update the lock or the base image, as [Run the tests and the checks](#run-the-tests-and-the-checks) describes for the locks. A gitleaks failure doesn't print what it found; run gitleaks on your own machine to see it, and treat whatever it is as leaked. [docs/security-review.md](docs/security-review.md#every-week) says why each check is there.
+
 ## Add a fixture
 
 Fixtures are small HTML pages in `tests/fixtures/`. To add a case:
