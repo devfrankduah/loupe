@@ -34,6 +34,20 @@ cosign verify-blob loupe_scan-0.12.1-py3-none-any.whl \
 
 and the same for `loupe_scan-0.12.1.tar.gz`. Each prints `Verified OK`. A file with a single byte changed fails with `invalid signature when validating ASN.1 encoded signature`, and one signed by any other workflow or tag fails on the identity. Releases before 0.10.0 have no files attached.
 
+## Building the wheel yourself
+
+From 0.13.0 on, the wheel is reproducible. The release workflow builds it with `SOURCE_DATE_EPOCH` set to the tagged commit's time, so every file in it carries that time, then builds it again from another copy of the checkout and stops unless the two wheels are the same, byte for byte. CI does the same on every run, with [`.github/scripts/build_twice.sh`](../.github/scripts/build_twice.sh). So you can build a release's wheel from its tag, with the tools its lock pins, and get the file PyPI serves:
+
+```
+git clone --depth 1 --branch v0.13.0 https://github.com/devfrankduah/loupe && cd loupe
+python3.13 -m venv /tmp/loupe-build && /tmp/loupe-build/bin/pip install --require-hashes -r .github/release-requirements.txt
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" /tmp/loupe-build/bin/python -m build --no-isolation --outdir /tmp/loupe-dist
+/tmp/loupe-build/bin/pip download loupe-scan==0.13.0 --no-deps --only-binary :all: --dest /tmp/loupe-pypi
+cmp /tmp/loupe-dist/loupe_scan-0.13.0-py3-none-any.whl /tmp/loupe-pypi/loupe_scan-0.13.0-py3-none-any.whl
+```
+
+`cmp` prints nothing when they match. The sdist isn't reproducible this way: its tar keeps each file's own time, which a clone sets to when it ran.
+
 ## The container images
 
 [`.github/workflows/docker.yml`](../.github/workflows/docker.yml) pushes `ghcr.io/devfrankduah/loupe:VERSION` and `VERSION-slim` with two attestations attached to each: an SPDX SBOM listing the image's packages, and SLSA provenance recording how it was built, from which commit. Then a separate job signs each image by its digest with [cosign](https://github.com/sigstore/cosign)'s keyless signing, so the signature covers the attestations too. Images from 0.8.0 on have all three. 0.7.0's images have only the provenance BuildKit adds by default, at its min level, which leaves out the build steps, and no SBOM or signature.

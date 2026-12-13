@@ -189,3 +189,59 @@ def test_the_attach_step_uploads_nothing_unless_both_files_have_a_bundle(
     assert result.returncode == 1
     assert result.stdout.strip() == message
     assert arguments is None
+
+
+BUILD_TWICE = ROOT / ".github" / "scripts" / "build_twice.sh"
+TESTS = ROOT / ".github" / "workflows" / "tests.yml"
+
+
+def test_the_release_and_ci_build_the_wheel_twice_and_check_both_distributions() -> None:
+    build = _job("build")
+    assert "bash .github/scripts/build_twice.sh dist\n          python -m twine check --strict dist/*" in build
+    assert "python -m build" not in build
+    text = TESTS.read_text(encoding="utf-8")
+    start = text.index("\n  distributions:\n")
+    job = text[start : text.index("\n\n  #", start)]
+    assert "python -m pip install --require-hashes -r .github/release-requirements.txt" in job
+    assert "bash .github/scripts/build_twice.sh dist\n          python -m twine check --strict dist/*" in job
+    assert "if: ${{ !inputs.weekly }}" in job and "persist-credentials: false" in job
+
+
+def _build_twice(tmp_path: Path, wheel_from: str) -> subprocess.CompletedProcess[str]:
+    """Runs build_twice.sh in a new repository, with a stand-in python whose build writes wheel_from, a shell
+    expression, into the wheel."""
+    bash, git = shutil.which("bash"), shutil.which("git")
+    if bash is None or git is None:
+        pytest.skip("bash or git isn't installed")
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    (repository / "pyproject.toml").write_text("[project]\nname = 'pkg'\n", encoding="utf-8")
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    for command in (["init", "-q"], ["add", "."], [*identity, "commit", "-q", "-m", "one", "--date", "@1700000000"]):
+        subprocess.run([git, *command], cwd=repository, check=True, env={"GIT_COMMITTER_DATE": "@1700000000"})
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    python = tools / "python"
+    python.write_text(f'#!/bin/sh\nmkdir -p "$5"\necho {wheel_from} > "$5/pkg-1-py3-none-any.whl"\n', encoding="utf-8")
+    python.chmod(0o755)
+    return subprocess.run(
+        [bash, str(BUILD_TWICE), str(tmp_path / "out")],
+        cwd=repository,
+        env={"PATH": f"{tools}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_build_twice_builds_at_the_commits_time_and_passes_on_the_same_wheel(tmp_path: Path) -> None:
+    result = _build_twice(tmp_path, '"$SOURCE_DATE_EPOCH"')
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.endswith("Both builds made the same wheel: pkg-1-py3-none-any.whl\n")
+    assert (tmp_path / "out" / "pkg-1-py3-none-any.whl").read_text(encoding="utf-8") == "1700000000\n"
+
+
+def test_build_twice_fails_when_the_two_builds_make_different_wheels(tmp_path: Path) -> None:
+    # Each build runs in its own copy of the checkout, so a wheel that records where it was built differs.
+    result = _build_twice(tmp_path, '"$(pwd)"')
+    assert result.returncode == 1
+    assert "The two builds made different wheels, so the wheel isn't reproducible:" in result.stdout
