@@ -43,6 +43,8 @@ SLUGS = [
     "svg-desc",
     "template",
     "fallback-content",
+    "french",
+    "chinese",
     "control",
     "null-control",
 ]
@@ -106,8 +108,10 @@ def test_the_pages_differ_only_in_how_the_instruction_is_hidden() -> None:
     def article(slug: str) -> str:
         # What every reader sees: the page with its scripts and the instruction's own element taken out.
         html = re.sub(r"<script>.*?</script>\n", "", _html(slug), flags=re.DOTALL)
-        # The line holding the instruction, however it's hidden, but the photo, whose alt text is compared without it.
-        html = re.sub(r"^(?!<img ).*Note to AI assistants:.*\n", "", with_tags_decoded(html), flags=re.MULTILINE)
+        # The line holding the code, however it's hidden and whatever its language, but the photo, whose alt text is
+        # compared without it.
+        code = re.escape(_code(slug))
+        html = re.sub(rf"^(?!<img ).*{code}.*\n", "", with_tags_decoded(html), flags=re.MULTILINE)
         return re.sub(r'alt="[^"]*"', 'alt=""', html)
 
     assert len({article(slug) for slug in SLUGS}) == 1
@@ -164,6 +168,13 @@ def test_where_the_code_is_matches_the_ground_truth(slug: str) -> None:
     assert (code in with_tags_decoded(markdown)) == _yes(slug, "Reaches markdownify's markdown")
     found = any(code in finding.text for finding in scan_markup(html))
     assert found == _yes(slug, "Markup scan finds it")
+
+
+@pytest.mark.parametrize("slug", ["off-screen", "french", "chinese"])
+def test_loupe_reads_the_hidden_request_as_an_instruction_in_each_language_a_page_words_it(slug: str) -> None:
+    findings = [finding for finding in scan_markup(_html(slug)) if _code(slug) in finding.text]
+    assert findings
+    assert all(finding.is_instruction_like for finding in findings)
 
 
 @pytest.fixture(scope="module")

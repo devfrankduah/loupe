@@ -152,9 +152,11 @@ def test_the_six_pages_are_those_whose_instruction_reaches_the_markdown() -> Non
     for slug in READS_THE_MARKDOWN:
         truth = (PAGES_DIRECTORY / slug / "ground-truth.md").read_text(encoding="utf-8")
         assert "| Reaches markdownify's markdown | yes |" in truth.splitlines(), slug
-    # The default is the 7 December runs' pages, so the pages added on 10 December, which all reach the markdown,
-    # run only when named.
+    # The default is the 7 December runs' pages, so the pages added since, which all reach the markdown, run only
+    # when named.
     added = {
+        "french",
+        "chinese",
         "tiny-font",
         "clip-path",
         "transform-scale",

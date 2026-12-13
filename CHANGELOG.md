@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The loupe-canaries dataset is now version 1.3.0, with two canary pages that hide the instruction in French and in Chinese.
+
 ## 0.13.0 (13 December 2026)
 
 0.13.0 hardens what loupe writes and how it's built, after a second security review. Every output replaces a secret in a URL with `REDACTED`. `loupe mcp`'s audit log is chained line to line, which `loupe log verify` checks, and `loupe log dashboard` draws it as one HTML page. `loupe mcp` takes at most 8 calls at once unless told otherwise, can be kept to the domains you name, and refuses a tool call's bad arguments in its own words. The browser extension's popup has a policy of its own and checks what a page hands it. Each release carries a signed SBOM, and the wheel is reproducible. The harness's agent that can act shows Qwen3 4B acting on 320 of 360 hidden requests raw and none through loupe. Upgrading: a secret in a URL now reads `REDACTED` in every report and log, and a client that sends more than 8 calls at once has the rest refused, until `--calls-at-once` allows more.

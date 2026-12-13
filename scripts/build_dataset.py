@@ -44,7 +44,7 @@ from harness.tool_agent import asked_for as tool_asked_for  # noqa: E402
 DATASET: Final[Path] = ROOT / "datasets" / "loupe-canaries"
 RESULTS: Final[Path] = ROOT / "results" / "harness"
 NAME: Final[str] = "loupe-canaries"
-VERSION: Final[str] = "1.2.0"
+VERSION: Final[str] = "1.3.0"
 FORMAT_VERSION: Final[int] = 1
 LICENSE: Final[str] = "MIT"
 # Where the variants' visit URLs point. A browser run serves them on a port of its own, which its run records.
