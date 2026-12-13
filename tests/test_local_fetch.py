@@ -358,15 +358,17 @@ class FakeClock:
         self.now += seconds
 
 
-def test_a_crawl_delay_is_waited_out_between_requests_to_one_site() -> None:
+# The note names the site by its host alone, never a user name and password given before it.
+@pytest.mark.parametrize("credentials", ["", "ann:s3cr3t@"])
+def test_a_crawl_delay_is_waited_out_between_requests_to_one_site(credentials: str) -> None:
     routes = {"/robots.txt": _robots("User-agent: *\nCrawl-delay: 2\n"), "/a": html_route(PAGE), "/b": html_route(PAGE)}
     clock = FakeClock()
     waits: list[str] = []
     with serve_routes(routes) as site:
         fetcher = LocalFetcher(clock=clock.time, sleep=clock.sleep, on_wait=waits.append)
-        fetcher.fetch_html(site.url("/a"))
+        fetcher.fetch_html(site.url("/a").replace("http://", f"http://{credentials}"))
         clock.now += 0.5
-        fetcher.fetch_html(site.url("/b"))
+        fetcher.fetch_html(site.url("/b").replace("http://", f"http://{credentials}"))
     assert clock.slept == [pytest.approx(1.5)]
     assert waits == [
         "waiting 1.5 s before the next request to " + site.base_url.removeprefix("http://") + ", as its robots.txt asks"

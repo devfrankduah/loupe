@@ -34,7 +34,7 @@ from loupe_scan.scan import Kind, ScanMode
 from loupe_scan.session import ScanSession, ScanSettings, endpoint_redactor, scan_supplied_html, scrub_strings
 from loupe_scan.stylesheets import StylesheetCheck
 from loupe_scan.strip import strip_hidden_text
-from loupe_scan.urls import url_problem
+from loupe_scan.urls import redact_urls, url_problem
 
 BackendName = Literal["local", "brightdata"]
 FailOnName = Literal["instructions", "hidden", "never"]
@@ -137,7 +137,9 @@ class ScanResult:
         """The page as one object of loupe --json's array, with text cut to quote_characters (0 keeps it whole)."""
         if quote_characters < 0:
             raise ValueError("quote_characters must be 0 or more")
-        document = scrub_strings(page_to_dict(self._report, quote_characters), self._redact)
+        document = scrub_strings(
+            page_to_dict(self._report, quote_characters), lambda text: redact_urls(self._redact(text))
+        )
         if not isinstance(document, dict):
             raise TypeError("a page should turn into a JSON object")
         return document
@@ -150,7 +152,7 @@ class ScanResult:
 def _result(report: PageReport, redact: Callable[[str], str]) -> ScanResult:
     if report.html_error is not None:
         kind = FailureKind.FETCH if report.failure is None else report.failure
-        raise ScanError(redact(report.html_error), url=report.url, kind=kind)
+        raise ScanError(redact_urls(redact(report.html_error)), url=report.url, kind=kind)
     return ScanResult(
         url=report.url,
         backend=report.backend,

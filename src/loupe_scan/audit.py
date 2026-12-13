@@ -4,7 +4,10 @@ Each line says when a page was fetched, which tool fetched it, from where,
 what loupe found and what it did about it: the counts by technique, and
 where each piece it took out was. It never holds hidden text, the page's
 markdown, or anything else the page wrote, apart from its URL, with any
-user name and password in it taken out.
+user name and password, and the value of any parameter named like a secret,
+replaced by REDACTED. The same goes for a URL in an error, and for every
+line loupe log reads back, so a log written before loupe did this gives
+none away either.
 
 The log is opened for appending, created readable by its owner only, and
 each line is flushed to disk before the tool answers. If a line can't be
@@ -30,10 +33,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Final
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from loupe_scan.output_files import open_without_following
-from loupe_scan.urls import MAX_URL_CHARACTERS
+from loupe_scan.urls import MAX_URL_CHARACTERS, redact_url, redact_urls
 
 FORMAT_VERSION: Final[int] = 1
 # A line longer than this isn't one loupe wrote, and isn't read into memory whole.
@@ -44,7 +47,6 @@ LISTED_PAGES: Final[int] = 20
 DEFAULT_KEEP: Final[int] = 5
 EXIT_OK: Final[int] = 0
 EXIT_USAGE: Final[int] = 2
-_CREDENTIALS: Final[str] = "[credentials]"
 # How the summary names a proxied call's page when the call named none.
 NO_URL: Final[str] = "(no URL in the call)"
 
@@ -96,16 +98,16 @@ def _now() -> datetime:
 
 
 def logged_url(url: str) -> str:
-    """url as the log keeps it: cut to MAX_URL_CHARACTERS, with any user name and password replaced."""
-    url = url[:MAX_URL_CHARACTERS]
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return url
-    if "@" not in parts.netloc:
-        return url
-    host = parts.netloc.rpartition("@")[2]
-    return urlunsplit(parts._replace(netloc=f"{_CREDENTIALS}@{host}"))
+    """url as the log keeps it: with its secrets replaced, as redact_url does, then cut to MAX_URL_CHARACTERS."""
+    return redact_url(url)[:MAX_URL_CHARACTERS]
+
+
+def _redacted(name: str, value: object) -> object:
+    """A record's value as the log writes it, and as loupe log reads it back: a URL's secrets replaced."""
+    if not isinstance(value, str):
+        return value
+    # The url field is one URL, even one with a space in it that ends a URL found in text.
+    return logged_url(value) if name == "url" else redact_urls(value)
 
 
 class AuditLog:
@@ -200,7 +202,7 @@ class AuditLog:
         stamped = {
             "time": self._clock().astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
             "format_version": FORMAT_VERSION,
-            **record,
+            **{name: _redacted(name, value) for name, value in record.items()},
         }
         # ASCII only, so a lone surrogate in a URL can't stop a line being written, and no line holds a raw newline.
         line = json.dumps(stamped, ensure_ascii=True, separators=(",", ":")) + "\n"
@@ -261,8 +263,7 @@ def _shown_time(when: datetime) -> str:
 def host_of(url: str) -> str | None:
     """The host a logged URL names, in lower case, or None when it names none."""
     try:
-        # Python 3.11 and later refuse the brackets of logged_url's stand-in for a user name and password.
-        return urlsplit(url.replace(f"{_CREDENTIALS}@", "", 1)).hostname or None
+        return urlsplit(url).hostname or None
     except ValueError:
         return None
 
@@ -376,7 +377,7 @@ def _record(line: str) -> Mapping[str, object] | None:
         return None
     if record["verdict"] not in VERDICTS:
         return None
-    return record
+    return {name: _redacted(name, value) for name, value in record.items()}
 
 
 def _whole(value: object) -> int:

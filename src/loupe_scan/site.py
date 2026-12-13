@@ -22,6 +22,7 @@ from loupe_scan.backend import Backend
 from loupe_scan.render import Landing
 from loupe_scan.report import SCHEMA_VERSION
 from loupe_scan.scan import Kind, ScanMode
+from loupe_scan.urls import redact_url, redact_urls
 
 REPOSITORY_URL: Final[str] = "https://github.com/devfrankduah/loupe"
 
@@ -278,7 +279,8 @@ def _load_page(value: object, where: str) -> PageRecord:
         rendering = _load_rendering(_field(record, "rendering", where), f"{where}.rendering")
     findings = _list(_field(record, "findings", where), f"{where}.findings")
     return PageRecord(
-        url=_string(record, "url", where),
+        # Whole, as a URL with a space in it would only be redacted up to the space by _escape.
+        url=redact_url(_string(record, "url", where)),
         html_error=html_error,
         markdown_error=_optional_string(record, "markdown_error", where),
         findings=tuple(_load_finding(item, f"{where}.findings[{index}]", mode) for index, item in enumerate(findings)),
@@ -482,7 +484,7 @@ def choose_example(pages: tuple[PageRecord, ...]) -> tuple[PageRecord, FindingRe
 
 
 def _escape(text: str) -> str:
-    return html.escape(text, quote=True)
+    return html.escape(redact_urls(text), quote=True)
 
 
 def _safe_href(url: str) -> str | None:

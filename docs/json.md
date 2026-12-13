@@ -20,7 +20,7 @@ On the terminal the JSON is escaped to ASCII, so text from a page can't reach it
 | --- | --- | --- |
 | `schema_version` | integer | `1`. |
 | `loupe_version` | string | The loupe that wrote it. |
-| `url` | string | The URL as given. |
+| `url` | string | The URL as given, with any user name and password, and the value of any parameter named like a secret, replaced by `REDACTED` ([threat-model.md](threat-model.md#secrets-in-urls)). |
 | `verdict` | string | The plain-English first line of the text output. |
 | `scan_mode` | `"static"` or `"rendered"` | `static` read the markup only; `rendered` loaded the page in a browser with `--render`. |
 | `backend` | `"local"` or `"brightdata"` | Where the page was loaded from. |

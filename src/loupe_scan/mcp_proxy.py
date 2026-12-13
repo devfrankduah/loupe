@@ -97,7 +97,7 @@ from loupe_scan.report import FailureKind, PageReport, check_findings
 from loupe_scan.invisible import invisible_runs
 from loupe_scan.scan import Kind, ScanMode, make_finding, scan_markup
 from loupe_scan.session import scan_html_once
-from loupe_scan.urls import url_problem
+from loupe_scan.urls import redact_url, redact_urls, url_problem
 
 BACKEND: Final[str] = "upstream"
 EXIT_UPSTREAM_STOPPED: Final[int] = 1
@@ -499,7 +499,9 @@ def scan_content(content: str, *, html: bool, label: str, url: str | None) -> Pa
 
 
 def _note_only(label: str, line: str) -> str:
-    return "\n".join([NOTE_START, "loupe: this text wasn't checked", f"page: {label}", line, NOTE_END]) + "\n"
+    return (
+        "\n".join([NOTE_START, "loupe: this text wasn't checked", f"page: {redact_url(label)}", line, NOTE_END]) + "\n"
+    )
 
 
 @dataclass(frozen=True)
@@ -610,7 +612,7 @@ def audit_record(
 
 
 def _failure(message: str) -> CallToolResult:
-    return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True)
+    return CallToolResult(content=[TextContent(type="text", text=redact_urls(message))], is_error=True)
 
 
 def _instructions(settings: ServerSettings) -> str:

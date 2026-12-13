@@ -278,8 +278,8 @@ class _NoRun:
 
 
 def test_a_url_is_logged_without_its_user_name_and_password_and_cut_to_the_longest_loupe_fetches() -> None:
-    assert logged_url("https://ann:hunter2@example.com:8443/p?q=1") == "https://[credentials]@example.com:8443/p?q=1"
-    assert logged_url("https://a@b@example.com/") == "https://[credentials]@example.com/"
+    assert logged_url("https://ann:hunter2@example.com:8443/p?q=1") == "https://REDACTED@example.com:8443/p?q=1"
+    assert logged_url("https://a@b@example.com/") == "https://REDACTED@example.com/"
     assert logged_url("https://example.com/a@b") == "https://example.com/a@b"
     assert len(logged_url("https://example.com/" + "a" * 2 * MAX_URL_CHARACTERS)) == MAX_URL_CHARACTERS
 
@@ -703,7 +703,8 @@ def test_loupe_log_export_writes_one_csv_row_a_record_with_formulas_defused(
         {
             "time": "2026-12-08T12:00:00.000Z",
             "tool": "fetch_page",
-            "url": "https://[credentials]@bad.example/page",
+            # A log from before loupe wrote REDACTED reads back the same way.
+            "url": "https://REDACTED@bad.example/page",
             "host": "bad.example",
             "backend": "local",
             "mode": "strip",
@@ -746,7 +747,7 @@ def test_loupe_log_export_writes_a_json_array_or_an_empty_one(
     exported = json.loads(capsys.readouterr().out)
     assert [row["url"] for row in exported] == [
         "https://early.example/",
-        "https://[credentials]@bad.example/page",
+        "https://REDACTED@bad.example/page",
         "=1+1",
     ]
     assert all(list(row) == list(EXPORT_FIELDS) for row in exported)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import importlib.util
 import json
 import os
@@ -36,9 +37,9 @@ from loupe_scan.report import (
     summary_markdown,
     summary_table,
 )
-from loupe_scan.session import ScanSession, ScanSettings, endpoint_redactor, scan_supplied_html, scrub_strings
+from loupe_scan.session import ScanSession, ScanSettings, output_redactor, scan_supplied_html, scrub_strings
 from loupe_scan.site import PageRecord, ReportFormatError, load_results, render_report_page, run_date_from_filename
-from loupe_scan.urls import url_problem
+from loupe_scan.urls import redact_url, redact_urls, url_problem
 
 
 # Every page was scanned in full and none had a finding --fail-on counts.
@@ -327,7 +328,7 @@ def report_main(argv: Sequence[str]) -> int:
 
 
 def _note(message: str) -> None:
-    print(f"loupe: {message}", file=sys.stderr, flush=True)
+    print(f"loupe: {redact_urls(message)}", file=sys.stderr, flush=True)
 
 
 def _read_urls_file(name: str) -> list[str]:
@@ -490,8 +491,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if urls is None:
         return EXIT_USAGE
     # Everything printed or saved passes through this, a second guard after
-    # the one around each error, so no part of the endpoint gets out.
-    scrub = endpoint_redactor(os.environ)
+    # the one around each error, so no part of the endpoint, and no secret in
+    # a URL, gets out.
+    scrub = output_redactor(os.environ)
     settings = ScanSettings(
         render=arguments.render,
         backend=arguments.backend,
@@ -509,6 +511,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if note is not None:
                 _note(printable(note))
             page = apply_baseline(page, baseline)
+        # A URL loupe refused can have a space in it, which ends a URL scrub finds in text, so the page's own URL
+        # loses its secrets whole before any report is made of it.
+        page = dataclasses.replace(page, url=redact_url(page.url))
         pages.append(page)
         if not recording and arguments.format == "text":
             print(scrub(render_text(page, arguments.quote_chars)), flush=True)

@@ -21,6 +21,7 @@ from loupe_scan._version import __version__
 from loupe_scan.output_files import write_text_file
 from loupe_scan.report import PageReport
 from loupe_scan.scan import Finding, ScanMode, normalize_whitespace
+from loupe_scan.urls import redact_url
 
 # The baseline format's version. A fingerprint made another way would match nothing, so changing how fingerprints
 # are made means a new version, and loupe refuses a file of a version it doesn't know.
@@ -69,7 +70,7 @@ def baseline_document(pages: Sequence[PageReport]) -> dict[str, object]:
     recorded: dict[str, object] = {}
     for page in pages:
         counts = Counter(fingerprint(item.finding) for item in page.findings)
-        recorded[page.url] = {"scan_mode": page.mode.value, "findings": dict(sorted(counts.items()))}
+        recorded[redact_url(page.url)] = {"scan_mode": page.mode.value, "findings": dict(sorted(counts.items()))}
     return {"loupe_baseline": BASELINE_VERSION, "loupe_version": __version__, "pages": recorded}
 
 
@@ -98,7 +99,10 @@ def load_baseline(path: Path) -> Baseline:
     pages = document.get("pages")
     if not isinstance(pages, dict):
         raise BaselineError(f"{path}: pages must be an object")
-    return Baseline({url: _page_baseline(url, recorded, path) for url, recorded in pages.items()})
+    # A baseline written before loupe replaced a URL's secrets still matches, as its URLs are read the same way.
+    return Baseline(
+        {redact_url(url): _page_baseline(redact_url(url), recorded, path) for url, recorded in pages.items()}
+    )
 
 
 def _page_baseline(url: str, recorded: object, path: Path) -> PageBaseline:
@@ -124,7 +128,7 @@ def apply_baseline(page: PageReport, baseline: Baseline) -> PageReport:
 
     A fingerprint recorded twice covers two findings with it, so a third copy of the same hidden text is new.
     """
-    recorded = baseline.pages.get(page.url)
+    recorded = baseline.pages.get(redact_url(page.url))
     if recorded is None or page.html_error is not None:
         return page
     left = Counter(recorded.fingerprints)
@@ -145,7 +149,7 @@ def baseline_note(page: PageReport, baseline: Baseline) -> str | None:
     """What to tell the user about checking page against baseline, or None when there's nothing to say."""
     if page.html_error is not None:
         return None
-    recorded = baseline.pages.get(page.url)
+    recorded = baseline.pages.get(redact_url(page.url))
     if recorded is None:
         return f"the baseline has no record of {page.url}, so all its findings count as new"
     if recorded.mode is not page.mode:

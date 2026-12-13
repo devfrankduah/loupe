@@ -62,7 +62,13 @@ Page text in the terminal summary has its control and direction-changing charact
 
 ### An audit log that leaks or misses a call
 
-The audit log records what loupe found and did on each call. Of what the page wrote, it keeps only the URL, with any user name and password in it replaced. It's created readable by its owner only, and rotated before a line would take it past 100 MB, with five old logs kept, so an agent in a loop can't fill the disk with it. A call whose line can't be written fails, and so does one whose log can't be rotated, so the agent never gets a page the log doesn't show. A server whose log was moved or deleted under it opens a new one at the same path before its next line.
+The audit log records what loupe found and did on each call. Of what the page wrote, it keeps only the URL, with its secrets replaced as below. It's created readable by its owner only, and rotated before a line would take it past 100 MB, with five old logs kept, so an agent in a loop can't fill the disk with it. A call whose line can't be written fails, and so does one whose log can't be rotated, so the agent never gets a page the log doesn't show. A server whose log was moved or deleted under it opens a new one at the same path before its next line.
+
+### Secrets in URLs
+
+A URL can carry a secret: a user name and password before the host, or a token, key or signature in a parameter, as signed links and OAuth callbacks do. Everything loupe prints, saves or logs replaces them with `REDACTED`: the text, JSON, SARIF and HTML reports, the markdown summary, `loupe report`'s page, the baseline, the audit log and what `loupe log` makes of it (the summary, the CSV and JSON export and the dashboard), and every error and note, including the MCP tools' errors and the note at the top of each tool's answer. A parameter counts as a secret when its name, split into words, has one such as `token`, `key`, `sig`, `auth`, `session`, `secret` or `password`, or runs one into another, as `access_token`, `PHPSESSID` and `authkey` do, in the query, the fragment, or after a semicolon in the path. Its name stays, so `?token=REDACTED` says what was there. `loupe log` replaces them again as it reads, so a log written before 0.13.0 gives none away either. URLs in a page's hidden text are treated the same way, since a report may be shared where the page wasn't.
+
+What loupe hands an agent as the page itself, the markdown `fetch_page` returns, and what the Python API returns as the page's text and hidden text, keeps its URLs as written, so its links still work. A secret written into a path segment of its own, as some webhook URLs have it, isn't recognised: give such a URL to loupe only where its outputs stay with you.
 
 ### A release built from something else
 

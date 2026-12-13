@@ -44,7 +44,7 @@ from loupe_scan.scan import Finding, Kind, ScanMode, scan_markup
 from loupe_scan.sitemap import SitemapPages, sitemap_pages
 from loupe_scan.stylesheets import StylesheetSource
 from loupe_scan.survival import OnPage, PageWords, normalize_words
-from loupe_scan.urls import url_problem
+from loupe_scan.urls import redact_urls, url_problem
 
 # The README section on the Bright Data backend, for sites that turn loupe away.
 BRIGHT_DATA_SECTION: Final[str] = "sites-that-block-bots-and-scanning-at-scale"
@@ -362,6 +362,14 @@ def endpoint_redactor(environment: Mapping[str, str]) -> Callable[[str], str]:
     except ValueError:
         # A value too malformed to split into parts can still be hidden whole.
         return lambda text: text.replace(value, ENDPOINT_PLACEHOLDER)
+
+
+def output_redactor(environment: Mapping[str, str]) -> Callable[[str], str]:
+    """What every report, error and note loupe prints or saves passes through: endpoint_redactor's, then the secrets
+    in any URL replaced, as redact_urls does. A page's own text handed to an agent gets endpoint_redactor's alone, so
+    its links still work."""
+    endpoint = endpoint_redactor(environment)
+    return lambda text: redact_urls(endpoint(text))
 
 
 def bright_data_client(

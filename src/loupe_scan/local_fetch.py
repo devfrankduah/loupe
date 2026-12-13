@@ -572,7 +572,7 @@ class LocalFetcher:
             wait = last + delay - self._clock()
             if wait > 0:
                 self._on_wait(
-                    f"waiting {wait:.1f} s before the next request to {urlsplit(url).netloc}, as its robots.txt asks"
+                    f"waiting {wait:.1f} s before the next request to {urlsplit(url).netloc.rpartition('@')[2]}, as its robots.txt asks"
                 )
                 self._sleep(wait)
         self._last_request[origin] = self._clock()

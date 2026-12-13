@@ -66,7 +66,7 @@ else:
     from typing_extensions import TypedDict
 
 from mcp.server.mcpserver import Context, MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import Field
 
@@ -94,7 +94,7 @@ from loupe_scan.session import bright_data_client, endpoint_redactor, fetch_with
 from loupe_scan.signals import Signal, describe
 from loupe_scan.strip import StripPolicy, left_in, strip_hidden_text
 from loupe_scan.survival import normalize_words
-from loupe_scan.urls import url_problem
+from loupe_scan.urls import redact_url, redact_urls, url_problem
 
 # About 15,000 tokens of English, which a model can read in one tool result.
 DEFAULT_MAX_CHARACTERS: Final[int] = 60_000
@@ -328,7 +328,7 @@ def describe_page(
     """
     caveat = scripts_caveat(report, scan) if unrun is None else report_scripts_caveat(report, unrun)
     return PageScan(
-        url=report.url,
+        url=redact_url(report.url),
         scan_mode=report.mode.value,
         backend=report.backend.value,
         result=page_result(report),
@@ -434,7 +434,12 @@ def page_text_and_outcome(
     how = "rendered in Chromium" if report.mode is ScanMode.RENDERED else "markup only, with a partial stylesheet check"
     if fetched_by is None:
         fetched_by = "from this machine" if report.backend is Backend.LOCAL else "through Bright Data"
-    lines = [start, _verdict_line(report, settings.scan), f"page: {report.url}", f"scan: {how}, fetched {fetched_by}"]
+    lines = [
+        start,
+        _verdict_line(report, settings.scan),
+        f"page: {redact_url(report.url)}",
+        f"scan: {how}, fetched {fetched_by}",
+    ]
     if decision is not None:
         lines.append(f"mode: {decision.why}")
     lines.append(_found_line(report))
@@ -848,7 +853,8 @@ class _StrictServer(MCPServer):
     """An MCPServer that refuses a call giving an argument its tool doesn't take, where the SDK would drop it unread.
 
     An agent that adds one, say to ask for the page unstripped, would otherwise read the answer as if it had been
-    granted.
+    granted. A failed call's message has the secrets in any URL in it replaced, as the SDK logs it as well as sending
+    it to the client.
     """
 
     # Any, as the SDK's own signature has it: arguments are whatever JSON the client sent.
@@ -866,7 +872,13 @@ class _StrictServer(MCPServer):
                         f"Error executing tool {name}: it takes {' and '.join(taken)} only, and the call gave "
                         f"{others} other argument{'s' if others > 1 else ''}"
                     )
-        return await super().call_tool(name, arguments, context)
+        try:
+            return await super().call_tool(name, arguments, context)
+        except UnexpectedToolError:
+            # Its message names only the tool, and the SDK withholds the rest from the client.
+            raise
+        except ToolError as error:
+            raise ToolError(redact_urls(str(error))) from None
 
 
 def build_server(scanner: PageScanner) -> MCPServer:
@@ -1145,7 +1157,7 @@ _FETCHING_OPTIONS: Final[tuple[tuple[str, str, object], ...]] = (
 
 def _note(message: str) -> None:
     # stdout carries the protocol, so anything for people goes to stderr.
-    print(f"loupe mcp: {message}", file=sys.stderr, flush=True)
+    print(f"loupe mcp: {redact_urls(message)}", file=sys.stderr, flush=True)
 
 
 def _strip_policy(given: StripPolicy | None, config: Path | None) -> StripPolicy:

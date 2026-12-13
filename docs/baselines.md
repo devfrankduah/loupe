@@ -28,7 +28,7 @@ Each finding is recorded as a fingerprint, a SHA-256 hash of its kind, such as `
 
 A fingerprint recorded twice covers two findings with it, so a third copy of the same hidden text is new.
 
-Pages are matched by URL exactly as given, so `https://example.com` and `https://example.com/` are two pages. A page the baseline has no record of gets a note on stderr, and all its findings count as new.
+Pages are matched by URL exactly as given, so `https://example.com` and `https://example.com/` are two pages. The baseline keeps each URL with its secrets replaced by `REDACTED`, as every output does, so it can be committed, and a page whose token changes between runs is still the same page. A page the baseline has no record of gets a note on stderr, and all its findings count as new.
 
 Record the baseline with the scan you check with. A markup scan and a rendered scan find text hidden by CSS in different ways, under different kinds, so loupe says on stderr when a page was recorded with the other one, and those findings count as new. Comments, meta tags and label text are found the same way by both.
 
