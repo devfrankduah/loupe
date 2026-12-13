@@ -118,7 +118,34 @@ With `--audit-log-max-mb 50`, the log is rotated before it passes 50 MB, and the
 loupe log summary ~/loupe-audit.jsonl
 ```
 
-The summary counts the calls and lists the pages that hid instructions. It also breaks the calls down by host, so you can see which sites your agent reads most. `--since 1d` keeps the last day's calls only, `loupe log export ~/loupe-audit.jsonl > audit.csv` writes one row a call, for a spreadsheet, and `loupe log dashboard -o audit.html ~/loupe-audit.jsonl` draws the calls, findings and hosts as a page you open in a browser.
+The summary counts the calls and lists the pages that hid instructions. It also breaks the calls down by host, so you can see which sites your agent reads most. `--since 1d` keeps the last day's calls only, and `loupe log export ~/loupe-audit.jsonl > audit.csv` writes one row a call, for a spreadsheet.
+
+To see the same log as charts, write it as a page:
+
+```bash
+loupe log dashboard -o audit.html ~/loupe-audit.jsonl*
+```
+
+Open `audit.html` in a browser. It shows how many calls there were, how many went to pages hiding instructions and how many pieces strip took out, then the calls each day stacked by verdict, the hidden text found by technique, each host's calls and findings, and the pages strip took the most out of. Each chart has a table with the same numbers beneath it. The page runs no scripts and loads nothing, so it's safe to open straight from disk or to send to someone. The `*` takes in the rotated logs too.
+
+Each line of the log is chained to the one before it, so a line changed, deleted or added after loupe wrote it shows up:
+
+```bash
+loupe log verify ~/loupe-audit.jsonl
+```
+
+It names each line out of place, by file and line number, and exits 1 if there is one. It also prints the last line's hash. Keep that somewhere this machine can't change, and pass it back with `--head` next time, which catches lines cut from the end of the log too. [docs/mcp.md](mcp.md#audit-log) has the details.
+
+### Keep the agent to the sites you choose
+
+An agent can be sent anywhere, by you or by a page it read. If it only ever needs a few sites, say so when you add the server:
+
+```bash
+claude mcp remove loupe
+claude mcp add --transport stdio loupe -- "$(command -v loupe)" mcp --allow-domain example.com --allow-domain example.org
+```
+
+`fetch_page` then fetches only pages on those domains and their subdomains, and checks every redirect the same way. `--deny-domain` refuses a domain even under an allowed one. Either way the server refuses private addresses, such as your router or this machine, unless you start it with `--allow-private-addresses`, and it takes at most 8 tool calls at once, refusing the rest, or as many as `--calls-at-once` says.
 
 ### Choose what strip takes out
 
