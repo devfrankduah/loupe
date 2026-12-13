@@ -185,10 +185,15 @@ TRIVY_GATE = (
 )
 
 
-def test_pip_audit_checks_every_lock_by_hash() -> None:
+def test_pip_audit_checks_every_lock_by_hash_and_ci_compiles_each_again() -> None:
     job = "\n".join(_jobs(TESTS.read_text(encoding="utf-8"))["pip-audit"])
     assert "for lock in .github/*-requirements.txt; do" in job
     assert 'pip-audit --requirement "$lock" --require-hashes --disable-pip' in job
+    # uv comes from the security tools' lock, installed by hash in the step before.
+    assert "run: python -m pip install --require-hashes -r .github/security-requirements.txt" in job
+    assert job.index("security-requirements.txt") < job.index(
+        "run: python -I .github/scripts/check_locks.py .github/*-requirements.txt"
+    )
 
 
 def test_ci_scans_both_images_it_builds_and_fails_on_a_fixable_high_or_a_secret() -> None:

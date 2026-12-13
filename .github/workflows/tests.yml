@@ -197,7 +197,9 @@ jobs:
           python -I .github/scripts/sbom.py check "$RUNNER_TEMP/loupe-scan.cdx.json"
 
   # pip-audit checks every package each lock pins against the published advisories, so a known vulnerability in a
-  # dependency fails a pull request, and the weekly run catches one published after the lock last changed.
+  # dependency fails a pull request, and the weekly run catches one published after the lock last changed. Then each
+  # lock is compiled again with the command in its header, so one edited by hand, or left behind when pyproject.toml
+  # or its .in file changed, fails too.
   pip-audit:
     name: pip-audit, over every lock
     runs-on: ubuntu-latest
@@ -211,7 +213,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-      - name: Install pip-audit from the lock
+      - name: Install pip-audit and uv from the lock
         run: python -m pip install --require-hashes -r .github/security-requirements.txt
       - name: Check every lock
         run: |
@@ -219,6 +221,8 @@ jobs:
             echo "$lock"
             pip-audit --requirement "$lock" --require-hashes --disable-pip --progress-spinner off
           done
+      - name: Compile every lock again and compare what it pins
+        run: python -I .github/scripts/check_locks.py .github/*-requirements.txt
 
   # The latest release as people download it: its wheel and sdist for secrets, and both of its images for secrets and
   # for high or critical vulnerabilities that a newer build would fix. Weekly, and on a dispatch that asks for it.

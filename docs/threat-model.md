@@ -74,7 +74,7 @@ What loupe hands an agent as the page itself, the markdown `fetch_page` returns,
 
 ### A release built from something else
 
-loupe's releases are built by its release and image workflows alone, only when a release is published, and only from a commit on `main`. PyPI trusts the release workflow through OpenID Connect, so there's no publishing token to steal, and each file and image is signed by the workflow that built it, which [verifying-releases.md](verifying-releases.md) shows how to check. The workflows pin every action by commit and install every tool from a lock checked by hash, and CI checks them with zizmor, the history with gitleaks, the locks with pip-audit and the images with Trivy. The rest rests on repository settings that only its owner can change, which [releasing.md](releasing.md#settings-that-protect-releases) lists.
+loupe's releases are built by its release and image workflows alone, only when a release is published, and only from a commit on `main`. PyPI trusts the release workflow through OpenID Connect, so there's no publishing token to steal, and each file and image is signed by the workflow that built it, which [verifying-releases.md](verifying-releases.md) shows how to check. The workflows pin every action by commit and install every tool from a lock checked by hash, and CI checks them with zizmor, the history with gitleaks, the locks with pip-audit and by compiling each again to see it pins what its command does, and the images with Trivy. The rest rests on repository settings that only its owner can change, which [releasing.md](releasing.md#settings-that-protect-releases) lists.
 
 ## What loupe doesn't defend against
 

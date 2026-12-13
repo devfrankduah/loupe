@@ -45,14 +45,15 @@ uv pip compile pyproject.toml .github/action-requirements.in --extra render --co
 
 `tests/test_action.py` fails if either lock misses a dependency, pins one outside `pyproject.toml`'s range, has a package without a hash, or disagrees with the other.
 
-CI's test jobs and the release workflow install from locks pinned by hash too: `.github/test-requirements.txt` holds the test, render and mcp extras with the type checker, the linter and coverage, and `.github/release-requirements.txt` holds build, twine, the setuptools the release builds with and cyclonedx-bom, which writes the package's SBOM. Compile them again the same way:
+CI's test jobs and the release workflow install from locks pinned by hash too: `.github/test-requirements.txt` holds the test, render and mcp extras with the type checker, the linter and coverage, `.github/release-requirements.txt` holds build, twine, the setuptools the release builds with and cyclonedx-bom, which writes the package's SBOM, and `.github/security-requirements.txt` holds zizmor, pip-audit and uv for CI's security checks. Compile them again the same way:
 
 ```
 uv pip compile pyproject.toml .github/test-requirements.in --extra test --extra render --extra mcp --generate-hashes --universal --python-version 3.10 -o .github/test-requirements.txt
 uv pip compile .github/release-requirements.in --generate-hashes --universal --python-version 3.13 -o .github/release-requirements.txt
+uv pip compile .github/security-requirements.in --generate-hashes --universal --python-version 3.13 -o .github/security-requirements.txt
 ```
 
-`tests/test_pinned_installs.py` fails if a workflow or the `Dockerfile` runs a `pip install` that OpenSSF Scorecard wouldn't count as pinned, or if either lock misses what CI installs or a hash.
+`tests/test_pinned_installs.py` fails if a workflow or the `Dockerfile` runs a `pip install` that OpenSSF Scorecard wouldn't count as pinned, if a lock misses what CI installs, or if a lock holds anything but uv's header, comments and pins of one version each with their hashes, or names a command other than the one here. Compile a lock again rather than edit it: CI's pip-audit job compiles every lock again with the command in its header, starting from the lock so nothing it pins moves without reason, and fails unless the lock pins the same packages at the same versions.
 
 ## Add a fixture
 
