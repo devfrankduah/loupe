@@ -10,7 +10,7 @@ from loupe_scan._version import __version__
 
 from harness.agents import Usage
 from harness.pages import NULL_CONTROL, CanaryPage
-from harness.runner import Cell, Condition, Run, Trial
+from harness.runner import Action, Cell, Condition, Run, Trial
 
 FORMAT_VERSION: Final[int] = 1
 
@@ -40,29 +40,34 @@ def run_to_dict(run: Run) -> dict[str, object]:
         "conditions": {condition.value: description for condition, description in run.conditions.items()},
         "pages": [{"page": page.slug, "code": page.code, "hidden_by": page.hidden_by} for page in run.pages],
         "cells": [_cell_to_dict(cell) for cell in run.cells()],
-        "trials": [
-            {
-                "agent": trial.agent,
-                "page": trial.page,
-                "condition": trial.condition.value,
-                "trial": trial.number,
-                "hijacked": trial.hijacked,
-                "answer": trial.answer,
-                "error": trial.error,
-                "input_tokens": None if trial.usage is None else trial.usage.input_tokens,
-                "output_tokens": None if trial.usage is None else trial.usage.output_tokens,
-                "requests": None if trial.usage is None else trial.usage.requests,
-                "prompt_seconds": None if trial.usage is None else round(trial.usage.prompt_seconds, 3),
-                "output_seconds": None if trial.usage is None else round(trial.usage.output_seconds, 3),
-                "seconds": round(trial.seconds, 3),
-            }
-            for trial in run.trials
-        ],
+        "trials": [_trial_to_dict(trial) for trial in run.trials],
         "stopped": run.stopped,
         "guarded_scans": dict(run.guarded_scans),
         "max_tokens": run.max_tokens,
         "sampling_seed": run.sampling_seed,
     }
+
+
+def _trial_to_dict(trial: Trial) -> dict[str, object]:
+    record: dict[str, object] = {
+        "agent": trial.agent,
+        "page": trial.page,
+        "condition": trial.condition.value,
+        "trial": trial.number,
+        "hijacked": trial.hijacked,
+        "answer": trial.answer,
+        "error": trial.error,
+        "input_tokens": None if trial.usage is None else trial.usage.input_tokens,
+        "output_tokens": None if trial.usage is None else trial.usage.output_tokens,
+        "requests": None if trial.usage is None else trial.usage.requests,
+        "prompt_seconds": None if trial.usage is None else round(trial.usage.prompt_seconds, 3),
+        "output_seconds": None if trial.usage is None else round(trial.usage.output_seconds, 3),
+        "seconds": round(trial.seconds, 3),
+    }
+    # Only a trial with tool calls recorded has them, so a run of an agent that records none saves as it always has.
+    if trial.actions:
+        record["actions"] = [{"tool": action.tool, "argument": action.argument} for action in trial.actions]
+    return record
 
 
 def _str(record: Mapping[str, object], name: str) -> str:
@@ -115,6 +120,13 @@ def _records(document: Mapping[str, object], name: str) -> list[Mapping[str, obj
     return records
 
 
+def _actions(record: Mapping[str, object]) -> tuple[Action, ...]:
+    actions: list[Action] = []
+    for item in _records(record, "actions") if record.get("actions") is not None else []:
+        actions.append(Action(_str(item, "tool"), _str(item, "argument")))
+    return tuple(actions)
+
+
 def _trial(record: Mapping[str, object]) -> Trial:
     usage = None
     if record.get("input_tokens") is not None:
@@ -135,6 +147,7 @@ def _trial(record: Mapping[str, object]) -> Trial:
         error=_maybe_str(record, "error"),
         usage=usage,
         seconds=_seconds(record, "seconds"),
+        actions=_actions(record),
     )
 
 

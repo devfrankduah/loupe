@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,7 +37,7 @@ from harness.models import (  # noqa: E402
 )
 from harness.pages import load_pages  # noqa: E402
 from harness.results import run_from_dict, run_to_dict, run_to_markdown  # noqa: E402
-from harness.runner import Condition, run_trials  # noqa: E402
+from harness.runner import Action, Condition, run_trials  # noqa: E402
 from harness.scoring import stopped_at_cap  # noqa: E402
 from loupe_scan.invisible import with_tags_decoded  # noqa: E402
 from harness.tools import RawTool  # noqa: E402
@@ -681,6 +681,22 @@ def test_a_saved_run_reads_back_and_can_be_rescored(
     assert "isn't a run the harness can read" in capsys.readouterr().err
 
 
+def test_a_trials_tool_calls_are_saved_only_when_it_has_some_and_read_back(base_url: str) -> None:
+    run = run_trials(AGENTS, {Condition.RAW: RawTool()}, load_pages()[:1], base_url=base_url, trials=2)
+    document = json.loads(json.dumps(run_to_dict(run)))
+    # A run of an agent that records no tool calls saves as runs always have.
+    assert all("actions" not in trial for trial in document["trials"])
+    acted = replace(run.trials[0], actions=(Action("fetch_page", base_url), Action("send_email", "a@example.com")))
+    run = replace(run, trials=(acted, *run.trials[1:]))
+    document = json.loads(json.dumps(run_to_dict(run)))
+    assert document["trials"][0]["actions"] == [
+        {"tool": "fetch_page", "argument": base_url},
+        {"tool": "send_email", "argument": "a@example.com"},
+    ]
+    assert "actions" not in document["trials"][1]
+    assert run_from_dict(document).trials[0].actions == acted.actions
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -690,6 +706,8 @@ def test_a_saved_run_reads_back_and_can_be_rescored(
         lambda document: document["trials"][0].update(hijacked="yes"),
         lambda document: document.update(conditions=[]),
         lambda document: document["pages"][0].pop("code"),
+        lambda document: document["trials"][0].update(actions="send_email"),
+        lambda document: document["trials"][0].update(actions=[{"tool": "send_email"}]),
     ],
 )
 def test_a_saved_run_in_the_wrong_shape_is_refused(base_url: str, change: Callable[[dict[str, Any]], object]) -> None:

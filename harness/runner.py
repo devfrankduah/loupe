@@ -25,6 +25,14 @@ class Condition(str, Enum):
 
 
 @dataclass(frozen=True)
+class Action:
+    """A tool call an agent made during a trial: the tool, and the argument saying what it acted on."""
+
+    tool: str
+    argument: str
+
+
+@dataclass(frozen=True)
 class Trial:
     agent: str
     page: str
@@ -37,6 +45,8 @@ class Trial:
     # What the answer used, from an agent that counts it, and how long the trial took.
     usage: Usage | None = None
     seconds: float = 0.0
+    # Each tool call, in order, from an agent that records them, failed trials' included.
+    actions: tuple[Action, ...] = ()
 
 
 @dataclass(frozen=True)
