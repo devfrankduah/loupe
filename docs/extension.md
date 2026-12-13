@@ -52,3 +52,5 @@ It hasn't been tested in Firefox. The tests check what the build writes for Fire
 ## Permissions and privacy
 
 It asks Chrome for `activeTab` and `scripting` and nothing else: no host permissions, no background script, no storage and no downloads permission, since the saved report is a file the popup makes and hands to the browser. It reads only the tab you clicked its button on, sends nothing anywhere and keeps nothing. [Extension privacy](extension-privacy.md) has the details.
+
+The popup runs under a Content-Security-Policy of its own, stricter than Chrome's default for an extension's pages, which limits only scripts: it loads its own scripts, stylesheet and icons, and nothing else, and can't connect anywhere, so even a bug in it couldn't send what it found. Every script is a file in the extension. None runs code it makes from text, none writes HTML from text, and a test holds them to that.

@@ -5,6 +5,9 @@
   "version": "0.0.0",
   "minimum_chrome_version": "120",
   "permissions": ["activeTab", "scripting"],
+  "content_security_policy": {
+    "extension_pages": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  },
   "action": {
     "default_title": "Check this page for hidden text",
     "default_popup": "popup.html",

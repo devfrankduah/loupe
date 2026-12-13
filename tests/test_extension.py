@@ -87,10 +87,50 @@ def test_the_extension_asks_chrome_for_active_tab_and_scripting_only(tmp_path: P
         "background",
         "web_accessible_resources",
         "externally_connectable",
-        "content_security_policy",
     ):
         assert broader not in manifest
     assert manifest["version"] == __version__
+    # Nothing but what's listed here: a key added to the manifest has to be added to this test, and argued for.
+    assert set(manifest) == {
+        "manifest_version",
+        "name",
+        "description",
+        "version",
+        "minimum_chrome_version",
+        "permissions",
+        "content_security_policy",
+        "action",
+        "icons",
+    }
+    assert manifest["content_security_policy"] == {"extension_pages": EXTENSION_POLICY}
+
+
+# The popup loads its own scripts, stylesheet and nothing else, and can't connect anywhere: Chrome's default for an
+# extension's pages limits only scripts and plugins, so the popup could otherwise fetch from any address.
+EXTENSION_POLICY = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'"
+)
+# What would let a script write HTML or run code it made, none of which the extension needs. Reading outerHTML, as
+# report.js does to save the page it built from elements, is fine.
+DYNAMIC_CODE = re.compile(
+    r"\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bset(?:Timeout|Interval)\s*\(\s*[\"'`]|"
+    r"\b(?:inner|outer)HTML\s*=[^=]|insertAdjacentHTML|document\.write|\bsrcdoc\b|\bsetHTML\b|"
+    r"createContextualFragment|javascript:|\bDOMParser\b"
+)
+
+
+def test_the_extension_writes_no_html_and_runs_no_code_it_makes(tmp_path: Path) -> None:
+    built = _built(tmp_path / "extension")
+    for path in sorted(built.glob("*.js")):
+        found = DYNAMIC_CODE.findall(path.read_text(encoding="utf-8"))
+        # markup.js reads the text inside a raw-text element as a browser would parse it, in a document of
+        # DOMParser's own, which runs no scripts and loads nothing.
+        assert found == (["DOMParser"] if path.name == "markup.js" else []), path.name
+    for code in ("eval(x)", "new Function('a')", "setTimeout('go()')", "el.innerHTML = x", "a.outerHTML=b"):
+        assert DYNAMIC_CODE.search(code) is not None, code
+    for harmless in ("page.documentElement.outerHTML", "if (a.innerHTML == b)", "setTimeout(() => go(), 5)"):
+        assert DYNAMIC_CODE.search(harmless) is None, harmless
 
 
 def test_only_a_test_build_gets_a_host_permission_and_never_as_a_zip(tmp_path: Path) -> None:
@@ -857,3 +897,25 @@ def test_a_host_with_a_long_run_of_dashes_is_named_at_once(checks_page: Page) ->
     )
     assert time.monotonic() - started < 3
     assert name == f"loupe-report-{host}-2026-12-07T09-05.html"
+
+
+# A hostile page, and the popup's checks
+
+
+def test_the_popups_policy_stops_it_connecting_anywhere(extension: LoadedExtension) -> None:
+    popup = extension.context.new_page()
+    try:
+        popup.goto(extension.popup_url)
+        blocked = popup.evaluate(
+            """async (address) => {
+                const seen = new Promise((resolve) =>
+                    document.addEventListener("securitypolicyviolation", (event) => resolve(event.effectiveDirective)),
+                );
+                const fetched = await fetch(address).then(() => "fetched", () => "refused");
+                return [fetched, await seen];
+            }""",
+            f"{extension.base_url}/test-page/",
+        )
+        assert blocked == ["refused", "connect-src"]
+    finally:
+        popup.close()
