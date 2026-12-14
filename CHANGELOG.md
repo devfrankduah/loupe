@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.14.0 (14 December 2026)
+
+0.14.0 widens what reads as an instruction and adds a way to measure an agent. The phrase list reads French, Spanish, German, Portuguese and Chinese, letters that only look like the ones a phrase is written in, and phrases split by invisible characters or encoded once, and a markup scan reports text a stylesheet's `::before` or `::after` rule adds. `loupe bench` runs any agent, or a model behind an OpenAI-compatible endpoint, on loupe's canary pages, raw and through loupe, and reports how often it followed each hidden instruction. `loupe mcp --audit-resource` offers the audit log's summary to whoever runs the agent. A page nested deep no longer costs a markup scan the square of its depth, CI checks every lock against OSV.dev as well as PyPI's feed, and there are guides for LangChain, LlamaIndex, MCP clients and CI. Upgrading: hidden text in one of the new languages, in look-alike letters or encoded now reads as an instruction, so `--mode block` withholds pages it passed before, and a reader that validates the JSON against the schema needs this release's copy, which has the `generated-content` kind.
 
 - A markup scan works out what each element inherits, the colour of its text, what's behind it, how faded it is, whether it's inside hidden text and which titled link it's in, once for each element, where it used to climb all of an element's ancestors for every one. 20,000 spans nested 500 deep, under half a megabyte, took 9 seconds and take half a second, 70,000 of them ran out the scan's 30 seconds and are judged in 2, and pages of ordinary depth scan about a tenth faster. What a scan finds is unchanged.
 - Integration guides for LangChain, LlamaIndex, MCP clients and CI, in `docs/integrations/`, each from install to measuring the agent with `loupe bench`, and `docs/faq.md`, the questions people ask.

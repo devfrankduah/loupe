@@ -7,7 +7,7 @@ CI can do two jobs with loupe: check your own site for hidden text after each de
 loupe is a GitHub Action. After each deploy, it scans the pages you list and fails the job when one hides text worded like an instruction to an AI:
 
 ```yaml
-      - uses: devfrankduah/loupe@v0.13.0
+      - uses: devfrankduah/loupe@v0.14.0
         with:
           urls: |
             https://example.com/
