@@ -197,9 +197,10 @@ jobs:
           python -I .github/scripts/sbom.py check "$RUNNER_TEMP/loupe-scan.cdx.json"
 
   # pip-audit checks every package each lock pins against the published advisories, so a known vulnerability in a
-  # dependency fails a pull request, and the weekly run catches one published after the lock last changed. Then each
-  # lock is compiled again with the command in its header, so one edited by hand, or left behind when pyproject.toml
-  # or its .in file changed, fails too.
+  # dependency fails a pull request, and the weekly run catches one published after the lock last changed. OSV-Scanner
+  # checks them again against OSV.dev, which gathers advisories from more sources than PyPI's feed, so one that reaches
+  # either fails the job. Then each lock is compiled again with the command in its header, so one edited by hand, or
+  # left behind when pyproject.toml or its .in file changed, fails too.
   pip-audit:
     name: pip-audit, over every lock
     runs-on: ubuntu-latest
@@ -221,8 +222,34 @@ jobs:
             echo "$lock"
             pip-audit --requirement "$lock" --require-hashes --disable-pip --progress-spinner off
           done
+      # The image by digest, as with gitleaks and Trivy, since its action only names the image's tag. Every lock is
+      # named here, and tests/test_workflows.py fails if one is missing.
+      - name: Check every lock against OSV.dev
+        uses: docker://ghcr.io/google/osv-scanner@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde # v2.7.1
+        with:
+          args: >-
+            scan source
+            --lockfile=requirements.txt:.github/action-render-requirements.txt
+            --lockfile=requirements.txt:.github/action-requirements.txt
+            --lockfile=requirements.txt:.github/release-requirements.txt
+            --lockfile=requirements.txt:.github/security-requirements.txt
+            --lockfile=requirements.txt:.github/test-requirements.txt
       - name: Compile every lock again and compare what it pins
         run: python -I .github/scripts/check_locks.py .github/*-requirements.txt
+
+  # GitHub's dependency graph compares what a pull request's manifests and locks pin, and the actions its workflows
+  # use, with the base branch's, and this fails when the pull request brings in a version with a published advisory.
+  # It reads the graph through the API, so it needs no checkout, and it runs only on a pull request, which is what
+  # it compares.
+  dependency-review:
+    name: Dependency review, on a pull request
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
 
   # The latest release as people download it: its wheel and sdist for secrets, and both of its images for secrets and
   # for high or critical vulnerabilities that a newer build would fix. Weekly, and on a dispatch that asks for it.

@@ -196,6 +196,25 @@ def test_pip_audit_checks_every_lock_by_hash_and_ci_compiles_each_again() -> Non
     )
 
 
+def test_osv_scanner_checks_every_lock_from_an_image_pinned_by_its_digest() -> None:
+    job = "\n".join(_jobs(TESTS.read_text(encoding="utf-8"))["pip-audit"])
+    assert re.search(r"uses: docker://ghcr\.io/google/osv-scanner@sha256:[0-9a-f]{64} # v\d", job)
+    named = re.findall(r"^            --lockfile=requirements\.txt:(\S+)$", job, re.MULTILINE)
+    locks = sorted(path.relative_to(ROOT).as_posix() for path in (ROOT / ".github").glob("*-requirements.txt"))
+    assert sorted(named) == locks
+    # Before the locks are compiled again, so an advisory fails the job whatever that step finds.
+    assert job.index("osv-scanner@") < job.index("check_locks.py")
+
+
+def test_dependency_review_runs_on_each_pull_request_and_may_only_read() -> None:
+    lines = _jobs(TESTS.read_text(encoding="utf-8"))["dependency-review"]
+    assert "    if: github.event_name == 'pull_request'" in lines
+    assert "\n".join(lines).count("permissions:\n      contents: read\n    steps:") == 1
+    steps = [line for line in lines if "uses:" in line]
+    assert len(steps) == 1
+    assert re.fullmatch(r"      - uses: actions/dependency-review-action@[0-9a-f]{40} # v\d+\.\d+\.\d+", steps[0])
+
+
 def test_ci_scans_both_images_it_builds_and_fails_on_a_fixable_high_or_a_secret() -> None:
     job = "\n".join(_jobs(TESTS.read_text(encoding="utf-8"))["docker"])
     for image in ("slim", "full"):

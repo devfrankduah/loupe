@@ -88,6 +88,10 @@ docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.13.0 \
 
 It should be the commit the release's tag names, which `git rev-list -n 1 v0.13.0` prints in a clone. `--format "{{ json .Provenance.SLSA }}"` prints all of it.
 
+## SLSA build level
+
+By our reading of [SLSA 1.0](https://slsa.dev/spec/v1.0/levels)'s build track, the files on PyPI, the files on the GitHub release and the images all reach Build Level 2: they're built on GitHub's hosted runners, and each carries provenance signed with the workflow's own identity, which the checks above verify. They don't reach Level 3, which needs the signing kept out of reach of the project itself, as a builder in a separate, trusted workflow does. Here the jobs that sign are in this repository's own workflows. The jobs that build can't get a signing token, since only the jobs that publish and sign are given one, but whoever could change `release.yml` on `main` and publish a release could sign what they liked. [releasing.md](releasing.md#settings-that-protect-releases) lists the settings that narrow who can. The reproducible wheel adds a check SLSA's levels don't ask for: anyone can build it again from the tag and compare it with PyPI's, byte for byte.
+
 ## OpenSSF Scorecard
 
 [`.github/workflows/scorecard.yml`](../.github/workflows/scorecard.yml) runs [OpenSSF Scorecard](https://github.com/ossf/scorecard)'s checks of this repository's practices every Monday, on each push to `main`, and when it's run by hand. It doesn't publish them to the Scorecard API, so there's no badge. Anyone signed in to GitHub can download a run's results as a SARIF file from the run's artifacts, for five days. People with write access to the repository also see them in its Security tab, under Code scanning.
