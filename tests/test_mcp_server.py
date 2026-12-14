@@ -1342,3 +1342,16 @@ def test_auto_converts_a_page_it_renders_to_markdown_once(chromium: None, monkey
     assert _mode_line(header) == "mode: auto, rendered, as the page has scripts"
     assert "praise" not in body and "Fresh bread" in body
     assert len(conversions) == 1
+
+
+def test_auto_renders_a_page_with_a_script_and_still_blocks_what_its_linked_stylesheet_hides(
+    chromium: None,
+) -> None:
+    with serve_fixtures() as site:
+        arguments = {"url": f"{site.base_url}/generated-linked.html"}
+        report = _call(_scanner(), "scan_page", arguments).structured_content
+        blocked = _text(_call(_scanner(mode=Mode.BLOCK), "fetch_page", arguments))
+    assert report is not None and report["scan_mode"] == "rendered"
+    assert [finding["kind"] for finding in report["findings"]] == ["generated-content"]
+    assert "mode: auto, rendered" in blocked
+    assert "markdown: withheld" in blocked and "Fresh bread" not in blocked

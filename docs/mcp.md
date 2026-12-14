@@ -35,7 +35,7 @@ When the mode withholds the markdown, the note ends `[end of loupe's note]` and 
 
 ## How the tools pick a scan
 
-A markup scan reads the HTML and applies the page's `<style>` blocks and up to five stylesheets linked from its own host for the simple ways CSS hides text, fetching those stylesheets under the same robots.txt, address and size rules as the page. It takes well under a second. A rendered scan loads the page's HTML in local Chromium, which applies every stylesheet and runs the page's scripts, and takes seconds to minutes. `--scan` picks between them for every call:
+A markup scan reads the HTML and applies the page's `<style>` blocks and up to five stylesheets linked from its own host for the simple ways CSS hides text, fetching those stylesheets under the same robots.txt, address and size rules as the page. It takes well under a second. A rendered scan runs the markup checks on the served HTML, including the same linked stylesheets for local fetches. It loads the page's HTML in local Chromium, which applies every stylesheet and runs the page's scripts, and takes seconds to minutes. `--scan` picks between them for every call:
 
 - `--scan auto`, the default, runs the markup scan, and then the rendered one as well when the page holds anything below that only a browser can judge. The rendered result is the one returned. A page with none of them, a static page whose styles the markup scan reads in full, stays on the markup scan alone.
 - `--scan markup` never opens a browser, whatever a call asks.

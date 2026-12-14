@@ -659,6 +659,7 @@ class PageScanner:
                 supplied=False,
                 keep_markdown=True,
                 address=address,
+                stylesheets=self._source if isinstance(self._source, LocalFetcher) else None,
                 made_markdown=made_markdown,
             )
 

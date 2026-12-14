@@ -331,6 +331,9 @@ class RenderedPage:
     page_text: str | None = field(default=None, repr=False)
     # Frames whose text was checked, the page's own document not counted.
     frames_checked: int = 0
+    # Where html came from after HTTP redirects, which its links resolve against. A script can move the page
+    # elsewhere afterwards, so final_url isn't that. None when not known, and then no linked stylesheet is read.
+    served_url: str | None = None
 
 
 class PageRenderer(Protocol):
@@ -1522,8 +1525,9 @@ def _scan_loaded_page(
             _detach_quietly(session)
 
 
-def _served_html(page: Page, url: str, settings: RenderSettings) -> str:
-    """Load url and return the HTML the site served, raising PageBlockedError when it turned the browser away."""
+def _served_html(page: Page, url: str, settings: RenderSettings) -> tuple[str, str]:
+    """Load url and return the HTML the site served and its address after HTTP redirects, raising
+    PageBlockedError when it turned the browser away."""
     response = page.goto(url, wait_until="domcontentloaded", timeout=settings.navigation_timeout_ms)
     if response is None:
         raise RenderError("the browser got no response")
@@ -1540,7 +1544,7 @@ def _served_html(page: Page, url: str, settings: RenderSettings) -> str:
     challenge = blocked_by_content(html) if settings.stop_at_challenges else None
     if challenge is not None:
         raise PageBlockedError(f"the site turned loupe away ({challenge})")
-    return html
+    return html, response.url
 
 
 def _scan_with_session(
@@ -1557,7 +1561,7 @@ def _scan_with_session(
 
     notes: list[str] = []
     if supplied_html is None:
-        html = _served_html(page, url, settings)
+        html, served_url = _served_html(page, url, settings)
     else:
         # A page that starts another navigation while it loads never fires
         # its load event, even once that navigation is stopped, and Playwright
@@ -1570,6 +1574,7 @@ def _scan_with_session(
         # The markup checks read exactly the HTML given, and it isn't checked
         # for a challenge page, just as a markup-only scan of it isn't.
         html = supplied_html
+        served_url = url
     candidates = static_candidates(html)
     # Watching starts before the page has finished loading, because text a
     # carousel shows and takes away again may be gone by the first check.
@@ -1661,6 +1666,7 @@ def _scan_with_session(
 
     return RenderedPage(
         final_url=page.url,
+        served_url=served_url,
         html=html,
         hidden=result.hidden + tuple(frames.hidden),
         revealed_on_scroll=result.revealed_on_scroll + tuple(frames.revealed),

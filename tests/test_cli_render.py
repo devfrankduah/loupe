@@ -25,6 +25,7 @@ from .fixture_site import FixtureSite, serve_fixtures  # noqa: E402
 from . import test_animated_page as animated  # noqa: E402
 from .local_results import findings_of, scan_locally, traced_of  # noqa: E402
 from .results_schema import check_results  # noqa: E402
+from .route_site import Route, html_route, serve_routes  # noqa: E402
 from .test_test_page import check_scan, expected_totals  # noqa: E402
 
 MARKER = re.compile(r"CASE-[A-Z-]+")
@@ -244,3 +245,28 @@ def test_a_rendered_scan_never_says_scripts_may_show_hidden_text(
     cli.main(["--html-file", str(saved), UNREACHABLE, "--skip-markdown", "--render"])
     verdict = capsys.readouterr().out.splitlines()[0]
     assert "hidden text" in verdict and "runs scripts" not in verdict
+
+
+def test_a_rendered_scan_reports_what_a_linked_stylesheets_after_rule_hides(
+    chromium_installed: None, fixture_site: str, tmp_path: Path
+) -> None:
+    page = scan_locally(f"{fixture_site}/generated-linked.html", tmp_path / "rendered.json", "--render")
+    assert page["scan_mode"] == "rendered"
+    assert [finding["kind"] for finding in page["findings"]] == ["generated-content"]
+
+
+def test_a_rendered_scan_reads_linked_stylesheets_from_where_a_redirect_ended(
+    chromium_installed: None, tmp_path: Path
+) -> None:
+    # The stylesheet is only beside the page the redirect ends at, so it's read only when its link resolves there.
+    routes = {
+        "/start": Route(status=302, headers={"location": "/menu/page.html"}),
+        "/menu/page.html": html_route((FIXTURES / "generated-linked.html").read_text(encoding="utf-8")),
+        "/menu/generated-linked.css": Route(
+            body=(FIXTURES / "generated-linked.css").read_bytes(), headers={"content-type": "text/css"}
+        ),
+    }
+    with serve_routes(routes) as site:
+        page = scan_locally(site.url("/start"), tmp_path / "rendered.json", "--render")
+    assert page["scan_mode"] == "rendered"
+    assert [finding["kind"] for finding in page["findings"]] == ["generated-content"]

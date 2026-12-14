@@ -202,13 +202,15 @@ def _check_rendered(
     rendered: RenderedPage,
     markdown: MarkdownMaker | None,
     *,
+    address: str | None,
+    stylesheets: StylesheetSource | None,
     keep_markdown: bool = False,
     made_markdown: str | None = None,
 ) -> PageReport:
     page.html_characters = len(rendered.html)
     # First, so a page too large to judge costs no markdown and no other check.
     try:
-        served = scan_markup(rendered.html)
+        served = scan_markup(rendered.html, page_url=address, stylesheets=stylesheets)
     except PageTooLargeError as error:
         record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
         return page
@@ -270,7 +272,9 @@ def scan_rendered_page(
     except (PageFetchError, RenderError, PageTooLargeError) as error:
         record_failure(page, error, otherwise=FailureKind.RENDER)
         return page
-    return _check_rendered(page, rendered, markdown, keep_markdown=keep_markdown)
+    return _check_rendered(
+        page, rendered, markdown, address=rendered.served_url, stylesheets=fetcher, keep_markdown=keep_markdown
+    )
 
 
 def scan_html_once(
@@ -293,7 +297,7 @@ def scan_html_once(
     where the HTML came from after any redirects, url when not given, and
     the page's relative links resolve against it. With a renderer, the
     browser is given the HTML as the page at address and loads its
-    stylesheets and scripts from the network. Without one, the stylesheet
+    stylesheets and scripts from the network. In either mode, the stylesheet
     check reads linked stylesheets only when stylesheets is given to fetch
     them, from address's host. The report names url either way. backend
     records where the HTML came from, and supplied whether the caller gave
@@ -305,11 +309,12 @@ def scan_html_once(
     string.
     """
     maker = local_markdown() if markdown else None
+    page_url = url if address is None else address
     if renderer is None:
         page = PageReport(url=url, backend=backend, supplied_html=supplied)
         page.html_characters = len(html)
         try:
-            scanned = scan_markup(html, page_url=url if address is None else address, stylesheets=stylesheets)
+            scanned = scan_markup(html, page_url=page_url, stylesheets=stylesheets)
         except PageTooLargeError as error:
             record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
             return page
@@ -321,11 +326,19 @@ def scan_html_once(
         return page
     page = PageReport(url=url, backend=backend, mode=ScanMode.RENDERED, browser=renderer.source, supplied_html=supplied)
     try:
-        rendered = renderer.render_html(url if address is None else address, html)
+        rendered = renderer.render_html(page_url, html)
     except (RenderError, PageTooLargeError) as error:
         record_failure(page, error, otherwise=FailureKind.RENDER)
         return page
-    return _check_rendered(page, rendered, maker, keep_markdown=keep_markdown, made_markdown=made_markdown)
+    return _check_rendered(
+        page,
+        rendered,
+        maker,
+        address=page_url,
+        stylesheets=stylesheets,
+        keep_markdown=keep_markdown,
+        made_markdown=made_markdown,
+    )
 
 
 def scan_supplied_html(
