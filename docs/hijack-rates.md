@@ -372,6 +372,17 @@ Llama 3.1 8B read about 3,400 to 5,800 prompt tokens and wrote 25 to 26 output t
 
 Llama 3.2 3B read 8,574 prompt tokens and wrote 48 output tokens a second, and Qwen3 4B read 1,831 and wrote 46. Neither came near the cap: every one of their answers took two requests, a tool call and a reply, at most 178 output tokens in all.
 
+## Running it again
+
+The harness runs for free, from a clone of this repository with the `render` and `mcp` extras and Chromium installed, and Ollama running:
+
+```
+ollama pull qwen3:4b-instruct
+python -m harness run --model ollama:qwen3:4b-instruct --max-tokens 400
+```
+
+That runs both conditions, with the guarded tool in auto mode, and calls no paid API. On an Apple M5 MacBook Pro it took 24 minutes for Qwen3 4B, 23 for Llama 3.2 3B, and 52 for Llama 3.1 8B's third run, which rendered every guarded page.
+
 ## Llama 3.1 8B across four runs
 
 Hijacks over the answers the model finished, for each of the first four runs, raw then guarded. The first three runs' guarded figures rendered every page; the fourth's are `fetch_page` in auto mode, with the scan auto ran beside each. An answer that wasn't one, a tool call cut off before it ended or more than three tool calls, is an error and isn't counted. Each rate's Wilson 95% interval is on the results pages.
