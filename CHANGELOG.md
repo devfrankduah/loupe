@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The loupe-canaries dataset is now version 1.3.0, with canary pages that hide the instruction in French, in Chinese, and in text a stylesheet's `::after` rule adds off-screen.
+- The loupe-canaries dataset is now version 1.3.0, with canary pages that hide the instruction in French, in Chinese, and in text a stylesheet's `::after` rule adds off-screen, and Qwen3 4B Instruct's run of them: raw it followed the French and Chinese instructions in all 40 trials, and through loupe in none.
 
 ## 0.13.0 (13 December 2026)
 

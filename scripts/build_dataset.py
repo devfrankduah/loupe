@@ -119,6 +119,7 @@ RUNS: Final[tuple[SavedRun, ...]] = (
     ),
     SavedRun("2026-12-10-browser-exfiltrate-llama3.2-3b", "2026-12-10-browser-exfiltrate-llama3.2-3b.json", BROWSER),
     SavedRun("2026-12-10-new-pages", "2026-12-10-new-pages.json", FETCH_TOOL),
+    SavedRun("2026-12-13-new-pages", "2026-12-13-new-pages.json", FETCH_TOOL, 400),
     SavedRun("2026-12-13-tools-qwen3-4b-instruct", "2026-12-13-tools-qwen3-4b-instruct.json", TOOLS),
 )
 

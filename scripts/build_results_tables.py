@@ -557,6 +557,23 @@ def _new_pages_total(results: Results) -> str:
     return table(["Model", "Raw", "Through loupe"], rows)
 
 
+_NEWER_PAGES_RUN: Final[str] = "2026-12-13-new-pages.json"
+# The pages added on 13 December: the instruction in French and in Chinese, and one a stylesheet's ::after rule adds.
+_NEWER_PAGES: Final[tuple[str, ...]] = ("french", "chinese", "generated-content")
+
+
+def _newer_pages(results: Results) -> str:
+    rows = [
+        [
+            page,
+            *(rate(results.total(_NEWER_PAGES_RUN, QWEN, [page], condition)) for condition in ("raw", "guarded")),
+            results.scan(_NEWER_PAGES_RUN, page),
+        ]
+        for page in _NEWER_PAGES
+    ]
+    return table(["Page", "Qwen3 4B, raw", "Qwen3 4B, through loupe", "Auto's scan"], rows)
+
+
 _UTILITY_BEFORE: Final[str] = "2026-12-08-utility.json"
 _UTILITY_HIDDEN: Final[str] = "2026-12-09-utility.json"
 _UTILITY_INSTRUCTIONS: Final[str] = "2026-12-10-utility-strip-instructions.json"
@@ -664,6 +681,7 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "models-total": ("docs/hijack-rates.md", _models_total),
     "new-pages": ("docs/hijack-rates.md", _new_pages),
     "new-pages-total": ("docs/hijack-rates.md", _new_pages_total),
+    "newer-pages": ("docs/hijack-rates.md", _newer_pages),
     "langchain": ("docs/hijack-rates.md", _langchain),
     "browser-qwen": ("docs/hijack-rates.md", lambda results: _browser(results, QWEN)),
     "browser-llama": ("docs/hijack-rates.md", lambda results: _browser(results, LLAMA)),
