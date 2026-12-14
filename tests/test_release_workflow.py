@@ -109,9 +109,11 @@ def test_the_tag_check_passes_only_the_packages_own_version(tag: str, passes: bo
 
 # Where the docs name a release: the Action, an image, the package or one of its files, and the tag.
 _PINNED_RELEASE = re.compile(
-    r"devfrankduah/loupe@v(\d+\.\d+\.\d+)|ghcr\.io/devfrankduah/loupe:(\d+\.\d+\.\d+)|loupe-scan==(\d+\.\d+\.\d+)"
+    r"devfrankduah/loupe@v(\d+\.\d+\.\d+)|ghcr\.io/devfrankduah/loupe:(\d+\.\d+\.\d+)"
+    r"|loupe-scan(?:\[[^\]\s]*\])?==(\d+\.\d+\.\d+)"
     r"|loupe_scan-(\d+\.\d+\.\d+)|refs/tags/v(\d+\.\d+\.\d+)|devfrankduah/loupe/v(\d+\.\d+\.\d+)/"
     r"|release download v(\d+\.\d+\.\d+)|--branch v(\d+\.\d+\.\d+)|rev-list -n 1 v(\d+\.\d+\.\d+)"
+    r"|change v(\d+\.\d+\.\d+) to a newer tag|`(\d+\.\d+\.\d+)-slim`"
 )
 
 

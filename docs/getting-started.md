@@ -181,7 +181,7 @@ jobs:
       # GitHub's Ubuntu runners keep Chromium's sandbox from starting unless this is set.
       - name: Let Chromium's sandbox start
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - uses: devfrankduah/loupe@v0.14.0
+      - uses: devfrankduah/loupe@v0.14.1
         with:
           urls: |
             https://devfrankduah.github.io/loupe/test-page/

@@ -4,8 +4,8 @@ Releases after 0.6.0 publish two container images of loupe to GitHub's container
 
 | Image | What's in it | Size |
 | --- | --- | --- |
-| `ghcr.io/devfrankduah/loupe:0.14.0` | loupe and Chromium's headless shell, for markup and rendered scans | about 640 MB, a 240 MB download |
-| `ghcr.io/devfrankduah/loupe:0.14.0-slim` | loupe without a browser, for markup scans | about 135 MB, a 50 MB download |
+| `ghcr.io/devfrankduah/loupe:0.14.1` | loupe and Chromium's headless shell, for markup and rendered scans | about 640 MB, a 240 MB download |
+| `ghcr.io/devfrankduah/loupe:0.14.1-slim` | loupe without a browser, for markup scans | about 135 MB, a 50 MB download |
 
 Each release adds its version and the version with `-slim`, and no other tag. There's no `latest` to move under you, so an image changes only when you change the tag you name. An image named by the digest `docker pull` prints, as in `ghcr.io/devfrankduah/loupe@sha256:...`, can't change at all. The registry has them for linux/amd64; on a Mac with Apple silicon, [build them](#build-the-images-yourself) for arm64.
 
@@ -14,7 +14,7 @@ Both run loupe as an unprivileged user, uid 10001, with tini as process 1. Every
 ## A markup scan
 
 ```
-docker run --rm ghcr.io/devfrankduah/loupe:0.14.0-slim https://example.com/
+docker run --rm ghcr.io/devfrankduah/loupe:0.14.1-slim https://example.com/
 ```
 
 The full image scans markup the same way. The slim one can't render: given `--render`, loupe stops with exit code 2 and says Playwright is missing.
@@ -24,8 +24,8 @@ The full image scans markup the same way. The slim one can't render: given `--re
 loupe starts Chromium in its sandbox, and in a container the sandbox needs the seccomp profile in [`docker/seccomp.json`](../docker/seccomp.json). Fetch it from the release you run, then give it to Docker:
 
 ```
-curl -fsSL -o loupe-seccomp.json https://raw.githubusercontent.com/devfrankduah/loupe/v0.14.0/docker/seccomp.json
-docker run --rm --security-opt seccomp=loupe-seccomp.json ghcr.io/devfrankduah/loupe:0.14.0 --render https://example.com/
+curl -fsSL -o loupe-seccomp.json https://raw.githubusercontent.com/devfrankduah/loupe/v0.14.1/docker/seccomp.json
+docker run --rm --security-opt seccomp=loupe-seccomp.json ghcr.io/devfrankduah/loupe:0.14.1 --render https://example.com/
 ```
 
 ## Chromium's sandbox
@@ -42,7 +42,7 @@ Neither image needs anything Docker gives a container by default beyond what thi
 
 ```
 docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
-  --security-opt seccomp=loupe-seccomp.json ghcr.io/devfrankduah/loupe:0.14.0 --render https://example.com/
+  --security-opt seccomp=loupe-seccomp.json ghcr.io/devfrankduah/loupe:0.14.1 --render https://example.com/
 ```
 
 - `--read-only` mounts the image's file system read-only, so nothing a page gets to run can change loupe, Chromium or anything else in the image. loupe writes nothing of its own there.
@@ -59,7 +59,7 @@ Mount a folder for loupe to write into, and name the files inside it:
 
 ```
 mkdir -p loupe-results
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/loupe-results:/out" ghcr.io/devfrankduah/loupe:0.14.0-slim \
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/loupe-results:/out" ghcr.io/devfrankduah/loupe:0.14.1-slim \
   --json-output /out/results.json --html-output /out/report.html https://example.com/
 ```
 
@@ -70,13 +70,13 @@ docker run --rm --user "$(id -u):$(id -g)" -v "$PWD/loupe-results:/out" ghcr.io/
 loupe refuses private and loopback addresses unless given `--allow-private-addresses`, and inside a container `localhost` is the container itself. To scan a site served on your own machine with Docker Desktop, use `host.docker.internal`, which reaches the machine's `localhost`:
 
 ```
-docker run --rm ghcr.io/devfrankduah/loupe:0.14.0-slim --allow-private-addresses http://host.docker.internal:8000/
+docker run --rm ghcr.io/devfrankduah/loupe:0.14.1-slim --allow-private-addresses http://host.docker.internal:8000/
 ```
 
 On Linux, `--network host` puts the container on the machine's own network, where `127.0.0.1` is the machine:
 
 ```
-docker run --rm --network host ghcr.io/devfrankduah/loupe:0.14.0-slim --allow-private-addresses http://127.0.0.1:8000/
+docker run --rm --network host ghcr.io/devfrankduah/loupe:0.14.1-slim --allow-private-addresses http://127.0.0.1:8000/
 ```
 
 Either way, a page loupe renders can reach what your machine serves, as it could if loupe ran outside Docker with the same option.
