@@ -1,8 +1,8 @@
 # Every Tuesday, every check for what's newly known to be unsafe, then one verdict on them all: zizmor over the
-# workflows, gitleaks over every branch's history, pip-audit over every lock, gitleaks and Trivy over the latest
-# release's files and images, all from tests.yml, and CodeQL's analysis, from codeql.yml. The summary job fails when
-# any of them didn't pass, which fails the run, so GitHub emails whoever last changed this schedule, and the run's
-# summary names each check with its result. docs/security-review.md describes it.
+# workflows, gitleaks over every branch's history, pip-audit and OSV-Scanner over every lock, gitleaks and Trivy
+# over the latest release's files and images, all from tests.yml, and CodeQL's analysis, from codeql.yml. The
+# summary job fails when any of them didn't pass, which fails the run, so GitHub emails whoever last changed this
+# schedule, and the run's summary names each check with its result. docs/security-review.md describes it.
 name: security
 
 on:

@@ -223,12 +223,14 @@ jobs:
             pip-audit --requirement "$lock" --require-hashes --disable-pip --progress-spinner off
           done
       # The image by digest, as with gitleaks and Trivy, since its action only names the image's tag. Every lock is
-      # named here, and tests/test_workflows.py fails if one is missing.
+      # named here, and tests/test_workflows.py fails if one is missing. .github/osv-scanner.toml names the advisories
+      # it passes over, and why.
       - name: Check every lock against OSV.dev
         uses: docker://ghcr.io/google/osv-scanner@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde # v2.7.1
         with:
           args: >-
             scan source
+            --config=.github/osv-scanner.toml
             --lockfile=requirements.txt:.github/action-render-requirements.txt
             --lockfile=requirements.txt:.github/action-requirements.txt
             --lockfile=requirements.txt:.github/release-requirements.txt

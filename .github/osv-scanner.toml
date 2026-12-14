@@ -1,0 +1,17 @@
+# OSV-Scanner's settings for CI. soupsieve 2.10 is the newest release Python 3.10 can install, and
+# .github/test-requirements.txt pins it only for Python before 3.11.5; every other pin is a release these advisories
+# don't reach. On that soupsieve, loupe's own limits keep each advisory's input from it, and tests/test_stylesheets.py
+# checks each limit in the Python 3.10 job. tests/test_workflows.py fails if a lock pins a soupsieve they reach for
+# any newer Python.
+
+[[IgnoredVulns]]
+id = "GHSA-6655-6qjp-jx7x"
+reason = "soupsieve 2.10 on Python 3.10 only: a selector with more than 12 escaped hex digits is never compiled."
+
+[[IgnoredVulns]]
+id = "GHSA-7g44-g9rc-x53w"
+reason = "soupsieve 2.10 on Python 3.10 only: a selector nested more than 32 brackets deep is never compiled."
+
+[[IgnoredVulns]]
+id = "GHSA-mmhr-3c5m-f64f"
+reason = "soupsieve 2.10 on Python 3.10 only: before soupsieve 4.0, a rule is matched only within 200,000 tries of ancestors."

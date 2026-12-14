@@ -206,6 +206,34 @@ def test_osv_scanner_checks_every_lock_from_an_image_pinned_by_its_digest() -> N
     assert job.index("osv-scanner@") < job.index("check_locks.py")
 
 
+def test_osv_scanner_passes_over_only_the_advisories_loupe_guards_against_in_python_310s_soupsieve() -> None:
+    job = "\n".join(_jobs(TESTS.read_text(encoding="utf-8"))["pip-audit"])
+    assert re.search(r"^            --config=\.github/osv-scanner\.toml$", job, re.MULTILINE)
+    # shortcut: reads the settings with regular expressions, not a TOML parser, since tomllib arrived in Python 3.11
+    # and loupe supports 3.10; use tomllib once 3.10 is dropped.
+    settings = (ROOT / ".github" / "osv-scanner.toml").read_text(encoding="utf-8")
+    assert re.findall(r"^\[.*$", settings, re.MULTILINE) == ["[[IgnoredVulns]]"] * 3
+    ignored = re.findall(r'^\[\[IgnoredVulns\]\]\nid = "([^"]+)"\nreason = "([^"]+)"\n', settings, re.MULTILINE)
+    assert sorted(advisory for advisory, _ in ignored) == [
+        "GHSA-6655-6qjp-jx7x",
+        "GHSA-7g44-g9rc-x53w",
+        "GHSA-mmhr-3c5m-f64f",
+    ]
+    assert all(reason.startswith("soupsieve 2.10 on Python 3.10 only: ") for _, reason in ignored)
+    # They're passed over in every lock, so none may pin a soupsieve before 4.0, which they reach, past Python 3.10.
+    pins = [
+        (lock.name, version, marker)
+        for lock in sorted((ROOT / ".github").glob("*-requirements.txt"))
+        for version, marker in re.findall(
+            r"^soupsieve==(\S+?)(?: ; (.+?))? \\$", lock.read_text(encoding="utf-8"), re.MULTILINE
+        )
+    ]
+    assert pins
+    for name, version, marker in pins:
+        if tuple(int(part) for part in version.split(".")[:2]) < (4, 0):
+            assert marker == "python_full_version < '3.11.5'", (name, version, marker)
+
+
 def test_dependency_review_runs_on_each_pull_request_and_may_only_read() -> None:
     lines = _jobs(TESTS.read_text(encoding="utf-8"))["dependency-review"]
     assert "    if: github.event_name == 'pull_request'" in lines
