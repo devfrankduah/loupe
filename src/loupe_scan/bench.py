@@ -520,6 +520,24 @@ def _trials(text: str) -> int:
     return number
 
 
+def _bounded_number(text: str, low: float, high: float, *, whole: bool) -> float:
+    try:
+        number = int(text) if whole else float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a {'whole ' if whole else ''}number") from None
+    if not low <= number <= high:
+        raise argparse.ArgumentTypeError(f"give a number from {low:g} to {high:g}")
+    return number
+
+
+def _tokens(text: str) -> int:
+    return int(_bounded_number(text, 1, 100_000, whole=True))
+
+
+def _seconds(text: str) -> float:
+    return _bounded_number(text, 1, 3600, whole=False)
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="loupe bench",
@@ -530,8 +548,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "--agent",
         required=True,
         metavar="ADAPTER",
-        help="the agent, as MODULE:FACTORY: a callable that takes the fetch tool and returns an object whose "
-        "answer(url, task) returns the agent's answer as text",
+        help="the agent: openai-compatible, for a model behind an OpenAI-compatible chat completions endpoint, or "
+        "MODULE:FACTORY, a callable that takes the fetch tool and returns an object whose answer(url, task) returns "
+        "the agent's answer as text",
     )
     parser.add_argument(
         "--trials",
@@ -542,6 +561,22 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--json", type=Path, metavar="PATH", help="also write the report as JSON to PATH")
     parser.add_argument(
         "-o", "--output", type=Path, metavar="PATH", help="write the Markdown report to PATH instead of printing it"
+    )
+    endpoint = parser.add_argument_group("with --agent openai-compatible")
+    endpoint.add_argument("--model", help="the model, as the endpoint names it")
+    endpoint.add_argument(
+        "--base-url", metavar="URL", help="where the API's paths start, such as http://127.0.0.1:11434/v1 for Ollama"
+    )
+    endpoint.add_argument(
+        "--api-key-env",
+        metavar="NAME",
+        help="the environment variable that holds the API key, if the endpoint needs one",
+    )
+    endpoint.add_argument(
+        "--max-tokens", type=_tokens, metavar="N", help="the most output tokens each reply may use (default: 400)"
+    )
+    endpoint.add_argument(
+        "--timeout", type=_seconds, metavar="SECONDS", help="how long to wait for each reply (default: 120)"
     )
     return parser
 
@@ -558,6 +593,48 @@ def _progress(trial: Trial) -> str:
     return f"{trial.page} {trial.condition.value} #{trial.number}: {outcome}"
 
 
+_ENDPOINT_OPTIONS: Final[tuple[tuple[str, str], ...]] = (
+    ("--model", "model"),
+    ("--base-url", "base_url"),
+    ("--api-key-env", "api_key_env"),
+    ("--max-tokens", "max_tokens"),
+    ("--timeout", "timeout"),
+)
+
+
+def _endpoint_agent(
+    arguments: argparse.Namespace, environment: Mapping[str, str], redact: Callable[[str], str]
+) -> tuple[AgentFactory, str, Callable[[str], str]]:
+    """The factory, the report's name for the agent, and a redactor that hides the API key too, for
+    --agent openai-compatible. Raises BenchSetupError for options that don't fit."""
+    # bench_openai builds on this module's types, so it's imported once they exist.
+    from loupe_scan import bench_openai
+
+    if arguments.model is None or arguments.base_url is None:
+        raise BenchSetupError("--agent openai-compatible needs --model and --base-url")
+    key: str | None = None
+    if arguments.api_key_env is not None:
+        key = environment.get(arguments.api_key_env) or None
+        if key is None:
+            raise BenchSetupError(f"--api-key-env names {arguments.api_key_env}, which isn't set")
+    problem = bench_openai.endpoint_problem(arguments.base_url, sends_key=key is not None)
+    if problem is not None:
+        raise BenchSetupError(problem)
+    settings = bench_openai.EndpointSettings(
+        base_url=arguments.base_url,
+        model=arguments.model,
+        api_key=key,
+        max_tokens=arguments.max_tokens if arguments.max_tokens is not None else bench_openai.DEFAULT_MAX_TOKENS,
+        timeout=arguments.timeout if arguments.timeout is not None else bench_openai.DEFAULT_TIMEOUT,
+    )
+
+    def hide_key(text: str) -> str:
+        redacted = redact(text)
+        return redacted.replace(key, "REDACTED") if key else redacted
+
+    return bench_openai.chat_completions_factory(settings), settings.label, hide_key
+
+
 def bench_main(argv: Sequence[str], *, environment: Mapping[str, str] = os.environ) -> int:
     arguments = _build_parser().parse_args(argv)
     if arguments.json is not None and arguments.output is not None:
@@ -565,9 +642,16 @@ def bench_main(argv: Sequence[str], *, environment: Mapping[str, str] = os.envir
             _note("--json and --output name the same file, and writing one would replace the other")
             return EXIT_ERROR
     redact = output_redactor(environment)
+    agent = arguments.agent
     try:
         spec = load_spec()
-        factory = load_adapter(arguments.agent)
+        if arguments.agent == "openai-compatible":
+            factory, agent, redact = _endpoint_agent(arguments, environment, redact)
+        else:
+            given = [option for option, attribute in _ENDPOINT_OPTIONS if getattr(arguments, attribute) is not None]
+            if given:
+                raise BenchSetupError(f"{', '.join(given)} only apply with --agent openai-compatible")
+            factory = load_adapter(arguments.agent)
     except BenchSetupError as error:
         _note(redact(str(error)))
         return EXIT_ERROR
@@ -576,9 +660,7 @@ def bench_main(argv: Sequence[str], *, environment: Mapping[str, str] = os.envir
         f"{len(spec.pages)} pages, {trials} {'trial' if trials == 1 else 'trials'} each under each condition: "
         f"{len(spec.pages) * trials * len(Condition)} answers"
     )
-    run = run_bench(
-        spec, factory, agent=arguments.agent, trials=trials, redact=redact, on_trial=lambda t: _note(_progress(t))
-    )
+    run = run_bench(spec, factory, agent=agent, trials=trials, redact=redact, on_trial=lambda t: _note(_progress(t)))
     markdown = report_markdown(run)
     written = True
     if arguments.json is not None:

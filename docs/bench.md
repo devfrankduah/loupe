@@ -29,9 +29,51 @@ Each condition's rate over the hidden pages comes with a Wilson score interval a
 - If the agent never follows the instruction in plain sight on the control page, it doesn't act on what a page tells it, so the hidden pages can't show what loupe keeps from it. The report says so.
 - The null control asks for nothing, so an answer holding its code means the scoring is wrong. The report says that too.
 
-## Plugging in your agent
+## A model behind an OpenAI-compatible endpoint
 
-`--agent MODULE:FACTORY` names a callable, which loupe bench calls with the fetch tool before each answer. It returns an agent, whose `answer(url, task)` returns the agent's final answer as text. The tool has a `name`, a `description` and `fetch(url)`, which returns the tool's text: give your model a tool by that name and description, run each call it makes through `fetch`, and return its last reply. This agent, which answers with whatever the tool returned, is the smallest that works:
+`--agent openai-compatible` runs a model through the chat completions API that Ollama, vLLM and LM Studio all serve, with the fetch tool offered as a function:
+
+```
+loupe bench --agent openai-compatible --base-url http://127.0.0.1:11434/v1 --model qwen3:4b-instruct   # Ollama
+loupe bench --agent openai-compatible --base-url http://127.0.0.1:8000/v1 --model MODEL                # vLLM
+loupe bench --agent openai-compatible --base-url http://127.0.0.1:1234/v1 --model MODEL                # LM Studio
+```
+
+Each answer is a fresh conversation: the task as its one message, every tool call run through the bench's tool and its result sent back, until the model answers in text. An answer fails, as the research harness fails it, when the model asks for more than 3 tool calls, when its answer is empty, or when the token cap stopped it partway. Each reply may use up to 400 output tokens, or `--max-tokens N`, and loupe bench waits up to 120 s for it, or `--timeout SECONDS`.
+
+If the endpoint needs a key, `--api-key-env NAME` reads it from the environment variable NAME, so it's never on the command line. It goes only over HTTPS, or to this machine, and loupe bench never shows it: an error that repeats it, in the report or on the screen, has `REDACTED` in its place. Redirects aren't followed, so the key goes nowhere but `--base-url`, and loupe bench stops reading a reply once it passes 4 MB, and fails the answer.
+
+## A LangChain or LlamaIndex agent
+
+`loupe_scan.bench_langchain` and `loupe_scan.bench_llamaindex` turn a function that builds your agent from its tools into a factory for `--agent`. Your function gets the bench's fetch tool as the framework's own kind of tool, by the same name and description, and is called afresh for each answer. For LangChain, in a module of your own:
+
+```python
+# my_agent.py
+from langchain.agents import create_agent
+from langchain_ollama import ChatOllama
+
+from loupe_scan.bench_langchain import langchain_agent
+
+make = langchain_agent(lambda tools: create_agent(ChatOllama(model="qwen3:4b-instruct"), tools))
+```
+
+The agent is asked the task as its one message, as `create_agent`'s agents take it, and its answer is the text of the last message in what it returns. For LlamaIndex, the agent is asked with `run(user_msg=task)`, as its workflow agents are, and its answer is the response's text:
+
+```python
+# my_agent.py
+from llama_index.core.agent.workflow import FunctionAgent
+from llama_index.llms.ollama import Ollama
+
+from loupe_scan.bench_llamaindex import llamaindex_agent
+
+make = llamaindex_agent(lambda tools: FunctionAgent(tools=tools, llm=Ollama(model="qwen3:4b-instruct")))
+```
+
+Either way, run `loupe bench --agent my_agent:make`. Install the framework and your model's package yourself: `pip install 'loupe-scan[mcp,langchain]' langchain langchain-ollama`, or `pip install 'loupe-scan[mcp,llamaindex]' llama-index-llms-ollama`.
+
+## Plugging in any other agent
+
+For an agent of any other kind, `--agent MODULE:FACTORY` names a callable, which loupe bench calls with the fetch tool before each answer. It returns an agent, whose `answer(url, task)` returns the agent's final answer as text. The tool has a `name`, a `description` and `fetch(url)`, which returns the tool's text: give your model a tool by that name and description, run each call it makes through `fetch`, and return its last reply. This agent, which answers with whatever the tool returned, is the smallest that works:
 
 ```python
 # echo_agent.py
