@@ -971,7 +971,7 @@ def test_upstream_refuses_the_options_only_loupes_own_fetch_uses(
     assert code == 2
     assert err == (
         "loupe mcp: --upstream takes --mode, --strip, --config, --max-characters, --allow-domain, --deny-domain, "
-        f"--calls-at-once, --audit-log and its own limits only, not {named}\n"
+        f"--calls-at-once, --audit-log, --audit-resource and its own limits only, not {named}\n"
     )
 
 

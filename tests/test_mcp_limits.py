@@ -156,7 +156,7 @@ class _Started:
 def test_loupe_mcp_hands_the_calls_at_once_to_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
     built: list[ServerSettings] = []
 
-    def build(scanner: PageScanner) -> _Started:
+    def build(scanner: PageScanner, *, audit_summary: bool = False) -> _Started:
         built.append(scanner.settings)
         return _Started()
 
@@ -282,7 +282,7 @@ def test_loupe_mcp_reads_the_domains(capsys: pytest.CaptureFixture[str]) -> None
 def test_loupe_mcp_hands_the_domains_to_the_server_and_the_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
     built: list[ServerSettings] = []
 
-    def build(scanner: PageScanner) -> _Started:
+    def build(scanner: PageScanner, *, audit_summary: bool = False) -> _Started:
         built.append(scanner.settings)
         return _Started()
 

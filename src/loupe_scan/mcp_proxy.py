@@ -63,6 +63,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.stdio import stdio_server
 from mcp.types import (
     CONNECTION_CLOSED,
+    INTERNAL_ERROR,
+    INVALID_PARAMS,
     REQUEST_TIMEOUT,
     AudioContent,
     BlobResourceContents,
@@ -71,18 +73,23 @@ from mcp.types import (
     ContentBlock,
     EmbeddedResource,
     ImageContent,
+    ListResourcesResult,
     ListToolsResult,
     PaginatedRequestParams,
+    ReadResourceRequestParams,
+    ReadResourceResult,
+    Resource,
     TextContent,
     TextResourceContents,
 )
 
 from loupe_scan._version import __version__
-from loupe_scan.audit import AuditLog, AuditLogError, logged_url
+from loupe_scan.audit import AUDIT_SUMMARY_URI, AuditLog, AuditLogError, logged_url, summary_resource
 from loupe_scan.backend import Backend
 from loupe_scan.errors import PageTooLargeError, SetupError
 from loupe_scan.local_fetch import FetchLimits
 from loupe_scan.mcp_server import (
+    AUDIT_SUMMARY_DESCRIPTION,
     EXIT_SETUP_FAILED,
     mode_sentence,
     NOTE_END,
@@ -636,9 +643,10 @@ def build_proxy_server(
     redact: Callable[[str], str] = lambda text: text,
     limits: ProxyLimits = ProxyLimits(),
     clock: Callable[[], float] = time.monotonic,
+    audit_summary: Path | None = None,
 ) -> Server[Any]:
     """An MCP server offering upstream's tools, with every text they hand back read by loupe first, and the upstream
-    held to limits."""
+    held to limits. With audit_summary, the path of the audit log, it offers the log's summary as a resource too."""
     gate = CallGate(limits, clock)
 
     def record(
@@ -743,12 +751,51 @@ def build_proxy_server(
             gate.keep(key, read, blocks)
         return read
 
+    summary_listing = Resource(
+        name="audit-summary",
+        title="What this server fetched and took out",
+        uri=AUDIT_SUMMARY_URI,
+        description=AUDIT_SUMMARY_DESCRIPTION,
+        mime_type="application/json",
+    )
+
+    async def list_resources(
+        context: ServerRequestContext[Any, Any], params: PaginatedRequestParams | None
+    ) -> ListResourcesResult:
+        return ListResourcesResult(resources=[summary_listing])
+
+    async def read_resource(
+        context: ServerRequestContext[Any, Any], params: ReadResourceRequestParams
+    ) -> ReadResourceResult:
+        nonlocal calls
+        # The URI isn't repeated back, since a client can make it as long as it likes.
+        if audit_summary is None or str(params.uri) != AUDIT_SUMMARY_URI:
+            raise MCPError(INVALID_PARAMS, "loupe offers no resource at that URI")
+        if calls >= settings.calls_at_once:
+            limit = settings.calls_at_once
+            raise MCPError(
+                INTERNAL_ERROR,
+                f"loupe didn't answer this read: it's already handling {limit} call{'s' if limit > 1 else ''}, as "
+                "many as it takes at once. Read again once one has finished",
+            )
+        calls += 1
+        try:
+            text = await anyio.to_thread.run_sync(lambda: summary_resource(audit_summary))
+        except OSError:
+            raise MCPError(INTERNAL_ERROR, "loupe couldn't read its audit log") from None
+        finally:
+            calls -= 1
+        contents = TextResourceContents(uri=AUDIT_SUMMARY_URI, mime_type="application/json", text=text)
+        return ReadResourceResult(contents=[contents])
+
     return Server(
         "loupe",
         version=__version__,
         instructions=_instructions(settings),
         on_list_tools=list_tools,
         on_call_tool=call_tool,
+        on_list_resources=None if audit_summary is None else list_resources,
+        on_read_resource=None if audit_summary is None else read_resource,
     )
 
 
@@ -782,6 +829,7 @@ def run_proxy(
     on_note: Callable[[str], None],
     redact: Callable[[str], str],
     limits: ProxyLimits = ProxyLimits(),
+    audit_summary: bool = False,
 ) -> int:
     """Serve the upstream server's tools over stdio, through loupe, until the client goes."""
     try:
@@ -795,8 +843,18 @@ def run_proxy(
     async def serve() -> None:
         nonlocal serving
         async with Client(parameters, read_timeout_seconds=UPSTREAM_TIMEOUT_SECONDS) as upstream:
-            server = build_proxy_server(upstream, settings, audit=audit, on_note=on_note, redact=redact, limits=limits)
+            server = build_proxy_server(
+                upstream,
+                settings,
+                audit=audit,
+                on_note=on_note,
+                redact=redact,
+                limits=limits,
+                audit_summary=audit_path if audit_summary else None,
+            )
             logging = "" if audit_path is None else f", logging each call to {audit_path}"
+            if audit_summary:
+                logging += f", with its summary at {AUDIT_SUMMARY_URI}"
             on_note(
                 f"serving the tools of the upstream server, {program}, over stdio: {settings.mode.value} mode, "
                 f"strip {settings.strip.value}{logging}"

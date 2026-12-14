@@ -642,7 +642,7 @@ def test_loupe_mcp_reads_no_settings_file_it_isnt_given(tmp_path: Path, monkeypa
     monkeypatch.chdir(tmp_path)
     started: list[ServerSettings] = []
 
-    def build(scanner: PageScanner) -> _NoRun:
+    def build(scanner: PageScanner, *, audit_summary: bool = False) -> _NoRun:
         started.append(scanner.settings)
         return _NoRun()
 

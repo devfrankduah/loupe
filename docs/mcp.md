@@ -168,6 +168,16 @@ loupe log dashboard -o audit.html ~/loupe-audit.jsonl*
 
 None of these commands needs the `mcp` extra, so you can read a log on a machine that doesn't run the server.
 
+### The summary as a resource
+
+`loupe mcp --audit-log PATH --audit-resource` also offers the log's summary as an MCP resource, `loupe://audit/summary`, so whoever runs the agent can ask the server what it fetched and took out without opening the log. Reading it gives what `loupe log summary --json` gives for PATH and its rotated files, as JSON, except that the pages hiding instructions and the hosts are cut to the 50 most often fetched of each, with `more_pages_hiding_instructions` and `more_hosts` counting the rest. URLs have their secrets replaced as `loupe log` replaces them, the log's path isn't in it, and no hidden text ever is, since the log holds none. A read adds up the whole log, so it counts toward `--calls-at-once` like a tool call, and is refused at once past it. It works under `--upstream` too.
+
+It's off unless asked for: a client may hand resources to its model, and the summary names every URL the agent asked for, which a page may have steered it to. Those URLs came from the agent's own calls, so the model has seen them before, but the summary puts them in front of it again, together.
+
+```
+loupe mcp --audit-log ~/loupe-audit.jsonl --audit-resource
+```
+
 ## In front of another MCP server
 
 `loupe mcp --upstream COMMAND` puts loupe between your agent and another MCP server, such as one that fetches pages through a service. loupe starts COMMAND as a child process, split as a shell splits it and with loupe's own environment, so the upstream gets the credentials it reads from there. The agent gets the upstream's tools in place of loupe's own, with their names and descriptions as the upstream gives them, and loupe's instructions in place of the upstream's. Each call goes to the upstream with its arguments unchanged. Before the agent sees the result, loupe checks every text in it as `fetch_page` checks a page and deals with the hidden text in the server's `--mode`, under the same note, which never quotes hidden text. loupe fetches nothing itself.

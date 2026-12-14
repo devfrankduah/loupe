@@ -238,7 +238,7 @@ def test_a_size_limit_or_a_count_to_keep_under_one_is_refused(tmp_path: Path, ma
 def test_loupe_mcp_rotates_its_log_as_told_and_refuses_rotation_options_it_cant_use(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def build(scanner: PageScanner) -> _NoRun:
+    def build(scanner: PageScanner, *, audit_summary: bool = False) -> _NoRun:
         for _ in range(DEFAULT_KEEP + 3):
             scanner.record("fetch_page", "https://example.com/", fetched=None, outcome="failed", error="test")
         return _NoRun()
@@ -258,7 +258,7 @@ def test_loupe_mcp_rotates_its_log_as_told_and_refuses_rotation_options_it_cant_
     assert cli.main(["mcp", "--audit-log-keep", "2"]) == mcp_server.EXIT_SETUP_FAILED
     assert (
         capsys.readouterr().err
-        == "loupe mcp: --audit-log-max-mb and --audit-log-keep only apply with --audit-log\n" * 2
+        == "loupe mcp: --audit-log-max-mb, --audit-log-keep and --audit-resource only apply with --audit-log\n" * 2
     )
 
 
@@ -273,7 +273,7 @@ def test_loupe_mcp_rotates_its_log_at_100_mb_unless_told_another_size(
         return real(path, max_bytes=max_bytes, keep=keep)
 
     monkeypatch.setattr(mcp_server, "AuditLog", recording)
-    monkeypatch.setattr(mcp_server, "build_server", lambda scanner: _NoRun())
+    monkeypatch.setattr(mcp_server, "build_server", lambda scanner, *, audit_summary=False: _NoRun())
     assert cli.main(["mcp", "--audit-log", str(tmp_path / "a.jsonl")]) == 0
     assert cli.main(["mcp", "--audit-log", str(tmp_path / "b.jsonl"), "--audit-log-keep", "2"]) == 0
     assert cli.main(["mcp", "--audit-log", str(tmp_path / "c.jsonl"), "--audit-log-max-mb", "5"]) == 0

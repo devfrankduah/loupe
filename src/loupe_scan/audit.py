@@ -679,6 +679,30 @@ def summarize(paths: Sequence[Path], *, since: datetime | None = None) -> Summar
     return summary
 
 
+# The audit log's summary as loupe mcp --audit-resource serves it, and how many pages hiding instructions and how many
+# hosts it lists, the most often fetched first. loupe log summary --json lists them all.
+AUDIT_SUMMARY_URI: Final[str] = "loupe://audit/summary"
+RESOURCE_LISTED: Final[int] = 50
+
+
+def summary_resource(path: Path) -> str:
+    """The log at path, its rotated files included, added up as loupe log summary --json adds it up, as JSON in ASCII,
+    with its pages hiding instructions and its hosts cut to the RESOURCE_LISTED most often fetched and a count of the
+    rest. A log not written yet adds up to nothing. Raises OSError for a file that can't be read."""
+    summary = summarize([file for file in log_files(path) if file.exists()])
+    pages = summary.instruction_pages.most_common()
+    hosts = summary.hosts_by_calls()
+    data = summary.to_dict()
+    data["pages_hiding_instructions"] = dict(pages[:RESOURCE_LISTED])
+    data["more_pages_hiding_instructions"] = max(0, len(pages) - RESOURCE_LISTED)
+    data["hosts"] = {
+        host: {"calls": verdicts.total(), "verdicts": dict(verdicts.most_common())}
+        for host, verdicts in hosts[:RESOURCE_LISTED]
+    }
+    data["more_hosts"] = max(0, len(hosts) - RESOURCE_LISTED)
+    return json.dumps(data, indent=2)
+
+
 def _listed(counts: Counter[str]) -> str:
     return ", ".join(f"{name} {count:,}" for name, count in counts.most_common())
 

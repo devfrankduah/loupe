@@ -52,7 +52,7 @@ import os
 import re
 import sys
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -66,13 +66,21 @@ else:
     from typing_extensions import TypedDict
 
 import anyio
+from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.mcpserver import Context, MCPServer
-from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.server.mcpserver.exceptions import ResourceError, ToolError, UnexpectedToolError
 from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
-from pydantic import Field, ValidationError
+from pydantic import AnyUrl, Field, ValidationError
 
 from loupe_scan._version import __version__
-from loupe_scan.audit import DEFAULT_KEEP, AuditLog, AuditLogError, logged_url
+from loupe_scan.audit import (
+    AUDIT_SUMMARY_URI,
+    DEFAULT_KEEP,
+    AuditLog,
+    AuditLogError,
+    logged_url,
+    summary_resource,
+)
 from loupe_scan.backend import Backend, choose_backend
 from loupe_scan.config import ConfigError, load_config
 from loupe_scan.errors import BlockedError, PageFetchError, SetupError
@@ -559,6 +567,11 @@ class PageScanner:
             f"scan={self.settings.scan.value})"
         )
 
+    @property
+    def audit_path(self) -> Path | None:
+        """Where the audit log is, or None without one."""
+        return None if self._audit is None else self._audit.path
+
     def redact(self, text: str) -> str:
         return self._redact(text)
 
@@ -942,8 +955,26 @@ class _StrictServer(MCPServer):
         finally:
             self._calls -= 1
 
+    async def read_resource(
+        self, uri: AnyUrl | str, context: Context[Any, Any] | None = None
+    ) -> Iterable[ReadResourceContents] | InputRequiredResult:
+        # A read adds up the whole audit log, so it counts toward the calls the server takes at once.
+        limit = self._scanner.settings.calls_at_once
+        if self._calls >= limit:
+            raise ResourceError(
+                f"loupe didn't answer this read: it's already handling {limit} call{'s' if limit > 1 else ''}, as "
+                "many as it takes at once. Read again once one has finished"
+            )
+        self._calls += 1
+        try:
+            return await super().read_resource(uri, context)
+        finally:
+            self._calls -= 1
 
-def build_server(scanner: PageScanner) -> MCPServer:
+
+def build_server(scanner: PageScanner, *, audit_summary: bool = False) -> MCPServer:
+    """loupe's MCP server, with its three tools, and with audit_summary, the audit log's summary as a resource.
+    Raises ValueError for audit_summary without an audit log."""
     settings = scanner.settings
     server = _StrictServer(scanner)
     reading = ToolAnnotations(read_only_hint=True, open_world_hint=True, idempotent_hint=True)
@@ -997,7 +1028,32 @@ def build_server(scanner: PageScanner) -> MCPServer:
     def scan_html(html: HTML_ARGUMENT, url: SOURCE_ARGUMENT = None) -> PageScan:
         return scan_html_report(scanner, html, url, quote_with=quote_with)
 
+    if audit_summary:
+        path = scanner.audit_path
+        if path is None:
+            raise ValueError("the audit log's summary needs an audit log")
+
+        @server.resource(
+            AUDIT_SUMMARY_URI,
+            name="audit-summary",
+            title="What this server fetched and took out",
+            description=AUDIT_SUMMARY_DESCRIPTION,
+            mime_type="application/json",
+        )
+        async def audit_summary_resource() -> str:
+            try:
+                return await anyio.to_thread.run_sync(lambda: summary_resource(path))
+            except OSError:
+                raise ResourceError("loupe couldn't read its audit log") from None
+
     return server
+
+
+AUDIT_SUMMARY_DESCRIPTION: Final[str] = (
+    "This server's audit log added up, as loupe log summary --json gives it: the calls by tool, backend, verdict and "
+    "outcome, the hidden text found by technique, how many pieces were taken out, and the pages hiding instructions "
+    "and the hosts, the 50 most often fetched of each. URLs have their secrets replaced, and no hidden text is in it."
+)
 
 
 def _positive_int(value: str) -> int:
@@ -1184,6 +1240,14 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"keep N rotated logs and delete the oldest (default: {DEFAULT_KEEP})",
     )
     parser.add_argument(
+        "--audit-resource",
+        action="store_true",
+        help=(
+            f"offer the audit log's summary as an MCP resource, {AUDIT_SUMMARY_URI}, for the client to read: what "
+            "loupe log summary --json gives, with the pages and hosts cut to the 50 most often fetched"
+        ),
+    )
+    parser.add_argument(
         "--upstream",
         metavar="COMMAND",
         help=(
@@ -1293,7 +1357,7 @@ def main(argv: Sequence[str]) -> int:
         if given:
             _note(
                 "--upstream takes --mode, --strip, --config, --max-characters, --allow-domain, --deny-domain, "
-                "--calls-at-once, --audit-log and its own limits only, "
+                "--calls-at-once, --audit-log, --audit-resource and its own limits only, "
                 f"not {', '.join(given)}"
             )
             return EXIT_SETUP_FAILED
@@ -1302,8 +1366,10 @@ def main(argv: Sequence[str]) -> int:
         if limited:
             _note(f"{', '.join(limited)} only apply with --upstream, as loupe's own fetch has limits of its own")
             return EXIT_SETUP_FAILED
-    if arguments.audit_log is None and (arguments.audit_log_max_mb is not None or arguments.audit_log_keep is not None):
-        _note("--audit-log-max-mb and --audit-log-keep only apply with --audit-log")
+    if arguments.audit_log is None and (
+        arguments.audit_log_max_mb is not None or arguments.audit_log_keep is not None or arguments.audit_resource
+    ):
+        _note("--audit-log-max-mb, --audit-log-keep and --audit-resource only apply with --audit-log")
         return EXIT_SETUP_FAILED
     audit: AuditLog | None = None
     if arguments.audit_log is not None:
@@ -1331,6 +1397,7 @@ def main(argv: Sequence[str]) -> int:
                 environment=os.environ,
                 audit=audit,
                 audit_path=arguments.audit_log,
+                audit_summary=arguments.audit_resource,
                 on_note=_note,
                 redact=endpoint_redactor(os.environ),
                 limits=ProxyLimits(
@@ -1348,13 +1415,15 @@ def main(argv: Sequence[str]) -> int:
             _note(endpoint_redactor(os.environ)(str(error)))
             return EXIT_SETUP_FAILED
         logging = "" if audit is None else f", logging each call to {arguments.audit_log}"
+        if arguments.audit_resource:
+            logging += f", with its summary at {AUDIT_SUMMARY_URI}"
         _note(
             f"serving fetch_page, scan_page and scan_html over stdio: {settings.mode.value} mode, "
             f"strip {settings.strip.value}, "
             f"{settings.scan.value} scan, "
             f"{scanner.backend.value} backend{logging}"
         )
-        build_server(scanner).run("stdio")
+        build_server(scanner, audit_summary=arguments.audit_resource).run("stdio")
         return 0
     finally:
         if audit is not None:
