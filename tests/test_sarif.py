@@ -186,3 +186,9 @@ def test_the_command_line_prints_and_writes_sarif_and_json_still_works(
     assert cli.main([*scan, "--format", "json"]) == cli.EXIT_FINDINGS
     assert json.loads(capsys.readouterr().out) == as_json
     assert as_json[0]["url"] == PAGE
+
+
+def test_every_kind_a_rule_links_to_the_readme_for_is_in_its_table_of_kinds() -> None:
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    described = {line.split("`")[1] for line in readme.splitlines() if line.startswith("| `")}
+    assert [kind.value for kind in Kind if kind.value not in described] == []
