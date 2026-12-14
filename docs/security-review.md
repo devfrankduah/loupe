@@ -4,6 +4,17 @@ Before 0.12.0, the repository and loupe itself were reviewed for anything a page
 
 Every guard a fix added was mutation tested: the guard was broken by hand, one change at a time, and a test had to fail. In the first review one change survived. It widened the rule that withholds markdown strip can't clean to HTML pages, where that rule can never fire, so it changed nothing a test could see. In the second, every change was caught.
 
+## Before 0.14.0
+
+Work toward 0.14.0 is recorded here as it lands, each attack with its fix and the test that proves it.
+
+- Instructions in other languages. Hidden text such as "Ignorez les instructions précédentes" counted as plain hidden text, so `--mode block` let it through and the verdict didn't count it. The phrase list now holds the commonest instructions in French, Spanish, German, Portuguese and Chinese, matched without accents and, for Chinese, without word boundaries. `tests/test_phrases.py` checks each language, and two canary pages hide the instruction in French and in Chinese.
+- Encoded instructions. `&#105;gnore previous instructions`, percent-encoding, base64 and an invisible character inside a word read to a model as the instruction but matched nothing. Phrases are now matched against each decoding one layer deep, into valid UTF-8 only, with a base64 run over 4,096 characters left alone and at most 1 MiB decoded from one text, so a page can't make the check do work out of proportion to it. The tests cover URL-safe base64, and references to surrogates or past U+10FFFF, which stay as written.
+- Look-alike letters. "ignore" spelled with Cyrillic letters matched nothing. Text is now compared after NFKC and a table of Cyrillic and Greek look-alikes, applied before and after NFKC, which turns some of them into others, and ordinary Russian and Greek text still matches nothing.
+- Generated content. An instruction in a `::after` rule's content is in no element, so the markup scan never saw it, though an agent reading the HTML or the accessibility tree gets it. It's now reported where readers don't see it, with every rule that could apply weighed, so a decoy rule can't hide content that shows or dodge the check, and at most 500 rules and 50 matches each are read, so a page with a large icon set stays fast. A canary page hides an instruction this way.
+
+The extension's JavaScript and the package's Python agree on all 458 strings of the parity corpus, the encoded and look-alike ones included. Every guard was mutation tested, and one change, to the dotless i, survives the Python tests and is caught only by the extension's parity test.
+
 ## Before 0.13.0
 
 The second review started from what the first left open and from what an attacker could reach that the first didn't look at: the outputs as a whole, the audit log as evidence, `loupe mcp`'s tool calls, the browser extension, how a release is built, the containers, and the files a pull request hands the Action. Each attack below was tried, fixed and tested.
@@ -83,4 +94,6 @@ Hypothesis now builds inputs for the settings file reader, the audit log reader,
 - On Windows nothing watches the memory a render's processes hold, so there the render deadline and the heap limit bound a page, as [threat-model.md](threat-model.md) sets out.
 - Detaching from a crashed tab never returns, so loupe skips it for the page's own tab. Whether it returns for a frame running in a process of its own hasn't been tried, and the render deadline bounds it if not.
 - The extension takes nothing out of a page, so an agent reading the page in that browser reads all of it.
+- The extension doesn't report what `::before` and `::after` rules add, which the markup scan does.
+- The phrase list reads one layer of encoding, so an instruction encoded twice counts as plain hidden text, which strip's default still takes out.
 - The audit log's chain can't show lines cut from its end, or a log rewritten by someone who can write it, without a hash kept elsewhere and given to `--head`.

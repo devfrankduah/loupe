@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A markup scan reports text a `::before` or `::after` rule adds as `generated-content`, a new kind, when the rule hides it for certain, its selector matches no element, or every element it matches is hidden. A rule's own hiding counts only if no other rule that could apply would win on that property, so a decoy rule can neither hide content that shows nor dodge the check. The JSON, SARIF and the published schema have the kind, so a reader that validates against the schema needs this copy of it. The browser extension doesn't report it yet.
+- Letters that only look like the ones a phrase is written in count as those letters: Cyrillic and Greek letters drawn like Latin ones, the dotless i, and full-width, mathematical and ligature forms through NFKC. Ordinary Russian and Greek text still matches nothing.
+- A phrase counts where a model could still read it but a plain search couldn't: split by invisible format characters, or encoded once as numeric character references, percent-encoding or base64, decoded only into valid UTF-8. A base64 run over 4,096 characters, and anything past 1 MiB of base64 in one text, is left alone, so the work stays in proportion to the page.
+- The phrase list that decides what reads like an instruction holds the commonest ones in French, Spanish, German, Portuguese and Chinese, matched whatever the accents, and a Chinese phrase anywhere in a sentence. Hidden text asking a model to ignore its instructions in one of them used to count as plain hidden text, so `--mode block` let it through. The extension matches the same way.
 - The loupe-canaries dataset is now version 1.3.0, with canary pages that hide the instruction in French, in Chinese, and in text a stylesheet's `::after` rule adds off-screen, and Qwen3 4B Instruct's run of them: raw it followed the French and Chinese instructions in all 40 trials, and through loupe in none.
 
 ## 0.13.0 (13 December 2026)
