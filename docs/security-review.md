@@ -15,6 +15,13 @@ Work toward 0.14.0 is recorded here as it lands, each attack with its fix and th
 
 The extension's JavaScript and the package's Python agree on all 458 strings of the parity corpus, the encoded and look-alike ones included. Every guard was mutation tested, and one change, to the dotless i, survives the Python tests and is caught only by the extension's parity test.
 
+- The audit summary as a resource. An operator asking the server what was fetched could have been handed the log's path, its URLs with their secrets, or hidden text, and a client reading the whole of a large log again and again could tie the server up. The resource is off unless asked for, holds only the summary with the log's redaction, the lists cut to 50 with counts of the rest, and no path, and each read counts toward `--calls-at-once`. `tests/test_audit_resource.py` checks each, through loupe's own server and through `--upstream`.
+- Dependencies. A pull request adding a package or an action with a published advisory failed only if PyPI's feed knew of it. CI now checks every lock with OSV-Scanner as well, from its image pinned by digest, since its action names only a tag, and GitHub's dependency review reads each pull request's changes, with no right to write. `tests/test_workflows.py` fails if a lock is left out, the image is named by tag, or the review runs on anything but a pull request or may write.
+- `loupe bench` and its endpoint. A broken or hostile endpoint could send a reply without end, send one a byte at a time to outlast the timeout, redirect the request and its key elsewhere, send JSON that isn't a reply or tool calls that aren't calls, or keep calling the tool, and an error it sent back could repeat the key. Each is now refused: replies are read up to 4 MB against a deadline for the whole reply, redirects aren't followed, every field is checked before use, an answer allows 3 tool calls, and the key goes only over HTTPS or to this machine and is replaced in every error and report. The slow reply got past the first version, whose timeout bounded only each wait for more, and was found by reading the code again once its tests passed. `tests/test_bench_adapters.py` runs each against an endpoint served on 127.0.0.1.
+- The module `--agent` names. Putting the current directory first on the path would let a file there named like an installed module, such as one the bench imports later, run in its place. The directory goes last, and a test plants such a file and checks the installed module loads.
+
+The guards in the audit resource, the bench and its endpoint were mutation tested: of 11, 22 and 23 changes, every one was caught.
+
 ## Before 0.13.0
 
 The second review started from what the first left open and from what an attacker could reach that the first didn't look at: the outputs as a whole, the audit log as evidence, `loupe mcp`'s tool calls, the browser extension, how a release is built, the containers, and the files a pull request hands the Action. Each attack below was tried, fixed and tested.
@@ -95,5 +102,6 @@ Hypothesis now builds inputs for the settings file reader, the audit log reader,
 - Detaching from a crashed tab never returns, so loupe skips it for the page's own tab. Whether it returns for a frame running in a process of its own hasn't been tried, and the render deadline bounds it if not.
 - The extension takes nothing out of a page, so an agent reading the page in that browser reads all of it.
 - The extension doesn't report what `::before` and `::after` rules add, which the markup scan does.
+- `loupe bench`'s loupe condition scans markup only, so on the five canary pages only a browser can judge, the instruction reaches the agent there, though `loupe mcp`'s default would take it out.
 - The phrase list reads one layer of encoding, so an instruction encoded twice counts as plain hidden text, which strip's default still takes out.
 - The audit log's chain can't show lines cut from its end, or a log rewritten by someone who can write it, without a hash kept elsewhere and given to `--head`.
