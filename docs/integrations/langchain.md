@@ -58,7 +58,8 @@ make = langchain_agent(lambda tools: create_agent(ChatOllama(model="qwen3:4b-ins
 ```
 
 ```
-pip install 'loupe-scan[mcp,langchain]' langchain langchain-ollama
+pip install 'loupe-scan[mcp,render,langchain]' langchain langchain-ollama
+playwright install chromium
 loupe bench --agent my_agent:make -o bench.md
 ```
 

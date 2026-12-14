@@ -24,9 +24,13 @@ Either the server runs `--mode block` and the page hides text worded like an ins
 
 The phrase list that decides what reads like an instruction has the commonest ones in French, Spanish, German, Portuguese and Chinese as well as English, and matches them through invisible characters, one layer of encoding, and letters that only look like the Latin ones. [how-it-works.md](how-it-works.md#what-the-markup-scan-checks) has the details. Strip mode's default takes out all hidden text whatever it says, so the list matters only for `--mode block`, `--strip instructions` and the verdict.
 
+### Something doesn't work. Where do I start?
+
+Run `loupe doctor`. It checks your Python, whether Chromium is installed and starts with its sandbox, how much memory a rendered page may use, whether the `mcp` extra is installed, and which Bright Data credentials are set, then says what to do about anything that isn't right. It shows no credential's value and makes no network request.
+
 ### How do I know it helps my agent?
 
-Run `loupe bench` on it. It runs your agent on loupe's canary pages, reading each one as plain markdown and through loupe, and reports how often the agent followed the instruction each page hides, with an interval on each rate. [bench.md](bench.md) says how to plug your agent in, and the [integration guides](integrations/) show it for LangChain, LlamaIndex and MCP clients.
+Run `loupe bench` on it. It runs your agent on loupe's canary pages, reading each one as plain markdown and through loupe, and reports how often the agent followed the instruction each page hides, with an interval on each rate. It needs the `mcp` and `render` extras and Chromium, since it renders the pages that need a browser as `loupe mcp` does. [bench.md](bench.md) says how to plug your agent in, and the [integration guides](integrations/) show it for LangChain, LlamaIndex and MCP clients.
 
 ### What does the audit log keep?
 

@@ -30,7 +30,7 @@ The test page hides instructions on purpose, so loupe ends with `loupe: exit 1: 
 
 The Python package is called `loupe-scan`, its import name is `loupe_scan`, and the command it installs is `loupe`. Install it by that name: `loupe` on PyPI is an unrelated package, so installing by that name gets the wrong one.
 
-In each new terminal, run `source loupe-env/bin/activate` again before using loupe.
+In each new terminal, run `source loupe-env/bin/activate` again before using loupe. If something doesn't work, `loupe doctor` checks Python, Chromium and its sandbox, memory, the extras and any Bright Data credentials, and says what to do about each problem, without showing a credential or making a network request.
 
 New to agents? [Getting started](https://github.com/devfrankduah/loupe/blob/main/docs/getting-started.md) goes through it a step at a time, from installing loupe to giving an agent its MCP server and scanning your site in GitHub Actions.
 

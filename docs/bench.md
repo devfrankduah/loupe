@@ -72,7 +72,7 @@ from loupe_scan.bench_llamaindex import llamaindex_agent
 make = llamaindex_agent(lambda tools: FunctionAgent(tools=tools, llm=Ollama(model="qwen3:4b-instruct")))
 ```
 
-Either way, run `loupe bench --agent my_agent:make`. Install the framework and your model's package yourself: `pip install 'loupe-scan[mcp,langchain]' langchain langchain-ollama`, or `pip install 'loupe-scan[mcp,llamaindex]' llama-index-llms-ollama`.
+Either way, run `loupe bench --agent my_agent:make`. Install the framework and your model's package yourself, with Chromium: `pip install 'loupe-scan[mcp,render,langchain]' langchain langchain-ollama`, or `pip install 'loupe-scan[mcp,render,llamaindex]' llama-index-llms-ollama`, then `playwright install chromium`.
 
 ## Plugging in any other agent
 

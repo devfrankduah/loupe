@@ -63,7 +63,8 @@ make = llamaindex_agent(lambda tools: FunctionAgent(tools=tools, llm=Ollama(mode
 ```
 
 ```
-pip install 'loupe-scan[mcp,llamaindex]' llama-index-llms-ollama
+pip install 'loupe-scan[mcp,render,llamaindex]' llama-index-llms-ollama
+playwright install chromium
 loupe bench --agent my_agent:make -o bench.md
 ```
 

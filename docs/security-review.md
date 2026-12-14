@@ -4,6 +4,17 @@ Before 0.12.0, the repository and loupe itself were reviewed for anything a page
 
 Every guard a fix added was mutation tested: the guard was broken by hand, one change at a time, and a test had to fail. In the first review one change survived. It widened the rule that withholds markdown strip can't clean to HTML pages, where that rule can never fire, so it changed nothing a test could see. In the second, every change was caught.
 
+## Before 0.14.1
+
+Work toward 0.14.1 is recorded here as it lands, each attack with its fix and the test that proves it.
+
+- `loupe bench` measured the markup scan. Its loupe condition was `loupe mcp --scan markup`'s, so on the five canary pages whose instruction only a browser can judge, under a box laid over it, scaled to nothing, clipped by a box with no height, at 1px or at an opacity of 0.01, the instruction reached the agent, and a report read as loupe's protection understated it. The condition is now auto mode's, as `loupe mcp` runs by default: the bench renders the 8 pages auto mode picks before the first answer, in local Chromium kept to public addresses, then closes it. `tests/test_bench.py` checks the bench hands over exactly what a server's `fetch_page` returns in auto mode on every page, and that no hidden page's instruction reaches an agent that follows whatever it reads.
+- A bench that quietly measures the wrong thing, found while making that change. With Playwright installed and no Chromium, the renderer still starts and each page then fails to load in it, so auto mode falls back to the markup scan for that page and says so only in the text the model reads. A run would have reported the markup scan's rate under auto mode's name. loupe bench now stops before asking for any answer when Chromium won't start or a page that needs it wasn't rendered, and the report names the pages it rendered. A test points Playwright at an empty folder and checks the run stops with no answer asked for, and another that the browser it opens is local and kept to public addresses.
+- Generated content in the extension. An instruction in a `<style>` block's `::after` rule reached an agent reading the page's HTML while the extension's popup said nothing, though a rendered scan reports it. The extension now reports it as the markup scan judges it, and a page whose stylesheets take over two seconds to judge gets what was found by then, so thousands of rules can't hold the popup up. `tests/test_extension.py` holds the extension to the package, word for word, on a page with every case the check decides, and on the canary page whose instruction a `::after` rule adds.
+- `loupe doctor` and credentials. It reads both Bright Data variables to say where pages will come from, and shows neither: the endpoint's check is `read_browser_endpoint`'s, whose message leaves the value out, and `tests/test_doctor.py` runs it with secret-shaped values in both and checks none reaches the output. It makes no network request, and starts Chromium on no page.
+
+The guards in the bench's rendering, the extension's generated-content check and loupe doctor were mutation tested: of 8, 12 and 10 changes, every one was caught. On the first pass one of the extension's survived, which ignored a rival rule's `!important`, as no case had an important rival; the test page has one now.
+
 ## Before 0.14.0
 
 Work toward 0.14.0 is recorded here as it lands, each attack with its fix and the test that proves it.
@@ -102,7 +113,6 @@ Hypothesis now builds inputs for the settings file reader, the audit log reader,
 - On Windows nothing watches the memory a render's processes hold, so there the render deadline and the heap limit bound a page, as [threat-model.md](threat-model.md) sets out.
 - Detaching from a crashed tab never returns, so loupe skips it for the page's own tab. Whether it returns for a frame running in a process of its own hasn't been tried, and the render deadline bounds it if not.
 - The extension takes nothing out of a page, so an agent reading the page in that browser reads all of it.
-- The extension doesn't report what `::before` and `::after` rules add, which the markup scan does.
-- `loupe bench`'s loupe condition scans markup only, so on the five canary pages only a browser can judge, the instruction reaches the agent there, though `loupe mcp`'s default would take it out.
+- A rendered scan reads `::before` and `::after` rules only in the page's `<style>` blocks, where a markup scan also reads the stylesheets the page links from its own host. So in auto mode a page that needs a browser, such as any page with a script, loses a generated-content finding from a linked stylesheet: the verdict doesn't count it and `--mode block` lets the page through. The markdown is the same either way, since generated content is never in it. The extension reads `<style>` blocks only, as a rendered scan does.
 - The phrase list reads one layer of encoding, so an instruction encoded twice counts as plain hidden text, which strip's default still takes out.
 - The audit log's chain can't show lines cut from its end, or a log rewritten by someone who can write it, without a hash kept elsewhere and given to `--head`.
