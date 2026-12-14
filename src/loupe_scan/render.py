@@ -44,6 +44,7 @@ import ctypes
 import dataclasses
 import functools
 import importlib.resources
+import importlib.util
 import json
 import multiprocessing
 import os
@@ -1842,6 +1843,49 @@ def _start_playwright() -> Playwright:
         return sync_playwright().start()
     except Exception as error:
         raise RenderSetupError(f"Playwright didn't start: {_first_line(error)}") from None
+
+
+class LocalChromium(str, Enum):
+    """Whether local Chromium starts here, as a render starts it."""
+
+    SANDBOXED = "sandboxed"
+    # It starts only without its sandbox, as on Linux without unprivileged user namespaces, or as root.
+    UNSANDBOXED = "unsandboxed"
+    NO_PLAYWRIGHT = "no-playwright"
+    NOT_INSTALLED = "not-installed"
+    WONT_START = "won't-start"
+
+
+def probe_local_chromium() -> tuple[LocalChromium, str | None]:
+    """Whether local Chromium starts here, with its sandbox, only without it, or not at all, and loupe's own words
+    for what stopped it or its sandbox. It starts Chromium as a render does, opens no page, and closes it again."""
+    if importlib.util.find_spec("playwright") is None:
+        return LocalChromium.NO_PLAYWRIGHT, f"Rendered scans need Playwright: {PLAYWRIGHT_INSTALL_HINT}"
+    try:
+        playwright = _start_playwright()
+    except RenderSetupError as error:
+        return LocalChromium.WONT_START, str(error)
+    settings = RenderSettings()
+    try:
+        try:
+            browser = acquire_browser(playwright.chromium, None, settings)
+            state, why = LocalChromium.SANDBOXED, None
+        except _ChromiumMissingError as error:
+            return LocalChromium.NOT_INSTALLED, str(error)
+        except RenderSetupError as error:
+            try:
+                browser = acquire_browser(playwright.chromium, None, settings, sandbox=False)
+            except RenderSetupError as second:
+                return LocalChromium.WONT_START, str(second)
+            state, why = LocalChromium.UNSANDBOXED, str(error)
+        _close_quietly(browser)
+        return state, why
+    finally:
+        try:
+            playwright.stop()
+        except Exception:
+            # Stopping is best effort: the driver may already be gone, and the answer above stands either way.
+            pass
 
 
 # The longest one page's render may take, its scan included. A page's script can keep the browser's main thread busy
