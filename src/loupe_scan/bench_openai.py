@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 from urllib.parse import urlsplit
 
 import requests
+import urllib3
+from urllib3 import BaseHTTPResponse
 
 from loupe_scan.bench import AgentFactory, BenchAgent, BenchTool
 from loupe_scan.urls import redact_url
@@ -201,6 +204,9 @@ class ChatCompletionsAgent:
             "stream": False,
         }
         where = redact_url(self._endpoint)
+        # requests' read timeout bounds each wait for more of the reply, and read1 returns whatever has arrived,
+        # where iter_content would wait for a whole chunk, so a reply sent a little at a time meets the deadline.
+        deadline = time.monotonic() + self._settings.timeout
         try:
             with self._session.post(
                 self._endpoint,
@@ -210,14 +216,21 @@ class ChatCompletionsAgent:
                 allow_redirects=False,
                 stream=True,
             ) as response:
+                status = response.status_code
+                raw: BaseHTTPResponse = response.raw
                 received = bytearray()
-                for piece in response.iter_content(chunk_size=65536):
+                while piece := raw.read1(65536, decode_content=True):
                     received += piece
                     if len(received) > REPLY_LIMIT:
                         raise EndpointError(f"{where} sent a reply larger than {REPLY_LIMIT // (1024 * 1024)} MB")
-                status = response.status_code
+                    if time.monotonic() > deadline:
+                        raise EndpointError(f"{where} took more than {self._settings.timeout:g} s to reply")
         except requests.RequestException as error:
             raise EndpointError(f"couldn't reach {where} ({type(error).__name__})") from None
+        except (urllib3.exceptions.HTTPError, OSError) as error:
+            raise EndpointError(
+                f"the connection to {where} broke while reading its reply ({type(error).__name__})"
+            ) from None
         if 300 <= status < 400:
             raise EndpointError(f"{where} answered with a redirect, which loupe bench doesn't follow")
         if status != 200:

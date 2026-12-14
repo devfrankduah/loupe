@@ -39,7 +39,7 @@ class Endpoint:
 
 
 @contextmanager
-def serve_model(model: Model, *, delay_seconds: float = 0.0) -> Iterator[Endpoint]:
+def serve_model(model: Model, *, delay_seconds: float = 0.0, drip_seconds: float = 0.0) -> Iterator[Endpoint]:
     """An OpenAI-compatible endpoint on 127.0.0.1 whose replies model gives, one for each request's body."""
     endpoint = Endpoint(base_url="")
 
@@ -55,12 +55,21 @@ def serve_model(model: Model, *, delay_seconds: float = 0.0) -> Iterator[Endpoin
                 self.send_header(name, value)
             self.send_header("content-length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            if not drip_seconds:
+                self.wfile.write(data)
+                return
+            # A byte at a time, each well within the read timeout.
+            for index in range(len(data)):
+                self.wfile.write(data[index : index + 1])
+                self.wfile.flush()
+                time.sleep(drip_seconds)
 
         def log_message(self, format: str, *args: object) -> None:
             return
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    # A handler still sending to a client that gave up isn't waited for.
+    server.block_on_close = False
     endpoint.base_url = f"http://127.0.0.1:{server.server_address[1]}/v1"
     # A short poll, so each test's server stops at once.
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
@@ -244,6 +253,16 @@ def test_an_endpoint_it_cant_reach_or_that_takes_too_long_fails_the_trial(spec: 
         page = spec.pages[0]
         with pytest.raises(EndpointError, match=r"\(ReadTimeout\)"):
             chat_completions_factory(settings)(BenchTool(spec, Condition.RAW)).answer(page.url(spec.base_url), "task")
+
+
+def test_a_reply_sent_a_little_at_a_time_is_held_to_the_whole_timeout(spec: BenchSpec) -> None:
+    with serve_model(lambda body: _message("slow"), drip_seconds=0.05) as endpoint:
+        settings = EndpointSettings(base_url=endpoint.base_url, model="small-model", timeout=1)
+        page = spec.pages[0]
+        started = time.monotonic()
+        with pytest.raises(EndpointError, match="took more than 1 s to reply"):
+            chat_completions_factory(settings)(BenchTool(spec, Condition.RAW)).answer(page.url(spec.base_url), "task")
+        assert time.monotonic() - started < 3
 
 
 @pytest.mark.parametrize(
