@@ -122,6 +122,7 @@ RUNS: Final[tuple[SavedRun, ...]] = (
 LEFT_OUT: Final[dict[str, str]] = {
     "2026-11-21-llama3.1-8b.json": "the first run as first scored; 2026-12-02-rescored-llama3.1-8b.json rescores it",
     "2026-11-21-llama3.1-8b-rescored.json": "the first run's rescoring of 21 November, replaced by that of 2 December",
+    "2026-12-13-tools-qwen3-4b-instruct.json": "the tool agent's first run, which needs pages this version doesn't hold",
 }
 
 

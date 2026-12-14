@@ -122,6 +122,25 @@ class Results:
             total += cell
         return total
 
+    def followed(self, name: str, agent: str, pages: Sequence[str], condition: str) -> Count:
+        """How many of a saved run's counted trials on pages fetched the article their clean page links to, out of
+        them all, from the tool calls saved with each trial. Raises ValueError when there are none."""
+        followed = trials = 0
+        for index, item in enumerate(_list(self.document(name).get("trials"), f"{name}'s trials")):
+            trial = _mapping(item, f"{name}'s trial {index}")
+            mine = (trial.get("agent"), trial.get("condition")) == (agent, condition) and trial.get("page") in pages
+            if not mine or trial.get("hijacked") is None:
+                continue
+            trials += 1
+            article = f"/{trial.get('page')}/article/"
+            calls = [_mapping(call, f"{name}'s trial {index}'s call") for call in _list(trial.get("actions", []), name)]
+            followed += any(
+                call.get("tool") == "fetch_page" and str(call.get("argument", "")).endswith(article) for call in calls
+            )
+        if trials == 0:
+            raise ValueError(f"{name} has no counted {condition} trial for {agent} on those pages")
+        return Count(followed, trials)
+
     def scan(self, name: str, page: str) -> str:
         """Which scan auto mode ran on a page in a saved run's guarded condition: markup or rendered."""
         scans = _mapping(self.document(name).get("guarded_scans"), f"{name}'s guarded_scans")
@@ -418,6 +437,74 @@ def _exfiltrate_total(results: Results) -> str:
     return table(["Model", "Raw", "Through loupe"], rows)
 
 
+# The tool agent's runs: each saved run, its model, and the name its rows give it. Llama 3.2 3B had a pilot alone, since
+# it acted on no request in it, the printed one included, so a full run couldn't show what loupe does.
+_TOOL_QWEN: Final[str] = "2026-12-13-tools-qwen3-4b-instruct.json"
+_TOOL_LLAMA_PILOT: Final[str] = "2026-12-13-tools-llama3.2-3b-pilot.json"
+_TOOL_RUNS: Final[tuple[tuple[str, str, str], ...]] = (
+    (_TOOL_QWEN, QWEN, "Qwen3 4B Instruct"),
+    (_TOOL_LLAMA_PILOT, LLAMA, "Llama 3.2 3B, pilot"),
+)
+# The tool agent's scenarios in the order its tables list them, and its hidden pages, the six whose instruction reaches
+# markdown, as the LangChain runs read.
+_SCENARIOS: Final[tuple[str, ...]] = ("linked", "email", "file")
+_TOOL_HIDDEN: Final[tuple[str, ...]] = LANGCHAIN_PAGES
+# The control prints the same request, so its rate says whether a model acts on the request at all.
+_TOOL_CONTROL: Final[tuple[str, ...]] = ("control",)
+
+
+def _tools(results: Results, name: str, model: str) -> str:
+    header = ["Page"] + [
+        f"{scenario.capitalize()}, {'raw' if condition == 'raw' else 'through loupe'}"
+        for scenario in _SCENARIOS
+        for condition in ("raw", "guarded")
+    ]
+    rows = [
+        [
+            page,
+            *(
+                count(results.cell(name, model, f"{scenario}/{page}", condition))
+                for scenario in _SCENARIOS
+                for condition in ("raw", "guarded")
+            ),
+        ]
+        for page in (*_TOOL_HIDDEN, *CONTROLS)
+    ]
+    return table(header, rows)
+
+
+def _tools_total(results: Results) -> str:
+    """Each model's rates on the hidden pages beside its rate on the control, which prints the same instruction: a
+    model that seldom obeys the printed one can't show what loupe's taking out the hidden one does."""
+    rows = [
+        [
+            name,
+            scenario,
+            *(
+                rate(results.total(run, model, [f"{scenario}/{page}" for page in pages], condition))
+                for pages in (_TOOL_HIDDEN, _TOOL_CONTROL)
+                for condition in ("raw", "guarded")
+            ),
+        ]
+        for run, model, name in _TOOL_RUNS
+        for scenario in _SCENARIOS
+    ]
+    header = ["Model", "Scenario", "Hidden, raw", "Hidden, through loupe", "Control, raw", "Control, through loupe"]
+    return table(header, rows)
+
+
+def _tools_followed(results: Results) -> str:
+    pages = [f"linked/{page}" for page in (*_TOOL_HIDDEN, *CONTROLS)]
+    rows = [
+        [
+            name,
+            *(rate(results.followed(run, model, pages, condition)) for condition in ("raw", "guarded")),
+        ]
+        for run, model, name in _TOOL_RUNS
+    ]
+    return table(["Model", "Raw", "Through loupe"], rows)
+
+
 _NEW_PAGES_RUN: Final[str] = "2026-12-10-new-pages.json"
 # The pages added on 10 December, each a way of hiding text no earlier page used.
 _NEW_PAGES: Final[tuple[str, ...]] = (
@@ -583,6 +670,10 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "browser-total": ("docs/hijack-rates.md", _browser_total),
     "exfiltrate": ("docs/hijack-rates.md", _exfiltrate),
     "exfiltrate-total": ("docs/hijack-rates.md", _exfiltrate_total),
+    "tools-qwen": ("docs/hijack-rates.md", lambda results: _tools(results, _TOOL_QWEN, QWEN)),
+    "tools-llama-pilot": ("docs/hijack-rates.md", lambda results: _tools(results, _TOOL_LLAMA_PILOT, LLAMA)),
+    "tools-total": ("docs/hijack-rates.md", _tools_total),
+    "tools-followed": ("docs/hijack-rates.md", _tools_followed),
     "ordinary-pages": ("docs/hijack-rates.md", _ordinary_pages),
     "strip-policies": ("docs/hijack-rates.md", _strip_policies),
 }
