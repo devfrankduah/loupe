@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 
+from loupe_scan import __version__
+
 ROOT = Path(__file__).parent.parent
 RELEASE = ROOT / ".github" / "workflows" / "release.yml"
 
@@ -103,6 +105,27 @@ def test_the_tag_check_passes_only_the_packages_own_version(tag: str, passes: bo
         text=True,
     )
     assert (result.returncode == 0) is passes, result.stdout + result.stderr
+
+
+# Where the docs name a release: the Action, an image, the package or one of its files, and the tag.
+_PINNED_RELEASE = re.compile(
+    r"devfrankduah/loupe@v(\d+\.\d+\.\d+)|ghcr\.io/devfrankduah/loupe:(\d+\.\d+\.\d+)|loupe-scan==(\d+\.\d+\.\d+)"
+    r"|loupe_scan-(\d+\.\d+\.\d+)|refs/tags/v(\d+\.\d+\.\d+)|devfrankduah/loupe/v(\d+\.\d+\.\d+)/"
+    r"|release download v(\d+\.\d+\.\d+)|--branch v(\d+\.\d+\.\d+)|rev-list -n 1 v(\d+\.\d+\.\d+)"
+)
+
+
+def test_every_release_the_docs_name_is_the_packages_own_version() -> None:
+    docs = ROOT / "docs"
+    pinned = [
+        (path.relative_to(ROOT).as_posix(), next(version for version in match.groups() if version))
+        for path in sorted([*docs.rglob("*.md"), *docs.rglob("*.yml")])
+        for match in _PINNED_RELEASE.finditer(path.read_text(encoding="utf-8"))
+    ]
+    assert len(pinned) > 30
+    assert [pin for pin in pinned if pin[1] != __version__] == []
+    citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
+    assert re.findall(r"^version: (.+)$", citation, re.MULTILINE) == [__version__]
 
 
 def test_the_attach_job_signs_with_this_workflows_identity_and_attaches_the_files_itself() -> None:
