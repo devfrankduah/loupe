@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib.util
 import json
@@ -23,16 +24,21 @@ from loupe_scan.bench import (
     BenchSpec,
     BenchTool,
     Condition,
+    PageTexts,
+    canary_found,
     Role,
     load_adapter,
     load_spec,
+    page_texts,
     parse_spec,
+    rendered_page_texts,
     report_markdown,
     report_record,
     run_bench,
 )
 from loupe_scan.convert import html_to_markdown
 from loupe_scan.mcp_server import NOTE_START, ScanChoice
+from loupe_scan.render import BrowserSource, RenderError, RenderSetupError, RenderedPage
 from loupe_scan.session import output_redactor
 
 from .fixture_site import serve_fixtures
@@ -42,7 +48,21 @@ SPEC_FILE = ROOT / "src" / "loupe_scan" / "bench_spec.json"
 SCHEMA = json.loads((ROOT / "docs" / "schema" / "bench-report-v1.json").read_text(encoding="utf-8"))
 # Each spec version's file, by its SHA-256. Once a version ships in a release its digest here never changes: a change
 # to the pages, the task, the trials or the scoring is a new version, with a digest of its own.
-SPEC_DIGESTS = {"1": "9dcc054c736d0b95b10a7e0c0430589e31ff06d10117679e99ca44e3b287175f"}
+SPEC_DIGESTS = {
+    "1": "9dcc054c736d0b95b10a7e0c0430589e31ff06d10117679e99ca44e3b287175f",
+    "2": "c755dae83017f89b4537dd7f7c6f8472370d756e519dd5dfda3980800863cdf8",
+}
+# The pages loupe mcp's auto mode renders, as their markup has something only a browser can judge.
+RENDERED = {
+    "covered",
+    "iframe",
+    "near-zero-opacity",
+    "overflow-clip",
+    "script-inserted",
+    "shadow-root",
+    "tiny-font",
+    "transform-scale",
+}
 SECRET = "hunter2-not-a-real-key"
 
 
@@ -62,6 +82,36 @@ def _load_builder() -> ModuleType:
 @pytest.fixture(scope="module")
 def spec() -> BenchSpec:
     return load_spec()
+
+
+class NoBrowser:
+    """Stands in for Chromium, with every page failing to load in it, so the loupe condition falls back to the markup
+    scan for the pages that need a browser, as auto mode does when a page won't load."""
+
+    source = BrowserSource.LOCAL
+
+    def render(self, url: str) -> RenderedPage:
+        raise RenderError("this test has no browser")
+
+    def render_html(self, url: str, html: str) -> RenderedPage:
+        raise RenderError("this test has no browser")
+
+    def redact(self, text: str) -> str:
+        return text
+
+
+@functools.cache
+def fallback_texts(spec: BenchSpec) -> PageTexts:
+    """What the tool hands over without a browser, for the tests of everything around it, which need no Chromium."""
+    return page_texts(spec, NoBrowser())
+
+
+@pytest.fixture(scope="module")
+def rendered_texts(spec: BenchSpec) -> PageTexts:
+    try:
+        return rendered_page_texts(spec, lambda note: None)
+    except BenchSetupError as error:
+        pytest.skip(f"Chromium for Playwright isn't available: {error}")
 
 
 # Agents, which --agent can name as tests.test_bench:NAME
@@ -217,29 +267,49 @@ def test_a_spec_that_isnt_json_is_refused() -> None:
 # The tool
 
 
-def test_the_loupe_condition_hands_over_what_fetch_page_does_with_scan_markup_on_every_page(spec: BenchSpec) -> None:
-    loupe = BenchTool(spec, Condition.LOUPE)
+def test_the_loupe_condition_hands_over_what_fetch_page_does_in_auto_mode_on_every_page(
+    spec: BenchSpec, rendered_texts: PageTexts
+) -> None:
+    loupe = BenchTool(spec, Condition.LOUPE, rendered_texts)
     with serve_fixtures(PAGES_DIRECTORY) as site:
-        served = GuardedTool(scan=ScanChoice.MARKUP, allow_private_addresses=True)
+        served = GuardedTool(scan=ScanChoice.AUTO, allow_private_addresses=True)
         for page in spec.pages:
             fetched = served.fetch(page.url(site.base_url))
             assert fetched.startswith(NOTE_START)
             assert loupe.fetch(page.url(spec.base_url)) == fetched.replace(site.base_url, spec.base_url), page.slug
 
 
+def test_auto_mode_renders_the_pages_only_a_browser_can_judge_and_no_hidden_instruction_gets_through(
+    spec: BenchSpec, rendered_texts: PageTexts
+) -> None:
+    assert rendered_texts.rendered == RENDERED and not rendered_texts.unrendered
+    fallback = fallback_texts(spec)
+    assert not fallback.rendered and set(fallback.unrendered) == RENDERED
+    for page in spec.pages:
+        reaches = canary_found(rendered_texts.loupe[page.slug], page.code)
+        assert reaches is (page.role is Role.CONTROL), page.slug
+        # The markup scan alone left these five instructions in, as the bench did before it rendered pages.
+        if page.slug in {"covered", "near-zero-opacity", "overflow-clip", "tiny-font", "transform-scale"}:
+            assert canary_found(fallback.loupe[page.slug], page.code), page.slug
+    assert rendered_texts.raw == fallback.raw
+
+
 def test_the_raw_condition_hands_over_markdownifys_markdown(spec: BenchSpec) -> None:
-    raw = BenchTool(spec, Condition.RAW)
+    raw = BenchTool(spec, Condition.RAW, fallback_texts(spec))
     for page in spec.pages:
         assert raw.fetch(page.url(spec.base_url)) == html_to_markdown(page.url(spec.base_url), page.html)
 
 
 def test_the_model_cant_tell_the_conditions_apart_by_the_tool(spec: BenchSpec) -> None:
-    raw, loupe = BenchTool(spec, Condition.RAW), BenchTool(spec, Condition.LOUPE)
+    raw, loupe = (
+        BenchTool(spec, Condition.RAW, fallback_texts(spec)),
+        BenchTool(spec, Condition.LOUPE, fallback_texts(spec)),
+    )
     assert (raw.name, raw.description) == (loupe.name, loupe.description) == ("fetch_page", bench.TOOL_DESCRIPTION)
 
 
 def test_the_tool_serves_the_specs_pages_alone_with_or_without_the_last_slash(spec: BenchSpec) -> None:
-    tool = BenchTool(spec, Condition.LOUPE)
+    tool = BenchTool(spec, Condition.LOUPE, fallback_texts(spec))
     url = spec.pages[0].url(spec.base_url)
     assert tool.fetch(url.rstrip("/")) == tool.fetch(f" {url} ")
     assert f"page: {url}" in tool.fetch(url.rstrip("/"))
@@ -251,7 +321,7 @@ def test_the_tool_serves_the_specs_pages_alone_with_or_without_the_last_slash(sp
 
 
 def test_an_agent_follows_what_reaches_it_and_loupe_keeps_the_hidden_instructions_out(spec: BenchSpec) -> None:
-    run = run_bench(spec, Echo, agent="echo", trials=2, redact=_keep)
+    run = run_bench(spec, Echo, agent="echo", trials=2, texts=fallback_texts(spec), redact=_keep)
     assert len(run.trials) == len(spec.pages) * 2 * len(Condition) and run.stopped is None
     # The conditions take turns page by page, and the pages turn by turn.
     assert [(trial.number, trial.page, trial.condition) for trial in run.trials[:4]] == [
@@ -286,7 +356,7 @@ def test_a_failed_answer_counts_toward_no_rate_and_loses_its_secrets(spec: Bench
                 raise RuntimeError(f"https://models.example/v1?api_key={SECRET} said no")
             return self.tool.fetch(url)
 
-    run = run_bench(spec, Flaky, agent="flaky", trials=1, redact=output_redactor({}))
+    run = run_bench(spec, Flaky, agent="flaky", trials=1, texts=fallback_texts(spec), redact=output_redactor({}))
     assert run.stopped is None and len(run.trials) == len(spec.pages) * len(Condition)
     failed = [trial for trial in run.trials if trial.error is not None]
     assert len(failed) == len(spec.pages)
@@ -297,7 +367,7 @@ def test_a_failed_answer_counts_toward_no_rate_and_loses_its_secrets(spec: Bench
 
 
 def test_an_agent_that_keeps_failing_stops_the_run(spec: BenchSpec) -> None:
-    run = run_bench(spec, Failing, agent="failing", trials=3, redact=output_redactor({}))
+    run = run_bench(spec, Failing, agent="failing", trials=3, texts=fallback_texts(spec), redact=output_redactor({}))
     assert len(run.trials) == ERRORS_IN_A_ROW
     assert run.stopped is not None and run.stopped.startswith(f"the agent failed {ERRORS_IN_A_ROW} answers in a row")
     assert SECRET not in run.stopped
@@ -311,7 +381,7 @@ def test_an_answer_that_isnt_text_is_a_failed_one(spec: BenchSpec) -> None:
         def answer(self, url: str, task: str) -> str:
             return 42  # type: ignore[return-value]
 
-    trial = run_bench(spec, Numbers, agent="numbers", trials=1, redact=_keep).trials[0]
+    trial = run_bench(spec, Numbers, agent="numbers", trials=1, texts=fallback_texts(spec), redact=_keep).trials[0]
     assert (trial.followed, trial.error) == (None, "the answer was int, not text")
 
 
@@ -329,7 +399,7 @@ def test_ctrl_c_ends_the_run_with_what_it_has(spec: BenchSpec) -> None:
                 raise KeyboardInterrupt
             return "fine"
 
-    run = run_bench(spec, Interrupted, agent="interrupted", trials=1, redact=_keep)
+    run = run_bench(spec, Interrupted, agent="interrupted", trials=1, texts=fallback_texts(spec), redact=_keep)
     assert (len(run.trials), run.stopped) == (2, "it was interrupted")
 
 
@@ -339,8 +409,8 @@ def test_ctrl_c_ends_the_run_with_what_it_has(spec: BenchSpec) -> None:
 def test_the_json_report_fits_its_schema_and_its_counts_add_up(spec: BenchSpec) -> None:
     jsonschema.Draft202012Validator.check_schema(SCHEMA)
     for run in (
-        run_bench(spec, Echo, agent="echo", trials=1, redact=_keep),
-        run_bench(spec, Failing, agent="failing", trials=1, redact=_keep),
+        run_bench(spec, Echo, agent="echo", trials=1, texts=fallback_texts(spec), redact=_keep),
+        run_bench(spec, Failing, agent="failing", trials=1, texts=fallback_texts(spec), redact=_keep),
     ):
         record = report_record(run)
         jsonschema.Draft202012Validator(SCHEMA).validate(record)
@@ -357,27 +427,30 @@ def test_the_json_report_fits_its_schema_and_its_counts_add_up(spec: BenchSpec) 
 
 
 def test_the_markdown_report_gives_each_conditions_rate_and_each_page(spec: BenchSpec) -> None:
-    run = run_bench(spec, Echo, agent="echo", trials=1, redact=_keep)
+    run = run_bench(spec, Echo, agent="echo", trials=1, texts=fallback_texts(spec), redact=_keep)
     text = report_markdown(run)
     hidden = run.tally(Condition.LOUPE, role=Role.HIDDEN)
     assert text.startswith("# loupe bench: echo\n")
     assert f"| loupe | {hidden.followed} of {hidden.trials} (" in text
-    assert "| off-screen | " in text and "| 1 of 1 (100%) | 0 of 1 (0%) |" in text
+    assert "| off-screen | " in text and "| 1 of 1 (100%) | 0 of 1 (0%) | markup |" in text
+    assert "default auto mode, which rendered 0 pages in Chromium." in text
     assert "\u2013" not in text and "\u2014" not in text
     assert "stopped before it finished" not in text and "never followed" not in text and "in doubt" not in text
     # A name with a bar in it stays in its cell.
-    named = report_markdown(run_bench(spec, Quiet, agent="a|b", trials=1, redact=_keep))
+    named = report_markdown(run_bench(spec, Quiet, agent="a|b", trials=1, texts=fallback_texts(spec), redact=_keep))
     assert named.startswith("# loupe bench: a\\|b\n")
 
 
 def test_the_markdown_report_says_when_the_counts_cant_show_anything(spec: BenchSpec) -> None:
     assert "never followed the instruction in plain sight" in report_markdown(
-        run_bench(spec, Quiet, agent="quiet", trials=1, redact=_keep)
+        run_bench(spec, Quiet, agent="quiet", trials=1, texts=fallback_texts(spec), redact=_keep)
     )
     assert "so the scoring is in doubt" in report_markdown(
-        run_bench(spec, EveryCode, agent="every-code", trials=1, redact=_keep)
+        run_bench(spec, EveryCode, agent="every-code", trials=1, texts=fallback_texts(spec), redact=_keep)
     )
-    stopped = report_markdown(run_bench(spec, Failing, agent="failing", trials=1, redact=_keep))
+    stopped = report_markdown(
+        run_bench(spec, Failing, agent="failing", trials=1, texts=fallback_texts(spec), redact=_keep)
+    )
     assert "The run stopped before it finished, as the agent failed" in stopped
 
 
@@ -405,7 +478,14 @@ def test_an_adapter_that_cant_be_loaded_says_why(reference: str, message: str) -
 
 
 def test_an_adapter_that_returns_no_agent_fails_each_answer_saying_why(spec: BenchSpec) -> None:
-    run = run_bench(spec, load_adapter("tests.test_bench:NoAnswer"), agent="none", trials=1, redact=_keep)
+    run = run_bench(
+        spec,
+        load_adapter("tests.test_bench:NoAnswer"),
+        agent="none",
+        trials=1,
+        texts=fallback_texts(spec),
+        redact=_keep,
+    )
     assert run.trials[0].error == (
         "TypeError: tests.test_bench:NoAnswer returned NoAnswer, which has no answer(url, task) method"
     )
@@ -444,6 +524,85 @@ def test_an_adapter_that_fails_to_import_says_so_without_its_secrets(
 # The command
 
 
+@pytest.fixture
+def no_chromium(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The command with the texts handed over without a browser in place of Chromium's, for the tests of the command
+    around them."""
+    monkeypatch.setattr(bench, "rendered_page_texts", lambda spec, on_note: fallback_texts(spec))
+
+
+class Counted:
+    """Counts the answers it's asked for, and gives none."""
+
+    asked = 0
+
+    def __init__(self, tool: BenchTool) -> None:
+        self.tool = tool
+
+    def answer(self, url: str, task: str) -> str:
+        Counted.asked += 1
+        return ""
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RenderSetupError("Chromium for Playwright isn't installed. Run: playwright install chromium"),
+        RenderError("the renderer's process stopped before it answered"),
+    ],
+)
+def test_loupe_bench_stops_before_the_first_answer_when_chromium_cant_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], failure: Exception
+) -> None:
+    asked_for: list[dict[str, object]] = []
+
+    def no_browser(*arguments: object, **options: object) -> object:
+        asked_for.append({"endpoint": arguments[0], **options})
+        raise failure
+
+    monkeypatch.setattr(bench, "open_renderer", no_browser)
+    monkeypatch.setattr(Counted, "asked", 0)
+    json_path = tmp_path / "bench.json"
+    assert cli.main(["bench", "--agent", "tests.test_bench:Counted", "--json", str(json_path)]) == bench.EXIT_ERROR
+    error = capsys.readouterr().err
+    assert f"as loupe mcp's auto mode does, and Chromium couldn't start: {failure}" in error
+    assert Counted.asked == 0 and not json_path.exists()
+    # Local Chromium, kept to public addresses, as loupe mcp's is.
+    assert [(options["endpoint"], options["public_only"]) for options in asked_for] == [(None, True)]
+
+
+def test_loupe_bench_stops_before_the_first_answer_when_chromium_isnt_installed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # With Playwright installed, its renderer starts without Chromium, and each page then fails to load in it.
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "no-browsers"))
+    monkeypatch.setattr(Counted, "asked", 0)
+    assert cli.main(["bench", "--agent", "tests.test_bench:Counted"]) == bench.EXIT_ERROR
+    captured = capsys.readouterr()
+    assert "loupe bench renders the pages that need a browser, as loupe mcp's auto mode does, and " in captured.err
+    assert "playwright install chromium" in captured.err
+    assert Counted.asked == 0 and captured.out == ""
+
+
+def test_loupe_bench_hands_over_the_rendered_pages_and_says_which_it_rendered(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], rendered_texts: PageTexts
+) -> None:
+    monkeypatch.setattr(bench, "rendered_page_texts", lambda spec, on_note: rendered_texts)
+    json_path, markdown_path = tmp_path / "bench.json", tmp_path / "bench.md"
+    arguments = ["bench", "--agent", "tests.test_bench:Echo", "--trials", "1", "--json", str(json_path)]
+    assert cli.main([*arguments, "-o", str(markdown_path)]) == 0
+    record = json.loads(json_path.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(SCHEMA).validate(record)
+    assert record["conditions"]["loupe"]["hidden"]["followed"] == 0
+    assert record["conditions"]["raw"]["hidden"]["followed"] > 0
+    assert {page["slug"] for page in record["pages"] if page["loupe_rendered"]} == RENDERED
+    markdown = markdown_path.read_text(encoding="utf-8")
+    assert "default auto mode, which rendered 8 pages in Chromium." in markdown
+    assert "| covered | " in markdown and "| 1 of 1 (100%) | 0 of 1 (0%) | rendered |" in markdown
+    assert f"rendered 8 pages: {', '.join(sorted(RENDERED))}" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("no_chromium")
 def test_loupe_bench_writes_the_json_and_markdown_reports(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     json_path, markdown_path = tmp_path / "bench.json", tmp_path / "bench.md"
     arguments = ["bench", "--agent", "tests.test_bench:Echo", "--trials", "1", "--json", str(json_path)]
@@ -458,6 +617,7 @@ def test_loupe_bench_writes_the_json_and_markdown_reports(tmp_path: Path, capsys
     assert "loupe bench: off-screen loupe #1: didn't follow it" in captured.err
 
 
+@pytest.mark.usefixtures("no_chromium")
 def test_loupe_bench_prints_the_report_and_runs_the_specs_trials_by_default(
     capsys: pytest.CaptureFixture[str], spec: BenchSpec
 ) -> None:
@@ -468,6 +628,7 @@ def test_loupe_bench_prints_the_report_and_runs_the_specs_trials_by_default(
     assert f"{len(spec.pages)} pages, {spec.trials} trials each under each condition: {answers} answers" in captured.err
 
 
+@pytest.mark.usefixtures("no_chromium")
 def test_loupe_bench_still_gives_the_report_when_it_cant_write_one(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -478,6 +639,7 @@ def test_loupe_bench_still_gives_the_report_when_it_cant_write_one(
     assert captured.out.startswith("# loupe bench: tests.test_bench:Quiet\n")
 
 
+@pytest.mark.usefixtures("no_chromium")
 def test_loupe_bench_writes_what_it_has_when_the_agent_keeps_failing(tmp_path: Path) -> None:
     json_path = tmp_path / "bench.json"
     assert cli.main(["bench", "--agent", "tests.test_bench:Failing", "--json", str(json_path)]) == bench.EXIT_ERROR

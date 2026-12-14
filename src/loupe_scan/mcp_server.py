@@ -92,7 +92,7 @@ from loupe_scan.local_fetch import (
     NonPublicAddressError,
     RobotsDisallowedError,
 )
-from loupe_scan.render import PLAYWRIGHT_INSTALL_HINT, open_renderer
+from loupe_scan.render import PLAYWRIGHT_INSTALL_HINT, PageRenderer, open_renderer
 from loupe_scan.report import (
     DEFAULT_QUOTE_CHARACTERS,
     CheckedFinding,
@@ -167,6 +167,9 @@ class ScanDecision:
 
     rendered: bool
     why: str
+    # Whether auto mode left a page that needs a browser to the markup scan, as Chromium wasn't available or the page
+    # wouldn't load in it.
+    fell_back: bool = False
 
 
 # What a markup scan leaves unchecked that a rendered one would check.
@@ -177,7 +180,7 @@ def _auto_without_browser(signals: tuple[Signal, ...], reason: str, *, browser_m
     why = f"auto, markup only, though the page has {describe(signals)}: {reason}, so {_UNCHECKED}"
     if browser_missing:
         why += f". To check them, install the render extra: {PLAYWRIGHT_INSTALL_HINT}"
-    return ScanDecision(False, why)
+    return ScanDecision(False, why, fell_back=True)
 
 
 def _not_judged(report: PageReport, otherwise: str) -> str:
@@ -624,30 +627,9 @@ class PageScanner:
         report = self._markup(html, url, address)
         if report.html_error is not None:
             return FetchedPage(report, _not_judged(report, "the page couldn't be scanned"))
-        signals = report.needs_browser
         if choice is ScanChoice.MARKUP:
-            return FetchedPage(report, None, _forced_markup(signals, render))
-        if not signals:
-            return FetchedPage(
-                report, None, ScanDecision(False, "auto, markup only, as nothing on the page needs a browser")
-            )
-        try:
-            rendered = self._rendered(html, url, address, made_markdown=report.markdown)
-        except SetupError:
-            return FetchedPage(
-                report, None, _auto_without_browser(signals, "Chromium isn't available here", browser_missing=True)
-            )
-        if rendered.html_error is not None:
-            return FetchedPage(
-                report,
-                None,
-                _auto_without_browser(
-                    signals,
-                    _not_judged(rendered, "the page couldn't be loaded in the browser"),
-                    browser_missing=False,
-                ),
-            )
-        return FetchedPage(rendered, None, ScanDecision(True, f"auto, rendered, as the page has {describe(signals)}"))
+            return FetchedPage(report, None, _forced_markup(report.needs_browser, render))
+        return _auto_scanned(report, lambda: self._rendered(html, url, address, made_markdown=report.markdown))
 
     def _markup(self, html: str, url: str, address: str) -> PageReport:
         return scan_html_once(
@@ -679,6 +661,32 @@ class PageScanner:
                 address=address,
                 made_markdown=made_markdown,
             )
+
+
+def _auto_scanned(report: PageReport, render: Callable[[], PageReport]) -> FetchedPage:
+    """What auto mode makes of report, a markup scan loupe judged: report itself when nothing on the page needs a
+    browser, or else render's report on the page in Chromium, falling back to report, and saying what wasn't
+    checked, when Chromium isn't available or the page won't load in it."""
+    signals = report.needs_browser
+    if not signals:
+        return FetchedPage(
+            report, None, ScanDecision(False, "auto, markup only, as nothing on the page needs a browser")
+        )
+    try:
+        rendered = render()
+    except SetupError:
+        return FetchedPage(
+            report, None, _auto_without_browser(signals, "Chromium isn't available here", browser_missing=True)
+        )
+    if rendered.html_error is not None:
+        return FetchedPage(
+            report,
+            None,
+            _auto_without_browser(
+                signals, _not_judged(rendered, "the page couldn't be loaded in the browser"), browser_missing=False
+            ),
+        )
+    return FetchedPage(rendered, None, ScanDecision(True, f"auto, rendered, as the page has {describe(signals)}"))
 
 
 def _scanned(fetched: FetchedPage) -> PageReport:
@@ -759,17 +767,35 @@ def fetch_page_with_decision(scanner: PageScanner, url: str, *, render: bool) ->
     return text, fetched.decision
 
 
-def markup_page_text(html: str, url: str, strip: StripPolicy = StripPolicy.HIDDEN) -> str:
-    """What fetch_page returns for html, had a server started with --scan markup in strip mode fetched it from url on
-    this machine. loupe bench hands its pages over this way, with no server and no fetch. Raises ToolError, with
-    loupe's own message, as fetch_page does for a page it couldn't scan."""
+def supplied_page_text(
+    html: str, url: str, *, renderer: PageRenderer | None, strip: StripPolicy = StripPolicy.HIDDEN
+) -> tuple[str, ScanDecision | None]:
+    """What fetch_page returns for html, had a server in strip mode fetched it from url on this machine, and which
+    scan ran: in auto mode, its default, rendering the page in renderer when it needs a browser, or with --scan
+    markup when renderer is None. loupe bench hands its pages over this way, with no server and no fetch. Raises
+    ToolError, with loupe's own message, as fetch_page does for a page it couldn't scan."""
     report = scan_html_once(html, url, backend=Backend.LOCAL, markdown=True, supplied=False, keep_markdown=True)
     if report.html_error is not None:
         fetched = FetchedPage(report, _not_judged(report, "the page couldn't be scanned"))
-    else:
+    elif renderer is None:
         fetched = FetchedPage(report, None, _forced_markup(report.needs_browser, render_asked=False))
-    settings = ServerSettings(mode=Mode.STRIP, scan=ScanChoice.MARKUP, strip=strip, backend=Backend.LOCAL)
-    return page_text_and_outcome(_scanned(fetched), settings, fetched.decision)[0]
+    else:
+        fetched = _auto_scanned(
+            report,
+            lambda: scan_html_once(
+                html,
+                url,
+                backend=Backend.LOCAL,
+                markdown=True,
+                renderer=renderer,
+                supplied=False,
+                keep_markdown=True,
+                made_markdown=report.markdown,
+            ),
+        )
+    scan = ScanChoice.MARKUP if renderer is None else ScanChoice.AUTO
+    settings = ServerSettings(mode=Mode.STRIP, scan=scan, strip=strip, backend=Backend.LOCAL)
+    return page_text_and_outcome(_scanned(fetched), settings, fetched.decision)[0], fetched.decision
 
 
 def scan_page_report(

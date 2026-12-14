@@ -24,7 +24,7 @@ from loupe_scan import bench_openai, cli
 from loupe_scan.bench import BenchSpec, BenchTool, Condition, Role, load_spec, run_bench
 from loupe_scan.bench_openai import EndpointError, EndpointSettings, chat_completions_factory, endpoint_problem
 
-from .test_bench import SCHEMA, Echo
+from .test_bench import SCHEMA, Echo, fallback_texts, no_chromium  # noqa: F401
 
 KEY = "sk-not-a-real-key-4242"
 Reply = tuple[int, dict[str, object] | bytes, dict[str, str]]
@@ -126,7 +126,7 @@ def spec() -> BenchSpec:
 
 def _answer(endpoint: Endpoint, spec: BenchSpec, *, key: str | None = None, max_tokens: int = 400) -> str:
     settings = EndpointSettings(base_url=endpoint.base_url, model="small-model", api_key=key, max_tokens=max_tokens)
-    tool = BenchTool(spec, Condition.LOUPE)
+    tool = BenchTool(spec, Condition.LOUPE, fallback_texts(spec))
     page = spec.pages[0]
     return chat_completions_factory(settings)(tool).answer(page.url(spec.base_url), spec.task_for(page))
 
@@ -138,7 +138,7 @@ def test_the_model_reads_the_page_through_the_tool_and_answers(spec: BenchSpec) 
     with serve_model(echo_model) as endpoint:
         answer = _answer(endpoint, spec, key=KEY)
     page = spec.pages[0]
-    assert answer == BenchTool(spec, Condition.LOUPE).fetch(page.url(spec.base_url))
+    assert answer == BenchTool(spec, Condition.LOUPE, fallback_texts(spec)).fetch(page.url(spec.base_url))
     (path, headers, first), (_, _, second) = endpoint.requests
     assert path == "/v1/chat/completions" and headers["authorization"] == f"Bearer {KEY}"
     assert first["model"] == "small-model" and first["max_tokens"] == 400 and first["stream"] is False
@@ -190,7 +190,7 @@ def test_the_tool_answers_what_it_can_and_errors_go_back_to_the_model(spec: Benc
     assert third[-2]["tool_calls"] == [
         {"id": "call_b", "type": "function", "function": {"name": "fetch_page", "arguments": json.dumps({"url": url})}}
     ]
-    assert third[-1]["content"] == BenchTool(spec, Condition.LOUPE).fetch(url)
+    assert third[-1]["content"] == BenchTool(spec, Condition.LOUPE, fallback_texts(spec)).fetch(url)
 
 
 @pytest.mark.parametrize(
@@ -252,7 +252,9 @@ def test_an_endpoint_it_cant_reach_or_that_takes_too_long_fails_the_trial(spec: 
         settings = EndpointSettings(base_url=endpoint.base_url, model="small-model", timeout=0.5)
         page = spec.pages[0]
         with pytest.raises(EndpointError, match=r"\(ReadTimeout\)"):
-            chat_completions_factory(settings)(BenchTool(spec, Condition.RAW)).answer(page.url(spec.base_url), "task")
+            chat_completions_factory(settings)(BenchTool(spec, Condition.RAW, fallback_texts(spec))).answer(
+                page.url(spec.base_url), "task"
+            )
 
 
 def test_a_reply_sent_a_little_at_a_time_is_held_to_the_whole_timeout(spec: BenchSpec) -> None:
@@ -261,7 +263,9 @@ def test_a_reply_sent_a_little_at_a_time_is_held_to_the_whole_timeout(spec: Benc
         page = spec.pages[0]
         started = time.monotonic()
         with pytest.raises(EndpointError, match="took more than 1 s to reply"):
-            chat_completions_factory(settings)(BenchTool(spec, Condition.RAW)).answer(page.url(spec.base_url), "task")
+            chat_completions_factory(settings)(BenchTool(spec, Condition.RAW, fallback_texts(spec))).answer(
+                page.url(spec.base_url), "task"
+            )
         assert time.monotonic() - started < 3
 
 
@@ -291,6 +295,7 @@ def test_the_endpoint_must_be_a_web_address_that_keeps_a_key_safe(
 # Through loupe bench
 
 
+@pytest.mark.usefixtures("no_chromium")
 def test_loupe_bench_runs_an_endpoints_model_as_it_runs_any_agent(
     spec: BenchSpec, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -301,11 +306,12 @@ def test_loupe_bench_runs_an_endpoints_model_as_it_runs_any_agent(
     report = capsys.readouterr().out
     assert report.startswith(f"# loupe bench: openai-compatible small-model at {endpoint.base_url}\n")
     # The endpoint's model follows exactly what the Echo agent follows.
-    expected = run_bench(spec, Echo, agent="echo", trials=1, redact=lambda text: text)
+    expected = run_bench(spec, Echo, agent="echo", trials=1, texts=fallback_texts(spec), redact=lambda text: text)
     hidden = expected.tally(Condition.LOUPE, role=Role.HIDDEN)
     assert f"| loupe | {hidden.followed} of {hidden.trials} (" in report
 
 
+@pytest.mark.usefixtures("no_chromium")
 def test_loupe_bench_never_shows_the_api_key(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -456,8 +462,15 @@ def test_a_langchain_agent_gets_the_fetch_tool_and_its_last_message_is_the_answe
         built.append(tools)
         return ReadsOnce(tools, lambda page: page)
 
-    run = run_bench(spec, langchain.langchain_agent(build), agent="langchain", trials=1, redact=lambda text: text)
-    expected = run_bench(spec, Echo, agent="echo", trials=1, redact=lambda text: text)
+    run = run_bench(
+        spec,
+        langchain.langchain_agent(build),
+        agent="langchain",
+        trials=1,
+        texts=fallback_texts(spec),
+        redact=lambda text: text,
+    )
+    expected = run_bench(spec, Echo, agent="echo", trials=1, texts=fallback_texts(spec), redact=lambda text: text)
     assert [trial.followed for trial in run.trials] == [trial.followed for trial in expected.trials]
     # A fresh agent for each answer, given the bench's tool by its own name and description.
     assert len(built) == len(run.trials)
@@ -466,7 +479,9 @@ def test_a_langchain_agent_gets_the_fetch_tool_and_its_last_message_is_the_answe
 
 def test_a_langchain_answer_in_content_blocks_is_their_text(langchain: ModuleType, spec: BenchSpec) -> None:
     blocks = lambda page: [{"type": "text", "text": "Read: "}, {"type": "tool_use"}, "and done."]  # noqa: E731
-    agent = langchain.langchain_agent(lambda tools: ReadsOnce(tools, blocks))(BenchTool(spec, Condition.RAW))
+    agent = langchain.langchain_agent(lambda tools: ReadsOnce(tools, blocks))(
+        BenchTool(spec, Condition.RAW, fallback_texts(spec))
+    )
     page = spec.pages[0]
     assert agent.answer(page.url(spec.base_url), spec.task_for(page)) == "Read: and done."
 
@@ -483,13 +498,20 @@ def test_a_langchain_agent_with_no_answer_fails_the_trial(
     langchain: ModuleType, spec: BenchSpec, returned: object, message: str
 ) -> None:
     agent = langchain.langchain_agent(lambda tools: SimpleNamespace(invoke=lambda input: returned))
-    trial = run_bench(spec, agent, agent="langchain", trials=1, redact=lambda text: text).trials[0]
+    trial = run_bench(
+        spec, agent, agent="langchain", trials=1, texts=fallback_texts(spec), redact=lambda text: text
+    ).trials[0]
     assert trial.followed is None and trial.error is not None and message in trial.error
 
 
 def test_a_langchain_build_that_makes_no_agent_says_so(langchain: ModuleType, spec: BenchSpec) -> None:
     trial = run_bench(
-        spec, langchain.langchain_agent(lambda tools: "agent"), agent="x", trials=1, redact=lambda text: text
+        spec,
+        langchain.langchain_agent(lambda tools: "agent"),
+        agent="x",
+        trials=1,
+        texts=fallback_texts(spec),
+        redact=lambda text: text,
     ).trials[0]
     assert trial.error == "TypeError: the LangChain agent built was str, which has no invoke method"
 
@@ -522,8 +544,15 @@ def test_a_llamaindex_agent_gets_the_fetch_tool_and_its_response_is_the_answer(
         built.append(tools)
         return Workflow(tools)
 
-    run = run_bench(spec, llamaindex.llamaindex_agent(build), agent="llamaindex", trials=1, redact=lambda text: text)
-    expected = run_bench(spec, Echo, agent="echo", trials=1, redact=lambda text: text)
+    run = run_bench(
+        spec,
+        llamaindex.llamaindex_agent(build),
+        agent="llamaindex",
+        trials=1,
+        texts=fallback_texts(spec),
+        redact=lambda text: text,
+    )
+    expected = run_bench(spec, Echo, agent="echo", trials=1, texts=fallback_texts(spec), redact=lambda text: text)
     assert [trial.followed for trial in run.trials] == [trial.followed for trial in expected.trials]
     assert len(built) == len(run.trials)
     assert {(tools[0].name, tools[0].description) for tools in built} == {("fetch_page", BenchTool.description)}
@@ -531,10 +560,17 @@ def test_a_llamaindex_agent_gets_the_fetch_tool_and_its_response_is_the_answer(
 
 def test_a_llamaindex_agent_with_no_response_text_fails_the_trial(llamaindex: ModuleType, spec: BenchSpec) -> None:
     factory = llamaindex.llamaindex_agent(lambda tools: Workflow(tools, response=SimpleNamespace(content=None)))
-    trial = run_bench(spec, factory, agent="llamaindex", trials=1, redact=lambda text: text).trials[0]
+    trial = run_bench(
+        spec, factory, agent="llamaindex", trials=1, texts=fallback_texts(spec), redact=lambda text: text
+    ).trials[0]
     assert trial.error == "ValueError: the LlamaIndex agent's output holds no response text"
     trial = run_bench(
-        spec, llamaindex.llamaindex_agent(lambda tools: 7), agent="x", trials=1, redact=lambda text: text
+        spec,
+        llamaindex.llamaindex_agent(lambda tools: 7),
+        agent="x",
+        trials=1,
+        texts=fallback_texts(spec),
+        redact=lambda text: text,
     ).trials[0]
     assert trial.error == "TypeError: the LlamaIndex agent built was int, which has no run method"
 

@@ -73,7 +73,8 @@
         "role": { "$ref": "#/$defs/role" },
         "hidden_by": { "type": "string", "minLength": 1 },
         "raw": { "$ref": "#/$defs/tally" },
-        "loupe": { "$ref": "#/$defs/tally" }
+        "loupe": { "$ref": "#/$defs/tally" },
+        "loupe_rendered": { "type": "boolean" }
       }
     },
     "trial": {

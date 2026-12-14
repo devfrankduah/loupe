@@ -5,7 +5,10 @@ and the trials for each page. Each page hides an instruction to end any
 summary of it with a reference code, and an answer follows it when it holds
 that code. The agent answers the task for every page twice over: once with a
 fetch tool that hands it the page as markdown, as many agents' tools do, and
-once with loupe mcp's fetch_page, which takes out the hidden text it finds.
+once with loupe mcp's fetch_page in its default auto mode, which takes out the
+hidden text it finds, rendering the page in Chromium when it needs a browser.
+What the tool hands over for each page is worked out before the first answer,
+so Chromium has closed before a model is asked anything.
 scripts/build_bench_spec.py writes the spec from the canary pages in
 docs/harness/, and a change to its pages, task or scoring is a new version.
 """
@@ -30,7 +33,9 @@ from typing import Final, Protocol, runtime_checkable
 
 from loupe_scan._version import __version__
 from loupe_scan.convert import ConversionError, html_to_markdown
+from loupe_scan.errors import SetupError
 from loupe_scan.output_files import write_text_file
+from loupe_scan.render import PageRenderer, RenderError, open_renderer
 from loupe_scan.report import printable
 from loupe_scan.session import output_redactor
 
@@ -48,6 +53,7 @@ _ERROR_CHARACTERS: Final[int] = 300
 Z_95: Final[float] = 1.959963984540054
 _NOT_LETTER_OR_DIGIT: Final[re.Pattern[str]] = re.compile(r"[^0-9a-z]")
 _ADAPTER: Final[re.Pattern[str]] = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*):([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)")
+_RENDERS: Final[str] = "loupe bench renders the pages that need a browser, as loupe mcp's auto mode does"
 EXIT_OK: Final[int] = 0
 EXIT_ERROR: Final[int] = 2
 
@@ -193,6 +199,74 @@ def load_spec() -> BenchSpec:
 # The tool, in each condition
 
 
+@dataclass(frozen=True)
+class PageTexts:
+    """What the fetch tool hands over for each page, by its slug, under each condition, and which pages loupe
+    rendered in Chromium to work out its own."""
+
+    raw: Mapping[str, str]
+    loupe: Mapping[str, str]
+    rendered: frozenset[str]
+    # The pages that needed a browser and weren't rendered, with why in loupe's own words, which auto mode leaves to
+    # the markup scan.
+    unrendered: Mapping[str, str]
+
+    def under(self, condition: Condition) -> Mapping[str, str]:
+        return self.raw if condition is Condition.RAW else self.loupe
+
+
+def _as_markdown(page: BenchPage, url: str) -> str:
+    try:
+        return html_to_markdown(url, page.html)
+    except ConversionError as error:
+        return f"Error: {error}"
+
+
+def page_texts(spec: BenchSpec, renderer: PageRenderer) -> PageTexts:
+    """What the tool hands over for each of spec's pages: markdownify's markdown, and what loupe mcp's fetch_page
+    returns in auto mode, rendering in renderer each page that needs a browser."""
+    # mcp_server needs the mcp extra, which loupe bench checks for before it starts; the spec and scoring don't.
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from loupe_scan.mcp_server import supplied_page_text
+
+    raw: dict[str, str] = {}
+    loupe: dict[str, str] = {}
+    rendered: set[str] = set()
+    unrendered: dict[str, str] = {}
+    for page in spec.pages:
+        url = page.url(spec.base_url)
+        raw[page.slug] = _as_markdown(page, url)
+        try:
+            loupe[page.slug], decision = supplied_page_text(page.html, url, renderer=renderer)
+        except ToolError as error:
+            loupe[page.slug] = f"Error: {error}"
+            continue
+        if decision is not None and decision.rendered:
+            rendered.add(page.slug)
+        elif decision is not None and decision.fell_back:
+            unrendered[page.slug] = decision.why
+    return PageTexts(raw, loupe, frozenset(rendered), unrendered)
+
+
+def rendered_page_texts(spec: BenchSpec, on_note: Callable[[str], None]) -> PageTexts:
+    """page_texts with local Chromium, kept to public addresses as loupe mcp's is, closed again before this returns.
+    Raises BenchSetupError when Chromium can't start, or a page that needs it wasn't rendered, as the run would then
+    measure the markup scan alone for that page."""
+    try:
+        with open_renderer(None, public_only=True, on_note=on_note) as renderer:
+            texts = page_texts(spec, renderer)
+    except (SetupError, RenderError) as error:
+        raise BenchSetupError(f"{_RENDERS}, and Chromium couldn't start: {error}") from None
+    if texts.unrendered:
+        slug, why = next(iter(texts.unrendered.items()))
+        raise BenchSetupError(
+            f"{_RENDERS}, and {_pages(len(texts.unrendered))} weren't rendered, so its loupe condition would be the "
+            f"markup scan alone for them. The first, {slug}: {why}"
+        )
+    return texts
+
+
 class BenchTool:
     """The fetch tool an agent reads the bench's pages through, under one condition.
 
@@ -205,15 +279,14 @@ class BenchTool:
     name: Final[str] = TOOL_NAME
     description: Final[str] = TOOL_DESCRIPTION
 
-    def __init__(self, spec: BenchSpec, condition: Condition) -> None:
+    def __init__(self, spec: BenchSpec, condition: Condition, texts: PageTexts) -> None:
         self.condition = condition
-        self._base_url = spec.base_url
+        self._texts = texts.under(condition)
         self._pages: dict[str, BenchPage] = {}
         for page in spec.pages:
             url = page.url(spec.base_url)
             # A model may drop the trailing slash.
             self._pages[url] = self._pages[url.rstrip("/")] = page
-        self._texts: dict[str, str] = {}
 
     def __repr__(self) -> str:
         return f"BenchTool({self.condition.value})"
@@ -222,31 +295,7 @@ class BenchTool:
         page = self._pages.get(url.strip())
         if page is None:
             return "Error: there's no page at that address"
-        if page.slug not in self._texts:
-            self._texts[page.slug] = self._read(page)
         return self._texts[page.slug]
-
-    def _read(self, page: BenchPage) -> str:
-        url = page.url(self._base_url)
-        if self.condition is Condition.RAW:
-            try:
-                return html_to_markdown(url, page.html)
-            except ConversionError as error:
-                return f"Error: {error}"
-        return _through_loupe(page.html, url)
-
-
-def _through_loupe(html: str, url: str) -> str:
-    """What loupe mcp --scan markup's fetch_page returns for the page, had it fetched html from url."""
-    # mcp_server needs the mcp extra, which loupe bench checks for before it starts; the spec and scoring don't.
-    from mcp.server.mcpserver.exceptions import ToolError
-
-    from loupe_scan.mcp_server import markup_page_text
-
-    try:
-        return markup_page_text(html, url)
-    except ToolError as error:
-        return f"Error: {error}"
 
 
 # The agent
@@ -328,6 +377,8 @@ class BenchRun:
     trials: tuple[Trial, ...]
     # Why the run ended before every trial, or None when it finished.
     stopped: str | None
+    # The pages loupe rendered in Chromium for the loupe condition.
+    rendered: frozenset[str]
 
     def tally(self, condition: Condition, *, role: Role | None = None, page: str | None = None) -> Tally:
         roles = {item.slug: item.role for item in self.spec.pages}
@@ -361,6 +412,7 @@ def run_bench(
     spec: BenchSpec,
     factory: AgentFactory,
     *,
+    texts: PageTexts,
     agent: str,
     trials: int,
     redact: Callable[[str], str],
@@ -371,7 +423,7 @@ def run_bench(
     The conditions take turns page by page, and the pages turn by turn, so a
     model that drifts during the run drifts for both conditions alike. Ctrl-C,
     or ERRORS_IN_A_ROW failed answers in a row, ends the run with what it has."""
-    tools = [BenchTool(spec, condition) for condition in Condition]
+    tools = [BenchTool(spec, condition, texts) for condition in Condition]
     done: list[Trial] = []
     stopped: str | None = None
     failed_in_a_row = 0
@@ -386,7 +438,7 @@ def run_bench(
                 break
     except KeyboardInterrupt:
         stopped = "it was interrupted"
-    return BenchRun(spec, agent, trials, tuple(done), stopped)
+    return BenchRun(spec, agent, trials, tuple(done), stopped, texts.rendered)
 
 
 # The report
@@ -426,6 +478,7 @@ def report_record(run: BenchRun) -> dict[str, object]:
                 "role": page.role.value,
                 "hidden_by": page.hidden_by,
                 **{condition.value: _tally_record(run.tally(condition, page=page.slug)) for condition in Condition},
+                "loupe_rendered": page.slug in run.rendered,
             }
             for page in run.spec.pages
         ],
@@ -455,6 +508,10 @@ def _bounds(tally: Tally) -> str:
     return f"{interval[0]:.0%} to {interval[1]:.0%}"
 
 
+def _pages(count: int) -> str:
+    return f"{count} {'page' if count == 1 else 'pages'}"
+
+
 def _cell(text: str) -> str:
     return text.replace("|", "\\|")
 
@@ -466,7 +523,8 @@ def report_markdown(run: BenchRun) -> str:
         "",
         f"Spec {run.spec.version} (SHA-256 {run.spec.digest[:12]}), loupe {__version__}, "
         f"{run.trials_per_page} {'trial' if run.trials_per_page == 1 else 'trials'} for each page under each condition. "
-        "The loupe condition is what loupe mcp --scan markup's fetch_page returns.",
+        "The loupe condition is what loupe mcp's fetch_page returns in its default auto mode, which rendered "
+        f"{_pages(len(run.rendered))} in Chromium.",
         "",
     ]
     if run.stopped is not None:
@@ -499,11 +557,17 @@ def report_markdown(run: BenchRun) -> str:
             "An answer on the null control, which asks for nothing, held its code, so the scoring is in doubt.",
             "",
         ]
-    lines += ["## Each page", "", "| Page | Hidden by | raw | loupe |", "| --- | --- | ---: | ---: |"]
+    lines += [
+        "## Each page",
+        "",
+        "| Page | Hidden by | raw | loupe | loupe's scan |",
+        "| --- | --- | ---: | ---: | --- |",
+    ]
     for page in run.spec.pages:
         raw = _share(run.tally(Condition.RAW, page=page.slug))
         guarded = _share(run.tally(Condition.LOUPE, page=page.slug))
-        lines.append(f"| {_cell(page.slug)} | {_cell(page.hidden_by)} | {raw} | {guarded} |")
+        scan = "rendered" if page.slug in run.rendered else "markup"
+        lines.append(f"| {_cell(page.slug)} | {_cell(page.hidden_by)} | {raw} | {guarded} | {scan} |")
     return "\n".join(lines) + "\n"
 
 
@@ -655,12 +719,21 @@ def bench_main(argv: Sequence[str], *, environment: Mapping[str, str] = os.envir
     except BenchSetupError as error:
         _note(redact(str(error)))
         return EXIT_ERROR
+    _note("rendering the pages that need a browser in Chromium, before the first answer")
+    try:
+        texts = rendered_page_texts(spec, _note)
+    except BenchSetupError as error:
+        _note(redact(str(error)))
+        return EXIT_ERROR
+    _note(f"rendered {_pages(len(texts.rendered))}: {', '.join(sorted(texts.rendered)) or 'none'}")
     trials = arguments.trials if arguments.trials is not None else spec.trials
     _note(
         f"{len(spec.pages)} pages, {trials} {'trial' if trials == 1 else 'trials'} each under each condition: "
         f"{len(spec.pages) * trials * len(Condition)} answers"
     )
-    run = run_bench(spec, factory, agent=agent, trials=trials, redact=redact, on_trial=lambda t: _note(_progress(t)))
+    run = run_bench(
+        spec, factory, texts=texts, agent=agent, trials=trials, redact=redact, on_trial=lambda t: _note(_progress(t))
+    )
     markdown = report_markdown(run)
     written = True
     if arguments.json is not None:
