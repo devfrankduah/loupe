@@ -93,7 +93,8 @@ def _build_parser(config: Config = Config(), *, recording: bool = False) -> argp
             "To add up the audit log loupe mcp --audit-log writes, or export it as CSV or JSON:\n"
             "  loupe log summary LOG\n"
             "  loupe log export LOG [--format json]\n"
-            "To measure how often an agent follows instructions hidden in loupe's canary pages (needs the mcp extra):\n"
+            "To measure how often an agent follows instructions hidden in loupe's canary pages (needs the mcp and "
+            "render extras, and Chromium):\n"
             "  loupe bench --agent MODULE:FACTORY\n"
             "See loupe report --help, loupe baseline --help, loupe mcp --help, loupe log --help and loupe bench --help."
         ),
@@ -416,7 +417,8 @@ def mcp_main(argv: Sequence[str]) -> int:
 
 
 def bench_command(argv: Sequence[str]) -> int:
-    """loupe bench, whose loupe condition is loupe mcp's fetch_page, from the mcp extra."""
+    """loupe bench, whose loupe condition is loupe mcp's fetch_page, from the mcp extra. It renders pages too, and says
+    so when Playwright or Chromium is missing."""
     if importlib.util.find_spec("mcp") is None:
         _note(
             f"loupe bench needs the MCP Python SDK, as its loupe condition is loupe mcp's fetch_page: {MCP_INSTALL_HINT}"
