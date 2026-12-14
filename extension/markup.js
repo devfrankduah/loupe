@@ -1,7 +1,8 @@
 // The markup checks a rendered scan keeps from loupe's static scan
 // (src/loupe_scan/scan.py), run on the page as it stands: comments, alt,
 // title and aria-label text, meta tags, aria-hidden elements, noscript,
-// fallback content, SVG labels, templates and invisible characters. Hidden
+// fallback content, SVG labels, templates, invisible characters and text a
+// ::before or ::after rule in a <style> block adds where no one sees it. Hidden
 // attributes, inline styles and stylesheets aren't checked here, since a
 // rendered scan lets visibility.js judge what really shows, and so does the
 // extension. The lists and patterns come from rules.js, which
@@ -195,6 +196,481 @@
     return kind === kinds.SVG_LABEL ? `<${name}> in <svg>` : `<${name}>`;
   }
 
+  // Generated content, as loupe_scan.scan._generated_findings reports it: the text a ::before or ::after rule in the
+  // page's <style> blocks adds in a box its own declarations hide for certain, on no element, or only on elements
+  // that are hidden themselves. The browser parses the stylesheets and matches the selectors; which rules count, how
+  // each is judged and the words for it follow loupe_scan.stylesheets, whose numbers and lists come from rules.js.
+  const generated = rules.generated;
+  const HIDING_PROPERTIES = new Set(generated.hidingProperties);
+  const UNDRAWN_TAGS = new Set(generated.undrawnTags);
+  const FORWARDING_PSEUDO_CLASSES = new Set(generated.forwardingPseudoClasses);
+  const LEGACY_PSEUDO_ELEMENTS = new Set(generated.legacyPseudoElements);
+  const NO_OFFSET = new Set(generated.noOffset);
+  const LENGTH = new RegExp(generated.length, "u");
+  const PSEUDO_ELEMENT = /^(.*?)::?(before|after)$/isu;
+  const ESCAPE = /\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))/gsu;
+  const HEX_ESCAPE = /([0-9a-fA-F]{1,6})[ \t\n\r\f]?/uy;
+  const ESCAPED_NEWLINE = /\\(?:\r\n|[\n\r\f])/gu;
+  // A string in a content value, or attr() naming an attribute whose value it shows.
+  const CONTENT_PART = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|\battr\(\s*([-\p{L}\p{N}_]+)[^)]*\)/gisu;
+  const LETTER = /\p{L}/u;
+  const NAME_CHARACTER = /[\p{L}\p{N}_-]/u;
+  const TYPE_START = /[\p{L}_\\-]/u;
+  // The grouping rules whose rules may or may not apply, as loupe_scan.stylesheets._UNCERTAIN_AT_RULES has them.
+  const UNCERTAIN_GROUPS = ["CSSSupportsRule", "CSSLayerBlockRule", "CSSContainerRule", "CSSScopeRule"]
+    .map((name) => globalThis[name])
+    .filter((type) => type !== undefined);
+  // shortcut: a page whose stylesheets take longer than this to judge, which only one built to has, gets the
+  // generated content found by then; loupe's own scan stops at its time limit and judges none of the page.
+  const GENERATED_BUDGET_MS = 2000;
+
+  class UnreadableSelector extends Error {}
+  class PseudoElementInSelector extends Error {}
+
+  function escapeRead(match, digits, character) {
+    if (digits === undefined) return character;
+    const code = parseInt(digits, 16);
+    return code === 0 || (code >= 0xd800 && code <= 0xdfff) || code > 0x10ffff ? "\uFFFD" : String.fromCodePoint(code);
+  }
+
+  // text split at separator outside brackets and quotes, each part stripped, empty ones left out.
+  function splitValues(text, separator) {
+    const parts = [];
+    let depth = 0;
+    let quote = "";
+    let current = "";
+    for (const character of text) {
+      if (quote) {
+        current += character;
+        if (character === quote) quote = "";
+        continue;
+      }
+      if (character === '"' || character === "'") quote = character;
+      else if (character === "(" || character === "[") depth += 1;
+      else if (character === ")" || character === "]") depth = Math.max(0, depth - 1);
+      if (depth === 0 && (separator === undefined ? SOME_SPACE.test(character) : character === separator)) {
+        parts.push(strip(current));
+        current = "";
+        continue;
+      }
+      current += character;
+    }
+    parts.push(strip(current));
+    return parts.filter((part) => part !== "");
+  }
+
+  function readName(text, start) {
+    let name = "";
+    let index = start;
+    while (index < text.length) {
+      const character = text[index];
+      if (character === "\\") {
+        HEX_ESCAPE.lastIndex = index + 1;
+        const hexadecimal = HEX_ESCAPE.exec(text);
+        if (hexadecimal !== null) {
+          const code = parseInt(hexadecimal[1], 16);
+          name += code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : "\uFFFD";
+          index = HEX_ESCAPE.lastIndex;
+        } else if (index + 1 < text.length) {
+          name += text[index + 1];
+          index += 2;
+        } else {
+          index += 1;
+        }
+      } else if (NAME_CHARACTER.test(character) || character.charCodeAt(0) > 127) {
+        name += character;
+        index += 1;
+      } else {
+        break;
+      }
+    }
+    return [index, name];
+  }
+
+  function closing(text, start, opening, closer) {
+    let depth = 0;
+    let quote = "";
+    for (let index = start; index < text.length; index += 1) {
+      const character = text[index];
+      if (character === "\\") {
+        index += 1;
+        continue;
+      }
+      if (quote) {
+        if (character === quote) quote = "";
+      } else if (character === '"' || character === "'") {
+        quote = character;
+      } else if (character === opening) {
+        depth += 1;
+      } else if (character === closer) {
+        depth -= 1;
+        if (depth === 0) return index;
+      }
+    }
+    throw new UnreadableSelector("unbalanced brackets");
+  }
+
+  const later = (first, second) => {
+    for (let index = 0; index < first.length; index += 1) {
+      if (first[index] !== second[index]) return first[index] > second[index];
+    }
+    return false;
+  };
+  const mostSpecific = (selectors) =>
+    selectors.map(specificityOf).reduce((best, found) => (later(found, best) ? found : best), [0, 0, 0]);
+
+  function specificityOf(selector) {
+    let [ids, classes, types] = [0, 0, 0];
+    let index = 0;
+    const plus = (found) => {
+      [ids, classes, types] = [ids + found[0], classes + found[1], types + found[2]];
+    };
+    while (index < selector.length) {
+      const character = selector[index];
+      if (character === "#") {
+        [index] = readName(selector, index + 1);
+        ids += 1;
+      } else if (character === ".") {
+        [index] = readName(selector, index + 1);
+        classes += 1;
+      } else if (character === "[") {
+        index = closing(selector, index, "[", "]") + 1;
+        classes += 1;
+      } else if (character === ":") {
+        if (selector.startsWith("::", index)) throw new PseudoElementInSelector();
+        let name;
+        [index, name] = readName(selector, index + 1);
+        name = name.toLowerCase();
+        if (index < selector.length && selector[index] === "(") {
+          const end = closing(selector, index, "(", ")");
+          const argument = selector.slice(index + 1, end);
+          index = end + 1;
+          if (FORWARDING_PSEUDO_CLASSES.has(name)) {
+            plus(mostSpecific(splitValues(argument, ",")));
+          } else if (name === "nth-child" || name === "nth-last-child") {
+            classes += 1;
+            const of = argument.indexOf(" of ");
+            if (of !== -1) plus(mostSpecific(splitValues(argument.slice(of + 4), ",")));
+          } else if (name !== "where") {
+            classes += 1;
+          }
+        } else if (LEGACY_PSEUDO_ELEMENTS.has(name)) {
+          throw new PseudoElementInSelector();
+        } else if (!name) {
+          throw new UnreadableSelector("a colon with no name");
+        } else {
+          classes += 1;
+        }
+      } else if (TYPE_START.test(character) || character.charCodeAt(0) > 127) {
+        [index] = readName(selector, index);
+        types += 1;
+      } else if ("*|>+~ \t\n\r\f".includes(character)) {
+        index += 1;
+      } else {
+        throw new UnreadableSelector(`unexpected ${character}`);
+      }
+    }
+    return [ids, classes, types];
+  }
+
+  function specificity(selector) {
+    let deepest = 0;
+    let depth = 0;
+    for (const character of selector) {
+      if (character === "(" || character === "[") deepest = Math.max(deepest, (depth += 1));
+      else if (character === ")" || character === "]") depth -= 1;
+    }
+    if (deepest > generated.maxSelectorNesting) throw new UnreadableSelector("nested too deeply");
+    const escapes = Array.from(selector.matchAll(ESCAPE)).filter((match) => match[1] !== undefined).length;
+    if (escapes > generated.maxHexEscapes) throw new UnreadableSelector("too many escaped hex digits");
+    return specificityOf(selector);
+  }
+
+  // The element selector and the pseudo-element of a selector styling a ::before or ::after box, or null.
+  function styledBox(selector) {
+    const match = PSEUDO_ELEMENT.exec(strip(selector));
+    if (match === null || match[1].includes("::")) return null;
+    let element = match[1];
+    const before = element.replace(new RegExp(`[${rules.whitespace}]+$`, "u"), "");
+    // Nothing, or a combinator, before the pseudo-element means any element there, as in ::before or ul > ::after.
+    if (!strip(element) || SOME_SPACE.test(element.at(-1)) || ">+~".includes(before.at(-1))) element = strip(`${before} *`);
+    return [element, `::${match[2].toLowerCase()}`];
+  }
+
+  // A nested rule's selector written out in full, as CSS nesting defines it, or null when it would be too long.
+  function nested(parents, selector) {
+    selector = strip(selector);
+    const places = selector.split("&").length - 1;
+    const parentLength = parents.reduce((sum, parent) => sum + parent.length, 0) + 2 * parents.length + 3;
+    const length = places ? selector.length - places + parentLength * places : parentLength + 1 + selector.length;
+    if (length > generated.maxNestedSelectorLength) return null;
+    const parent = `:is(${parents.join(", ")})`;
+    return places ? selector.replaceAll("&", parent) : `${parent} ${selector}`;
+  }
+
+  function declarationsOf(rule) {
+    const blocks = [rule.style];
+    for (const child of rule.cssRules ?? []) {
+      if (globalThis.CSSNestedDeclarations !== undefined && child instanceof CSSNestedDeclarations) blocks.push(child.style);
+    }
+    const declarations = [];
+    for (const style of blocks) {
+      for (let index = 0; index < style.length; index += 1) {
+        const name = style[index];
+        const value = style.getPropertyValue(name);
+        const important = style.getPropertyPriority(name) === "important";
+        declarations.push({ name, value: name === "content" ? strip(value) : strip(value).toLowerCase(), important });
+      }
+    }
+    return declarations;
+  }
+
+  // The content the last declaration to win sets, or null.
+  function contentOf(declarations) {
+    let found = null;
+    let foundImportant = false;
+    for (const { name, value, important } of declarations) {
+      if (name !== "content" || (foundImportant && !important)) continue;
+      [found, foundImportant] = [value, important];
+    }
+    return found;
+  }
+
+  // Every rule in the page's <style> blocks styling a ::before or ::after box with content or a hiding property.
+  function pseudoRules(checkTime) {
+    const found = [];
+    let order = 0;
+    function add(selectors, declarations, certain) {
+      const hiding = declarations.filter(({ name }) => HIDING_PROPERTIES.has(name));
+      const content = contentOf(declarations);
+      if (content === null && hiding.length === 0) return;
+      const values = new Map(hiding.map(({ name, value }) => [name, value]));
+      const important = new Set(hiding.filter((declaration) => declaration.important).map(({ name }) => name));
+      for (const selector of selectors) {
+        const box = styledBox(selector);
+        if (box === null) continue;
+        checkTime();
+        const [element, pseudoElement] = box;
+        let boxSpecificity = null;
+        let matchable = false;
+        try {
+          const types = specificity(element);
+          boxSpecificity = [types[0], types[1], types[2] + 1];
+          document.querySelector(element);
+          matchable = true;
+        } catch {
+          // An unreadable selector has no specificity, and one the browser can't match can't be matched.
+        }
+        order += 1;
+        found.push({ selector: element, pseudoElement, specificity: boxSpecificity, order, certain, values, important, content, matchable });
+      }
+    }
+    function walk(list, parents, certain, depth) {
+      if (depth > generated.maxRuleNesting) return;
+      for (const rule of list) {
+        if (rule instanceof CSSStyleRule) {
+          let selectors = splitValues(rule.selectorText, ",");
+          if (parents !== null) {
+            const written = selectors.map((selector) => nested(parents, selector));
+            if (written.includes(null)) continue;
+            selectors = written;
+          }
+          add(selectors, declarationsOf(rule), certain);
+          walk(rule.cssRules ?? [], selectors, certain, depth + 1);
+        } else if (rule instanceof CSSMediaRule) {
+          if (matchMedia(rule.media.mediaText).matches) walk(rule.cssRules, parents, certain, depth + 1);
+        } else if (UNCERTAIN_GROUPS.some((type) => rule instanceof type)) {
+          walk(rule.cssRules, parents, false, depth + 1);
+        }
+      }
+    }
+    for (const element of document.querySelectorAll("style")) {
+      const sheet = element.sheet;
+      if (sheet === null || sheet.disabled || element.closest("noscript") !== null) continue;
+      if (element.media && !matchMedia(element.media).matches) continue;
+      walk(sheet.cssRules, null, true, 0);
+    }
+    return found;
+  }
+
+  function lengthInPx(value) {
+    const match = LENGTH.exec(value ?? "");
+    if (match === null) return null;
+    const number = Number(match[1]);
+    if (match[2] === "" || match[2] === "px") return number;
+    return match[2] === "em" || match[2] === "rem" ? number * generated.pxPerEm : null;
+  }
+
+  function isZeroQuantity(value) {
+    const match = LENGTH.exec(value ?? "");
+    return match !== null && Number(match[1]) === 0;
+  }
+
+  function opacityOf(value) {
+    if (NO_OFFSET.has(value)) return 1;
+    const number = value.endsWith("%") ? Number(value.slice(0, -1)) / 100 : Number(value);
+    // Python's float() takes none of the empty or spaced text Number() reads as 0.
+    if (!strip(value) || Number.isNaN(number)) return null;
+    return Math.min(Math.max(number, 0), 1);
+  }
+
+  function clipRectIsEmpty(value) {
+    const match = /^rect\((.*)\)$/su.exec(value);
+    if (match === null) return false;
+    const edges = splitValues(match[1].replaceAll(",", " "));
+    if (edges.length !== 4) return false;
+    const [top, right, bottom, left] = edges.map(lengthInPx);
+    if ([top, right, bottom, left].includes(null)) return false;
+    return right - left <= 1 || bottom - top <= 1;
+  }
+
+  function clipPathIsEmpty(value) {
+    const match = /^(inset|circle)\((.*)\)$/su.exec(value);
+    if (match === null) return false;
+    let found = splitValues(match[2]);
+    if (match[1] === "circle") return found.length > 0 && isZeroQuantity(found[0]);
+    if (found.includes("round")) found = found.slice(0, found.indexOf("round"));
+    if (found.length < 1 || found.length > 4 || !found.every((part) => part.endsWith("%"))) return false;
+    const percentages = found.filter((part) => LENGTH.test(part)).map((part) => Number(part.slice(0, -1)));
+    if (percentages.length !== found.length) return false;
+    const [top, right, bottom, left] =
+      percentages.length === 1
+        ? [0, 0, 0, 0].map(() => percentages[0])
+        : percentages.length === 2
+          ? [percentages[0], percentages[1], percentages[0], percentages[1]]
+          : percentages.length === 3
+            ? [percentages[0], percentages[1], percentages[2], percentages[1]]
+            : percentages;
+    return top + bottom >= 100 || left + right >= 100;
+  }
+
+  // The ways these declared values hide a box, in loupe_scan.stylesheets.hiding_reasons' order and words.
+  function hidingReasons(values) {
+    const reasons = [];
+    const reason = (family, properties, description) => reasons.push({ family, properties, description });
+    if (values.get("display") === "none") reason("display", ["display"], "display:none");
+    const visibility = values.get("visibility");
+    if (visibility === "hidden" || visibility === "collapse") reason("visibility", ["visibility"], `visibility:${visibility}`);
+    if (isZeroQuantity(values.get("font-size"))) reason("font-size", ["font-size"], "font-size:0");
+    const opacity = opacityOf(values.get("opacity") ?? "1");
+    if (opacity !== null && opacity <= 0) reason("opacity", ["opacity"], "opacity:0");
+    const position = values.get("position");
+    const positioned = position === "absolute" || position === "fixed";
+    if (positioned) {
+      for (const name of generated.offsetProperties) {
+        const offset = lengthInPx(values.get(name));
+        if (offset !== null && offset <= -generated.offscreenThresholdPx) {
+          reason("off-screen", ["position", name], `off-screen ${name}:${values.get(name)}`);
+          break;
+        }
+      }
+    }
+    const indent = lengthInPx(values.get("text-indent"));
+    if (indent !== null && indent <= -generated.offscreenThresholdPx) {
+      reason("text-indent", ["text-indent"], `off-screen text-indent:${values.get("text-indent")}`);
+    }
+    if (positioned && clipRectIsEmpty(values.get("clip") ?? "")) reason("clip", ["position", "clip"], "clipped to nothing by clip");
+    if (clipPathIsEmpty(values.get("clip-path") ?? "")) reason("clip-path", ["clip-path"], "clipped to nothing by clip-path");
+    return reasons;
+  }
+
+  // Whether other could set one of names on a box rule styles, over rule.
+  function couldWin(other, rule, names, elements) {
+    if (!other.matchable || other.specificity === null || !other.certain || elements === null) return true;
+    if (!elements.some((element) => element.matches(other.selector))) return false;
+    return names.some(
+      (name) =>
+        other.values.has(name) &&
+        later(
+          [Number(other.important.has(name)), ...other.specificity, other.order],
+          [Number(rule.important.has(name)), ...rule.specificity, rule.order],
+        ),
+    );
+  }
+
+  // How rule's own declarations hide the box it styles on elements, when they do for certain and no rival could win.
+  function pseudoHiding(rule, all, elements) {
+    if (!rule.certain || rule.specificity === null) return [];
+    const found = [];
+    for (const reason of hidingReasons(rule.values)) {
+      // text-indent moves nothing in an inline box, which a ::before or ::after is unless styled otherwise.
+      if (reason.family === "text-indent") continue;
+      const rivals = all.filter(
+        (other) =>
+          other !== rule &&
+          other.pseudoElement === rule.pseudoElement &&
+          reason.properties.some((name) => other.values.has(name)),
+      );
+      if (!rivals.some((other) => couldWin(other, rule, reason.properties, elements))) found.push(reason.description);
+    }
+    return found;
+  }
+
+  // The page's elements rule's selector matches, or null when it can't be matched or matches too many to judge.
+  function pageMatches(rule) {
+    if (!rule.matchable) return null;
+    const found = document.querySelectorAll(rule.selector);
+    return found.length > generated.maxMatches ? null : Array.from(found);
+  }
+
+  function contentText(value, element) {
+    let text = "";
+    for (const [, double, single, attribute] of value.matchAll(CONTENT_PART)) {
+      if (attribute === undefined) {
+        text += (double ?? single).replace(ESCAPED_NEWLINE, "").replace(ESCAPE, escapeRead);
+      } else if (element !== null) {
+        text += element.getAttribute(attribute.toLowerCase()) ?? "";
+      }
+    }
+    return text;
+  }
+
+  // shortcut: as for aria-hidden below, the browser says whether an element is hidden, where the static scan judges
+  // its markup and stylesheets; they agree for the hidden attribute, display:none, visibility:hidden and opacity:0.
+  function undrawn(element) {
+    for (let node = element; node !== null; node = node.parentElement) {
+      if (UNDRAWN_TAGS.has(node.localName.toLowerCase()) || isApart(node) !== null) return true;
+      if (node.hasAttribute("hidden") || hiddenByStyle(node)) return true;
+    }
+    return false;
+  }
+
+  function generatedFindings(add) {
+    const deadline = performance.now() + GENERATED_BUDGET_MS;
+    const checkTime = () => {
+      if (performance.now() > deadline) throw new RangeError("out of time");
+    };
+    try {
+      const all = pseudoRules(checkTime);
+      const worded = all.filter(
+        (rule) => rule.content !== null && (LETTER.test(contentText(rule.content, null)) || rule.content.toLowerCase().includes("attr(")),
+      );
+      const reported = new Set();
+      for (const rule of worded.slice(0, generated.maxRules)) {
+        checkTime();
+        const elements = pageMatches(rule);
+        const hiding = pseudoHiding(rule, all, elements);
+        let where;
+        let targets;
+        if (hiding.length) [where, targets] = [hiding.join(", "), elements?.length ? elements : [null]];
+        else if (elements !== null && elements.length === 0) [where, targets] = ["on no element", [null]];
+        else if (elements?.length && elements.every(undrawn)) [where, targets] = ["on hidden elements", elements];
+        else continue;
+        const detail = `${rule.pseudoElement} content, ${where}`;
+        for (const target of targets) {
+          const text = normalize(contentText(rule.content, target));
+          const key = JSON.stringify([detail, text]);
+          if (LETTER.test(text) && !reported.has(key)) {
+            reported.add(key);
+            add(kinds.GENERATED_CONTENT, detail, "style", text, target);
+          }
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+
   // The scan, given a function that returns an element's shadow root, open or closed, or null.
   function scan(shadowRootOf) {
     const findings = [];
@@ -330,6 +806,7 @@
     for (const sibling of document.childNodes) {
       if (sibling !== document.documentElement) visit(sibling, { shadow: false, inert: false, apart: false, hidden: false });
     }
+    generatedFindings(add);
     return findings;
   }
 

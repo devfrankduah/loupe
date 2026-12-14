@@ -32,7 +32,7 @@ from typing import Final, Literal
 ROOT: Final[Path] = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from loupe_scan import html_report, invisible, phrases, report  # noqa: E402
+from loupe_scan import html_report, invisible, phrases, report, stylesheets  # noqa: E402
 from loupe_scan._version import __version__  # noqa: E402
 from loupe_scan.render import SUPERSEDED_BY_RENDERING, RenderSettings  # noqa: E402
 from loupe_scan.sarif import INFORMATION_URI, KIND_DESCRIPTIONS  # noqa: E402
@@ -173,6 +173,24 @@ def rules() -> dict[str, object]:
         "inShadowRoot": scan.IN_SHADOW_ROOT,
         "perRequestPlaceholder": scan.PER_REQUEST_PLACEHOLDER,
         "perRequestMetaName": javascript_pattern(scan._PER_REQUEST_META_NAME.pattern),
+        # What loupe_scan.scan's generated-content check judges a ::before or ::after rule by, and its limits.
+        "generated": {
+            "hidingProperties": sorted(stylesheets.HIDING_PROPERTIES),
+            "offsetProperties": list(stylesheets._OFFSET_PROPERTIES),
+            "offscreenThresholdPx": stylesheets.OFFSCREEN_THRESHOLD_PX,
+            "pxPerEm": stylesheets.PX_PER_EM,
+            "length": javascript_pattern(stylesheets._LENGTH_PATTERN.pattern),
+            "noOffset": sorted(stylesheets._NO_OFFSET),
+            "forwardingPseudoClasses": sorted(stylesheets._FORWARDING_PSEUDO_CLASSES),
+            "legacyPseudoElements": sorted(stylesheets._LEGACY_PSEUDO_ELEMENTS),
+            "maxSelectorNesting": stylesheets._MAX_SELECTOR_NESTING,
+            "maxHexEscapes": stylesheets._MAX_HEX_ESCAPES,
+            "maxRuleNesting": stylesheets._MAX_RULE_NESTING,
+            "maxNestedSelectorLength": stylesheets._MAX_NESTED_SELECTOR_LENGTH,
+            "maxMatches": scan._MAX_GENERATED_MATCHES,
+            "maxRules": scan._MAX_GENERATED_RULES,
+            "undrawnTags": sorted(scan._UNDRAWN_TAGS),
+        },
         "invisible": {
             "tagCharacters": invisible.TAG_CHARACTERS,
             "zeroWidth": invisible.ZERO_WIDTH,
