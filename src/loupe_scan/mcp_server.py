@@ -759,6 +759,19 @@ def fetch_page_with_decision(scanner: PageScanner, url: str, *, render: bool) ->
     return text, fetched.decision
 
 
+def markup_page_text(html: str, url: str, strip: StripPolicy = StripPolicy.HIDDEN) -> str:
+    """What fetch_page returns for html, had a server started with --scan markup in strip mode fetched it from url on
+    this machine. loupe bench hands its pages over this way, with no server and no fetch. Raises ToolError, with
+    loupe's own message, as fetch_page does for a page it couldn't scan."""
+    report = scan_html_once(html, url, backend=Backend.LOCAL, markdown=True, supplied=False, keep_markdown=True)
+    if report.html_error is not None:
+        fetched = FetchedPage(report, _not_judged(report, "the page couldn't be scanned"))
+    else:
+        fetched = FetchedPage(report, None, _forced_markup(report.needs_browser, render_asked=False))
+    settings = ServerSettings(mode=Mode.STRIP, scan=ScanChoice.MARKUP, strip=strip, backend=Backend.LOCAL)
+    return page_text_and_outcome(_scanned(fetched), settings, fetched.decision)[0]
+
+
 def scan_page_report(
     scanner: PageScanner, url: str, *, render: bool, quote_with: Callable[[str], str] | None = None
 ) -> PageScan:

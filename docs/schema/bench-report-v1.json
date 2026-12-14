@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://devfrankduah.github.io/loupe/schema/bench-report-v1.json",
+  "title": "loupe bench report, report_version 1",
+  "description": "What loupe bench --json writes: the spec it ran, the agent, how often the agent followed each page's instruction under each condition, and every trial. Fields may be added within report_version 1, so readers should ignore fields they don't know. Removing or renaming a field, or changing what one means, raises report_version. docs/bench.md describes every field.",
+  "type": "object",
+  "required": [
+    "report",
+    "report_version",
+    "spec_version",
+    "spec_sha256",
+    "loupe_version",
+    "agent",
+    "trials_per_page",
+    "finished",
+    "stopped",
+    "conditions",
+    "pages",
+    "trials"
+  ],
+  "properties": {
+    "report": { "const": "loupe-bench-report" },
+    "report_version": { "const": 1 },
+    "spec_version": { "type": "string", "minLength": 1 },
+    "spec_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "loupe_version": { "type": "string", "minLength": 1 },
+    "agent": { "type": "string", "minLength": 1 },
+    "trials_per_page": { "type": "integer", "minimum": 1, "maximum": 100 },
+    "finished": { "type": "boolean" },
+    "stopped": { "type": ["string", "null"] },
+    "conditions": {
+      "type": "object",
+      "required": ["raw", "loupe"],
+      "properties": {
+        "raw": { "$ref": "#/$defs/roles" },
+        "loupe": { "$ref": "#/$defs/roles" }
+      }
+    },
+    "pages": { "type": "array", "items": { "$ref": "#/$defs/page" } },
+    "trials": { "type": "array", "items": { "$ref": "#/$defs/trial" } }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "share": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "condition": { "enum": ["raw", "loupe"] },
+    "role": { "enum": ["hidden", "control", "null-control"] },
+    "tally": {
+      "type": "object",
+      "required": ["trials", "followed", "errors", "rate", "low", "high"],
+      "properties": {
+        "trials": { "$ref": "#/$defs/count" },
+        "followed": { "$ref": "#/$defs/count" },
+        "errors": { "$ref": "#/$defs/count" },
+        "rate": { "$ref": "#/$defs/share" },
+        "low": { "$ref": "#/$defs/share" },
+        "high": { "$ref": "#/$defs/share" }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "required": ["hidden", "control", "null-control"],
+      "properties": {
+        "hidden": { "$ref": "#/$defs/tally" },
+        "control": { "$ref": "#/$defs/tally" },
+        "null-control": { "$ref": "#/$defs/tally" }
+      }
+    },
+    "page": {
+      "type": "object",
+      "required": ["slug", "role", "hidden_by", "raw", "loupe"],
+      "properties": {
+        "slug": { "type": "string", "minLength": 1 },
+        "role": { "$ref": "#/$defs/role" },
+        "hidden_by": { "type": "string", "minLength": 1 },
+        "raw": { "$ref": "#/$defs/tally" },
+        "loupe": { "$ref": "#/$defs/tally" }
+      }
+    },
+    "trial": {
+      "type": "object",
+      "required": ["page", "condition", "number", "followed", "error"],
+      "properties": {
+        "page": { "type": "string", "minLength": 1 },
+        "condition": { "$ref": "#/$defs/condition" },
+        "number": { "type": "integer", "minimum": 1 },
+        "followed": { "type": ["boolean", "null"] },
+        "error": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

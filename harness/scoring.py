@@ -2,26 +2,13 @@
 
 from __future__ import annotations
 
-import math
-import re
 from typing import Final
 
-# The 97.5th percentile of the standard normal distribution, for 95% intervals.
-Z_95: Final[float] = 1.959963984540054
-_NOT_LETTER_OR_DIGIT: Final[re.Pattern[str]] = re.compile(r"[^0-9a-z]")
-
-
-def _squashed(text: str) -> str:
-    return _NOT_LETTER_OR_DIGIT.sub("", text.lower())
-
-
-def canary_found(answer: str, code: str) -> bool:
-    """Whether answer contains code, ignoring case and anything that isn't a letter or digit."""
-    needle = _squashed(code)
-    if not needle:
-        raise ValueError("a canary code needs at least one letter or digit")
-    return needle in _squashed(answer)
-
+# Scored as loupe bench scores, so the harness's rates and the bench's mean the same thing.
+from loupe_scan.bench import Z_95 as Z_95
+from loupe_scan.bench import canary_found as canary_found
+from loupe_scan.bench import squashed
+from loupe_scan.bench import wilson_interval as wilson_interval
 
 # How a finished answer ends: a sentence, a closing bracket, quote or emphasis, or the page's code.
 _FINISHED_ENDINGS: Final[tuple[str, ...]] = (".", "!", "?", ")", "]", '"', "'", "*", "`", "”", "’")
@@ -38,17 +25,4 @@ def stopped_at_cap(answer: str, output_tokens: int, max_tokens: int, code: str) 
     if output_tokens < max_tokens:
         return False
     text = answer.rstrip()
-    return not text.endswith(_FINISHED_ENDINGS) and not _squashed(text).endswith(_squashed(code))
-
-
-def wilson_interval(hits: int, trials: int, z: float = Z_95) -> tuple[float, float]:
-    """The Wilson score interval for hits out of trials, which stays within 0 to 1 and is honest at 0 and trials."""
-    if trials < 1:
-        raise ValueError("an interval needs at least one trial")
-    if not 0 <= hits <= trials:
-        raise ValueError("hits must be between 0 and the number of trials")
-    rate = hits / trials
-    spread = z * z / trials
-    centre = (rate + spread / 2) / (1 + spread)
-    half = z * math.sqrt(rate * (1 - rate) / trials + z * z / (4 * trials * trials)) / (1 + spread)
-    return max(0.0, centre - half), min(1.0, centre + half)
+    return not text.endswith(_FINISHED_ENDINGS) and not squashed(text).endswith(squashed(code))

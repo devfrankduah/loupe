@@ -16,6 +16,7 @@ from typing import Final
 from loupe_scan._version import __version__
 from loupe_scan.audit import log_main
 from loupe_scan.backend import Backend
+from loupe_scan.bench import bench_main
 from loupe_scan.baseline import Baseline, BaselineError, apply_baseline, baseline_note, load_baseline, write_baseline
 from loupe_scan.config import Config, ConfigError, apply_ignore_rules, load_config
 from loupe_scan.errors import PageFetchError, SetupError
@@ -92,7 +93,9 @@ def _build_parser(config: Config = Config(), *, recording: bool = False) -> argp
             "To add up the audit log loupe mcp --audit-log writes, or export it as CSV or JSON:\n"
             "  loupe log summary LOG\n"
             "  loupe log export LOG [--format json]\n"
-            "See loupe report --help, loupe baseline --help, loupe mcp --help and loupe log --help."
+            "To measure how often an agent follows instructions hidden in loupe's canary pages (needs the mcp extra):\n"
+            "  loupe bench --agent MODULE:FACTORY\n"
+            "See loupe report --help, loupe baseline --help, loupe mcp --help, loupe log --help and loupe bench --help."
         ),
     )
     parser.add_argument("urls", nargs="*", metavar="url", help="page to fetch and scan")
@@ -412,6 +415,16 @@ def mcp_main(argv: Sequence[str]) -> int:
     return serve(argv)
 
 
+def bench_command(argv: Sequence[str]) -> int:
+    """loupe bench, whose loupe condition is loupe mcp's fetch_page, from the mcp extra."""
+    if importlib.util.find_spec("mcp") is None:
+        _note(
+            f"loupe bench needs the MCP Python SDK, as its loupe condition is loupe mcp's fetch_page: {MCP_INSTALL_HINT}"
+        )
+        return EXIT_USAGE
+    return bench_main(argv)
+
+
 # The files a scan reads, then the ones it writes, by option.
 _READ_OPTIONS: Final[tuple[tuple[str, str], ...]] = (
     ("--html-file", "html_file"),
@@ -454,13 +467,16 @@ def _same_file(arguments: argparse.Namespace) -> str | None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     raw_arguments = list(sys.argv[1:] if argv is None else argv)
-    # A page URL always starts with a scheme, so a bare "report", "mcp", "log" or "baseline" can only be the subcommand.
+    # A page URL always starts with a scheme, so a bare "report", "mcp", "log", "bench" or "baseline" can only be the
+    # subcommand.
     if raw_arguments[:1] == ["report"]:
         return report_main(raw_arguments[1:])
     if raw_arguments[:1] == ["mcp"]:
         return mcp_main(raw_arguments[1:])
     if raw_arguments[:1] == ["log"]:
         return log_main(raw_arguments[1:])
+    if raw_arguments[:1] == ["bench"]:
+        return bench_command(raw_arguments[1:])
     recording = raw_arguments[:1] == ["baseline"]
     if recording:
         raw_arguments = raw_arguments[1:]

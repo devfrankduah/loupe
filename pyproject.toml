@@ -75,8 +75,8 @@ version = { attr = "loupe_scan._version.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-# py.typed tells type checkers the package ships its own types (PEP 561).
-loupe_scan = ["visibility.js", "py.typed"]
+# py.typed tells type checkers the package ships its own types (PEP 561). bench_spec.json is loupe bench's spec.
+loupe_scan = ["visibility.js", "py.typed", "bench_spec.json"]
 
 [tool.ruff]
 line-length = 120
