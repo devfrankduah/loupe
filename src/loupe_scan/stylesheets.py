@@ -44,6 +44,7 @@ import re
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Final, Protocol
 from urllib.parse import urljoin, urlsplit
 
@@ -1853,6 +1854,11 @@ class StyleCascade:
             self._buckets.setdefault(index_key(rule.selector), []).append(rule)
         self._resolved: dict[int, _Resolved] = {}
         self._depths: dict[int, int] = {}
+        # What each element inherits from its ancestors, worked out once for each element, so that a page nested deep
+        # is climbed once rather than once for every element in it.
+        self._inherited_colours: dict[int, tuple[str, bool] | None | _Unsettled] = {}
+        self._behind: dict[int, _Behind] = {}
+        self._opacities: dict[int, float | None] = {}
 
     def _matching(self, element: Tag) -> Iterable[tuple[_Rule, bool]]:
         """Each rule that matches element or might, and whether it certainly applies."""
@@ -1933,51 +1939,92 @@ class StyleCascade:
         # A value with a var() it can't read could be anything.
         return UNSETTLED if value is None else (value, winner[2])
 
+    def _inherited_colour(self, element: Tag) -> tuple[str, bool] | None | _Unsettled:
+        """The color element's text inherits: the settled value of the nearest of element and its ancestors that sets
+        one, UNSETTLED when the nearest might be set otherwise, or None when none sets it."""
+        climbed: list[Tag] = []
+        found: tuple[str, bool] | None | _Unsettled = None
+        node: Tag | None = element
+        while node is not None and node.name != "[document]":
+            if id(node) in self._inherited_colours:
+                found = self._inherited_colours[id(node)]
+                break
+            climbed.append(node)
+            settled = self._settled(node, "color")
+            if settled is not None:
+                found = settled
+                break
+            node = node.parent
+        for each in climbed:
+            self._inherited_colours[id(each)] = found
+        return found
+
     def _text_colour(self, element: Tag) -> tuple[Colour, bool] | None:
         """The colour element's text is drawn in, set on it or inherited, or None when it can't be told."""
-        for node in (element, *element.parents):
-            if not isinstance(node, Tag) or node.name == "[document]":
+        settled = self._inherited_colour(element)
+        if not isinstance(settled, tuple):
+            return None
+        colour = parse_colour(settled[0])
+        return None if colour is None else (colour, settled[1])
+
+    def _own_background(self, element: Tag) -> tuple[list[Colour], bool] | _Unjudged:
+        """The layers element's own background paints, picture first, and whether a stylesheet set any, or why they
+        can't be told."""
+        image = self._settled(element, "background-image")
+        colour = self._settled(element, "background-color")
+        if image is UNSETTLED or colour is UNSETTLED:
+            return _Unjudged.UNSETTLED
+        layers: list[Colour] = []
+        from_stylesheet = False
+        if isinstance(image, tuple) and image[0] != "none":
+            painted = single_colour_gradient(image[0])
+            if painted is None:
+                return _Unjudged.PICTURE
+            layers.append(painted)
+            from_stylesheet = image[1]
+        if isinstance(colour, tuple):
+            parsed = parse_colour(colour[0])
+            if parsed is None:
+                return _Unjudged.UNREADABLE
+            if parsed[3] > 0:
+                layers.append(parsed)
+                from_stylesheet = from_stylesheet or colour[1]
+        return layers, from_stylesheet
+
+    def _behind_text(self, element: Tag) -> _Behind:
+        """What's behind element's text: its own and its ancestors' backgrounds, up to the first whose top layer is
+        opaque, blended over white from the highest down, as a browser paints them."""
+        climbed: list[tuple[Tag, list[Colour], bool]] = []
+        base = _NOTHING_BEHIND
+        node: Tag | None = element
+        while node is not None and node.name != "[document]":
+            if id(node) in self._behind:
+                base = self._behind[id(node)]
                 break
-            settled = self._settled(node, "color")
-            if settled is UNSETTLED:
-                return None
-            if isinstance(settled, tuple):
-                colour = parse_colour(settled[0])
-                return None if colour is None else (colour, settled[1])
-        return None
+            own = self._own_background(node)
+            if isinstance(own, _Unjudged):
+                base = _Behind(_WHITE, False, False, own)
+                self._behind[id(node)] = base
+                break
+            climbed.append((node, *own))
+            if own[0] and own[0][-1][3] >= 1:
+                break
+            node = node.parent
+        for each, layers, from_stylesheet in reversed(climbed):
+            if base.unjudged is None:
+                colour = base.colour
+                for layer in reversed(layers):
+                    colour = _blend(layer, colour)
+                base = _Behind(colour, base.from_stylesheet or from_stylesheet, base.layered or bool(layers), None)
+            self._behind[id(each)] = base
+        return base
 
     def _background(self, element: Tag) -> tuple[Colour, bool] | None:
         """The colour behind element's text, from its own and its ancestors' backgrounds, or None when it can't be told."""
-        layers: list[Colour] = []
-        from_stylesheet = False
-        for node in (element, *element.parents):
-            if not isinstance(node, Tag) or node.name == "[document]":
-                break
-            image = self._settled(node, "background-image")
-            colour = self._settled(node, "background-color")
-            if image is UNSETTLED or colour is UNSETTLED:
-                return None
-            if isinstance(image, tuple) and image[0] != "none":
-                painted = single_colour_gradient(image[0])
-                if painted is None:
-                    return None
-                layers.append(painted)
-                from_stylesheet = from_stylesheet or image[1]
-            if isinstance(colour, tuple):
-                parsed = parse_colour(colour[0])
-                if parsed is None:
-                    return None
-                if parsed[3] > 0:
-                    layers.append(parsed)
-                    from_stylesheet = from_stylesheet or colour[1]
-            if layers and layers[-1][3] >= 1:
-                break
-        if not layers:
+        behind = self._behind_text(element)
+        if behind.unjudged is not None or not behind.layered:
             return None
-        background = _WHITE
-        for layer in reversed(layers):
-            background = _blend(layer, background)
-        return background, from_stylesheet
+        return behind.colour, behind.from_stylesheet
 
     def _colour_hiding(self, element: Tag) -> StyleHiding | None:
         """CONTRAST_REASON when both colours are declared and too close to see apart, as the module docstring says."""
@@ -2016,68 +2063,63 @@ class StyleCascade:
             found.add(Signal.COLOURS)
         return found
 
+    def _lowest_opacity(self, element: Tag) -> float | None:
+        """The lowest opacity any rule that might apply gives element, 1 when none does, or None when one can't be
+        read."""
+        resolved = self._resolve(element)
+        winner = resolved.winners.get("opacity")
+        candidates = ([winner[1]] if winner is not None else []) + [
+            value for _, value in resolved.alternatives.get("opacity", ())
+        ]
+        lowest = 1.0
+        for value in candidates:
+            number = _opacity(value)
+            if number is None:
+                return None
+            lowest = min(lowest, number)
+        return lowest
+
     def _faded(self, element: Tag) -> bool:
         """True when the opacities of element and its ancestors multiply to under 0.25, or one can't be read."""
-        opacity = 1.0
-        for node in (element, *element.parents):
-            if not isinstance(node, Tag) or node.name == "[document]":
+        climbed: list[tuple[Tag, float]] = []
+        product: float | None = 1.0
+        node: Tag | None = element
+        while node is not None and node.name != "[document]":
+            if id(node) in self._opacities:
+                product = self._opacities[id(node)]
                 break
-            resolved = self._resolve(node)
-            winner = resolved.winners.get("opacity")
-            candidates = ([winner[1]] if winner is not None else []) + [
-                value for _, value in resolved.alternatives.get("opacity", ())
-            ]
-            lowest = 1.0
-            for value in candidates:
-                number = _opacity(value)
-                if number is None:
-                    return True
-                lowest = min(lowest, number)
-            opacity *= lowest
-        return opacity < _FADED_BELOW
+            lowest = self._lowest_opacity(node)
+            if lowest is None:
+                product = None
+                self._opacities[id(node)] = None
+                break
+            climbed.append((node, lowest))
+            node = node.parent
+        for each, lowest in reversed(climbed):
+            if product is not None:
+                product *= lowest
+            self._opacities[id(each)] = product
+        return product is None or product < _FADED_BELOW
 
     def _colours_unjudged(self, element: Tag) -> bool:
         """True when element's text colour or what's behind it is set in a way the colour check can't read, or when
         only one of them is declared and, against the browser's default for the other, they'd be too close to see."""
         text: Colour | None = None
-        for node in (element, *element.parents):
-            if not isinstance(node, Tag) or node.name == "[document]":
-                break
-            settled = self._settled(node, "color")
-            if settled is UNSETTLED:
+        settled = self._inherited_colour(element)
+        if settled is UNSETTLED:
+            return True
+        if isinstance(settled, tuple):
+            text = parse_colour(settled[0])
+            if text is None:
                 return True
-            if isinstance(settled, tuple):
-                text = parse_colour(settled[0])
-                if text is None:
-                    return True
-                break
-        layers: list[Colour] = []
-        for node in (element, *element.parents):
-            if not isinstance(node, Tag) or node.name == "[document]":
-                break
-            image = self._settled(node, "background-image")
-            colour = self._settled(node, "background-color")
-            if image is UNSETTLED or colour is UNSETTLED:
-                return True
-            if isinstance(image, tuple) and image[0] != "none":
-                painted = single_colour_gradient(image[0])
-                # Text on a picture or a gradient of several colours isn't judged in a browser either.
-                if painted is None:
-                    return False
-                layers.append(painted)
-            if isinstance(colour, tuple):
-                parsed = parse_colour(colour[0])
-                if parsed is None:
-                    return True
-                if parsed[3] > 0:
-                    layers.append(parsed)
-            if layers and layers[-1][3] >= 1:
-                break
+        behind = self._behind_text(element)
+        # Text on a picture or a gradient of several colours isn't judged in a browser either.
+        if behind.unjudged is _Unjudged.PICTURE:
+            return False
+        if behind.unjudged is not None:
+            return True
         # With both declared, the colour check judged this itself, and text it found hidden isn't asked about.
-        behind = _WHITE
-        for layer in reversed(layers):
-            behind = _blend(layer, behind)
-        return contrast_ratio(_BLACK if text is None else text, behind) < MIN_CONTRAST
+        return contrast_ratio(_BLACK if text is None else text, behind.colour) < MIN_CONTRAST
 
 
 class _Unsettled:
@@ -2086,6 +2128,31 @@ class _Unsettled:
 
 
 UNSETTLED: Final[_Unsettled] = _Unsettled()
+
+
+class _Unjudged(Enum):
+    """Why the colour behind an element's text can't be told."""
+
+    # A rule that might apply could set a background otherwise.
+    UNSETTLED = "unsettled"
+    # A picture or a gradient of several colours.
+    PICTURE = "picture"
+    # A background colour loupe can't read.
+    UNREADABLE = "unreadable"
+
+
+@dataclass(frozen=True)
+class _Behind:
+    """What's behind an element's text: the blend of its backgrounds over white, whether a stylesheet set any of
+    them, and whether any is set at all, or why it can't be told."""
+
+    colour: Colour
+    from_stylesheet: bool
+    layered: bool
+    unjudged: _Unjudged | None
+
+
+_NOTHING_BEHIND: Final[_Behind] = _Behind(_WHITE, False, False, None)
 
 
 @dataclass

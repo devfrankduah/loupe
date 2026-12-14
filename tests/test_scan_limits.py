@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib
 import json
+import math
+import time
 import tracemalloc
 from pathlib import Path
 from types import SimpleNamespace
@@ -102,6 +104,27 @@ def test_ten_megabytes_of_tags_stop_at_the_element_limit_in_a_fraction_of_the_me
     finally:
         tracemalloc.stop()
     assert peak < 500_000_000, peak
+
+
+def _fastest_scan(html: str) -> float:
+    fastest = math.inf
+    for _ in range(5):
+        start = time.perf_counter()
+        scan_markup(html)
+        fastest = min(fastest, time.perf_counter() - start)
+    return fastest
+
+
+def test_how_deep_a_pages_elements_sit_barely_changes_how_long_judging_them_takes() -> None:
+    # Each element's checks climbed all of its ancestors, and each node climbed to the titled link around it, so
+    # 5,000 spans 500 deep took 20 times as long as 5,000 at the top, and 70,000 of them, 1.7 MB, ran out the scan's 30
+    # seconds. What each element inherits is now worked out once for it. Timed against the same spans at the top, so a
+    # slower machine slows both; undoing any one of the five changes takes it past two and a half times.
+    def spans_inside(depth: int) -> str:
+        spans = "".join(f"<span>word {number}</span> " for number in range(5_000))
+        return f'<a href="/" title="Bread">{"<div>" * depth}{spans}{"</div>" * depth}</a>'
+
+    assert _fastest_scan(spans_inside(500)) < 2.5 * _fastest_scan(spans_inside(1))
 
 
 def _assert_too_large(page: PageReport) -> None:

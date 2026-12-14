@@ -315,12 +315,48 @@ def make_finding(
     )
 
 
-def _is_inside(element: PageElement, *containers: set[int]) -> bool:
-    return any(id(parent) in group for parent in element.parents for group in containers)
+class _Group:
+    """Elements the walk puts in one group, and whether a node is inside one of them. The walk reaches an element
+    before anything inside it and only ever adds the element it's at, so by the time a node is asked about, whether
+    each of its ancestors is in the group is settled, and what's found can be kept for the next node: a page nested
+    deep is then climbed once rather than once for every element in it."""
+
+    def __init__(self) -> None:
+        self.ids: set[int] = set()
+        # Whether each element climbed past so far is in the group or inside an element that is.
+        self._covered: dict[int, bool] = {}
+
+    def add(self, element: Tag) -> None:
+        self.ids.add(id(element))
+
+    def holds(self, node: PageElement) -> bool:
+        """True when one of node's ancestors is in the group."""
+        climbed: list[int] = []
+        found = False
+        parent = node.parent
+        while parent is not None:
+            key = id(parent)
+            if key in self._covered:
+                found = self._covered[key]
+                break
+            climbed.append(key)
+            if key in self.ids:
+                found = True
+                break
+            parent = parent.parent
+        for key in climbed:
+            self._covered[key] = found
+        return found
 
 
-def _is_within(node: PageElement, element: Tag) -> bool:
-    return any(parent is element for parent in node.parents)
+def _inside_link(node: PageElement, link: tuple[Tag, str, set[int]]) -> bool:
+    """True when node is inside link. The walk reaches a node's parent before the node, so a node is inside the link
+    when its parent is the link or was found inside it, and each node found inside is kept for its children."""
+    element, _, inside = link
+    if node.parent is element or id(node.parent) in inside:
+        inside.add(id(node))
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -418,28 +454,28 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     soup = _LimitedSoup(html, limits)
     styles = read_page_styles(soup, page_url, stylesheets, limits.check_time)
     findings: list[Finding] = []
-    hidden_containers: set[int] = set()
+    hidden_containers = _Group()
     # The hidden containers a reader can't see, aria-hidden ones aside.
-    unseen: set[int] = set()
+    unseen = _Group()
     # Elements _apart_kind names, already reported, so one inside another isn't reported again.
-    apart: set[int] = set()
+    apart = _Group()
     # Ordinary templates, whose content never shows.
-    templates: set[int] = set()
+    templates = _Group()
     signals: set[Signal] = set()
     page_text = PageWordsBuilder()
-    # Links whose title markdownify writes after their text, the innermost last.
-    titled_links: list[tuple[Tag, str]] = []
+    # Links whose title markdownify writes after their text, the innermost last, each with the nodes inside it so far.
+    titled_links: list[tuple[Tag, str, set[int]]] = []
 
     for node in soup.descendants:
         limits.check_time()
-        while titled_links and not _is_within(node, titled_links[-1][0]):
+        while titled_links and not _inside_link(node, titled_links[-1]):
             page_text.add_place(titled_links.pop()[1])
         # A script's or a style's text is a string type of its own, which _TEXT_TYPES leaves out.
         if type(node) in _TEXT_TYPES:
             holder = node.parent
             if isinstance(holder, Tag):
                 findings.extend(_invisible_findings(str(node), holder, "", styles))
-                page_text.add_text(str(node), seen=not _is_inside(node, hidden_containers, templates))
+                page_text.add_text(str(node), seen=not (hidden_containers.holds(node) or templates.holds(node)))
             continue
         if isinstance(node, Comment):
             text = normalize_whitespace(str(node))
@@ -464,7 +500,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         elif tag_name == "a" and node.get("href"):
             title = _attribute_text(node, "title")
             if title:
-                titled_links.append((node, title))
+                titled_links.append((node, title, set()))
 
         if tag_name == "meta":
             meta_key = _meta_key(node)
@@ -496,7 +532,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             signals.add(Signal.SCRIPTS)
         where = IN_SHADOW_ROOT if styles.in_shadow_root(node) else ""
         if tag_name == "template" and not styles.is_shadow_root(node):
-            templates.add(id(node))
+            templates.add(node)
             # Its content never shows, wherever the template is, and no other finding holds its text.
             text = normalize_whitespace(" ".join(node.stripped_strings))
             if text:
@@ -504,32 +540,32 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             continue
         if tag_name in _NON_CONTENT_TAGS:
             continue
-        if tag_name in _FRAME_TAGS and not _is_inside(node, unseen) and not _in_raw_text(node):
+        if tag_name in _FRAME_TAGS and not unseen.holds(node) and not _in_raw_text(node):
             signals.add(Signal.FRAMES)
 
         apart_kind = _apart_kind(node)
         if apart_kind is not None:
-            if not _is_inside(node, apart):
-                apart.add(id(node))
-                hidden_containers.add(id(node))
-                unseen.add(id(node))
+            if not apart.holds(node):
+                apart.add(node)
+                hidden_containers.add(node)
+                unseen.add(node)
                 text = _text_of(node, styles)
                 if text:
                     detail = f"{_apart_detail(node, apart_kind)}{where}"
                     findings.append(make_finding(apart_kind, detail, tag_name, text, line=node.sourceline))
             continue
 
-        if _is_inside(node, hidden_containers):
-            if not _is_inside(node, unseen):
+        if hidden_containers.holds(node):
+            if not unseen.holds(node):
                 _add_concerns(node, styles, signals)
             continue
 
         hiding = _element_hiding(node, styles)
         if hiding is not None:
-            hidden_containers.add(id(node))
+            hidden_containers.add(node)
             kind, detail = hiding
             if kind is not Kind.ARIA_HIDDEN:
-                unseen.add(id(node))
+                unseen.add(node)
             else:
                 _add_concerns(node, styles, signals)
             text = _text_of(node, styles, leave_out_apart=True)
@@ -550,7 +586,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         signals.add(Signal.UNSETTLED_RULES)
     while titled_links:
         page_text.add_place(titled_links.pop()[1])
-    findings.extend(_generated_findings(soup, styles, unseen, limits.check_time))
+    findings.extend(_generated_findings(soup, styles, unseen.ids, limits.check_time))
     return MarkupScan(findings, check, in_order(signals), page_text.build())
 
 
