@@ -229,15 +229,15 @@ Add the server with the full path to `loupe` in loupe's virtual environment. Opt
 claude mcp add --transport stdio loupe -- /path/to/loupe-env/bin/loupe mcp
 ```
 
-Put the server's own options at the end, such as `-- /path/to/loupe-env/bin/loupe mcp --mode block`. By default the server is added for you in the current project only. `--scope user` adds it for all your projects, and `--scope project` writes it to `.mcp.json` in the project root to share with everyone working there.
+Put the server's own options at the end, such as `-- /path/to/loupe-env/bin/loupe mcp --mode block`. By default the server is added for you in the current project only. `--scope user` adds it for all your projects, and `--scope project` writes it to `.mcp.json` in the project root to share with everyone working there. In an interactive session, Claude Code asks before it starts a server from a project's `.mcp.json`, and with `claude -p` it starts one without asking.
 
 `claude mcp list` shows whether it connected, and `/mcp` inside Claude Code shows its tools.
 
-To use the Bright Data backend, pass the token with `--env BRIGHTDATA_API_TOKEN=...` before `--transport`. Claude Code stores it in its own configuration file, `~/.claude.json`, in plain text.
+To use the Bright Data backend, pass the token with `--env BRIGHTDATA_API_TOKEN=...` before `--transport`, since a name straight after `--env` is read as another variable. Claude Code stores it in its own configuration file, `~/.claude.json`, in plain text. Keep the token out of `--scope project`, which would write it into `.mcp.json`, a file meant to be committed. A `.mcp.json` entry can name the variable instead, as `"env": {"BRIGHTDATA_API_TOKEN": "${BRIGHTDATA_API_TOKEN}"}`, and Claude Code fills it in from the environment of whoever starts it.
 
 ## Claude Desktop
 
-In Claude Desktop, open Settings, then the Developer tab, and choose Edit Config. That opens `claude_desktop_config.json`, which is at `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS and `%APPDATA%\Claude\claude_desktop_config.json` on Windows. Add loupe under `mcpServers`:
+In Claude Desktop, choose Settings from the Claude menu, not the settings inside the app's window, then the Developer tab, and Edit Config. That opens `claude_desktop_config.json`, which is at `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows and `~/.config/Claude/claude_desktop_config.json` on Linux. Add loupe under `mcpServers`:
 
 ```json
 {
@@ -252,10 +252,10 @@ In Claude Desktop, open Settings, then the Developer tab, and choose Edit Config
 
 On Windows, use `"command": "C:\\path\\to\\loupe-env\\Scripts\\loupe.exe"`, with each backslash doubled as JSON needs. Give the full path either way, so Claude Desktop finds loupe whatever its PATH holds. Add options such as `"--mode", "block"` to `args`, and the Bright Data token as `"env": {"BRIGHTDATA_API_TOKEN": "..."}`, which is stored in that file in plain text.
 
-Quit Claude Desktop completely and start it again. If loupe doesn't appear, its logs are in `~/Library/Logs/Claude` on macOS and `%APPDATA%\Claude\logs` on Windows: `mcp.log` for connecting, and `mcp-server-loupe.log` for what loupe printed. loupe prints only to stderr, since stdout carries the protocol.
+Quit Claude Desktop completely and start it again. Its tools are listed under Connectors, then Manage connectors, in the menu at the bottom left of the message box. If loupe doesn't appear, its logs are in `~/Library/Logs/Claude` on macOS, `%APPDATA%\Claude\logs` on Windows and `~/.config/Claude/logs` on Linux: `mcp.log` for connecting, and `mcp-server-loupe.log` for what loupe printed. loupe prints only to stderr, since stdout carries the protocol.
 
 ## Other clients
 
 Any MCP client that starts a local server from a command and its arguments over stdio should work, with the same command and `mcp` argument. These haven't been tried: Cursor, VS Code, Windsurf, Zed and Cline.
 
-These instructions follow Anthropic's [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp) and the MCP project's guide to [connecting local servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers), as of November 2026.
+These instructions follow Anthropic's [Claude Code MCP documentation](https://code.claude.com/docs/en/mcp) and the MCP project's guide to [connecting local servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers), as of December 2026. A test reads every configuration on this page, and in the guides, and starts loupe's server with each one's arguments, stopping before it serves.
