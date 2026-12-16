@@ -1487,14 +1487,74 @@ class _RuleList:
             )
 
 
-_COMMENT_OR_STRING: Final[re.Pattern[str]] = re.compile(
-    r"(\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*')|/\*.*?(?:\*/|\Z)", re.DOTALL
-)
-_STRUCTURE: Final[re.Pattern[str]] = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"?|'(?:[^'\\\n]|\\.)*'?|\\.|[{};()]", re.DOTALL)
+# What a quoted string holds: characters other than its quote, a backslash or a newline, and escapes, a backslash and
+# the character after it. A pattern that repeats either kind one character at a time keeps the regex engine's place
+# for each, about 150 bytes a character: 145 MB for a string of 1 MB, such as an image written into a stylesheet. Runs
+# of plain characters cost nothing, and each match stops after so many escapes, so a string of nothing but escapes
+# costs no more.
+_MAX_ESCAPES_A_MATCH: Final[int] = 1_000
+_STRING_BODY: Final[Mapping[str, re.Pattern[str]]] = {
+    quote: re.compile(rf"[^{quote}\\\n]*(?:\\.[^{quote}\\\n]*){{0,{_MAX_ESCAPES_A_MATCH}}}", re.DOTALL)
+    for quote in "\"'"
+}
+
+
+def _string_end(css: str, start: int) -> tuple[int, bool]:
+    """Where the string whose quote is at start ends, and whether it's closed: just past its closing quote, or, when a
+    newline or the end of css comes first, where it stops."""
+    body = _STRING_BODY[css[start]]
+    position = start + 1
+    while True:
+        match = body.match(css, position)
+        position = position if match is None else match.end()
+        if position >= len(css):
+            return position, False
+        character = css[position]
+        if character == css[start]:
+            return position + 1, True
+        # A backslash with nothing after it escapes nothing.
+        if character == "\n" or position + 1 >= len(css):
+            return position, False
+        # The match stopped at its count of escapes, before this one.
+        position += 2
+
+
+_COMMENT_OR_QUOTE: Final[re.Pattern[str]] = re.compile(r"/\*|[\"']")
+# A character that starts a string or an escape, or one that bears on a stylesheet's structure.
+_STRUCTURE: Final[re.Pattern[str]] = re.compile(r"[\"'\\{};()]")
 
 
 def _without_comments(css: str) -> str:
-    return _COMMENT_OR_STRING.sub(lambda match: match.group(1) or " ", css)
+    """css with each comment outside a string written as one space."""
+    pieces: list[str] = []
+    kept = position = 0
+    while (found := _COMMENT_OR_QUOTE.search(css, position)) is not None:
+        start = found.start()
+        if found.group() == "/*":
+            end = css.find("*/", start + 2)
+            pieces += [css[kept:start], " "]
+            kept = position = len(css) if end == -1 else end + 2
+        else:
+            end, closed = _string_end(css, start)
+            # A quote no string closes is read as any other character.
+            position = end if closed else start + 1
+    pieces.append(css[kept:])
+    return "".join(pieces)
+
+
+def _structure(css: str) -> Iterable[tuple[int, str]]:
+    """Each {, }, ;, ( and ) outside strings and escapes, and where it is."""
+    position = 0
+    while (found := _STRUCTURE.search(css, position)) is not None:
+        start, character = found.start(), found.group()
+        if character in "\"'":
+            # An unclosed string runs up to the newline or the end that stops it.
+            position, _ = _string_end(css, start)
+        elif character == "\\":
+            position = start + 2
+        else:
+            yield start, character
+            position = start + 1
 
 
 @dataclass(frozen=True)
@@ -1512,14 +1572,12 @@ def _outline(css: str) -> _Outline:
     closing: dict[int, int] = {}
     open_braces: list[int] = []
     parentheses = 0
-    for match in _STRUCTURE.finditer(css):
-        token = match.group()
+    for position, token in _structure(css):
         if token == "(":
             parentheses += 1
         elif token == ")":
             parentheses = max(0, parentheses - 1)
-        elif token in "{};" and len(token) == 1 and parentheses == 0:
-            position = match.start()
+        elif parentheses == 0:
             positions.append(position)
             if token == "{":
                 open_braces.append(position)

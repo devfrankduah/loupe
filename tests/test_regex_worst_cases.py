@@ -1,4 +1,4 @@
-"""Worst-case inputs for the patterns that read a page's text, each held to a time limit.
+"""Worst-case inputs for the patterns that read a page's text, each held to a time or memory limit.
 
 On a laptop, the code before these fixes took 17 seconds or more over each input here, and a page reaches each well
 inside the 10 MB limit. The new code takes a fraction of a second, so the limits leave room for a slow runner. Where a
@@ -7,15 +7,17 @@ pattern changed, a property test checks that it finds what the old one found.
 
 from __future__ import annotations
 
+import importlib
 import re
 import time
+import tracemalloc
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from loupe_scan.phrases import YOU_ARE_FORMS, find_instruction_phrases
-from loupe_scan.stylesheets import font_size_math_px, media_applies
+from loupe_scan.stylesheets import _structure, _without_comments, font_size_math_px, media_applies
 from loupe_scan.survival import (
     _BARE_MARKUP,
     _CUTS,
@@ -26,6 +28,8 @@ from loupe_scan.survival import (
 )
 
 LIMIT_SECONDS = 1.5
+# The module, which the package's scan function hides from an ordinary import.
+SCAN_MODULE = importlib.import_module("loupe_scan.scan")
 
 
 # The phrase check
@@ -179,3 +183,61 @@ def test_a_long_calc_is_read_once() -> None:
 
 def test_space_after_a_calc_changes_nothing() -> None:
     assert font_size_math_px("calc(1px + 2px)   ") == font_size_math_px("calc(1px + 2px)") == 3
+
+
+# Stylesheet strings
+
+OLD_COMMENT_OR_STRING = re.compile(r"(\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*')|/\*.*?(?:\*/|\Z)", re.DOTALL)
+OLD_STRUCTURE = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"?|'(?:[^'\\\n]|\\.)*'?|\\.|[{};()]", re.DOTALL)
+CSS_PIECES = ['"', "'", "\\", "\n", "/*", "*/", "/", "*", "{", "}", ";", "(", ")", "a", " "]
+
+
+def _old_without_comments(css: str) -> str:
+    return OLD_COMMENT_OR_STRING.sub(lambda match: match.group(1) or " ", css)
+
+
+def _old_structure(css: str) -> list[tuple[int, str]]:
+    return [(match.start(), match.group()) for match in OLD_STRUCTURE.finditer(css) if match.group() in "{};()"]
+
+
+@pytest.mark.parametrize(
+    "string",
+    ['"' + "a" * 1_000_000 + '"', '"' + "\\a" * 500_000 + '"'],
+    ids=["a long string", "a string of escapes"],
+)
+def test_a_long_string_in_a_stylesheet_is_read_in_little_memory(string: str) -> None:
+    # The old patterns kept the regex engine's place for each character of a string, about 150 bytes a character:
+    # 149 MB for this page's string of 1 MB, which is how an image written into a stylesheet looks.
+    html = f'<style>.loaf {{ background: url({string}) }}</style><p class="loaf">Rye.</p>'
+    tracemalloc.start()
+    try:
+        SCAN_MODULE.scan_markup(html)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 40_000_000, peak
+
+
+@given(st.lists(st.sampled_from(CSS_PIECES), max_size=16).map("".join))
+def test_comments_are_taken_out_as_before(css: str) -> None:
+    assert _without_comments(css) == _old_without_comments(css)
+
+
+@given(st.lists(st.sampled_from(CSS_PIECES), max_size=16).map("".join))
+def test_a_stylesheets_structure_is_found_as_before(css: str) -> None:
+    assert list(_structure(css)) == _old_structure(css)
+
+
+@pytest.mark.parametrize(
+    "css",
+    [
+        '.a { content: "' + "\\a" * 2_500 + '" } /* note */ .b { color: red }',
+        '.a { content: "' + "\\a" * 2_500 + "\n} /* note */ .b { color: red }",
+        '.a { content: "' + "\\a" * 2_500 + "\\",
+        '.a { content: "' + "\\a" * 1_000 + "\\" + '"} .b { color: red }',
+    ],
+    ids=["closed", "stopped by a newline", "ending in a backslash", "an escaped quote after the thousandth"],
+)
+def test_a_string_of_more_escapes_than_one_match_reads_is_read_as_before(css: str) -> None:
+    assert _without_comments(css) == _old_without_comments(css)
+    assert list(_structure(css)) == _old_structure(css)
