@@ -1325,11 +1325,9 @@ def _styled_box(selector: str) -> tuple[str, str] | None:
     return element, f"::{match.group(2).lower()}"
 
 
-# A string in a content value, or attr() naming an attribute whose value it shows. Other parts, such as counters,
-# quotes and images, add no text of the page's own.
-_CONTENT_PART: Final[re.Pattern[str]] = re.compile(
-    r"\"((?:[^\"\\\n]|\\.)*)\"|'((?:[^'\\\n]|\\.)*)'|\battr\(\s*([-\w]+)[^)]*\)", re.IGNORECASE | re.DOTALL
-)
+# Where a string in a content value starts, or an attr() naming an attribute whose value it shows. Other parts, such as
+# counters, quotes and images, add no text of the page's own.
+_CONTENT_PART_START: Final[re.Pattern[str]] = re.compile(r"[\"']|\battr\(\s*([-\w]+)", re.IGNORECASE)
 _ESCAPED_NEWLINE: Final[re.Pattern[str]] = re.compile(r"\\(?:\r\n|[\n\r\f])")
 
 
@@ -1337,14 +1335,28 @@ def content_text(value: str, element: Tag | None) -> str:
     """The text a content value shows on element, with its strings' escapes read and each attr() replaced by the value
     of element's attribute, or by nothing when there's no element or no such attribute."""
     parts: list[str] = []
-    for match in _CONTENT_PART.finditer(value):
-        double, single, attribute = match.groups()
+    position = 0
+    # An attr() runs to the next ). A pattern that looked for it after each attr( read the rest of the value again for
+    # each shorter name, the square of its length when no ) came: a 10 MB page held a scan for hours. Once no ) follows
+    # one attr(, none follows a later one.
+    closes = True
+    while (found := _CONTENT_PART_START.search(value, position)) is not None:
+        start, attribute = found.start(), found.group(1)
         if attribute is None:
-            written = double if double is not None else single
-            parts.append(_ESCAPE.sub(_escape_read, _ESCAPED_NEWLINE.sub("", written)))
-        elif element is not None:
-            found = element.get(attribute.lower())
-            parts.append(" ".join(found) if isinstance(found, list) else found or "")
+            end, closed = _string_end(value, start)
+            if closed:
+                parts.append(_ESCAPE.sub(_escape_read, _ESCAPED_NEWLINE.sub("", value[start + 1 : end - 1])))
+            position = end if closed else start + 1
+            continue
+        close = value.find(")", found.end()) if closes else -1
+        if close == -1:
+            closes = False
+            position = start + 1
+            continue
+        if element is not None:
+            shown = element.get(attribute.lower())
+            parts.append(" ".join(shown) if isinstance(shown, list) else shown or "")
+        position = close + 1
     return "".join(parts)
 
 

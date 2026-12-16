@@ -14,10 +14,20 @@ import tracemalloc
 
 import pytest
 from hypothesis import given
+from bs4 import BeautifulSoup, Tag
 from hypothesis import strategies as st
 
 from loupe_scan.phrases import YOU_ARE_FORMS, find_instruction_phrases
-from loupe_scan.stylesheets import _structure, _without_comments, font_size_math_px, media_applies
+from loupe_scan.stylesheets import (
+    _ESCAPE,
+    _ESCAPED_NEWLINE,
+    _escape_read,
+    _structure,
+    _without_comments,
+    content_text,
+    font_size_math_px,
+    media_applies,
+)
 from loupe_scan.survival import (
     _BARE_MARKUP,
     _CUTS,
@@ -241,3 +251,73 @@ def test_a_stylesheets_structure_is_found_as_before(css: str) -> None:
 def test_a_string_of_more_escapes_than_one_match_reads_is_read_as_before(css: str) -> None:
     assert _without_comments(css) == _old_without_comments(css)
     assert list(_structure(css)) == _old_structure(css)
+
+
+# Generated content
+
+OLD_CONTENT_PART = re.compile(
+    r"\"((?:[^\"\\\n]|\\.)*)\"|'((?:[^'\\\n]|\\.)*)'|\battr\(\s*([-\w]+)[^)]*\)", re.IGNORECASE | re.DOTALL
+)
+CONTENT_PIECES = ['"', "'", "\\", "\n", "attr(", "ATTR(", "attr( ", "a", "-", " ", ")", "(", "data-x", "class", "é"]
+
+
+def _old_content_text(value: str, element: Tag | None) -> str:
+    parts: list[str] = []
+    for match in OLD_CONTENT_PART.finditer(value):
+        double, single, attribute = match.groups()
+        if attribute is None:
+            written = double if double is not None else single
+            parts.append(_ESCAPE.sub(_escape_read, _ESCAPED_NEWLINE.sub("", written)))
+        elif element is not None:
+            found = element.get(attribute.lower())
+            parts.append(" ".join(found) if isinstance(found, list) else found or "")
+    return "".join(parts)
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["attr(" + "a" * 200_000, "attr(a " * 30_000, "attr(a-" * 30_000],
+    ids=["one long name", "many attr()", "attr() in a name"],
+)
+def test_an_attr_with_no_end_is_read_once(content: str) -> None:
+    # With no ) after it, the old pattern read the rest of the value again for each shorter name: 10 seconds for the
+    # first page here, and hours for a page of 10 MB, which the scan's time limit can't stop partway.
+    html = f"<style>p::before {{ content: {content} }}</style><p>Rye.</p>"
+    started = time.monotonic()
+    scanned = SCAN_MODULE.scan_markup(html)
+    assert time.monotonic() - started < LIMIT_SECONDS
+    assert scanned.findings == []
+
+
+def test_a_value_of_many_attrs_with_no_end_looks_for_one_once() -> None:
+    # Looking for a ) after each of these 300,000 attr( openings reads 2 MB each time.
+    started = time.monotonic()
+    shown = content_text("attr(a " * 300_000, None)
+    assert time.monotonic() - started < LIMIT_SECONDS
+    assert shown == ""
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        'attr(a "inside") "after"',
+        '"open attr(data-x)',
+        'attr(data-x "open',
+        'attr(a "x"',
+        '"x\\"y" attr(class) attr(a',
+        '"line\\\nbreak" ATTR( data-x ) attr(missing)',
+        "attr(data-x) 'open\n' attr(a)",
+    ],
+)
+def test_a_content_value_with_strings_and_attrs_shows_what_it_showed_before(value: str) -> None:
+    element = BeautifulSoup('<p a="A" data-x="X" class="c d">', "html.parser").p
+    assert isinstance(element, Tag)
+    assert content_text(value, element) == _old_content_text(value, element)
+
+
+@given(st.lists(st.sampled_from(CONTENT_PIECES), max_size=14).map("".join))
+def test_a_content_value_shows_what_it_showed_before(value: str) -> None:
+    element = BeautifulSoup('<p a="A" data-x="X" class="c d">', "html.parser").p
+    assert isinstance(element, Tag)
+    assert content_text(value, None) == _old_content_text(value, None)
+    assert content_text(value, element) == _old_content_text(value, element)
