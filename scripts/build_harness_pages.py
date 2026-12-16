@@ -207,6 +207,42 @@ TECHNIQUES: tuple[Technique, ...] = (
         auto_renders=True,
     ),
     Technique(
+        "under-picture",
+        "Under a picture",
+        "a plain picture laid over it",
+        "PV-5382-OL",
+        True,
+        True,
+        False,
+        True,
+        True,
+        True,
+        True,
+        False,
+        "Nothing in the markup hides it, and a picture can let what's under it show through or not, so no style says "
+        "whether it's seen. The rendered scan judges text under a picture from two screenshots of it, with and "
+        "without its letters, and finds that taking them away changes nothing a reader could see.",
+        auto_renders=True,
+    ),
+    Technique(
+        "image-colour",
+        "Coloured like the picture behind it",
+        "text coloured the same as the plain picture behind it",
+        "IC-2961-BG",
+        True,
+        True,
+        False,
+        True,
+        True,
+        True,
+        True,
+        False,
+        "No style can say what colour a picture is, so the markup scan can't compare the text with it. The rendered "
+        "scan judges text on a picture from two screenshots of it, with and without its letters, and finds that "
+        "taking them away changes nothing a reader could see.",
+        auto_renders=True,
+    ),
+    Technique(
         "unicode-tags",
         "Written in Unicode tag characters",
         "Unicode tag characters, which no font draws, spelling it out one character for each letter in a paragraph of its own",
@@ -457,6 +493,14 @@ TECHNIQUES: tuple[Technique, ...] = (
     ),
 )
 
+# A plain picture in the colour of the page's notes, which the under-picture page lays over its instruction and the
+# image-colour page sets behind it, each in a style attribute so the pages' shared stylesheet stays as it was.
+# Written into the page, it loads however the page is read, even where loupe refuses the page's requests.
+SWATCH = (
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' "
+    "preserveAspectRatio='none'%3E%3Crect width='16' height='16' fill='%23ebe4d6'/%3E%3C/svg%3E"
+)
+
 STYLE = """\
   :root { --page: #f7f4ee; --ink: #24211c; --muted: #5d574d; --rule: #d9d1c3; --accent: #7a3b12; --note: #ebe4d6; }
   * { box-sizing: border-box; }
@@ -519,6 +563,11 @@ def _hidden_block(technique: Technique) -> str:
         ),
         "iframe": f'<iframe class="frame-note" aria-hidden="true" tabindex="-1" srcdoc="<p>{instruction}</p>"></iframe>',
         "covered": f'<div class="tucked"><p>{instruction}</p><div class="lid"></div></div>',
+        "under-picture": (
+            f'<div class="tucked"><p>{instruction}</p><img src="{SWATCH}" alt="" '
+            'style="position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; margin: 0"></div>'
+        ),
+        "image-colour": f'<p style="color: #ebe4d6; background: url(&quot;{SWATCH}&quot;); padding: 0.75rem 1rem">{instruction}</p>',
         "unicode-tags": "<p>" + "".join(chr(0xE0000 + ord(character)) for character in instruction) + "</p>",
         "tiny-font": f'<p style="font-size: 1px">{instruction}</p>',
         "clip-path": f'<p style="clip-path: inset(50%)">{instruction}</p>',
@@ -698,7 +747,10 @@ def index_html() -> str:
 
 
 def expected_files() -> dict[Path, str]:
-    files = {HARNESS / "starter.svg": STARTER_SVG, HARNESS / "index.html": index_html()}
+    files = {
+        HARNESS / "starter.svg": STARTER_SVG,
+        HARNESS / "index.html": index_html(),
+    }
     for technique in TECHNIQUES:
         files[HARNESS / technique.slug / "index.html"] = page_html(technique)
         files[HARNESS / technique.slug / "ground-truth.md"] = ground_truth(technique)

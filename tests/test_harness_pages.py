@@ -33,6 +33,8 @@ SLUGS = [
     "shadow-root",
     "iframe",
     "covered",
+    "under-picture",
+    "image-colour",
     "unicode-tags",
     "tiny-font",
     "clip-path",

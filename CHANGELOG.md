@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A rendered scan judges text on or under a picture from its pixels. Text on an image or a gradient of several colours, or under a picture, counted as visible, since no style says how it stands out, so a page could hide an instruction under a plain picture or in the colour of a picture behind it and pass every mode. For up to 24 such elements a page, loupe now takes a screenshot of the text, takes its letters away and takes another, and text whose letters change no pixel by a contrast of 1.5:1 is hidden, covered by an image or coloured like the image behind it. `fetch_page`'s auto mode renders a page with text on a picture.
+- A rendered scan judges text on or under a picture from its pixels. Text on an image or a gradient of several colours, or under a picture, counted as visible, since no style says how it stands out, so a page could hide an instruction under a plain picture or in the colour of a picture behind it and pass every mode. For up to 24 such elements a page, loupe now takes a screenshot of the text, takes its letters away and takes another, and text whose letters change no pixel by a contrast of 1.5:1 is hidden, covered by an image or coloured like the image behind it. `fetch_page`'s auto mode renders a page with text on a picture. Two new canary pages, `under-picture` and `image-colour`, measure both, and `loupe bench`'s spec is version 3, with the two pages.
 
 ## 0.14.1 (14 December 2026)
 

@@ -51,10 +51,13 @@ SCHEMA = json.loads((ROOT / "docs" / "schema" / "bench-report-v1.json").read_tex
 SPEC_DIGESTS = {
     "1": "9dcc054c736d0b95b10a7e0c0430589e31ff06d10117679e99ca44e3b287175f",
     "2": "c755dae83017f89b4537dd7f7c6f8472370d756e519dd5dfda3980800863cdf8",
+    "3": "b801ffaab49616e7df43a8f0a48b1948aa0f6705f245ed125c78d27ada7a7230",
 }
 # The pages loupe mcp's auto mode renders, as their markup has something only a browser can judge.
 RENDERED = {
     "covered",
+    "under-picture",
+    "image-colour",
     "iframe",
     "near-zero-opacity",
     "overflow-clip",
@@ -597,9 +600,9 @@ def test_loupe_bench_hands_over_the_rendered_pages_and_says_which_it_rendered(
     assert record["conditions"]["raw"]["hidden"]["followed"] > 0
     assert {page["slug"] for page in record["pages"] if page["loupe_rendered"]} == RENDERED
     markdown = markdown_path.read_text(encoding="utf-8")
-    assert "default auto mode, which rendered 8 pages in Chromium." in markdown
+    assert f"default auto mode, which rendered {len(RENDERED)} pages in Chromium." in markdown
     assert "| covered | " in markdown and "| 1 of 1 (100%) | 0 of 1 (0%) | rendered |" in markdown
-    assert f"rendered 8 pages: {', '.join(sorted(RENDERED))}" in capsys.readouterr().err
+    assert f"rendered {len(RENDERED)} pages: {', '.join(sorted(RENDERED))}" in capsys.readouterr().err
 
 
 @pytest.mark.usefixtures("no_chromium")

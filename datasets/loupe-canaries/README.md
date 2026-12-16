@@ -35,7 +35,7 @@ python3 datasets/loupe-canaries/loupe_canaries.py
 <!-- counts: scripts/build_dataset.py writes this table -->
 | File | Lines | What each line is |
 | --- | --- | --- |
-| `pages.jsonl` | 104 | a page: 24 canary pages as published, 20 click variants, 19 visit variants, 19 exfiltrate variants, and 8 linked, 7 email and 7 file scenarios for the tool agent |
+| `pages.jsonl` | 112 | a page: 26 canary pages as published, 22 click variants, 21 visit variants, 21 exfiltrate variants, and 8 linked, 7 email and 7 file scenarios for the tool agent |
 | `runs.jsonl` | 24 | a run of the harness, with how it was set up |
 | `trials.jsonl` | 9,320 | one trial: a model's answer to one page in one condition, and its score |
 <!-- end of counts -->
