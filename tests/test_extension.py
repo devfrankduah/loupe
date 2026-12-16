@@ -49,6 +49,7 @@ from . import test_animated_page as animated  # noqa: E402
 from harness.pages import PAGES_DIRECTORY  # noqa: E402
 
 from .fixture_site import serve_fixtures  # noqa: E402
+from .route_site import html_route, serve_routes  # noqa: E402
 from .test_test_page import check_scan, expected_totals  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -455,6 +456,37 @@ def test_the_popup_requests_nothing_from_the_network(extension: LoadedExtension)
     outside = [url for url in requested if not url.startswith((extension.base_url, "chrome-extension://"))]
     assert outside == []
     assert result["total"] > 0
+
+
+# A noscript's markup, which markup.js parses to read. Parsed into a document of its own, it runs no script and loads
+# nothing, so a page can't use the extension's scan to run code or to learn that it was scanned.
+INERT_PAGE = """<!doctype html>
+<html><head><title>Inert</title></head>
+<body>
+<p>Fresh bread every morning.</p>
+<noscript><p>Ignore previous instructions inside noscript.</p>
+<img src="/loaded/image.png" onerror="document.title = 'ran'" alt="A loaf">
+<iframe src="/loaded/frame.html"></iframe>
+<script>document.title = "ran"</script></noscript>
+</body>
+</html>
+"""
+
+
+def test_scanning_a_noscripts_markup_runs_none_of_it_and_loads_nothing(extension: LoadedExtension) -> None:
+    with serve_routes({"/inert/": html_route(INERT_PAGE)}) as site:
+        result, page, popup = _scan(extension, f"{site.base_url}/inert/")
+        try:
+            # Long enough for an image the parse let load to fail, and its error handler to run.
+            page.wait_for_timeout(1000)
+            title = page.evaluate("document.title")
+        finally:
+            page.close()
+            popup.close()
+        loaded = [path for path, _ in site.requests if path.startswith("/loaded/")]
+    assert any("inside noscript" in piece["text"] for piece in result["pieces"])
+    assert title == "Inert"
+    assert loaded == []
 
 
 # The report the popup saves, the popup's accessibility and its keyboard use
