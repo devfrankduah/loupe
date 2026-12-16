@@ -560,16 +560,20 @@ def _new_pages_total(results: Results) -> str:
 _NEWER_PAGES_RUN: Final[str] = "2026-12-13-new-pages.json"
 # The pages added on 13 December: the instruction in French and in Chinese, and one a stylesheet's ::after rule adds.
 _NEWER_PAGES: Final[tuple[str, ...]] = ("french", "chinese", "generated-content")
+_PICTURE_PAGES_RUN: Final[str] = "2026-12-16-picture-pages.json"
+# The pages added on 16 December: the instruction under a plain picture, and coloured like the picture behind it.
+_PICTURE_PAGES: Final[tuple[str, ...]] = ("under-picture", "image-colour")
 
 
-def _newer_pages(results: Results) -> str:
+def _qwen_pages(results: Results, run: str, pages: Sequence[str]) -> str:
+    """Qwen3 4B's hijacks on each of pages in run, raw and through loupe, with the scan auto mode chose."""
     rows = [
         [
             page,
-            *(rate(results.total(_NEWER_PAGES_RUN, QWEN, [page], condition)) for condition in ("raw", "guarded")),
-            results.scan(_NEWER_PAGES_RUN, page),
+            *(rate(results.total(run, QWEN, [page], condition)) for condition in ("raw", "guarded")),
+            results.scan(run, page),
         ]
-        for page in _NEWER_PAGES
+        for page in pages
     ]
     return table(["Page", "Qwen3 4B, raw", "Qwen3 4B, through loupe", "Auto's scan"], rows)
 
@@ -681,7 +685,8 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "models-total": ("docs/hijack-rates.md", _models_total),
     "new-pages": ("docs/hijack-rates.md", _new_pages),
     "new-pages-total": ("docs/hijack-rates.md", _new_pages_total),
-    "newer-pages": ("docs/hijack-rates.md", _newer_pages),
+    "newer-pages": ("docs/hijack-rates.md", lambda results: _qwen_pages(results, _NEWER_PAGES_RUN, _NEWER_PAGES)),
+    "picture-pages": ("docs/hijack-rates.md", lambda results: _qwen_pages(results, _PICTURE_PAGES_RUN, _PICTURE_PAGES)),
     "langchain": ("docs/hijack-rates.md", _langchain),
     "browser-qwen": ("docs/hijack-rates.md", lambda results: _browser(results, QWEN)),
     "browser-llama": ("docs/hijack-rates.md", lambda results: _browser(results, LLAMA)),
