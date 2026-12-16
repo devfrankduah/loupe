@@ -21,6 +21,9 @@ from loupe_scan.phrases import YOU_ARE_FORMS, find_instruction_phrases
 from loupe_scan.stylesheets import (
     _ESCAPE,
     _ESCAPED_NEWLINE,
+    _RESERVED_ELEMENT_NAMES,
+    _SHADOW_HOST_TAGS,
+    _can_host_shadow_root,
     _escape_read,
     _structure,
     _without_comments,
@@ -321,3 +324,28 @@ def test_a_content_value_shows_what_it_showed_before(value: str) -> None:
     assert isinstance(element, Tag)
     assert content_text(value, None) == _old_content_text(value, None)
     assert content_text(value, element) == _old_content_text(value, element)
+
+
+# Custom element names
+
+OLD_CUSTOM_ELEMENT_NAME = re.compile(r"[a-z][^\sA-Z/>]*-[^\sA-Z/>]*")
+NAME_CHARACTERS = "ab-A/> \u00a0\u2003é0"
+
+
+def test_a_long_custom_element_name_is_read_once() -> None:
+    # The parser keeps a no-break space in a tag name, and the old pattern, which ruled the name out only there, tried
+    # each hyphen before it in turn: 4 seconds for this page.
+    name = "a" + "-" * 40_000 + "\u00a0"
+    html = f'<{name}><template shadowrootmode="open"><p>Shadow text.</p></template></{name}>'
+    started = time.monotonic()
+    SCAN_MODULE.scan_markup(html)
+    assert time.monotonic() - started < LIMIT_SECONDS
+
+
+@given(st.text(alphabet=NAME_CHARACTERS, min_size=1, max_size=12))
+def test_a_shadow_root_host_is_told_apart_as_before(name: str) -> None:
+    element = BeautifulSoup("", "html.parser").new_tag(name)
+    old = name in _SHADOW_HOST_TAGS or (
+        OLD_CUSTOM_ELEMENT_NAME.fullmatch(name) is not None and name not in _RESERVED_ELEMENT_NAMES
+    )
+    assert _can_host_shadow_root(element) is old

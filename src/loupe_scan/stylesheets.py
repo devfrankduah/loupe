@@ -2320,7 +2320,11 @@ _SHADOW_HOST_TAGS: Final[frozenset[str]] = frozenset(
         "span",
     }
 )
-_CUSTOM_ELEMENT_NAME: Final[re.Pattern[str]] = re.compile(r"[a-z][^\sA-Z/>]*-[^\sA-Z/>]*")
+# The characters of a custom element's name: a lowercase letter, then any but white space, capitals, / and >. Its
+# hyphen is looked for apart. A pattern that matched the hyphen too tried each one in turn, and on a name it went on to
+# reject, such as one ending in a no-break space, which the parser leaves in a name, read the rest again for each: a
+# 40 kB name held a scan 4 seconds, and a 10 MB page would hold it for days.
+_CUSTOM_ELEMENT_CHARACTERS: Final[re.Pattern[str]] = re.compile(r"[a-z][^\sA-Z/>]*")
 _RESERVED_ELEMENT_NAMES: Final[frozenset[str]] = frozenset(
     {
         "annotation-xml",
@@ -2339,7 +2343,9 @@ def _can_host_shadow_root(element: Tag) -> bool:
     name = element.name
     if name in _SHADOW_HOST_TAGS:
         return True
-    return _CUSTOM_ELEMENT_NAME.fullmatch(name) is not None and name not in _RESERVED_ELEMENT_NAMES
+    return (
+        _CUSTOM_ELEMENT_CHARACTERS.fullmatch(name) is not None and "-" in name and name not in _RESERVED_ELEMENT_NAMES
+    )
 
 
 def _declares_shadow_root(element: Tag) -> bool:
