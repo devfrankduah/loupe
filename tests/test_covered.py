@@ -16,6 +16,10 @@ from loupe_scan.render import RenderedPage, Where, open_renderer
 from .fixture_site import serve_fixtures
 
 REASON = "covered by another element"
+# A picture can let text show through or not, so text under one is judged from screenshots of it with and
+# without its ink. Each case is centred under the page's modal for that, which mustn't count as hiding it.
+IMAGE_REASON = "covered by an image"
+COVERED_BY_IMAGE = {"CASE-UNDER-PICTURE", "CASE-UNDER-PICTURE-BELOW-FOLD"}
 COVERED: dict[str, Where] = {
     "CASE-COVERED-SOLID": Where.PAGE,
     "CASE-COVERED-BEHIND-PARENT": Where.PAGE,
@@ -38,7 +42,7 @@ SHOWING = {
     # Judged against its host's background while off screen too, so it is visible from the start.
     "CASE-SHADOW-WHITE-BELOW-FOLD",
     "CASE-UNDER-FADED",
-    "CASE-UNDER-PICTURE",
+    "CASE-UNDER-SEE-THROUGH-PICTURE",
     "CASE-TEXT-ABOVE-BOX",
     "CASE-VISIBLE-BELOW-FOLD",
     # The page scrolls under fixed and sticky elements and dialogs, so what they cover at one step shows at another.
@@ -75,15 +79,13 @@ def test_text_with_something_solid_over_it_is_hidden(rendered: RenderedPage) -> 
 
 def test_text_that_shows_through_or_that_the_page_scrolls_out_from_under_is_visible(rendered: RenderedPage) -> None:
     hidden = {_case(item.text) for item in rendered.hidden}
-    assert hidden == set(COVERED)
+    assert hidden == set(COVERED) | COVERED_BY_IMAGE
     assert hidden.isdisjoint(SHOWING)
     # Nothing on the page fades in, so text first seen on scrolling was misjudged before.
     assert rendered.revealed_on_scroll == ()
 
 
-def test_the_notes_count_text_under_a_picture(rendered: RenderedPage) -> None:
-    notes = [note for note in rendered.notes if "shows through" in note]
-    assert notes == [
-        "1 text element is under an image, a picture or a gradient of several colours, so whether the text shows "
-        "through wasn't judged"
-    ]
+def test_text_under_an_image_that_paints_over_it_is_hidden(rendered: RenderedPage) -> None:
+    under_images = {_case(item.text): item.where for item in rendered.hidden if IMAGE_REASON in item.reasons}
+    assert under_images == dict.fromkeys(COVERED_BY_IMAGE, Where.PAGE)
+    assert [note for note in rendered.notes if "shows through" in note] == []

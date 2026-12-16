@@ -2113,9 +2113,7 @@ class StyleCascade:
             if text is None:
                 return True
         behind = self._behind_text(element)
-        # Text on a picture or a gradient of several colours isn't judged in a browser either.
-        if behind.unjudged is _Unjudged.PICTURE:
-            return False
+        # Text on a picture or a gradient of several colours too: a browser judges it from its pixels.
         if behind.unjudged is not None:
             return True
         # With both declared, the colour check judged this itself, and text it found hidden isn't asked about.

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A rendered scan judges text on or under a picture from its pixels. Text on an image or a gradient of several colours, or under a picture, counted as visible, since no style says how it stands out, so a page could hide an instruction under a plain picture or in the colour of a picture behind it and pass every mode. For up to 24 such elements a page, loupe now takes a screenshot of the text, takes its letters away and takes another, and text whose letters change no pixel by a contrast of 1.5:1 is hidden, covered by an image or coloured like the image behind it. `fetch_page`'s auto mode renders a page with text on a picture.
+
 ## 0.14.1 (14 December 2026)
 
 0.14.1 closes a gap that let a page through `loupe mcp --mode block`. A rendered scan, which auto mode runs on any page with a script, read `::before` and `::after` rules only in the page's `<style>` blocks, so an instruction hidden by a rule in a stylesheet the page linked from its own host went unreported. It now reads those stylesheets as a markup scan does. 0.14.1 also makes `loupe bench` measure `loupe mcp` as it runs by default, has the browser extension report what a `<style>` block's `::before` and `::after` rules hide, adds `loupe doctor`, which checks a setup, and rewrites the README. loupe bench renders the pages that need a browser before the first answer, so the five canary pages whose instruction only a browser can judge no longer hand it to the agent through loupe, and it stops rather than quietly measure the markup scan when Chromium is missing. `loupe doctor` checks Python, Chromium and its sandbox, memory, the extras and the Bright Data credentials, and says what to do about anything that isn't right, without showing a credential. Upgrading: loupe bench needs the render extra and Chromium as well as the mcp extra, and its spec is version 2, whose reports don't compare with 0.14.0's.

@@ -191,11 +191,12 @@ def test_an_aria_hidden_cover_counts_too() -> None:
     assert _signals(html) == {Signal.PLACED}
 
 
-def test_text_on_a_picture_isnt_a_reason_to_render() -> None:
-    # The rendered scan doesn't judge text on a picture or a gradient of several colours either.
+def test_text_on_a_picture_is_a_reason_to_render() -> None:
+    # No style says what colour a picture or a gradient of several colours is, and the rendered scan judges text on
+    # one from its pixels.
     html = _styled("body { background: url(bread.jpg) } p { color: #fff }")
-    assert _signals(html) == set()
-    assert _signals(_styled("body { background: linear-gradient(#fff, #000) } p { color: #fff }")) == set()
+    assert _signals(html) == {Signal.COLOURS}
+    assert _signals(_styled("body { background: linear-gradient(#fff, #000) } p { color: #fff }")) == {Signal.COLOURS}
 
 
 def test_shadow_roots_are_judged_with_their_own_rules() -> None:

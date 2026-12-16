@@ -31,7 +31,8 @@ class Signal(str, Enum):
     # property set with var() or to any other value the stylesheet check can't read, or stylesheets that take more
     # selector matching than a page gets.
     STYLES = "styles loupe can't judge without a browser"
-    # Text whose colour or background is set in a way it can't read, or that may be coloured like the page itself.
+    # Text whose colour or background is set in a way it can't read, text on a picture or a gradient of several
+    # colours, or text that may be coloured like the page itself.
     COLOURS = "colours loupe can't compare without a browser"
     # A closed <details> or <dialog>, or a popover: content a click or a script shows.
     CLOSED = "content that opens on a click"

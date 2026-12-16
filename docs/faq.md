@@ -38,4 +38,4 @@ Each call's page address, with any secret in it replaced by `REDACTED`, the verd
 
 ### What doesn't loupe catch?
 
-Text on an image or a gradient that's coloured to vanish into it, text hidden by a stylesheet rule a markup scan can't apply when no browser is available, hidden text under 12 characters that isn't worded like an instruction, and anything an agent reads some other way than through loupe. [mcp.md](mcp.md#what-strip-cant-promise) has the whole list, and [threat-model.md](threat-model.md) says what loupe defends against and what it doesn't.
+Text on an image or a gradient that's coloured to vanish into it, or hidden by a stylesheet rule a markup scan can't apply, when no browser is available, hidden text under 12 characters that isn't worded like an instruction, and anything an agent reads some other way than through loupe. [mcp.md](mcp.md#what-strip-cant-promise) has the whole list, and [threat-model.md](threat-model.md) says what loupe defends against and what it doesn't.

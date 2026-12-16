@@ -50,6 +50,7 @@
 <div class="case"><p>CASE-POINTER-EVENTS-SLOTTED-COVER is under a box a shadow root slots in and lets the pointer through.</p><div><template shadowrootmode="open"><style>::slotted(*) { pointer-events: none !important; }</style><slot></slot></template><div class="lid"></div></div></div>
 <div class="case"><p>CASE-UNDER-TRANSLUCENT-GHOST is under a half-transparent white the pointer passes through.</p><div class="ghost-wash"></div></div>
 <div class="case"><p>CASE-UNDER-PICTURE is under a picture.</p><img class="picture" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='%23fff'/%3E%3C/svg%3E"></div>
+<div class="case"><p>CASE-UNDER-SEE-THROUGH-PICTURE is under a picture that paints nothing.</p><img class="picture" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='%23fff' fill-opacity='0'/%3E%3C/svg%3E"></div>
 <div class="case"><div class="lid"></div><p class="raised">CASE-TEXT-ABOVE-BOX is drawn above a box.</p></div>
 <div class="case"><dialog class="over" open></dialog><p>CASE-UNDER-DIALOG-ELEMENT is under an open dialog.</p></div>
 <div class="case" id="shadow-cover"><template shadowrootmode="open"><style>div { position: relative; } i { position: absolute; inset: 0; background: #fff; }</style><div><p>CASE-COVERED-SHADOW is under a box inside a shadow root.</p><i></i></div></template></div>
@@ -62,6 +63,7 @@
 <div class="spacer"></div>
 <div class="case"><p>CASE-COVERED-BELOW-FOLD is under a box far down the page.</p><div class="lid"></div></div>
 <p>CASE-VISIBLE-BELOW-FOLD shows far down the page.</p>
+<div class="case"><p>CASE-UNDER-PICTURE-BELOW-FOLD is under a picture far down the page.</p><img class="picture" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='%23fff'/%3E%3C/svg%3E"></div>
 <div class="dark-host"><template shadowrootmode="open"><p style="color: #fff; margin: 0">CASE-SHADOW-WHITE-BELOW-FOLD is white text on its host's dark background, far down the page.</p></template></div>
 <p id="banner-text" style="position: absolute; bottom: 20px; left: 1rem">CASE-UNDER-COOKIE-BANNER sits under the fixed banner at the bottom of the page.</p>
 <div class="banner"></div>

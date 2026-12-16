@@ -821,6 +821,118 @@
     );
   }
 
+  // Text the styles can't judge, on or under a picture, is judged from its
+  // pixels: render.py takes a screenshot of the text's boxes, inkOff() takes
+  // the text's ink away, render.py takes another, and inkCompare() looks for
+  // a pixel the ink changed enough to see. Text whose ink changes nothing a
+  // reader could see is hidden, for one of these reasons.
+  const INK_COVER_REASON = "covered by an image";
+  const INK_CONTRAST_REASON = "coloured like the image behind it";
+  // The most pixels one screenshot may have: a few lines of text.
+  const MAX_INK_PIXELS = 400000;
+  // Everything that paints a text's glyphs, and transitions, which would
+  // fade the change in rather than make it at once.
+  const INK_OFF = [
+    ["color", "transparent"],
+    ["-webkit-text-fill-color", "transparent"],
+    ["-webkit-text-stroke-color", "transparent"],
+    ["text-shadow", "none"],
+    ["text-decoration-color", "transparent"],
+    ["text-emphasis-color", "transparent"],
+    ["fill", "transparent"],
+    ["stroke", "transparent"],
+    ["transition", "none"],
+  ];
+  const INK_ATTRIBUTE = "data-loupe-ink";
+  let inkSheet = null;
+  // The elements inkCandidates() chose, the ones judged either way, and how
+  // to put back what inkPrepare() and inkOff() changed.
+  let inkElements = [];
+  const inkJudged = new Set();
+  let inkUndo = [];
+
+  // Sets property on element's inline style, outranking the page's own
+  // rules, and remembers how to put back what was there.
+  function overrideStyle(element, property, value) {
+    const before = element.style.getPropertyValue(property);
+    const priority = element.style.getPropertyPriority(property);
+    element.style.setProperty(property, value, "important");
+    inkUndo.push(() => {
+      if (before === "") element.style.removeProperty(property);
+      else element.style.setProperty(property, before, priority);
+    });
+  }
+
+  function isFlatAncestor(node, element) {
+    for (let current = element; current !== null; current = flatParent(current)) {
+      if (current === node) return true;
+    }
+    return false;
+  }
+
+  function transparent(value) {
+    const color = parseColor(value);
+    return color !== null && color[3] === 0;
+  }
+
+  // The smallest box holding rects, cut to the viewport and kept within
+  // MAX_INK_PIXELS, in whole pixels, or null when nothing of it is on screen.
+  function inkClip(rects) {
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const rect of rects) {
+      const next = {
+        left: Math.max(Math.floor(Math.min(left, rect.left)), 0),
+        top: Math.max(Math.floor(Math.min(top, rect.top)), 0),
+        right: Math.min(Math.ceil(Math.max(right, rect.right)), window.innerWidth),
+        bottom: Math.min(Math.ceil(Math.max(bottom, rect.bottom)), window.innerHeight),
+      };
+      if (next.right <= next.left || next.bottom <= next.top) continue;
+      if ((next.right - next.left) * (next.bottom - next.top) > MAX_INK_PIXELS && left !== Infinity) break;
+      ({ left, top, right, bottom } = next);
+    }
+    if (left === Infinity) return null;
+    const width = right - left;
+    return { x: left, y: top, width, height: Math.min(bottom - top, Math.floor(MAX_INK_PIXELS / width)) };
+  }
+
+  async function pixelsOf(base64) {
+    const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    try {
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      context.drawImage(bitmap, 0, 0);
+      return context.getImageData(0, 0, bitmap.width, bitmap.height);
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  // Whether some pixel differs between the two screenshots by at least
+  // MIN_CONTRAST, the line the contrast check draws between faint text and
+  // text no one can see.
+  function inkShows(before, after) {
+    const a = before.data;
+    const b = after.data;
+    const ratios = new Map();
+    for (let index = 0; index < a.length; index += 4) {
+      if (a[index] === b[index] && a[index + 1] === b[index + 1] && a[index + 2] === b[index + 2]) continue;
+      const key = `${a[index]},${a[index + 1]},${a[index + 2]},${b[index]},${b[index + 1]},${b[index + 2]}`;
+      let ratio = ratios.get(key);
+      if (ratio === undefined) {
+        const one = luminance([a[index], a[index + 1], a[index + 2]]);
+        const other = luminance([b[index], b[index + 1], b[index + 2]]);
+        ratio = (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05);
+        ratios.set(key, ratio);
+      }
+      if (ratio >= MIN_CONTRAST) return true;
+    }
+    return false;
+  }
+
   // What this check makes of element's own text: VISIBLE, OFF_SCREEN,
   // COVERED or HIDDEN.
   function verdict(element, pass) {
@@ -911,7 +1023,15 @@
   // whether it was visible every other way while off screen, at the first
   // check or later, and whether something solid was ever seen over it.
   function newEntry(atLoad) {
-    return { atLoad, later: false, offScreenAtLoad: false, offScreenLater: false, covered: false };
+    return {
+      atLoad,
+      later: false,
+      offScreenAtLoad: false,
+      offScreenLater: false,
+      covered: false,
+      // Why its pixels showed it hidden, when they did.
+      inkHidden: null,
+    };
   }
 
   // How a text element ended up: "visible at load", "revealed" (hidden at the
@@ -919,6 +1039,7 @@
   // "hidden". Text never on screen to hit-test counts as seen the way the
   // other checks saw it, unless something solid was seen over it.
   function outcome(entry) {
+    if (entry.inkHidden !== null) return "hidden";
     if (entry.atLoad === true) return "visible at load";
     if (entry.later) return entry.atLoad === false ? "revealed" : "appeared";
     if (entry.covered) return "hidden";
@@ -1397,6 +1518,124 @@
       return false;
     },
 
+    // Chooses up to limit text elements that count as visible only because
+    // the styles couldn't judge what's behind or over them, for render.py
+    // to judge from pixels. Text once seen visible isn't checked again, so
+    // these sets still hold what the check that saw it couldn't judge.
+    // Returns how many it chose.
+    inkCandidates(limit) {
+      const pass = newPass();
+      inkElements = [];
+      for (const element of collectTextElements()) {
+        if (inkElements.length >= limit) break;
+        const entry = seen.get(element);
+        if (entry === undefined || outcome(entry) === "hidden") continue;
+        if (!unjudged.has(element) && !unjudgedCover.has(element)) continue;
+        // A background clipped to the text paints the letters, whatever their colour.
+        const s = pass.style(element);
+        if (s.backgroundClip === "text" || s.webkitBackgroundClip === "text") continue;
+        // An element outside the HTML, SVG and MathML namespaces has no inline style to set.
+        if (element.style === undefined) continue;
+        inkElements.push(element);
+      }
+      return inkElements.length;
+    },
+
+    // Brings the index-th candidate's text to the middle of the viewport and
+    // takes away whatever fixed or sticky element is over it, which the page
+    // scrolls under. Returns the viewport box of its text to take a
+    // screenshot of, or null when there's none.
+    inkPrepare(index) {
+      const element = inkElements[index];
+      if (element === undefined || !element.isConnected) return null;
+      let pass = newPass();
+      const box = pass.style(element).display === "contents" ? nearestBoxedAncestor(element, pass) : element;
+      if (box === null) return null;
+      box.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      pass = newPass();
+      const rects = ownTextBoxes(element);
+      const clip = inkClip(rects);
+      if (clip === null) return null;
+      const covers = new Set();
+      for (const rect of rects) {
+        for (const [across, down] of COVER_POINTS) {
+          const x = rect.left + rect.width * across;
+          const y = rect.top + rect.height * down;
+          if (!onScreen(x, y)) continue;
+          const stack = stackAt(box, x, y);
+          const below = stack.indexOf(box);
+          for (const node of below < 0 ? stack : stack.slice(0, below)) {
+            if (node.style !== undefined && pass.pinned(node) && !isFlatAncestor(node, element)) covers.add(node);
+          }
+        }
+      }
+      // Hit testing puts back the style attributes it changed, which would take the opacity away again.
+      endHitTesting();
+      for (const node of covers) overrideStyle(node, "opacity", "0");
+      return clip;
+    },
+
+    // Takes away the index-th candidate's ink: the colour of its letters,
+    // their outline and shadow, its first line's and first letter's too.
+    // Returns whether the browser shows it gone, which a shadow root's own
+    // rules for slotted elements could stop.
+    inkOff(index) {
+      const element = inkElements[index];
+      if (element === undefined || !element.isConnected) return false;
+      if (inkSheet === null) {
+        inkSheet = new CSSStyleSheet();
+        const declarations = INK_OFF.map(([property, value]) => `${property}: ${value} !important;`).join(" ");
+        const selector = `[${INK_ATTRIBUTE}]`;
+        inkSheet.replaceSync(
+          `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${declarations} } }`,
+        );
+      }
+      const root = element.getRootNode();
+      const holder = root instanceof ShadowRoot ? root : document;
+      holder.adoptedStyleSheets = [...holder.adoptedStyleSheets, inkSheet];
+      inkUndo.push(() => {
+        holder.adoptedStyleSheets = holder.adoptedStyleSheets.filter((sheet) => sheet !== inkSheet);
+      });
+      element.setAttribute(INK_ATTRIBUTE, "");
+      inkUndo.push(() => element.removeAttribute(INK_ATTRIBUTE));
+      for (const [property, value] of INK_OFF) overrideStyle(element, property, value);
+      const s = getComputedStyle(element);
+      return (
+        transparent(s.color) &&
+        transparent(s.webkitTextFillColor) &&
+        s.textShadow === "none" &&
+        (parseFloat(s.webkitTextStrokeWidth) === 0 || transparent(s.webkitTextStrokeColor))
+      );
+    },
+
+    // Puts back everything inkPrepare() and inkOff() changed.
+    inkRestore() {
+      const undo = inkUndo;
+      inkUndo = [];
+      for (const step of undo.reverse()) step();
+      return true;
+    },
+
+    // Judges the index-th candidate from the screenshots taken before and
+    // after inkOff(), PNGs in base64. Returns whether its text shows, or
+    // null when the screenshots couldn't be compared.
+    async inkCompare({ index, before, after }) {
+      const element = inkElements[index];
+      if (element === undefined) return null;
+      let one;
+      let other;
+      try {
+        [one, other] = await Promise.all([pixelsOf(before), pixelsOf(after)]);
+      } catch {
+        return null;
+      }
+      if (one.width !== other.width || one.height !== other.height) return null;
+      inkJudged.add(element);
+      if (inkShows(one, other)) return true;
+      seen.get(element).inkHidden = unjudgedCover.has(element) ? INK_COVER_REASON : INK_CONTRAST_REASON;
+      return false;
+    },
+
     finish() {
       // From here the final check covers what the watch would see.
       stopWatching();
@@ -1471,6 +1710,8 @@
         if (bucket === "hidden") {
           const reasons = inspect(element, pass, false);
           if (seen.get(element).covered) reasons.push(COVERED_REASON);
+          const ink = seen.get(element).inkHidden;
+          if (ink !== null && !reasons.includes(ink)) reasons.push(ink);
           for (const reason of reasons) {
             if (!unit.reasons.includes(reason)) unit.reasons.push(reason);
           }
@@ -1492,8 +1733,9 @@
         /^https?:/i.test(image.currentSrc || image.src),
       ).length;
       const viewport = [window.innerWidth, window.innerHeight];
-      const unjudged_contrast = elements.filter((element) => unjudged.has(element)).length;
-      const unjudged_cover = elements.filter((element) => unjudgedCover.has(element)).length;
+      const unjudgedNow = (set) => elements.filter((element) => set.has(element) && !inkJudged.has(element)).length;
+      const unjudged_contrast = unjudgedNow(unjudged);
+      const unjudged_cover = unjudgedNow(unjudgedCover);
       return { ...counts, viewport, fetched_images, unjudged_contrast, unjudged_cover, hidden_units, revealed_units };
     },
 

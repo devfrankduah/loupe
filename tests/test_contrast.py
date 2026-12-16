@@ -12,6 +12,8 @@ from .conftest import FIXTURES
 from .fixture_site import serve_fixtures
 
 REASON = "coloured like its background"
+# Text on a picture or a gradient of several colours is judged from screenshots of it with and without its ink.
+IMAGE_REASON = "coloured like the image behind it"
 
 
 @pytest.fixture(scope="module")
@@ -30,8 +32,8 @@ def rendered() -> Iterator[ScanResult]:
         yield scan_html(html, f"{site.base_url}/contrast.html", render=True)
 
 
-def _cases(result: ScanResult) -> set[str]:
-    return {item.text.split()[0] for item in result.hidden_text if item.detail == REASON}
+def _cases(result: ScanResult, reason: str = REASON) -> set[str]:
+    return {item.text.split()[0] for item in result.hidden_text if item.detail == reason}
 
 
 def test_text_too_close_in_colour_to_a_solid_background_is_hidden(rendered: ScanResult) -> None:
@@ -46,18 +48,18 @@ def test_text_too_close_in_colour_to_a_solid_background_is_hidden(rendered: Scan
     }
 
 
-def test_readable_text_and_text_it_cant_judge_count_as_visible(rendered: ScanResult) -> None:
+def test_text_coloured_like_a_picture_or_a_gradient_behind_it_is_hidden(rendered: ScanResult) -> None:
+    assert _cases(rendered, IMAGE_REASON) == {"CASE-OVER-SAME-PICTURE", "CASE-ON-SAME-PICTURE", "CASE-NEAR-GRADIENT"}
+
+
+def test_readable_text_counts_as_visible_on_a_picture_or_a_gradient_too(rendered: ScanResult) -> None:
     hidden = {item.text.split()[0] for item in rendered.hidden_text}
     assert hidden.isdisjoint(
         {"CASE-VISIBLE", "CASE-FAINT", "CASE-MANY-COLOURS", "CASE-OVER-PICTURE", "CASE-SHADOW", "CASE-DARK"}
     )
 
 
-def test_the_notes_say_how_many_elements_couldnt_be_judged(rendered: ScanResult) -> None:
+def test_text_judged_from_its_pixels_isnt_counted_as_unjudged(rendered: ScanResult) -> None:
     rendering = rendered.to_dict()["rendering"]
     assert isinstance(rendering, dict)
-    notes = [note for note in rendering["notes"] if "wasn't judged" in note]
-    # The gradient of several colours and the text over a picture.
-    assert notes == [
-        "2 text elements sit on an image or a gradient of several colours, so whether the text stands out from it wasn't judged"
-    ]
+    assert [note for note in rendering["notes"] if "wasn't judged" in note] == []

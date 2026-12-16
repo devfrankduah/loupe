@@ -40,6 +40,7 @@ a page whose count is zero, or whose images weren't blocked, fails.
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import dataclasses
 import functools
@@ -83,7 +84,7 @@ from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, normalize_words
 from loupe_scan.urls import url_problem
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Browser, CDPSession, Page, Playwright, ProxySettings, Request, Route
+    from playwright.sync_api import Browser, CDPSession, FloatRect, Page, Playwright, ProxySettings, Request, Route
 
 BROWSER_ENDPOINT_VARIABLE: Final[str] = "BRIGHTDATA_BROWSER_WSS"
 
@@ -132,6 +133,11 @@ _RUN_WORDS: Final[int] = 4
 # Playwright resource types a remote run may skip to save bandwidth. They never
 # change whether text shows. Stylesheets do, so they can never be blocked.
 BLOCKABLE_RESOURCE_TYPES: Final[frozenset[str]] = frozenset({"image", "media", "font"})
+# Text on or under a picture, which the styles can't judge, is judged from two screenshots of it, with and without
+# its ink: at most this many elements a page, all within this budget, each screenshot within this timeout.
+MAX_PIXEL_CHECKS: Final[int] = 24
+_PIXEL_BUDGET_MS: Final[float] = 8_000
+_SCREENSHOT_TIMEOUT_MS: Final[float] = 2_000
 
 
 class RenderError(RuntimeError):
@@ -378,6 +384,20 @@ class CdpSender(Protocol):
     """The part of Playwright's CDPSession the isolated world uses, so tests can pass a fake."""
 
     def send(self, method: str, params: dict[str, object] | None = None) -> dict[str, object]: ...
+
+
+class Screenshots(Protocol):
+    """The part of Playwright's Page the pixel check uses, so tests can pass a fake."""
+
+    def screenshot(self, *, clip: FloatRect, type: Literal["png"], timeout: float) -> bytes: ...
+
+
+class ScannerWorld(Protocol):
+    """The part of the isolated world the pixel check uses, so tests can pass a fake."""
+
+    def call(self, method: str, *arguments: int) -> object: ...
+
+    def call_with_data(self, method: str, data: object) -> object: ...
 
 
 def rendered_findings(page: RenderedPage) -> list[Finding]:
@@ -1116,6 +1136,58 @@ def _refuse_too_many_elements(world: _IsolatedWorld) -> None:
         )
 
 
+def _clip(value: object) -> FloatRect | None:
+    """The viewport box visibility.js's inkPrepare() gave, or None when it gave none."""
+    if not isinstance(value, Mapping):
+        return None
+    numbers: list[float] = []
+    for name in ("x", "y", "width", "height"):
+        number = value.get(name)
+        if isinstance(number, bool) or not isinstance(number, (int, float)):
+            return None
+        numbers.append(float(number))
+    x, y, width, height = numbers
+    if width < 1 or height < 1:
+        return None
+    return {"x": x, "y": y, "width": width, "height": height}
+
+
+def _screenshot(page: Screenshots, clip: FloatRect) -> str | None:
+    """A PNG of clip, a box in the viewport, in base64, or None when the browser didn't take it in time."""
+    from playwright.sync_api import Error as PlaywrightError
+
+    try:
+        return base64.b64encode(page.screenshot(clip=clip, type="png", timeout=_SCREENSHOT_TIMEOUT_MS)).decode("ascii")
+    except PlaywrightError:
+        return None
+
+
+def _judge_by_pixels(page: Screenshots, world: ScannerWorld) -> None:
+    """Judge from its pixels the text on or under a picture that the styles couldn't judge.
+
+    For each such element, a screenshot of its text, then another with its
+    ink taken away: text whose ink changes no pixel a reader could see is
+    hidden. Text past MAX_PIXEL_CHECKS or the time budget, or whose
+    screenshot failed, stays unjudged, as the notes say.
+    """
+    count = _int(world.call("inkCandidates", MAX_PIXEL_CHECKS)) or 0
+    started = time.monotonic()
+    for index in range(count):
+        if (time.monotonic() - started) * 1000 >= _PIXEL_BUDGET_MS:
+            break
+        before = after = None
+        try:
+            clip = _clip(world.call("inkPrepare", index))
+            if clip is not None:
+                before = _screenshot(page, clip)
+                if before is not None and world.call("inkOff", index) is True:
+                    after = _screenshot(page, clip)
+        finally:
+            world.call("inkRestore")
+        if before is not None and after is not None:
+            world.call_with_data("inkCompare", {"index": index, "before": before, "after": after})
+
+
 def _check_document(
     page: Page,
     session: CdpSender,
@@ -1124,8 +1196,14 @@ def _check_document(
     settings: RenderSettings,
     limits: _PassLimits,
     after_first_check: Callable[[], object] | None = None,
+    *,
+    judge_by_pixels: bool = False,
 ) -> _DocumentCheck:
     """Check the document in world once it settles, at each scroll step and centred, then once it settles again.
+
+    With judge_by_pixels, which only the page's own document can have, as
+    its screenshots are of the viewport, text on or under a picture is
+    judged from its pixels before the final check.
 
     Raises PageTooLargeError when the document has more than MAX_ELEMENTS
     elements once it settles, before the browser is asked for the whole of
@@ -1172,6 +1250,8 @@ def _check_document(
     settled_last = world.call("settle", int(settings.settle_timeout_ms)) is True
     # Again, for roots a script attached since.
     unopened = _adopt_closed_shadow_roots(session, world, root_frame)
+    if judge_by_pixels:
+        _judge_by_pixels(page, world)
     return _DocumentCheck(
         result=parse_scan_result(world.call("finish")),
         steps=steps,
@@ -1600,7 +1680,14 @@ def _scan_with_session(
 
     limits = _PassLimits(settings.max_scroll_steps, settings.max_centre_steps, settings.centre_budget_ms)
     checked = _check_document(
-        page, session, world, world.frame_id, settings, limits, after_first_check=lambda: world.call("matchStatic")
+        page,
+        session,
+        world,
+        world.frame_id,
+        settings,
+        limits,
+        after_first_check=lambda: world.call("matchStatic"),
+        judge_by_pixels=True,
     )
     if not checked.settled_at_first_check:
         notes.append("animations were still running when the page was first checked")
