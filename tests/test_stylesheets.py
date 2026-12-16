@@ -312,6 +312,17 @@ def test_hiding_from_the_style_attribute_alone_stays_an_inline_style_finding() -
         (".note { display: none } @layer x { p.note { display: block } }", False),
         # ...unless it would lose the cascade anyway.
         ("@supports (display: grid) { .note { display: block } } .note { display: none }", True),
+        # Of two that might apply with the same value, the one that would win counts, whichever is read first.
+        (
+            "@supports (display: grid) { .note { display: block } } .note { display: none } "
+            "@media (hover: hover) { .note { display: block } }",
+            False,
+        ),
+        (
+            "@media (hover: hover) { p { display: block !important } } "
+            "@supports (display: grid) { .note { display: block } } .note { display: none }",
+            False,
+        ),
         # A rule that applies for certain only below the viewport's width changes nothing.
         (".note { display: none } @media (max-width: 600px) { .note { display: block } }", True),
     ],

@@ -1904,7 +1904,7 @@ class StyleCascade:
                 if certain and _decides(declaration):
                     _keep_highest(resolved.winners, declaration.name, key, declaration.value, True)
                 else:
-                    resolved.alternatives.setdefault(declaration.name, []).append((key, declaration.value))
+                    _add_alternative(resolved, declaration.name, key, declaration.value)
         style = element.get("style")
         if isinstance(style, str):
             _add_style_attribute(resolved, style)
@@ -1930,7 +1930,7 @@ class StyleCascade:
         UNSETTLED when a rule that might apply could set it instead."""
         resolved = self._resolve(element)
         winner = resolved.winners.get(name)
-        for key, _ in resolved.alternatives.get(name, ()):
+        for key in resolved.alternatives.get(name, {}).values():
             if winner is None or key > winner[0]:
                 return UNSETTLED
         if winner is None:
@@ -2051,9 +2051,7 @@ class StyleCascade:
 
         def values(name: str) -> list[str]:
             winner = resolved.winners.get(name)
-            return ([winner[1]] if winner is not None else []) + [
-                value for _, value in resolved.alternatives.get(name, ())
-            ]
+            return ([winner[1]] if winner is not None else []) + list(resolved.alternatives.get(name, ()))
 
         if Signal.PLACED not in skip and _placed(values):
             found.add(Signal.PLACED)
@@ -2068,9 +2066,7 @@ class StyleCascade:
         read."""
         resolved = self._resolve(element)
         winner = resolved.winners.get("opacity")
-        candidates = ([winner[1]] if winner is not None else []) + [
-            value for _, value in resolved.alternatives.get("opacity", ())
-        ]
+        candidates = ([winner[1]] if winner is not None else []) + list(resolved.alternatives.get("opacity", ()))
         lowest = 1.0
         for value in candidates:
             number = _opacity(value)
@@ -2156,8 +2152,17 @@ _NOTHING_BEHIND: Final[_Behind] = _Behind(_WHITE, False, False, None)
 @dataclass
 class _Resolved:
     winners: dict[str, tuple[_CascadeKey, str, bool]]
-    # Values that might apply instead, with the most a rule's key could be.
-    alternatives: dict[str, list[tuple[_CascadeKey, str]]]
+    # Each value that might apply instead, with the highest key a rule gives it. Every reader asks only whether some
+    # value could beat the winner, or what the values are, so one key a value is enough: on a page whose match budget
+    # runs out, every rule left might apply to every element, and keeping each one took 360 MB on one page.
+    alternatives: dict[str, dict[str, _CascadeKey]]
+
+
+def _add_alternative(resolved: _Resolved, name: str, key: _CascadeKey, value: str) -> None:
+    values = resolved.alternatives.setdefault(name, {})
+    current = values.get(value)
+    if current is None or key > current:
+        values[value] = key
 
 
 def _add_style_attribute(resolved: _Resolved, style: str) -> None:
@@ -2166,11 +2171,11 @@ def _add_style_attribute(resolved: _Resolved, style: str) -> None:
         if _decides(declaration):
             _keep_highest(resolved.winners, declaration.name, key, declaration.value, False)
         else:
-            resolved.alternatives.setdefault(declaration.name, []).append((key, declaration.value))
+            _add_alternative(resolved, declaration.name, key, declaration.value)
 
 
 def _decide(
-    winners: Mapping[str, tuple[_CascadeKey, str, bool]], alternatives: Mapping[str, list[tuple[_CascadeKey, str]]]
+    winners: Mapping[str, tuple[_CascadeKey, str, bool]], alternatives: Mapping[str, Mapping[str, _CascadeKey]]
 ) -> StyleHiding | None:
     values = {name: value for name, (_, value, _) in winners.items()}
     kept: list[str] = []
@@ -2205,12 +2210,12 @@ def _could_be_undone(
     reason: HidingReason,
     values: Mapping[str, str],
     winners: Mapping[str, tuple[_CascadeKey, str, bool]],
-    alternatives: Mapping[str, list[tuple[_CascadeKey, str]]],
+    alternatives: Mapping[str, Mapping[str, _CascadeKey]],
 ) -> bool:
     """True when a rule that might apply could win one of the reason's properties and undo it."""
     for name in reason.properties:
         current = winners.get(name)
-        for key, value in alternatives.get(name, ()):
+        for value, key in alternatives.get(name, {}).items():
             if current is not None and key <= current[0]:
                 continue
             changed = {**values, name: value}

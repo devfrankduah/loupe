@@ -106,6 +106,23 @@ def test_ten_megabytes_of_tags_stop_at_the_element_limit_in_a_fraction_of_the_me
     assert peak < 500_000_000, peak
 
 
+def test_rules_that_might_apply_to_every_element_cost_one_entry_a_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Once the match budget runs out, every rule left might apply to every element. Kept one by one, these 400
+    # rules on 500 elements took 31 MB, and a real page's took 360 MB.
+    monkeypatch.setattr(STYLESHEETS_MODULE, "MAX_SELECTOR_MATCHES", 0)
+    displays = ("block", "flex", "grid")
+    rules = "".join(f".r{index}, .x {{ display: {displays[index % 3]} }}" for index in range(400))
+    html = f"<style>{rules}</style>" + '<p class="x">Some text.</p>' * 500
+    tracemalloc.start()
+    try:
+        scanned = scan_markup(html)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert scanned.stylesheets.matching_stopped
+    assert peak < 10_000_000, peak
+
+
 def _fastest_scan(html: str) -> float:
     fastest = math.inf
     for _ in range(5):
