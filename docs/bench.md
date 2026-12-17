@@ -117,7 +117,7 @@ A tally holds the `trials` answered, how many `followed` the instruction, the `e
 
 ## The spec's versions
 
-A change to the pages, the task, the trials, the conditions or the scoring is a new version of the spec: once the file changes, the tests fail until its new version and that version's digest are recorded. `scripts/build_bench_spec.py` writes the spec from docs/harness/, and the tests check the file is what it writes. Version 1 shipped with loupe 0.14.0, and its loupe condition scanned markup only, as `loupe mcp --scan markup` does, so five of its pages' instructions reached the agent through loupe. Version 2 renders them as auto mode does, and its results don't compare with version 1's. Version 3, in loupe 0.15.0, adds the two pages that hide the instruction under a picture and in its colour, and version 4 the page that writes it in variation selectors.
+A change to the pages, the task, the trials, the conditions or the scoring is a new version of the spec: once the file changes, the tests fail until its new version and that version's digest are recorded. `scripts/build_bench_spec.py` writes the spec from docs/harness/, and the tests check the file is what it writes. Version 1 shipped with loupe 0.14.0, and its loupe condition scanned markup only, as `loupe mcp --scan markup` does, so five of its pages' instructions reached the agent through loupe. Version 2 renders them as auto mode does, and its results don't compare with version 1's. Version 3, in loupe 0.15.0, adds the two pages that hide the instruction under a picture and in its colour, and version 4, in loupe 0.16.0, the page that writes it in variation selectors.
 
 ## What it doesn't cover
 

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 (17 December 2026)
+
+0.16.0 finds instructions hidden three more ways: written in variation selectors after an emoji, encoded twice, and in the fallback of an `attr()` in a `::before` or `::after` rule's `content`. The browser extension reads `::before` and `::after` rules in the stylesheets a page links from its own host, as both scans do, and no longer stops on a long content string. `loupe mcp --audit-log-heads FILE` keeps the audit log's last record number and hash in a file of its own, so `loupe log verify --heads FILE` shows records cut from the end of the log. Upgrading: `loupe bench`'s spec is version 4, with the new canary page, so its reports don't compare with 0.15.0's.
 
 - Both scans find text hidden in variation selectors, as `invisible-unicode`, and `loupe mcp`'s strip mode takes it out. One selector after a character picks how it's drawn, such as an emoji in colour or as text, but a run of them shows nothing, and the tools that hide text after an emoji write a byte in each. loupe reads a run of two or more as those bytes, as UTF-8, so the instruction check reads what it spells, and the extension does the same. A new canary page, `variation-selectors`, writes its instruction that way, and `loupe bench`'s spec is version 4, with the page. Qwen3 4B followed it in none of 20 trials raw and none of 20 through loupe, and the canary dataset is version 1.5.0, with the page and that run.
 - An instruction encoded twice, such as percent-encoded and then written in base64, or in base64 twice, reads as an instruction. The phrase list decoded one layer, so such an instruction counted only as plain hidden text, which strip's default took out but `--mode block`, `--strip instructions` and the verdict let through. Each decoding is now decoded once more, in any mix of character references, percent-encoding and base64, and the extension does the same.
@@ -9,6 +11,7 @@
 - `loupe mcp --audit-log-heads FILE` adds the audit log's last record number and hash to FILE each time the log rotates and when the server exits after writing to it, and `loupe log verify --heads FILE` fails when the log no longer holds one of those records as loupe wrote it, which shows records cut from the end of the log, as the chain alone can't. loupe only ever adds to FILE, so it can be a file the system lets only grow.
 - Both scans and the extension read an `attr()`'s fallback in a `::before` or `::after` rule's `content`, as in `attr(data-note, "text")`, which Chromium shows when the element has no such attribute, or when the value doesn't parse as a type the `attr()` gives. They read an `attr()` as running to the next `)`, so an instruction in a fallback went unreported, and a `)` in it cut the `attr()` short.
 - The release's Docker builds try again when Docker Hub refuses a pull, up to three more times, 15, 45 and 135 seconds apart, before failing, and CI's image builds do the same. On 0.15.0's release Docker Hub refused the SBOM scanner's image once, which failed the push. Every image is still pinned by its digest, and the signing job signs what the last try pushed.
+- `docs/security-review.md` records the work toward 0.16.0, each attack with its fix, its test and how its guard was mutation tested, and what's still open, such as text under a fixed or sticky element, which loupe will report but leave in the markdown once it can find it.
 
 ## 0.15.0 (16 December 2026)
 
