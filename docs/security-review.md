@@ -4,6 +4,14 @@ Before 0.12.0, the repository and loupe itself were reviewed for anything a page
 
 Every guard a fix added was mutation tested: the guard was broken by hand, one change at a time, and a test had to fail. In the first review one change survived. It widened the rule that withholds markdown strip can't clean to HTML pages, where that rule can never fire, so it changed nothing a test could see. In the second, every change was caught.
 
+## Before 0.16.0
+
+Work toward 0.16.0 is recorded here as it lands, each attack with its fix and the test that proves it.
+
+- Text in variation selectors. A page could write an instruction after an emoji as a run of variation selectors, a byte each, which no font draws and a model's tokenizer reads, and neither scan looked at them, so every mode passed the run to the agent. Both scans now read a run of two or more selectors as the bytes it carries, as UTF-8, and report it as `invisible-unicode` with what it spells, so the instruction check reads it, and strip takes it out. One selector after a character, which picks how it's drawn, is left alone. A run that spells no text is reported as the selectors themselves, so one in some other code is found too. `tests/test_invisible.py` holds the reading to any text written that way, and `tests/test_extension.py` holds the extension to the package.
+
+The guards were mutation tested. Of 17 changes to the package's reading and 8 to the extension's, every one was caught but three of the package's, which can't change what a run spells: decoding with `ignore` in place of `replace`, whose replacement characters are dropped anyway; moving the bytes U+FE00 to U+FE0F stand for by one, when every byte they can stand for is a control character that becomes a space; and dropping byte 255, which is never UTF-8. On the first pass two more survived, as no test put byte 15, DEL or a C1 control in a run; the tests have those cases now.
+
 ## Before 0.15.0
 
 Work toward 0.15.0 is recorded here as it lands, each attack with its fix and the test that proves it.

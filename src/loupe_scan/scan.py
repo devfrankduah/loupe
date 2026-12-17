@@ -127,8 +127,9 @@ class Kind(str, Enum):
     TEMPLATE = "template"
     # Found by loupe_scan.render: a browser drew the page and this text never showed.
     RENDERED_HIDDEN = "rendered-hidden"
-    # Tag characters, zero-width characters or a bidi override, as loupe_scan.invisible describes: drawn as nothing,
-    # or out of order, though a model reads them. Found in the text itself, so both scans find it the same way.
+    # Tag characters, variation selectors, zero-width characters or a bidi override, as loupe_scan.invisible describes:
+    # drawn as nothing, or out of order, though a model reads them. Found in the text itself, so both scans find it the
+    # same way.
     INVISIBLE_UNICODE = "invisible-unicode"
     # Text a ::before or ::after rule's content shows where no reader sees it, as _generated_findings describes. The
     # markup scan finds it in the page's styles, and a rendered scan keeps what the markup scan found.

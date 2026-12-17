@@ -124,6 +124,7 @@
   const invisible = rules.invisible;
   const TAG_RUN = new RegExp(invisible.tagRun, "gu");
   const FLAG_TAGS = new RegExp(invisible.flagTags, "gud");
+  const VARIATION_RUN = new RegExp(invisible.variationRun, "gu");
   const ZERO_WIDTH_RUN = new RegExp(invisible.zeroWidthRun, "gu");
   const OVERRIDE = new RegExp(invisible.override, "gu");
   const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
@@ -137,8 +138,23 @@
     return text;
   }
 
-  // Every run of tag characters, zero-width characters or overridden letters
-  // in text, as loupe_scan.invisible.invisible_runs finds them.
+  // The text a run of variation selectors carries, a byte a selector, read
+  // as UTF-8 without what isn't UTF-8 or control characters, or else the
+  // selectors themselves, as loupe_scan.invisible._carried reads it.
+  function carried(run) {
+    const bytes = [];
+    for (const character of run) {
+      const code = character.codePointAt(0);
+      if (code >= 0xfe00 && code <= 0xfe0f) bytes.push(code - 0xfe00);
+      else if (code >= 0xe0100 && code <= 0xe01ef) bytes.push(code - 0xe0100 + 16);
+    }
+    const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(bytes));
+    return normalize(text.replaceAll("\ufffd", "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")) || run;
+  }
+
+  // Every run of tag characters, variation selectors, zero-width characters
+  // or overridden letters in text, as loupe_scan.invisible.invisible_runs
+  // finds them.
   function invisibleRuns(text) {
     const flags = new Set();
     for (const match of text.matchAll(FLAG_TAGS)) flags.add(`${match.indices[1][0]}:${match.indices[1][1]}`);
@@ -148,6 +164,10 @@
       if (!flags.has(`${match.index}:${end}`)) {
         runs.push({ what: invisible.tagCharacters, text: normalize(tagAscii(match[0])), start: match.index, end });
       }
+    }
+    for (const match of text.matchAll(VARIATION_RUN)) {
+      const end = match.index + match[0].length;
+      runs.push({ what: invisible.variationSelectors, text: carried(match[0]), start: match.index, end });
     }
     const taken = runs.map((run) => [run.start, run.end]);
     for (const match of text.matchAll(ZERO_WIDTH_RUN)) {

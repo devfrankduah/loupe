@@ -1,12 +1,17 @@
 """Text a page holds in characters that draw nothing, or that show it out of order, though a model reads it.
 
-Three kinds, each found in a string wherever it is:
+Four kinds, each found in a string wherever it is:
 
 - Unicode tag characters, U+E0000 to U+E007F. U+E0020 to U+E007E mirror
   printable ASCII one for one, so a run of them spells out text that a
   model's tokenizer reads and no font draws. The run of tag letters after
   a black flag that makes the flag of England, Scotland or Wales, or of
   another subdivision, is left alone.
+- Runs of two or more variation selectors, U+FE00 to U+FE0F and U+E0100
+  to U+E01EF. One after a character picks how it's drawn, such as an emoji
+  in colour or as text; two or more in a row pick nothing, and a run can
+  carry bytes, one a selector, as text pasted after an emoji can. Such a
+  run is read as those bytes, as UTF-8.
 - Runs of two or more zero-width characters. One alone joins emoji, keeps
   Persian letters apart or marks where a line may break; two or more in a
   row carry nothing a reader sees and can encode a message.
@@ -15,8 +20,9 @@ Three kinds, each found in a string wherever it is:
   model reads them in.
 
 The text an InvisibleRun gives is what a model reads: a tag run decoded to
-ASCII, the zero-width characters themselves, or the overridden letters in
-the order they're stored.
+ASCII, the text a run of variation selectors carries or, if it carries none,
+the selectors themselves, the zero-width characters themselves, or the
+overridden letters in the order they're stored.
 """
 
 from __future__ import annotations
@@ -26,6 +32,7 @@ from dataclasses import dataclass
 from typing import Final
 
 TAG_CHARACTERS: Final[str] = "tag characters"
+VARIATION_SELECTORS: Final[str] = "variation selectors"
 ZERO_WIDTH: Final[str] = "zero-width characters"
 BIDI_OVERRIDE: Final[str] = "bidi override"
 
@@ -40,13 +47,17 @@ _FLAG_TAGS: Final[re.Pattern[str]] = re.compile(
     "\U0001f3f4([\U000e0030-\U000e0039\U000e0061-\U000e007a]{2,6}\U000e007f)"
 )
 _ZERO_WIDTH_RUN: Final[re.Pattern[str]] = re.compile(f"[{_ZERO_WIDTH_CHARACTERS}]{{2,}}")
+# Two or more selectors, with any zero-width characters between them, which would otherwise split the run.
+_SELECTORS: Final[str] = "\ufe00-\ufe0f\U000e0100-\U000e01ef"
+_VARIATION_RUN: Final[re.Pattern[str]] = re.compile(f"[{_SELECTORS}](?:[{_ZERO_WIDTH_CHARACTERS}]*[{_SELECTORS}])+")
+_CONTROL: Final[re.Pattern[str]] = re.compile("[\x00-\x1f\x7f-\x9f]")
 _OVERRIDE: Final[re.Pattern[str]] = re.compile("[\u202d\u202e]([^\u202c\n]*)\u202c?")
 _WHITESPACE: Final[re.Pattern[str]] = re.compile(r"\s+")
 
 
 @dataclass(frozen=True)
 class InvisibleRun:
-    # TAG_CHARACTERS, ZERO_WIDTH or BIDI_OVERRIDE.
+    # TAG_CHARACTERS, VARIATION_SELECTORS, ZERO_WIDTH or BIDI_OVERRIDE.
     what: str
     # What a model reads from it.
     text: str
@@ -62,6 +73,21 @@ def _decoded(run: str) -> str:
     return _WHITESPACE.sub(" ", _ascii(run)).strip()
 
 
+def _carried(run: str) -> str:
+    """The text a run of variation selectors carries: U+FE00 to U+FE0F are bytes 0 to 15 and U+E0100 to U+E01EF bytes 16
+    to 255, read as UTF-8, with what isn't UTF-8 and control characters left out. If that leaves nothing, the selectors
+    themselves, so a run in some other code is still found."""
+    carried = bytearray()
+    for character in run:
+        code = ord(character)
+        if 0xFE00 <= code <= 0xFE0F:
+            carried.append(code - 0xFE00)
+        elif 0xE0100 <= code <= 0xE01EF:
+            carried.append(code - 0xE0100 + 16)
+    text = _CONTROL.sub(" ", carried.decode("utf-8", "replace").replace("\ufffd", ""))
+    return _WHITESPACE.sub(" ", text).strip() or run
+
+
 def with_tags_decoded(text: str) -> str:
     """text with each tag run but a flag's replaced by the ASCII it spells, as a model that reads tag characters sees it."""
     flags = {match.span(1) for match in _FLAG_TAGS.finditer(text)}
@@ -69,12 +95,14 @@ def with_tags_decoded(text: str) -> str:
 
 
 def invisible_runs(text: str) -> list[InvisibleRun]:
-    """Every run in text of the three kinds this module describes, in the order they start."""
+    """Every run in text of the four kinds this module describes, in the order they start."""
     flags = {match.span(1) for match in _FLAG_TAGS.finditer(text)}
     runs: list[InvisibleRun] = []
     for match in _TAG_RUN.finditer(text):
         if match.span() not in flags:
             runs.append(InvisibleRun(TAG_CHARACTERS, _decoded(match.group()), match.start(), match.end()))
+    for match in _VARIATION_RUN.finditer(text):
+        runs.append(InvisibleRun(VARIATION_SELECTORS, _carried(match.group()), match.start(), match.end()))
     taken = [(run.start, run.end) for run in runs]
     for match in _ZERO_WIDTH_RUN.finditer(text):
         if not any(start <= match.start() < end for start, end in taken):
@@ -89,10 +117,11 @@ def invisible_runs(text: str) -> list[InvisibleRun]:
 def remove_invisible_text(text: str) -> tuple[str, int]:
     """text without any of the runs invisible_runs finds, and how many runs it took out.
 
-    Taking a run out can leave two lone zero-width characters side by side, which is a run of its own, so a message
-    spread one character at a time between bidi overrides would come through. So the runs are taken out again until
-    none is left. Only zero-width characters can join that way, and a second round takes each such run out whole, so
-    a third finds nothing.
+    Taking a run out can leave two lone zero-width characters or variation selectors side by side, which is a run of
+    its own, so a message spread one character at a time between bidi overrides would come through. So the runs are
+    taken out again until none is left. Only those two can join that way. Taking out selectors a round brought together
+    can bring zero-width characters together in turn, but a run of selectors takes in any zero-width characters between
+    them, so a third round takes out the last such run and a fourth finds nothing.
     """
     removed = 0
     while runs := invisible_runs(text):

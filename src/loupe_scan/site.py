@@ -444,7 +444,8 @@ HIDING_METHODS: Final[tuple[HidingMethod, ...]] = (
     ),
     HidingMethod(
         "Invisible characters",
-        "Unicode tag characters, runs of zero-width characters and bidi overrides: drawn as nothing, or out of order.",
+        "Unicode tag characters, runs of variation selectors or zero-width characters, and bidi overrides: drawn as "
+        "nothing, or out of order.",
         lambda finding: finding.kind is Kind.INVISIBLE_UNICODE,
     ),
 )

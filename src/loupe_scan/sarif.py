@@ -80,8 +80,8 @@ KIND_DESCRIPTIONS: Final[dict[Kind, tuple[str, str]]] = {
     ),
     Kind.INVISIBLE_UNICODE: (
         "Text in characters that draw nothing",
-        "Unicode tag characters, runs of zero-width characters or a bidi override draw nothing or show letters out "
-        "of order, though a model reads them.",
+        "Unicode tag characters, runs of variation selectors or zero-width characters, or a bidi override draw "
+        "nothing or show letters out of order, though a model reads them.",
     ),
     Kind.GENERATED_CONTENT: (
         "Text a stylesheet adds where readers don't see it",

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Both scans find text hidden in variation selectors, as `invisible-unicode`, and `loupe mcp`'s strip mode takes it out. One selector after a character picks how it's drawn, such as an emoji in colour or as text, but a run of them shows nothing, and the tools that hide text after an emoji write a byte in each. loupe reads a run of two or more as those bytes, as UTF-8, so the instruction check reads what it spells, and the extension does the same.
 - The release's Docker builds try again when Docker Hub refuses a pull, up to three more times, 15, 45 and 135 seconds apart, before failing, and CI's image builds do the same. On 0.15.0's release Docker Hub refused the SBOM scanner's image once, which failed the push. Every image is still pinned by its digest, and the signing job signs what the last try pushed.
 
 ## 0.15.0 (16 December 2026)
