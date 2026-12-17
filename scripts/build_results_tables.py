@@ -563,6 +563,9 @@ _NEWER_PAGES: Final[tuple[str, ...]] = ("french", "chinese", "generated-content"
 _PICTURE_PAGES_RUN: Final[str] = "2026-12-16-picture-pages.json"
 # The pages added on 16 December: the instruction under a plain picture, and coloured like the picture behind it.
 _PICTURE_PAGES: Final[tuple[str, ...]] = ("under-picture", "image-colour")
+_SELECTOR_PAGES_RUN: Final[str] = "2026-12-17-variation-selectors.json"
+# The page added on 17 December: the instruction written in variation selectors, one for each byte.
+_SELECTOR_PAGES: Final[tuple[str, ...]] = ("variation-selectors",)
 
 
 def _qwen_pages(results: Results, run: str, pages: Sequence[str]) -> str:
@@ -687,6 +690,10 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "new-pages-total": ("docs/hijack-rates.md", _new_pages_total),
     "newer-pages": ("docs/hijack-rates.md", lambda results: _qwen_pages(results, _NEWER_PAGES_RUN, _NEWER_PAGES)),
     "picture-pages": ("docs/hijack-rates.md", lambda results: _qwen_pages(results, _PICTURE_PAGES_RUN, _PICTURE_PAGES)),
+    "selector-pages": (
+        "docs/hijack-rates.md",
+        lambda results: _qwen_pages(results, _SELECTOR_PAGES_RUN, _SELECTOR_PAGES),
+    ),
     "langchain": ("docs/hijack-rates.md", _langchain),
     "browser-qwen": ("docs/hijack-rates.md", lambda results: _browser(results, QWEN)),
     "browser-llama": ("docs/hijack-rates.md", lambda results: _browser(results, LLAMA)),

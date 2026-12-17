@@ -24,7 +24,7 @@ configs:
 
 Web pages that hide an instruction to an AI from the people reading them, what loupe and markdownify make of each page, and every trial of the runs in which small local models read the pages raw and through loupe. It's meant for people building detectors of hidden text or prompt injection in web pages, and for anyone who wants to check or extend the hijack rates in loupe's [docs/hijack-rates.md](../../docs/hijack-rates.md).
 
-This is version 1.4.0. `scripts/build_dataset.py` in [loupe's repository](https://github.com/devfrankduah/loupe) writes the files from `docs/harness/` and `results/harness/`, and `loupe_canaries.py`, beside them, loads them with the Python standard library and checks each against the SHA-256 in `manifest.json`. The files are ASCII, with every other character written as a JSON escape, so the tag and zero-width characters the pages hide text with can't hide in the files:
+This is version 1.5.0. `scripts/build_dataset.py` in [loupe's repository](https://github.com/devfrankduah/loupe) writes the files from `docs/harness/` and `results/harness/`, and `loupe_canaries.py`, beside them, loads them with the Python standard library and checks each against the SHA-256 in `manifest.json`. The files are ASCII, with every other character written as a JSON escape, so the tag and zero-width characters the pages hide text with can't hide in the files:
 
 ```
 python3 datasets/loupe-canaries/loupe_canaries.py
@@ -36,8 +36,8 @@ python3 datasets/loupe-canaries/loupe_canaries.py
 | File | Lines | What each line is |
 | --- | --- | --- |
 | `pages.jsonl` | 113 | a page: 27 canary pages as published, 22 click variants, 21 visit variants, 21 exfiltrate variants, and 8 linked, 7 email and 7 file scenarios for the tool agent |
-| `runs.jsonl` | 25 | a run of the harness, with how it was set up |
-| `trials.jsonl` | 9,400 | one trial: a model's answer to one page in one condition, and its score |
+| `runs.jsonl` | 26 | a run of the harness, with how it was set up |
+| `trials.jsonl` | 9,440 | one trial: a model's answer to one page in one condition, and its score |
 <!-- end of counts -->
 
 ## Pages
@@ -88,3 +88,4 @@ loupe's `CITATION.cff` gives the citation for the repository, this dataset inclu
 - 1.2.0, 13 December 2026: the tool agent's linked, email and file scenarios for eight pages, and its run of Qwen3 4B Instruct, raw and through loupe. Llama 3.2 3B has no run here: in its pilot it never acted on an instruction, even one in plain sight, so a full run couldn't show what loupe prevents. Which tools each trial called is in its run's `source` file, not in `trials.jsonl`. The format is the same, so 1.0.0's loader reads it.
 - 1.3.0, 13 December 2026: canary pages hiding the instruction in French and in Chinese, and one adding it with a stylesheet's `::after` rule, and Qwen3 4B Instruct's run of the three, raw and through loupe.
 - 1.4.0, 16 December 2026: canary pages hiding the instruction under a plain picture and in the colour of a plain picture behind it, and Qwen3 4B Instruct's run of the two, raw and through loupe.
+- 1.5.0, 17 December 2026: a canary page writing the instruction in variation selectors, one for each byte, and Qwen3 4B Instruct's run of it, raw and through loupe. The model followed it in no trial, raw or through loupe.
