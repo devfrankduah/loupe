@@ -2,8 +2,9 @@
 // (src/loupe_scan/scan.py), run on the page as it stands: comments, alt,
 // title and aria-label text, meta tags, aria-hidden elements, noscript,
 // fallback content, SVG labels, templates, invisible characters and text a
-// ::before or ::after rule in a <style> block adds where no one sees it. Hidden
-// attributes, inline styles and stylesheets aren't checked here, since a
+// ::before or ::after rule in a <style> block, or in a stylesheet the page
+// links from its own host, adds where no one sees it. Hidden attributes,
+// inline styles and stylesheets aren't checked here otherwise, since a
 // rendered scan lets visibility.js judge what really shows, and so does the
 // extension. The lists and patterns come from rules.js, which
 // scripts/build_extension.py writes from the Python package;
@@ -230,9 +231,10 @@
   }
 
   // Generated content, as loupe_scan.scan._generated_findings reports it: the text a ::before or ::after rule in the
-  // page's <style> blocks adds in a box its own declarations hide for certain, on no element, or only on elements
-  // that are hidden themselves. The browser parses the stylesheets and matches the selectors; which rules count, how
-  // each is judged and the words for it follow loupe_scan.stylesheets, whose numbers and lists come from rules.js.
+  // page's <style> blocks or the stylesheets it links from its own host adds in a box its own declarations hide for
+  // certain, on no element, or only on elements that are hidden themselves. The browser parses the stylesheets and
+  // matches the selectors; which rules count, how each is judged and the words for it follow loupe_scan.stylesheets,
+  // whose numbers and lists come from rules.js.
   const generated = rules.generated;
   const HIDING_PROPERTIES = new Set(generated.hidingProperties);
   const UNDRAWN_TAGS = new Set(generated.undrawnTags);
@@ -470,7 +472,8 @@
     return found;
   }
 
-  // Every rule in the page's <style> blocks styling a ::before or ::after box with content or a hiding property.
+  // Every rule in the page's <style> blocks and same-host linked stylesheets, in document order, styling a ::before or
+  // ::after box with content or a hiding property.
   function pseudoRules(checkTime) {
     const found = [];
     let order = 0;
@@ -518,13 +521,61 @@
         }
       }
     }
-    for (const element of document.querySelectorAll("style")) {
-      const sheet = element.sheet;
-      if (sheet === null || sheet.disabled || element.closest("noscript") !== null) continue;
-      if (element.media && !matchMedia(element.media).matches) continue;
-      walk(sheet.cssRules, null, true, 0);
+    // The addresses of the linked stylesheets taken so far, each counted once however often the page links it.
+    const linked = new Set();
+    for (const element of document.querySelectorAll("style, link")) {
+      if (element.closest("noscript") !== null) continue;
+      const list = element.localName === "link" ? linkedRules(element, linked) : styleRules(element);
+      if (list !== null) walk(list, null, true, 0);
     }
     return found;
+  }
+
+  function applies(element) {
+    const sheet = element.sheet;
+    return sheet !== null && !sheet.disabled && !(element.media && !matchMedia(element.media).matches);
+  }
+
+  function styleRules(element) {
+    return applies(element) ? element.sheet.cssRules : null;
+  }
+
+  // Whether url is on the page's own host, and one a browser loads into it, as loupe_scan.stylesheets._same_host says.
+  function sameHost(url) {
+    let sheet;
+    try {
+      sheet = new URL(url);
+    } catch {
+      return false;
+    }
+    if (sheet.protocol !== "http:" && sheet.protocol !== "https:") return false;
+    if (!sheet.hostname || sheet.hostname !== location.hostname) return false;
+    return !(location.protocol === "https:" && sheet.protocol !== "https:");
+  }
+
+  // The rules of a stylesheet a <link> brings in from the page's own host, as loupe_scan.stylesheets._StyleReader
+  // reads them: from at most maxLinkedStylesheets addresses, the first the page links, kept in taken.
+  // shortcut: a sheet on the page's host but another port, or https under an http page, comes from another origin,
+  // whose rules the browser won't hand over, so it isn't read here where loupe's scans read it. Such a page is rare.
+  function linkedRules(element, taken) {
+    const type = strip(element.getAttribute("type") ?? "").toLowerCase();
+    if (type && type !== "text/css") return null;
+    const relations = (element.getAttribute("rel") ?? "").toLowerCase().split(SPACE_RUN);
+    if (!relations.includes("stylesheet") || relations.includes("alternate") || element.hasAttribute("disabled")) return null;
+    if (!strip(element.getAttribute("href") ?? "")) return null;
+    if (element.media && !matchMedia(element.media).matches) return null;
+    const url = element.href;
+    if (!sameHost(url)) return null;
+    if (!taken.has(url)) {
+      if (taken.size >= generated.maxLinkedStylesheets) return null;
+      taken.add(url);
+    }
+    if (!applies(element)) return null;
+    try {
+      return element.sheet.cssRules;
+    } catch {
+      return null;
+    }
   }
 
   function lengthInPx(value) {

@@ -189,6 +189,7 @@ def rules() -> dict[str, object]:
             "maxNestedSelectorLength": stylesheets._MAX_NESTED_SELECTOR_LENGTH,
             "maxMatches": scan._MAX_GENERATED_MATCHES,
             "maxRules": scan._MAX_GENERATED_RULES,
+            "maxLinkedStylesheets": stylesheets.MAX_LINKED_STYLESHEETS,
             "undrawnTags": sorted(scan._UNDRAWN_TAGS),
         },
         "invisible": {

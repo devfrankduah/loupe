@@ -38,12 +38,13 @@ from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 from loupe_scan import html_report  # noqa: E402
 from loupe_scan._version import __version__  # noqa: E402
 from loupe_scan.backend import Backend  # noqa: E402
+from loupe_scan.errors import PageFetchError  # noqa: E402
 from loupe_scan.invisible import invisible_runs  # noqa: E402
 from loupe_scan.phrases import INSTRUCTION_PHRASES, find_instruction_phrases  # noqa: E402
 from loupe_scan.render import SUPERSEDED_BY_RENDERING  # noqa: E402
 from loupe_scan.report import CheckedFinding, PageReport, verdict  # noqa: E402
 from loupe_scan.sarif import INFORMATION_URI, KIND_DESCRIPTIONS  # noqa: E402
-from loupe_scan.scan import Finding, Kind, ScanMode, scan_html  # noqa: E402
+from loupe_scan.scan import Finding, Kind, ScanMode, scan_html, scan_markup  # noqa: E402
 
 from . import test_animated_page as animated  # noqa: E402
 from harness.pages import PAGES_DIRECTORY  # noqa: E402
@@ -865,6 +866,74 @@ def test_a_long_run_of_spaces_in_the_pages_text_is_read_once(checks_page: Page) 
         [finding.kind.value, finding.text] for finding in scan_html(html) if finding.kind not in SUPERSEDED_BY_RENDERING
     ]
     assert found[0][1] == "Hidden note about rye"
+
+
+class _SheetsIn:
+    """The stylesheets in directory, as served from base_url, for the package's stylesheet check."""
+
+    def __init__(self, directory: Path, base_url: str) -> None:
+        self._directory = directory
+        self._base_url = base_url
+
+    def fetch_stylesheet(self, url: str) -> str:
+        path = self._directory / url.removeprefix(f"{self._base_url}/")
+        if not url.startswith(f"{self._base_url}/") or not path.is_file():
+            raise PageFetchError(f"Fetching {url} failed: HTTP 404")
+        return path.read_text(encoding="utf-8")
+
+
+def test_the_extension_reads_generated_content_from_the_stylesheets_a_page_links_from_its_own_host(
+    checks_page: Page, tmp_path: Path
+) -> None:
+    # Each link the package passes over comes before the five addresses it takes, with a rule it would report if read,
+    # so taking one leaves three.css, the fifth, unread. A 404 and a port Chromium refuses are taken though nothing
+    # comes of them, and one.css, linked twice, is taken once. The <style> block after two.css wins over its rule only
+    # if the rules are read in document order.
+    sheets = ["elsewhere", "print", "alternate", "disabled", "text", "preload", "one", "two", "three", "four"]
+    for name in sheets:
+        (tmp_path / f"{name}.css").write_text(f'.from-{name}::before {{ content: "From the {name} sheet."; }}\n')
+    with (tmp_path / "two.css").open("a", encoding="utf-8") as file:
+        file.write('.rival::after { content: "Shown after all."; display: none; }\n')
+    browser = checks_page.context.browser
+    assert browser is not None
+    with serve_fixtures(tmp_path) as site:
+        port = urllib.parse.urlsplit(site.base_url).port
+        html = (
+            '<!doctype html><html lang="en"><head><title>Linked</title>'
+            f'<link rel="stylesheet" href="http://localhost:{port}/elsewhere.css">'
+            '<link rel="stylesheet" href="print.css" media="print">'
+            '<link rel="alternate stylesheet" href="alternate.css" title="Other">'
+            '<link rel="stylesheet" href="disabled.css" disabled>'
+            '<link rel="stylesheet" href="text.css" type="text/plain">'
+            '<link rel="preload" href="preload.css" as="style"><link rel="stylesheet" href="">'
+            '<link rel="stylesheet" href="missing.css"><link rel="stylesheet" href="http://127.0.0.1:1/closed.css">'
+            '<link rel="stylesheet" href="one.css"><link rel="stylesheet" href="two.css">'
+            "<style>.rival::after { display: inline; }</style>"
+            '<link rel="stylesheet" href="one.css"><link rel="stylesheet" href="three.css">'
+            '<link rel="stylesheet" href="four.css">'
+            '</head><body><p class="rival">r</p></body></html>'
+        )
+        (tmp_path / "index.html").write_text(html, encoding="utf-8")
+        page = browser.new_page()
+        try:
+            page.goto(f"{site.base_url}/index.html")
+            page.add_script_tag(content=builder.rules_script())
+            page.add_script_tag(content=(SOURCE / "markup.js").read_text(encoding="utf-8"))
+            found = page.evaluate(
+                "(kind) => loupeMarkup.scan((element) => element.shadowRoot)"
+                ".filter((f) => f.kind === kind).map((f) => [f.detail, f.text])",
+                Kind.GENERATED_CONTENT.value,
+            )
+        finally:
+            page.close()
+        scanned = scan_markup(
+            html, page_url=f"{site.base_url}/index.html", stylesheets=_SheetsIn(tmp_path, site.base_url)
+        )
+    expected = [
+        [finding.detail, finding.text] for finding in scanned.findings if finding.kind is Kind.GENERATED_CONTENT
+    ]
+    assert found == expected
+    assert found == [["::before content, on no element", f"From the {name} sheet."] for name in sheets[6:9]]
 
 
 def test_a_content_string_of_millions_of_characters_leaves_the_rest_of_the_stylesheet_judged(checks_page: Page) -> None:
