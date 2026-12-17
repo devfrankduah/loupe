@@ -44,9 +44,11 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    # The tests take about 8.5 minutes on GitHub's runners, and a slow runner took 3.10's past 10, which cancelled it.
-    # A passing run uses the same minutes either way; the room saves rerunning one that was only slow.
-    timeout-minutes: 15
+    # The tests take about 12 minutes on GitHub's runners, and a busy runner took 3.13's past 15, which cancelled it.
+    # A passing run uses the same minutes either way; the room saves rerunning one that was only slow. Lint, the
+    # results tables, the dataset checks and coverage stay in this job: together they add about 15 seconds, less than
+    # a job of their own would take to set up.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -107,9 +109,9 @@ jobs:
           LOUPE_TEST_REQUIRE_SANDBOX: "1"
         run: |
           if [ "$MEASURE_COVERAGE" = true ]; then
-            coverage run -m pytest -q -rs | tee pytest-output.txt
+            coverage run -m pytest -q -rs --durations=20 | tee pytest-output.txt
           else
-            pytest -q -rs | tee pytest-output.txt
+            pytest -q -rs --durations=20 | tee pytest-output.txt
           fi
           if grep -q '^SKIPPED' pytest-output.txt; then
             echo "Some tests were skipped. The rendered tests need Chromium."
