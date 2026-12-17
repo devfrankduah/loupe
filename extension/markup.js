@@ -249,6 +249,10 @@
   // Where a string in a content value starts, or an attr() naming an attribute whose value it shows, as
   // loupe_scan.stylesheets._CONTENT_PART_START has it, with Python's \b and \s.
   const CONTENT_PART_START = new RegExp(`["']|(?<![\\p{L}\\p{N}_])attr\\([${rules.whitespace}]*([-\\p{L}\\p{N}_]+)`, "giu");
+  // As loupe_scan.stylesheets._ATTR_NAME_END and _FUNCTION_PART have them.
+  const ATTR_NAME_END = /[,)]/gu;
+  const FUNCTION_PART = /["'\\()]/gu;
+  const NOT_SPACE = new RegExp(`[^${rules.whitespace}]`, "u");
   const LETTER = /\p{L}/u;
   const NAME_CHARACTER = /[\p{L}\p{N}_-]/u;
   const TYPE_START = /[\p{L}_\\-]/u;
@@ -715,13 +719,36 @@
     return [value.length, false];
   }
 
+  // Where the ) is that closes a function whose arguments go on at position, as loupe_scan.stylesheets._function_end
+  // says, or null when nothing closes it.
+  function functionEnd(value, position) {
+    let depth = 1;
+    for (;;) {
+      FUNCTION_PART.lastIndex = position;
+      const found = FUNCTION_PART.exec(value);
+      if (found === null) return null;
+      const start = found.index;
+      const character = found[0];
+      if (character === '"' || character === "'") {
+        [position] = stringEnd(value, start);
+      } else if (character === "\\") {
+        position = start + 2;
+      } else {
+        depth += character === "(" ? 1 : -1;
+        if (depth === 0) return start;
+        position = start + 1;
+      }
+    }
+  }
+
   // The text a content value shows on element, as loupe_scan.stylesheets.content_text reads it. A pattern that matched
   // each string whole kept 8 bytes of V8's backtracking stack for every character in it, and past about 8.4 million
   // characters, 64 MiB, V8 threw a RangeError, which ended the generated-content check with nothing found.
   function contentText(value, element) {
     let text = "";
     let position = 0;
-    // Once no ) follows one attr(, none follows a later one.
+    // Once no ) or comma follows one attr(, none follows a later one, and once one's fallback doesn't close, later ones
+    // are taken as not closing.
     let closes = true;
     for (;;) {
       CONTENT_PART_START.lastIndex = position;
@@ -735,13 +762,25 @@
         position = closed ? end : start + 1;
         continue;
       }
-      const close = closes ? value.indexOf(")", start + found[0].length) : -1;
-      if (close === -1) {
+      const nameStart = start + found[0].length;
+      ATTR_NAME_END.lastIndex = nameStart;
+      const nameEnd = closes ? ATTR_NAME_END.exec(value) : null;
+      if (nameEnd === null) {
         closes = false;
         position = start + 1;
         continue;
       }
-      if (element !== null) text += element.getAttribute(attribute.toLowerCase()) ?? "";
+      const shown = element === null ? null : element.getAttribute(attribute.toLowerCase());
+      if (shown !== null) text += shown;
+      position = nameEnd.index + 1;
+      if (nameEnd[0] === ")") continue;
+      // The fallback shows when there's no such attribute or a type is given, as content_text says.
+      if (shown === null || NOT_SPACE.test(value.slice(nameStart, nameEnd.index))) continue;
+      const close = functionEnd(value, position);
+      if (close === null) {
+        closes = false;
+        continue;
+      }
       position = close + 1;
     }
   }

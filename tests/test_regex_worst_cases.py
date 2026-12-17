@@ -302,6 +302,21 @@ def test_a_value_of_many_attrs_with_no_end_looks_for_one_once() -> None:
 
 @pytest.mark.parametrize(
     "value",
+    ['attr(a, "' * 100_000, "attr(a, (" * 100_000, "attr(a, attr(a, " * 100_000, 'attr(missing, "x" ' * 100_000],
+    ids=["unclosed strings", "brackets", "nested", "fallbacks read"],
+)
+def test_fallbacks_with_no_end_are_read_once(value: str) -> None:
+    # Looking for the ) after each of these fallbacks would read the rest of the value each time, 1 MB or more.
+    element = BeautifulSoup('<p a="A">', "html.parser").p
+    assert isinstance(element, Tag)
+    started = time.monotonic()
+    content_text(value, element)
+    content_text(value, None)
+    assert time.monotonic() - started < LIMIT_SECONDS
+
+
+@pytest.mark.parametrize(
+    "value",
     [
         'attr(a "inside") "after"',
         '"open attr(data-x)',

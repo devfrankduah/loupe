@@ -1329,16 +1329,38 @@ def _styled_box(selector: str) -> tuple[str, str] | None:
 # counters, quotes and images, add no text of the page's own.
 _CONTENT_PART_START: Final[re.Pattern[str]] = re.compile(r"[\"']|\battr\(\s*([-\w]+)", re.IGNORECASE)
 _ESCAPED_NEWLINE: Final[re.Pattern[str]] = re.compile(r"\\(?:\r\n|[\n\r\f])")
+# What ends an attr()'s name and any type after it: a comma, which starts its fallback, or the ) that closes it.
+_ATTR_NAME_END: Final[re.Pattern[str]] = re.compile(r"[,)]")
+# What bears on where a function's ) is: a quote, an escape or a bracket.
+_FUNCTION_PART: Final[re.Pattern[str]] = re.compile(r"[\"'\\()]")
+
+
+def _function_end(value: str, position: int) -> int | None:
+    """Where the ) is that closes a function whose arguments go on at position, past strings, escapes and brackets in
+    them, or None when nothing closes it."""
+    depth = 1
+    while (found := _FUNCTION_PART.search(value, position)) is not None:
+        start, character = found.start(), found.group()
+        if character in "\"'":
+            position, _ = _string_end(value, start)
+        elif character == "\\":
+            position = start + 2
+        else:
+            depth += 1 if character == "(" else -1
+            if depth == 0:
+                return start
+            position = start + 1
+    return None
 
 
 def content_text(value: str, element: Tag | None) -> str:
     """The text a content value shows on element, with its strings' escapes read and each attr() replaced by the value
-    of element's attribute, or by nothing when there's no element or no such attribute."""
+    of element's attribute, and by its fallback, if it gives one, when there's no element or no such attribute."""
     parts: list[str] = []
     position = 0
-    # An attr() runs to the next ). A pattern that looked for it after each attr( read the rest of the value again for
-    # each shorter name, the square of its length when no ) came: a 10 MB page held a scan for hours. Once no ) follows
-    # one attr(, none follows a later one.
+    # A pattern that looked for an attr()'s ) after each attr( read the rest of the value again for each shorter name,
+    # the square of its length when no ) came: a 10 MB page held a scan for hours. Once no ) or comma follows one
+    # attr(, none follows a later one, and once one's fallback doesn't close, later ones are taken as not closing.
     closes = True
     while (found := _CONTENT_PART_START.search(value, position)) is not None:
         start, attribute = found.start(), found.group(1)
@@ -1348,14 +1370,26 @@ def content_text(value: str, element: Tag | None) -> str:
                 parts.append(_ESCAPE.sub(_escape_read, _ESCAPED_NEWLINE.sub("", value[start + 1 : end - 1])))
             position = end if closed else start + 1
             continue
-        close = value.find(")", found.end()) if closes else -1
-        if close == -1:
+        name_end = _ATTR_NAME_END.search(value, found.end()) if closes else None
+        if name_end is None:
             closes = False
             position = start + 1
             continue
-        if element is not None:
-            shown = element.get(attribute.lower())
-            parts.append(" ".join(shown) if isinstance(shown, list) else shown or "")
+        shown = None if element is None else element.get(attribute.lower())
+        if shown is not None:
+            parts.append(" ".join(shown) if isinstance(shown, list) else shown)
+        position = name_end.end()
+        if name_end.group() == ")":
+            continue
+        # Chromium shows the fallback when there's no such attribute, and when a type is given, as in attr(data-n
+        # number, "text"), that the value doesn't parse as. Rather than parse it, loupe reads the fallback whenever
+        # there's a type. The fallback is read as the rest of the value is, and the ) closing the attr() adds nothing.
+        if shown is None or value[found.end() : name_end.start()].strip():
+            continue
+        close = _function_end(value, position)
+        if close is None:
+            closes = False
+            continue
         position = close + 1
     return "".join(parts)
 
