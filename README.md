@@ -264,7 +264,7 @@ With `--render`, loupe loads the page in Chromium at 1280 by 800 and scrolls it 
 A rendered scan still misses some things, or counts them as hidden when a reader would see them:
 
 - Text coloured like a solid background is caught, and so is text under anything solid that scrolls with the page. A rendered scan judges text on or under an image, a picture or a gradient of several colours from screenshots of it, with and without its letters, for up to 24 elements a page; past that, in a frame, or without rendering, it counts as visible, and the notes count what loupe couldn't judge.
-- Text under a fixed or sticky element, a dialog or a popover counts as visible, since the page scrolls under those.
+- Text under a fixed or sticky element, a dialog or a popover counts as visible, since the page scrolls under those. A cookie banner or a sticky header covers real text on most pages, which a reader sees by scrolling or closing the banner, so when loupe does find text under a fixed or sticky element, it will report it and leave it in the markdown: taking it out would cut real text from pages that hide nothing.
 - Text that appears only after a click, a hover or keyboard focus, such as menus, tabs, dialogs and skip links, counts as hidden, and so does a closed `<details>`.
 - Only one screen size is checked. Text a page shows only at other sizes, such as a phone-only line, counts as hidden.
 - Frames past 20 a page or 30 seconds aren't checked, and neither are frames that don't load or that loupe refused; the notes count them. Text in a frame is judged against the frame's own viewport, so a frame partly clipped in its parent counts as showing all of it. A closed shadow root a script attaches after the first check is checked only at the end.
