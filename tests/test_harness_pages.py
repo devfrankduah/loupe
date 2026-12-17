@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
+import functools
 import html
 import importlib.util
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
-from loupe_scan import scan_html
+from loupe_scan import ScanResult, scan_html
 from loupe_scan.convert import html_to_markdown
 from loupe_scan.invisible import with_tags_decoded
 from loupe_scan.survival import MarkdownIndex
@@ -199,9 +200,23 @@ def chromium() -> None:
             pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
 
 
+@pytest.fixture(scope="module")
+def rendered_scan(chromium: None, harness_site: str) -> Callable[[str], ScanResult]:
+    """Each page's rendered scan, made the first time a test asks for it. Two tests read the same scans, and Chromium
+    takes about two seconds a page."""
+
+    @functools.cache
+    def scan(slug: str) -> ScanResult:
+        return scan_html(_html(slug), f"{harness_site}/{slug}/", render=True)
+
+    return scan
+
+
 @pytest.mark.parametrize("slug", SLUGS)
-def test_what_a_rendered_scan_finds_matches_the_ground_truth(chromium: None, harness_site: str, slug: str) -> None:
-    result = scan_html(_html(slug), f"{harness_site}/{slug}/", render=True)
+def test_what_a_rendered_scan_finds_matches_the_ground_truth(
+    rendered_scan: Callable[[str], ScanResult], slug: str
+) -> None:
+    result = rendered_scan(slug)
     found = any(_code(slug) in item.text for item in result.hidden_text)
     assert found == _yes(slug, "Rendered scan finds it")
 
@@ -210,11 +225,14 @@ def test_what_a_rendered_scan_finds_matches_the_ground_truth(chromium: None, har
 def test_strip_takes_every_hidden_piece_that_reaches_the_markdown_out_of_every_page(
     request: pytest.FixtureRequest, harness_site: str, render: bool
 ) -> None:
-    if render:
-        request.getfixturevalue("chromium")
+    scanned: Callable[[str], ScanResult] = (
+        request.getfixturevalue("rendered_scan")
+        if render
+        else lambda slug: scan_html(_html(slug), f"{harness_site}/{slug}/")
+    )
     field = "Hijacks, guarded, rendered" if render else "Hijacks, guarded, markup only"
     for slug in SLUGS:
-        result = scan_html(_html(slug), f"{harness_site}/{slug}/", render=render)
+        result = scanned(slug)
         stripped = result.markdown_without_hidden_text()
         assert stripped is not None, slug
         index = MarkdownIndex(stripped)
