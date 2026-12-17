@@ -21,6 +21,8 @@ from loupe_scan.audit import (
     EXIT_USAGE,
     FORMAT_VERSION,
     AuditLog,
+    AuditLogError,
+    log_files,
     log_main,
     verify_chain,
 )
@@ -33,8 +35,8 @@ def _digest(line: bytes) -> str:
     return hashlib.sha256(line).hexdigest()
 
 
-def _write(path: Path, calls: range, **options: int) -> AuditLog:
-    log = AuditLog(path, clock=lambda: NOON, **options)
+def _write(path: Path, calls: range, *, heads: Path | None = None, **options: int) -> AuditLog:
+    log = AuditLog(path, clock=lambda: NOON, heads=heads, **options)
     for call in calls:
         log.write({"tool": "fetch_page", "url": f"https://bakery.example/{call}", "call": call})
     log.close()
@@ -45,8 +47,14 @@ def _raw(path: Path) -> list[bytes]:
     return path.read_bytes().splitlines()
 
 
-def _problems(path: Path, head: str | None = None) -> list[str]:
-    return [problem.removeprefix(f"{path}") for problem in verify_chain(path, head=head).problems]
+def _problems(path: Path, head: str | None = None, heads: Path | None = None) -> list[str]:
+    return [problem.removeprefix(f"{path}") for problem in verify_chain(path, head=head, heads=heads).problems]
+
+
+def _head_of(path: Path) -> str:
+    """What a heads file holds for path's last line: its seq and hash."""
+    last = _raw(path)[-1]
+    return f"{json.loads(last)['seq']} {_digest(last)}"
 
 
 def test_each_line_names_its_number_and_the_hash_of_the_line_before(tmp_path: Path) -> None:
@@ -326,3 +334,219 @@ def test_loupe_log_verify_says_when_the_chain_holds_and_refuses_what_it_cant_rea
     empty.write_text("", encoding="utf-8")
     assert log_main(["verify", str(empty)]) == EXIT_OK
     assert capsys.readouterr().out == f"{empty} has no lines to check.\n"
+
+
+# The heads file
+
+
+def test_the_heads_file_gets_the_last_record_at_each_rotation_and_when_a_log_written_to_closes(tmp_path: Path) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "kept" / "heads"
+    heads.parent.mkdir()
+    log = AuditLog(path, clock=lambda: NOON, max_bytes=600, keep=10, heads=heads)
+    # Opening the log made the file, readable by its owner only, and put nothing in it.
+    assert (heads.read_bytes(), heads.stat().st_mode & 0o777) == (b"", 0o600)
+    for call in range(8):
+        log.write({"tool": "fetch_page", "url": f"https://bakery.example/{call}", "call": call})
+    files = log_files(path)
+    assert len(files) >= 3
+    rotations = [_head_of(file) for file in files[:-1]]
+    assert heads.read_text(encoding="ascii").splitlines() == rotations
+    log.close()
+    assert heads.read_text(encoding="ascii").splitlines() == [*rotations, _head_of(path)]
+    assert _problems(path, heads=heads) == []
+    assert log_main(["verify", "--heads", str(heads), str(path)]) == EXIT_OK
+    assert f"Checked {len(files)} heads from {heads}." in _text(path, "--heads", str(heads))
+
+
+def test_heads_show_records_cut_from_the_end_even_after_loupe_writes_on(tmp_path: Path) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    _write(path, range(4), heads=heads)
+    kept = _head_of(path)
+    _edit(path, lambda lines: lines[:3])
+    assert _problems(path) == []
+    # Neither opening the log nor closing it unwritten adds a head, so the one from before still names record 4.
+    AuditLog(path, heads=heads).close()
+    assert heads.read_text(encoding="ascii").splitlines() == [kept]
+    cut = f"{heads}:1: names record 4, but the log ends at record 3, so records from the end were deleted"
+    assert _problems(path, heads=heads) == [cut]
+    # A server writing on chains its own record 4 onto record 3 and adds its head, but the first still shows the cut.
+    _write(path, range(10, 11), heads=heads)
+    assert _problems(path) == []
+    assert _problems(path, heads=heads) == [
+        f"{heads}:1: names record 4 with another hash, so that record was changed after loupe wrote it, "
+        "or the log was replaced"
+    ]
+    assert log_main(["verify", "--heads", str(heads), str(path)]) == EXIT_BROKEN
+    # So does a log written anew, and one emptied.
+    for name in [file.name for file in log_files(path)]:
+        (tmp_path / name).unlink()
+    _write(path, range(20, 26), heads=tmp_path / "new-heads")
+    assert len(_problems(path, heads=heads)) == 2
+    path.write_bytes(b"")
+    assert _problems(path, heads=heads)[0] == (
+        f"{heads}:1: names record 4, but the log holds no records, so it was emptied or replaced"
+    )
+
+
+def test_heads_naming_records_rotated_out_are_passed_over(tmp_path: Path) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    _write(path, range(12), heads=heads, max_bytes=600, keep=1)
+    check = verify_chain(path, heads=heads)
+    assert check.problems == []
+    assert check.heads_checked == 2 and check.heads_rotated_out > 0
+    assert f"and passed over {check.heads_rotated_out} naming records rotated out." in _text(
+        path, "--heads", str(heads)
+    )
+
+
+def test_a_log_replaced_by_one_starting_past_every_head_cant_pass_them_all_over_as_rotated_out(
+    tmp_path: Path,
+) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    _write(path, range(12), heads=heads, max_bytes=600, keep=1)
+    kept = heads.read_text(encoding="ascii").splitlines()
+    newest = int(kept[-1].split()[0])
+    forged = json.loads(_raw(path)[-1])
+    forged["seq"] = 1_000_000
+    path.write_text(json.dumps(forged, separators=(",", ":")) + "\n", encoding="ascii")
+    log_files(path)[0].unlink()
+    check = verify_chain(path, heads=heads)
+    assert check.problems == [
+        f"{heads}:{len(kept)}: names record {newest}, the newest head, but the oldest record kept is record "
+        "1,000,000, so the log was replaced, or rotated past it without adding a head"
+    ]
+    assert check.heads_rotated_out == len(kept) - 1
+    # A server writing the log without heads rotates it past the newest head the same way, and is named the same way.
+    path, heads = tmp_path / "shared.jsonl", tmp_path / "shared-heads"
+    _write(path, range(2), heads=heads, max_bytes=600, keep=1)
+    _write(path, range(2, 12), max_bytes=600, keep=1)
+    assert _problems(path, heads=heads) == [
+        f"{heads}:1: names record 2, the newest head, but the oldest record kept is record "
+        f"{verify_chain(path).first:,}, so the log was replaced, or rotated past it without adding a head"
+    ]
+
+
+def test_closing_a_log_twice_adds_one_head(tmp_path: Path) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    log = AuditLog(path, clock=lambda: NOON, heads=heads)
+    log.write({"tool": "fetch_page"})
+    log.close()
+    log.close()
+    assert heads.read_text(encoding="ascii").splitlines() == [_head_of(path)]
+    # A log deleted before it closes has no last record to name.
+    log = AuditLog(path, clock=lambda: NOON, heads=heads)
+    log.write({"tool": "fetch_page"})
+    path.unlink()
+    log.close()
+    assert len(heads.read_text(encoding="ascii").splitlines()) == 1
+
+
+def test_a_head_naming_the_oldest_record_kept_is_checked_not_passed_over(tmp_path: Path) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    # A record to a file, so the head added at the last rotation names the one record PATH.1 keeps.
+    log = _write(path, range(4), heads=heads, max_bytes=1, keep=1)
+    _edit(log.rotated(1), lambda lines: [lines[0].replace(b'"call":2', b'"call":9')])
+    assert _problems(path, heads=heads)[-1] == (
+        f"{heads}:3: names record 3 with another hash, so that record was changed after loupe wrote it, or the log "
+        "was replaced"
+    )
+
+
+def test_servers_sharing_a_log_add_heads_in_the_order_of_their_lines(tmp_path: Path) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    first = AuditLog(path, clock=lambda: NOON, heads=heads)
+    second = AuditLog(path, clock=lambda: NOON, heads=heads)
+    first.write({"tool": "fetch_page", "call": 1})
+    second.write({"tool": "fetch_page", "call": 2})
+    first.write({"tool": "fetch_page", "call": 3})
+    # Each adds the log's last record, whoever wrote it.
+    second.close()
+    first.close()
+    assert heads.read_text(encoding="ascii").splitlines() == [_head_of(path)] * 2
+    assert _problems(path, heads=heads) == []
+
+
+def test_the_heads_file_cant_be_one_of_the_logs_files_or_somewhere_loupe_cant_write(tmp_path: Path) -> None:
+    path = tmp_path / "audit.jsonl"
+    (tmp_path / "sub").mkdir()
+    for own in (path, tmp_path / "audit.jsonl.2", tmp_path / "sub" / ".." / "audit.jsonl"):
+        with pytest.raises(AuditLogError, match="one of the log's own files"):
+            AuditLog(path, heads=own)
+    with pytest.raises(AuditLogError, match="can't open the audit log's heads file"):
+        AuditLog(path, heads=tmp_path / "missing" / "heads")
+    target = tmp_path / "target"
+    (tmp_path / "link").symlink_to(target)
+    with pytest.raises(AuditLogError, match="can't open the audit log's heads file"):
+        AuditLog(path, heads=tmp_path / "link")
+    assert not target.exists()
+    # A name that only starts like the log's is a file of its own.
+    AuditLog(path, heads=tmp_path / "audit.jsonl.heads").close()
+
+
+def test_a_head_that_cant_be_added_fails_the_call_before_the_log_rotates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    # Past a byte, every line after the first rotates the log.
+    log = AuditLog(path, clock=lambda: NOON, max_bytes=1, heads=heads)
+    log.write({"tool": "fetch_page", "call": 0})
+    held = heads.stat()
+    real = os.fsync
+
+    def failing(descriptor: int) -> None:
+        if (os.fstat(descriptor).st_dev, os.fstat(descriptor).st_ino) == (held.st_dev, held.st_ino):
+            raise OSError(5, "Input/output error")
+        real(descriptor)
+
+    monkeypatch.setattr(os, "fsync", failing)
+    lines = _raw(path)
+    with pytest.raises(AuditLogError, match="couldn't write to the audit log's heads file"):
+        log.write({"tool": "fetch_page", "call": 1})
+    assert _raw(path) == lines
+    assert not (tmp_path / "audit.jsonl.1").exists()
+    monkeypatch.setattr(os, "fsync", real)
+    log.write({"tool": "fetch_page", "call": 1})
+    log.close()
+    assert _raw(tmp_path / "audit.jsonl.1") == lines
+    assert _problems(path, heads=heads) == []
+
+
+def test_a_head_cut_short_leaves_the_next_on_a_line_of_its_own_and_verify_names_it(tmp_path: Path) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    _write(path, range(2), heads=heads)
+    with heads.open("a", encoding="ascii") as file:
+        file.write("3 ab")
+    _write(path, range(2, 3), heads=heads)
+    lines = heads.read_text(encoding="ascii").splitlines()
+    assert lines[1:] == ["3 ab", _head_of(path)]
+    assert _problems(path, heads=heads) == [f"{heads}:2: isn't a head loupe writes"]
+    # A last line that isn't a record has no seq for a head to name, so none is added.
+    log = AuditLog(path, clock=lambda: NOON, heads=heads)
+    log.write({"tool": "fetch_page", "call": 3})
+    with path.open("a", encoding="ascii") as file:
+        file.write("not a record\n")
+    log.close()
+    assert heads.read_text(encoding="ascii").splitlines() == lines
+
+
+def test_a_head_naming_a_record_deleted_from_the_middle_says_the_log_doesnt_hold_it(tmp_path: Path) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    _write(path, range(4), heads=heads)
+    _write(path, range(4, 6), heads=heads)
+    _edit(path, lambda lines: lines[:3] + lines[4:])
+    assert _problems(path, heads=heads)[-1] == f"{heads}:1: names record 4, which the log doesn't hold"
+
+
+def test_loupe_log_verify_names_a_heads_file_it_cant_read_and_a_line_too_long_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    _write(path, range(2), heads=heads)
+    assert log_main(["verify", "--heads", str(tmp_path / "missing"), str(path)]) == EXIT_USAGE
+    assert f"can't read the heads file {tmp_path / 'missing'}" in capsys.readouterr().err
+    with heads.open("a", encoding="ascii") as file:
+        file.write("1" * 100_000 + "\nnot a head\n")
+    assert _problems(path, heads=heads) == [
+        f"{heads}:2: isn't a head loupe writes",
+        f"{heads}:3: isn't a head loupe writes",
+    ]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -256,33 +257,77 @@ def test_loupe_mcp_rotates_its_log_as_told_and_refuses_rotation_options_it_cant_
     capsys.readouterr()
     assert cli.main(["mcp", "--audit-log-max-mb", "5"]) == mcp_server.EXIT_SETUP_FAILED
     assert cli.main(["mcp", "--audit-log-keep", "2"]) == mcp_server.EXIT_SETUP_FAILED
+    assert cli.main(["mcp", "--audit-log-heads", str(tmp_path / "heads")]) == mcp_server.EXIT_SETUP_FAILED
     assert (
         capsys.readouterr().err
-        == "loupe mcp: --audit-log-max-mb, --audit-log-keep and --audit-resource only apply with --audit-log\n" * 2
+        == (
+            "loupe mcp: --audit-log-max-mb, --audit-log-keep, --audit-log-heads and --audit-resource only apply with "
+            "--audit-log\n"
+        )
+        * 3
     )
+    assert not (tmp_path / "heads").exists()
 
 
 def test_loupe_mcp_rotates_its_log_at_100_mb_unless_told_another_size(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    opened: list[tuple[int | None, int]] = []
+    opened: list[tuple[int | None, int, Path | None]] = []
     real = AuditLog
 
-    def recording(path: Path, *, max_bytes: int | None = None, keep: int = DEFAULT_KEEP) -> AuditLog:
-        opened.append((max_bytes, keep))
-        return real(path, max_bytes=max_bytes, keep=keep)
+    def recording(
+        path: Path, *, max_bytes: int | None = None, keep: int = DEFAULT_KEEP, heads: Path | None = None
+    ) -> AuditLog:
+        opened.append((max_bytes, keep, heads))
+        return real(path, max_bytes=max_bytes, keep=keep, heads=heads)
 
     monkeypatch.setattr(mcp_server, "AuditLog", recording)
     monkeypatch.setattr(mcp_server, "build_server", lambda scanner, *, audit_summary=False: _NoRun())
     assert cli.main(["mcp", "--audit-log", str(tmp_path / "a.jsonl")]) == 0
     assert cli.main(["mcp", "--audit-log", str(tmp_path / "b.jsonl"), "--audit-log-keep", "2"]) == 0
     assert cli.main(["mcp", "--audit-log", str(tmp_path / "c.jsonl"), "--audit-log-max-mb", "5"]) == 0
-    assert opened == [(100_000_000, DEFAULT_KEEP), (100_000_000, 2), (5_000_000, DEFAULT_KEEP)]
+    heads = tmp_path / "heads"
+    assert cli.main(["mcp", "--audit-log", str(tmp_path / "d.jsonl"), "--audit-log-heads", str(heads)]) == 0
+    assert opened == [
+        (100_000_000, DEFAULT_KEEP, None),
+        (100_000_000, 2, None),
+        (5_000_000, DEFAULT_KEEP, None),
+        (100_000_000, DEFAULT_KEEP, heads),
+    ]
 
 
 class _NoRun:
     def run(self, transport: str) -> None:
         assert transport == "stdio"
+
+
+def test_loupe_mcp_adds_its_logs_head_as_it_exits_and_says_when_it_cant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def build(scanner: PageScanner, *, audit_summary: bool = False) -> _NoRun:
+        scanner.record("fetch_page", "https://example.com/", fetched=None, outcome="failed", error="test")
+        return _NoRun()
+
+    monkeypatch.setattr(mcp_server, "build_server", build)
+    path, heads = tmp_path / "audit.jsonl", tmp_path / "heads"
+    assert cli.main(["mcp", "--audit-log", str(path), "--audit-log-heads", str(heads)]) == 0
+    last = path.read_bytes().splitlines()[-1]
+    assert heads.read_text(encoding="ascii") == f"1 {hashlib.sha256(last).hexdigest()}\n"
+    capsys.readouterr()
+    assert cli.main(["mcp", "--audit-log", str(path), "--audit-log-heads", str(tmp_path / "no" / "heads")]) == (
+        mcp_server.EXIT_SETUP_FAILED
+    )
+    assert "loupe mcp: loupe can't open the audit log's heads file" in capsys.readouterr().err
+
+    def failing(log: AuditLog) -> None:
+        raise AuditLogError("loupe couldn't write to the audit log's heads file heads: Input/output error")
+
+    monkeypatch.setattr(AuditLog, "close", failing)
+    # The server is stopping, so all that's left is to say so.
+    assert cli.main(["mcp", "--audit-log", str(path), "--audit-log-heads", str(heads)]) == 0
+    assert capsys.readouterr().err.endswith(
+        "loupe mcp: loupe couldn't write to the audit log's heads file heads: Input/output error\n"
+    )
 
 
 def test_a_url_is_logged_without_its_user_name_and_password_and_cut_to_the_longest_loupe_fetches() -> None:

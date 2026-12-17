@@ -1280,6 +1280,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help=f"keep N rotated logs and delete the oldest (default: {DEFAULT_KEEP})",
     )
     parser.add_argument(
+        "--audit-log-heads",
+        type=Path,
+        metavar="FILE",
+        help=(
+            "add the audit log's last record number and hash to FILE each time the log rotates and when loupe mcp "
+            "exits after writing to it, for loupe log verify --heads to show no record was cut from the end. Keep "
+            "FILE where whatever can write the log can't"
+        ),
+    )
+    parser.add_argument(
         "--audit-resource",
         action="store_true",
         help=(
@@ -1407,9 +1417,14 @@ def main(argv: Sequence[str]) -> int:
             _note(f"{', '.join(limited)} only apply with --upstream, as loupe's own fetch has limits of its own")
             return EXIT_SETUP_FAILED
     if arguments.audit_log is None and (
-        arguments.audit_log_max_mb is not None or arguments.audit_log_keep is not None or arguments.audit_resource
+        arguments.audit_log_max_mb is not None
+        or arguments.audit_log_keep is not None
+        or arguments.audit_log_heads is not None
+        or arguments.audit_resource
     ):
-        _note("--audit-log-max-mb, --audit-log-keep and --audit-resource only apply with --audit-log")
+        _note(
+            "--audit-log-max-mb, --audit-log-keep, --audit-log-heads and --audit-resource only apply with --audit-log"
+        )
         return EXIT_SETUP_FAILED
     audit: AuditLog | None = None
     if arguments.audit_log is not None:
@@ -1422,6 +1437,7 @@ def main(argv: Sequence[str]) -> int:
                     else arguments.audit_log_max_mb
                 ),
                 keep=DEFAULT_KEEP if arguments.audit_log_keep is None else arguments.audit_log_keep,
+                heads=arguments.audit_log_heads,
             )
         except AuditLogError as error:
             _note(str(error))
@@ -1467,4 +1483,8 @@ def main(argv: Sequence[str]) -> int:
         return 0
     finally:
         if audit is not None:
-            audit.close()
+            try:
+                audit.close()
+            except AuditLogError as error:
+                # Too late to fail a call: the server is stopping. Said, so whoever keeps the heads knows one is missing.
+                _note(str(error))

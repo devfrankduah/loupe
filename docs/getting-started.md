@@ -137,7 +137,7 @@ Each line of the log is chained to the one before it, so a line changed, deleted
 loupe log verify ~/loupe-audit.jsonl
 ```
 
-It names each line out of place, by file and line number, and exits 1 if there is one. It also prints the last line's hash. Keep that somewhere this machine can't change, and pass it back with `--head` next time, which catches lines cut from the end of the log too. [docs/mcp.md](mcp.md#audit-log) has the details.
+It names each line out of place, by file and line number, and exits 1 if there is one. It also prints the last line's hash. Keep that somewhere this machine can't change, and pass it back with `--head` next time, which catches lines cut from the end of the log too. Or start the server with `--audit-log-heads FILE`, and loupe adds one to FILE each time the log rotates and when the server exits, for `loupe log verify --heads FILE`. [docs/mcp.md](mcp.md#audit-log) has the details.
 
 ### Keep the agent to the sites you choose
 

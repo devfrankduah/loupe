@@ -144,6 +144,15 @@ loupe log verify ~/loupe-audit.jsonl
 loupe log verify --head 3f6c...e1 ~/loupe-audit.jsonl
 ```
 
+`--audit-log-heads FILE` keeps those hashes as the log goes. Each time the log rotates, and when the server exits after writing to it, loupe adds a line to FILE with the last record's `seq` and hash. It never changes a line there and adds none when it starts, so the head from before still shows records cut while no server ran. Servers sharing a log add their heads under the log's lock, in the order of its lines. A head that can't be added fails the call before the log rotates, as a line that can't be written does, and when one can't be added as the server exits, loupe says so on stderr. A server that's killed, rather than ending when its client closes its input, adds no head as it stops, so the records it wrote since its last head have none until another server adds one.
+
+`loupe log verify --heads FILE LOG` then checks that the log holds each record a head names, as loupe wrote it, and names the head when it doesn't: the record was changed, the log ends before it, or the log holds no records. A head naming a record older than the oldest kept was rotated out and is passed over. The newest head never is, since each rotation adds a newer one, so a log replaced by one numbered past every head fails, as does a log that a server sharing it without `--audit-log-heads` rotated past the newest head. Records written after the newest head have only the chain. The server could cut FILE as easily as the log, so keep it where whatever writes the log can't change it. loupe only adds to its end, so FILE can be a file the system lets nothing but grow, as `chattr +a FILE` makes one on Linux and `chflags sappnd FILE` on macOS, both run as root. A new log needs a new heads file.
+
+```
+loupe mcp --audit-log ~/loupe-audit.jsonl --audit-log-heads ~/loupe-audit.heads
+loupe log verify --heads ~/loupe-audit.heads ~/loupe-audit.jsonl
+```
+
 `loupe log summary` adds one or more logs up: the calls and when they were made, the tools and backends, how many pages hid instructions or other text, what loupe did with them, the hidden text found by technique, the pages that hid instructions, most often fetched first, and each host's calls by verdict, the host with most calls first. `--json` prints the same as JSON, with every page and host listed. It skips any line that isn't a record this version of loupe writes, and says how many it skipped.
 
 `--since WHEN` keeps only the calls from WHEN on. WHEN is a span back from now, such as `30m`, `12h`, `7d` or `2w`, or a date or time in ISO 8601, such as `2026-12-01` or `2026-12-01T09:30Z`, taken as UTC when it has no offset. The summary says how many earlier calls it left out.

@@ -20,6 +20,13 @@ from the line before, and prev is the SHA-256 of the line before, across
 rotation too, so the first line of a new PATH follows the last of PATH.1.
 loupe log verify walks the chain and names any line that was changed,
 deleted or moved after loupe wrote it.
+
+The chain alone can't show records cut from the end. Given a heads file,
+the log adds a line to it, the last record's seq and hash, each time it
+rotates and when it's closed after writing, and never rewrites one, so
+loupe log verify --heads can show that every record a head names, and not
+rotated out since, is still there as loupe wrote it. The newest head's
+record can't have been rotated out, as each rotation adds a newer head.
 """
 
 from __future__ import annotations
@@ -52,6 +59,10 @@ CHAIN_START: Final[str] = "0" * 64
 _TAIL_CHUNK: Final[int] = 65536
 # A line longer than this isn't one loupe wrote, and isn't read into memory whole.
 MAX_LINE_CHARACTERS: Final[int] = 1_000_000
+# A line of a heads file: a record's seq and the SHA-256 of its line.
+_HEAD: Final[re.Pattern[str]] = re.compile(r"([1-9][0-9]{0,17}) ([0-9a-f]{64})")
+# Longer than any line _HEAD matches, so a line past it isn't a head and isn't read into memory whole.
+_MAX_HEAD_CHARACTERS: Final[int] = 128
 # How many pages hiding instructions, and how many hosts, the text summary lists.
 LISTED_PAGES: Final[int] = 20
 # How many rotated logs a log with a size limit keeps, unless told otherwise.
@@ -174,6 +185,10 @@ class AuditLog:
     share a log: each line is written holding a lock on the file at PATH, so the chain runs through every server's
     lines in order, and a server that finds PATH is no longer the file it holds, because another rotated it or
     someone moved or deleted it, opens PATH again.
+
+    With heads, each rotation, and closing the log after this server wrote to it, adds the last record's seq and
+    hash to that file, under the same lock, so the heads of servers sharing the log go in the order of their lines.
+    Nothing goes there when the log opens: the head from before is what shows records cut while no server ran.
     """
 
     def __init__(
@@ -183,6 +198,7 @@ class AuditLog:
         clock: Callable[[], datetime] = _now,
         max_bytes: int | None = None,
         keep: int = DEFAULT_KEEP,
+        heads: Path | None = None,
     ) -> None:
         if max_bytes is not None and max_bytes < 1:
             raise ValueError(f"max_bytes must be at least 1, not {max_bytes}")
@@ -197,6 +213,16 @@ class AuditLog:
             self._file = self._open()
         except OSError as error:
             raise AuditLogError(f"loupe can't open the audit log {path}: {error.strerror or error}") from None
+        self._heads: IO[str] | None = None
+        self._heads_path = heads
+        # Whether this server wrote a line, so closing a log it never wrote to adds no head.
+        self._wrote = False
+        if heads is not None:
+            try:
+                self._heads = self._open_heads(heads)
+            except AuditLogError:
+                self._file.close()
+                raise
 
     def __repr__(self) -> str:
         return f"AuditLog({str(self.path)!r})"
@@ -209,6 +235,39 @@ class AuditLog:
         # Readable as well, so the chain can read the last line through the file it appends to.
         descriptor = open_without_following(self.path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         return os.fdopen(descriptor, "a", encoding="utf-8")
+
+    def _open_heads(self, heads: Path) -> IO[str]:
+        """The heads file opened for appending, created readable by its owner only, so a path loupe can't write to
+        stops the server now rather than at the first rotation. Raises AuditLogError for that, and for one of the
+        log's own files, which a head would break."""
+        given, log = heads.resolve(), self.path.resolve()
+        if given.parent == log.parent and re.fullmatch(rf"{re.escape(log.name)}(?:\.[0-9]+)?", given.name):
+            raise AuditLogError(f"the audit log's heads can't go in {heads}, one of the log's own files")
+        try:
+            descriptor = open_without_following(heads, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+        except OSError as error:
+            raise AuditLogError(
+                f"loupe can't open the audit log's heads file {heads}: {error.strerror or error}"
+            ) from None
+        return os.fdopen(descriptor, "a", encoding="ascii")
+
+    def _add_head(self, last: _LastLine | None) -> None:
+        """Add last, the log's last line, to the heads file, when there is one and last is a record. Called holding
+        the lock on the file at the log's path. Raises AuditLogError when it can't."""
+        if self._heads is None or last is None or last.seq == 0:
+            return
+        descriptor = self._heads.fileno()
+        try:
+            size = os.fstat(descriptor).st_size
+            # A head cut short, say by a crash, gets a line break first, so this one starts a line of its own.
+            broken = size > 0 and os.pread(descriptor, 1, size - 1) != b"\n"
+            self._heads.write(("\n" if broken else "") + f"{last.seq} {last.digest}\n")
+            self._heads.flush()
+            os.fsync(descriptor)
+        except OSError as error:
+            raise AuditLogError(
+                f"loupe couldn't write to the audit log's heads file {self._heads_path}: {error.strerror or error}"
+            ) from None
 
     def _holds_path(self) -> bool:
         """Whether the file this log writes to is still the one at its path."""
@@ -248,8 +307,9 @@ class AuditLog:
         return held > 0 and held + size > self._max_bytes
 
     def _rotate(self) -> None:
-        """Rotate the log, then hold the lock on the new file at its path. Called holding the lock on the old one.
-        Raises AuditLogError when it can't."""
+        """Add the head of the log as it stands, then rotate it and hold the lock on the new file at its path. Called
+        holding the lock on the old one. Raises AuditLogError when it can't, before rotating if it's the head."""
+        self._add_head(_last_line_of(self._file.fileno()))
         try:
             for number in range(self._keep - 1, 0, -1):
                 with contextlib.suppress(FileNotFoundError):
@@ -307,6 +367,7 @@ class AuditLog:
                 self._file.write(line)
                 self._file.flush()
                 os.fsync(self._file.fileno())
+                self._wrote = True
             except OSError as error:
                 raise AuditLogError(
                     f"loupe couldn't write to the audit log {self.path}: {error.strerror or error}"
@@ -316,8 +377,23 @@ class AuditLog:
                     fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
 
     def close(self) -> None:
+        """Close the log, after adding its head to the heads file when this server wrote to it. Raises AuditLogError
+        when the head can't be added; both files are closed all the same."""
         with self._lock:
-            self._file.close()
+            try:
+                if self._heads is not None and self._wrote:
+                    self._lock_path()
+                    try:
+                        self._add_head(self._last_line())
+                    finally:
+                        with contextlib.suppress(OSError):
+                            fcntl.flock(self._file.fileno(), fcntl.LOCK_UN)
+            finally:
+                # So closing again adds no second head and doesn't touch the closed file.
+                self._wrote = False
+                self._file.close()
+                if self._heads is not None:
+                    self._heads.close()
 
 
 # Reading it back
@@ -586,14 +662,77 @@ class ChainCheck:
     first: int | None = None
     last_digest: str | None = None
     head_found: bool = False
+    # The heads file given, how many of its heads name records the log still keeps, and how many were rotated out.
+    heads: Path | None = None
+    heads_checked: int = 0
+    heads_rotated_out: int = 0
     problems: list[str] = field(default_factory=list)
 
 
-def verify_chain(path: Path, *, head: str | None = None) -> ChainCheck:
+@dataclass(frozen=True)
+class _KeptHead:
+    """A line of a heads file: where it is, and the record it names."""
+
+    where: str
+    seq: int
+    digest: str
+
+
+def _read_heads(path: Path, problems: list[str]) -> list[_KeptHead]:
+    """Each head in the heads file at path, in order, naming in problems each line that isn't one. Raises OSError for
+    a file that can't be read."""
+    heads: list[_KeptHead] = []
+    with path.open("rb") as file:
+        number = 0
+        while line := file.readline(_MAX_HEAD_CHARACTERS + 1):
+            number += 1
+            # The rest of a line too long to be a head, read and dropped.
+            while not line.endswith(b"\n") and (rest := file.readline(_MAX_HEAD_CHARACTERS)):
+                line = line[:_MAX_HEAD_CHARACTERS] + rest
+            match = _HEAD.fullmatch(line.removesuffix(b"\n").decode("ascii", errors="replace"))
+            if match is None:
+                problems.append(f"{path}:{number}: isn't a head loupe writes")
+            else:
+                heads.append(_KeptHead(f"{path}:{number}", int(match.group(1)), match.group(2)))
+    return heads
+
+
+def _head_problem(head: _KeptHead, found: Mapping[int, set[str]], first: int | None, last: int | None) -> str | None:
+    """Why the log doesn't hold the record head names as loupe wrote it, or None when it does. found holds the hashes
+    of the log's records with the seqs heads name, and first and last are the seqs of its first and last records."""
+    if head.digest in found.get(head.seq, set()):
+        return None
+    if first is None or last is None:
+        return f"{head.where}: names record {head.seq:,}, but the log holds no records, so it was emptied or replaced"
+    if head.seq < first:
+        return (
+            f"{head.where}: names record {head.seq:,}, the newest head, but the oldest record kept is record "
+            f"{first:,}, so the log was replaced, or rotated past it without adding a head"
+        )
+    if head.seq > last:
+        return (
+            f"{head.where}: names record {head.seq:,}, but the log ends at record {last:,}, so records from the end "
+            "were deleted"
+        )
+    if head.seq in found:
+        return (
+            f"{head.where}: names record {head.seq:,} with another hash, so that record was changed after loupe "
+            "wrote it, or the log was replaced"
+        )
+    return f"{head.where}: names record {head.seq:,}, which the log doesn't hold"
+
+
+def verify_chain(path: Path, *, head: str | None = None, heads: Path | None = None) -> ChainCheck:
     """Walk the chain through the log at path and its rotated files, and name each line out of place. With head, the
-    hash of a line an earlier check reported last, the log must still hold that line. Raises OSError for a file that
-    can't be read."""
-    check = ChainCheck(log_files(path))
+    hash of a line an earlier check reported last, the log must still hold that line. With heads, the heads file the
+    log added to, it must still hold each record a head names, unless that record was rotated out, which the newest
+    head's can't be: a log replaced by one starting past every head would pass them all over otherwise. Raises
+    OSError for a file that can't be read."""
+    check = ChainCheck(log_files(path), heads=heads)
+    kept = [] if heads is None else _read_heads(heads, check.problems)
+    wanted = {kept_head.seq for kept_head in kept}
+    found: dict[int, set[str]] = {}
+    last: int | None = None
     before: _Before | None = None
     for file in check.files:
         for number, (digest, raw) in enumerate(_chain_lines(file), 1):
@@ -611,6 +750,9 @@ def verify_chain(path: Path, *, head: str | None = None) -> ChainCheck:
             else:
                 check.records += 1
                 check.first = place.seq if check.first is None else check.first
+                last = place.seq
+                if place.seq in wanted:
+                    found.setdefault(place.seq, set()).add(digest)
                 problem = _out_of_place(place, before)
                 if problem is not None:
                     check.problems.append(f"{where}: {problem}")
@@ -620,6 +762,15 @@ def verify_chain(path: Path, *, head: str | None = None) -> ChainCheck:
         check.problems.append(
             f"{path}: no line has the hash {head}, so lines from the end were deleted, or the log was replaced"
         )
+    newest = max(wanted, default=None)
+    for kept_head in kept:
+        if check.first is not None and kept_head.seq < check.first and kept_head.seq != newest:
+            check.heads_rotated_out += 1
+            continue
+        check.heads_checked += 1
+        problem = _head_problem(kept_head, found, check.first, last)
+        if problem is not None:
+            check.problems.append(problem)
     return check
 
 
@@ -636,6 +787,14 @@ def chain_text(check: ChainCheck) -> str:
         )
     if check.first is not None and check.first > 1 and not check.unchained:
         lines.append(f"The oldest record kept is record {check.first:,}: those before it were rotated out.")
+    if check.heads is not None:
+        checked = f"{check.heads_checked:,} head{'' if check.heads_checked == 1 else 's'}"
+        rotated = (
+            f", and passed over {check.heads_rotated_out:,} naming records rotated out"
+            if check.heads_rotated_out
+            else ""
+        )
+        lines.append(f"Checked {checked} from {check.heads}{rotated}.")
     lines.extend(check.problems)
     if check.problems:
         lines.append(f"Found {len(check.problems):,} line{'' if len(check.problems) == 1 else 's'} out of place.")
@@ -643,7 +802,8 @@ def chain_text(check: ChainCheck) -> str:
         lines.append("The chain holds: no line was changed, deleted or moved after loupe wrote it.")
     lines.append(
         f"The last line's hash is {check.last_digest}. The chain can't show lines deleted from the end, so keep the "
-        "hash where this machine can't change it, and pass it to --head next time."
+        "hash where this machine can't change it, and pass it to --head next time, or have loupe mcp "
+        "--audit-log-heads keep each head and pass that file to --heads."
     )
     return "\n".join(lines) + "\n"
 
@@ -886,6 +1046,15 @@ def _build_parser(now: Callable[[], datetime] = _now) -> argparse.ArgumentParser
     verifying.add_argument(
         "--head", type=_digest_argument, metavar="HASH", help="the last line's hash an earlier verify printed"
     )
+    verifying.add_argument(
+        "--heads",
+        type=Path,
+        metavar="FILE",
+        help=(
+            "the file loupe mcp --audit-log-heads added the log's heads to: each record a head names must still be "
+            "there as loupe wrote it, unless it was rotated out"
+        ),
+    )
     return parser
 
 
@@ -928,9 +1097,12 @@ def log_main(argv: Sequence[str], *, now: Callable[[], datetime] = _now) -> int:
     arguments = _build_parser(now).parse_args(argv)
     if arguments.command == "verify":
         try:
-            check = verify_chain(arguments.log, head=arguments.head)
+            check = verify_chain(arguments.log, head=arguments.head, heads=arguments.heads)
         except OSError as error:
-            print(f"loupe: can't read the audit log {error.filename}: {error.strerror or error}", file=sys.stderr)
+            what = (
+                "heads file" if arguments.heads is not None and error.filename == str(arguments.heads) else "audit log"
+            )
+            print(f"loupe: can't read the {what} {error.filename}: {error.strerror or error}", file=sys.stderr)
             return EXIT_USAGE
         print(chain_text(check), end="", flush=True)
         return EXIT_BROKEN if check.problems else EXIT_OK
