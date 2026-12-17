@@ -244,8 +244,9 @@
   const ESCAPE = /\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))/gsu;
   const HEX_ESCAPE = /([0-9a-fA-F]{1,6})[ \t\n\r\f]?/uy;
   const ESCAPED_NEWLINE = /\\(?:\r\n|[\n\r\f])/gu;
-  // A string in a content value, or attr() naming an attribute whose value it shows.
-  const CONTENT_PART = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|\battr\(\s*([-\p{L}\p{N}_]+)[^)]*\)/gisu;
+  // Where a string in a content value starts, or an attr() naming an attribute whose value it shows, as
+  // loupe_scan.stylesheets._CONTENT_PART_START has it, with Python's \b and \s.
+  const CONTENT_PART_START = new RegExp(`["']|(?<![\\p{L}\\p{N}_])attr\\([${rules.whitespace}]*([-\\p{L}\\p{N}_]+)`, "giu");
   const LETTER = /\p{L}/u;
   const NAME_CHARACTER = /[\p{L}\p{N}_-]/u;
   const TYPE_START = /[\p{L}_\\-]/u;
@@ -646,16 +647,52 @@
     return found.length > generated.maxMatches ? null : Array.from(found);
   }
 
-  function contentText(value, element) {
-    let text = "";
-    for (const [, double, single, attribute] of value.matchAll(CONTENT_PART)) {
-      if (attribute === undefined) {
-        text += (double ?? single).replace(ESCAPED_NEWLINE, "").replace(ESCAPE, escapeRead);
-      } else if (element !== null) {
-        text += element.getAttribute(attribute.toLowerCase()) ?? "";
+  // Where the string whose quote is at start ends, and whether it's closed, as loupe_scan.stylesheets._string_end
+  // says: just past its closing quote, or, when a newline or the end of value comes first, where it stops.
+  function stringEnd(value, start) {
+    const quote = value[start];
+    for (let position = start + 1; position < value.length; position += 1) {
+      const character = value[position];
+      if (character === quote) return [position + 1, true];
+      if (character === "\n") return [position, false];
+      if (character === "\\") {
+        // A backslash with nothing after it escapes nothing.
+        if (position + 1 >= value.length) return [position, false];
+        position += 1;
       }
     }
-    return text;
+    return [value.length, false];
+  }
+
+  // The text a content value shows on element, as loupe_scan.stylesheets.content_text reads it. A pattern that matched
+  // each string whole kept 8 bytes of V8's backtracking stack for every character in it, and past about 8.4 million
+  // characters, 64 MiB, V8 threw a RangeError, which ended the generated-content check with nothing found.
+  function contentText(value, element) {
+    let text = "";
+    let position = 0;
+    // Once no ) follows one attr(, none follows a later one.
+    let closes = true;
+    for (;;) {
+      CONTENT_PART_START.lastIndex = position;
+      const found = CONTENT_PART_START.exec(value);
+      if (found === null) return text;
+      const start = found.index;
+      const attribute = found[1];
+      if (attribute === undefined) {
+        const [end, closed] = stringEnd(value, start);
+        if (closed) text += value.slice(start + 1, end - 1).replace(ESCAPED_NEWLINE, "").replace(ESCAPE, escapeRead);
+        position = closed ? end : start + 1;
+        continue;
+      }
+      const close = closes ? value.indexOf(")", start + found[0].length) : -1;
+      if (close === -1) {
+        closes = false;
+        position = start + 1;
+        continue;
+      }
+      if (element !== null) text += element.getAttribute(attribute.toLowerCase()) ?? "";
+      position = close + 1;
+    }
   }
 
   // shortcut: as for aria-hidden below, the browser says whether an element is hidden, where the static scan judges

@@ -867,6 +867,39 @@ def test_a_long_run_of_spaces_in_the_pages_text_is_read_once(checks_page: Page) 
     assert found[0][1] == "Hidden note about rye"
 
 
+def test_a_content_string_of_millions_of_characters_leaves_the_rest_of_the_stylesheet_judged(checks_page: Page) -> None:
+    # A pattern that matched each string in a content value whole kept 8 bytes of V8's regex stack for every
+    # character, and past about 8.4 million V8 threw a RangeError, which the check took for its time running out: it
+    # ended, and the hidden rule after the long one went unreported.
+    html = (
+        '<!doctype html><html lang="en"><head><style>.long::before { content: "'
+        + "a" * 9_000_000
+        + '"; } .gone::after { content: "No element shows this text."; }</style></head>'
+        '<body><p class="long">Shown.</p></body></html>'
+    )
+    browser = checks_page.context.browser
+    assert browser is not None
+    page = browser.new_page()
+    try:
+        page.set_content(html)
+        page.add_script_tag(content=builder.rules_script())
+        page.add_script_tag(content=(SOURCE / "markup.js").read_text(encoding="utf-8"))
+        started = time.monotonic()
+        found = page.evaluate(
+            "(kind) => loupeMarkup.scan((element) => element.shadowRoot)"
+            ".filter((f) => f.kind === kind).map((f) => [f.detail, f.text])",
+            Kind.GENERATED_CONTENT.value,
+        )
+        elapsed = time.monotonic() - started
+    finally:
+        page.close()
+    assert elapsed < 3
+    assert found == [
+        [finding.detail, finding.text] for finding in scan_html(html) if finding.kind is Kind.GENERATED_CONTENT
+    ]
+    assert found == [["::after content, on no element", "No element shows this text."]]
+
+
 def _phrase_corpus() -> list[str]:
     space, nbsp, separator, bom, line = " ", chr(0xA0), chr(0x1C), chr(0xFEFF), chr(0x2028)
     fixed = [
