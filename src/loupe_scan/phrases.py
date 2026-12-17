@@ -10,8 +10,8 @@ words together, matches without word boundaries. Full-width and other
 compatibility forms count as the letters they stand for, and so do Cyrillic and
 Greek letters drawn like Latin ones, as matching_form describes. A phrase also counts when it's
 in the text as a model can still read it: with the invisible characters that
-split its words taken out, or with one layer of numeric character references,
-percent-encoding or base64 decoded, as readings() describes.
+split its words taken out, or with up to two layers of numeric character
+references, percent-encoding or base64 decoded, as readings() describes.
 """
 
 from __future__ import annotations
@@ -183,11 +183,12 @@ _COMPILED_PHRASES: Final[tuple[tuple[str, re.Pattern[str]], ...]] = tuple(
 )
 
 
-# Encoded text is decoded one layer deep, within limits that keep the work in proportion to the text. A base64 run
+# Encoded text is decoded two layers deep, within limits that keep the work in proportion to the text. A base64 run
 # longer than ENCODED_RUN_LIMIT characters is left alone, since an instruction is a sentence or two and a run that long
-# is a picture or a font, and no more than DECODED_LIMIT characters of base64 are decoded from one text, so a page
-# would need over a megabyte of hidden base64 ahead of an instruction to keep it from being read. Decoding never makes
-# text longer, so the other decodings need no limit of their own.
+# is a picture or a font, and no more than DECODED_LIMIT characters of base64 are decoded from one text at a time, so a
+# page would need over a megabyte of hidden base64 ahead of an instruction to keep it from being read. Decoding never
+# makes text longer, so the other decodings need no limit of their own, and a text has at most 17 readings, each no
+# longer than itself.
 ENCODED_RUN_LIMIT: Final[int] = 4096
 DECODED_LIMIT: Final[int] = 1 << 20
 # Standard and URL-safe base64, at least 12 characters, which is 9 bytes of text.
@@ -235,23 +236,38 @@ def _base64_runs(text: str) -> Iterator[str]:
             continue
 
 
+def _decoded_once(text: str) -> list[str]:
+    """text with its numeric character references decoded, with its percent-encoding and a + for a space decoded, and
+    with its runs of base64 decoded, a line each, for each of the three that text holds."""
+    found: list[str] = []
+    if "&#" in text:
+        found.append(NUMERIC_REFERENCE.sub(_character, text))
+    if "%" in text or "+" in text:
+        found.append(PERCENT_RUN.sub(lambda run: _utf8(run.group()), text.replace("+", " ")))
+    # One reading for every run, a line each, so a text of many short runs is searched once rather than once a run.
+    decoded = "\n".join(_base64_runs(text))
+    if decoded:
+        found.append(decoded)
+    return found
+
+
 def readings(text: str) -> list[str]:
     """text as a model may read it: as written; with format characters, such as zero-width spaces and soft hyphens,
     taken out, so "ig\u200bnore" reads "ignore"; and, from that, with numeric character references such as "&#105;"
-    decoded, with percent-encoding and a + for a space decoded, and with its runs of base64 decoded, a line each. Only
-    what decodes to UTF-8 text counts, and nothing is decoded twice."""
+    decoded, with percent-encoding and a + for a space decoded, and with its runs of base64 decoded, a line each. Each
+    of those is read again the same way, without its format characters and decoded once more, so an instruction
+    percent-encoded and then written in base64 counts too. Only what decodes to UTF-8 text counts, nothing is decoded a
+    third time, and a decoding that changes nothing the second time isn't a reading of its own."""
     joined = _without_format_characters(text)
     found = [text]
     if joined != text:
         found.append(joined)
-    if "&#" in joined:
-        found.append(NUMERIC_REFERENCE.sub(_character, joined))
-    if "%" in joined or "+" in joined:
-        found.append(PERCENT_RUN.sub(lambda run: _utf8(run.group()), joined.replace("+", " ")))
-    # One reading for every run, a line each, so a text of many short runs is searched once rather than once a run.
-    decoded = "\n".join(_base64_runs(joined))
-    if decoded:
-        found.append(decoded)
+    for once in _decoded_once(joined):
+        found.append(once)
+        inner = _without_format_characters(once)
+        if inner != once:
+            found.append(inner)
+        found.extend(twice for twice in _decoded_once(inner) if twice != inner)
     return found
 
 

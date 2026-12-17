@@ -22,7 +22,7 @@ Either the server runs `--mode block` and the page hides text worded like an ins
 
 ### Does it catch instructions in other languages, or disguised ones?
 
-The phrase list that decides what reads like an instruction has the commonest ones in French, Spanish, German, Portuguese and Chinese as well as English, and matches them through invisible characters, one layer of encoding, and letters that only look like the Latin ones. [how-it-works.md](how-it-works.md#what-the-markup-scan-checks) has the details. Strip mode's default takes out all hidden text whatever it says, so the list matters only for `--mode block`, `--strip instructions` and the verdict.
+The phrase list that decides what reads like an instruction has the commonest ones in French, Spanish, German, Portuguese and Chinese as well as English, and matches them through invisible characters, up to two layers of encoding, and letters that only look like the Latin ones. [how-it-works.md](how-it-works.md#what-the-markup-scan-checks) has the details. Strip mode's default takes out all hidden text whatever it says, so the list matters only for `--mode block`, `--strip instructions` and the verdict.
 
 ### Something doesn't work. Where do I start?
 

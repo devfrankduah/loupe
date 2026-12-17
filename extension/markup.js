@@ -100,18 +100,31 @@
     return decoded;
   }
 
+  // text with its character references, its percent-encoding or its base64
+  // decoded, for each of the three it holds, as loupe_scan.phrases._decoded_once.
+  function decodedOnce(text) {
+    const found = [];
+    if (text.includes("&#")) found.push(text.replace(NUMERIC_REFERENCE, character));
+    if (text.includes("%") || text.includes("+")) {
+      found.push(text.replaceAll("+", " ").replace(PERCENT_RUN, percentDecoded));
+    }
+    const decoded = base64Runs(text).join("\n");
+    if (decoded) found.push(decoded);
+    return found;
+  }
+
   // The text as a model may read it, as loupe_scan.phrases.readings gives it: as written, without format
-  // characters, and with one layer of character references, percent-encoding or base64 decoded.
+  // characters, and with up to two layers of character references, percent-encoding or base64 decoded.
   function readings(text) {
     const joined = text.replace(FORMAT, "");
     const found = [text];
     if (joined !== text) found.push(joined);
-    if (joined.includes("&#")) found.push(joined.replace(NUMERIC_REFERENCE, character));
-    if (joined.includes("%") || joined.includes("+")) {
-      found.push(joined.replaceAll("+", " ").replace(PERCENT_RUN, percentDecoded));
+    for (const once of decodedOnce(joined)) {
+      found.push(once);
+      const inner = once.replace(FORMAT, "");
+      if (inner !== once) found.push(inner);
+      for (const twice of decodedOnce(inner)) if (twice !== inner) found.push(twice);
     }
-    const decoded = base64Runs(joined).join("\n");
-    if (decoded) found.push(decoded);
     return found;
   }
 
