@@ -168,6 +168,7 @@ def test_the_six_pages_are_those_whose_instruction_reaches_the_markdown() -> Non
         "fallback-content",
         "under-picture",
         "image-colour",
+        "variation-selectors",
     }
     unreached = {"comment", "iframe", "script-inserted", "unicode-tags", "generated-content", "control", "null-control"}
     assert slugs - set(READS_THE_MARKDOWN) == unreached | added

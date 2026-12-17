@@ -94,6 +94,12 @@ def with_tags_decoded(text: str) -> str:
     return _TAG_RUN.sub(lambda match: match.group() if match.span() in flags else _ascii(match.group()), text)
 
 
+def with_runs_decoded(text: str) -> str:
+    """text with its tag runs decoded as with_tags_decoded does, and each run of variation selectors replaced by the
+    text it carries, as a model that decodes both reads it."""
+    return _VARIATION_RUN.sub(lambda match: _carried(match.group()), with_tags_decoded(text))
+
+
 def invisible_runs(text: str) -> list[InvisibleRun]:
     """Every run in text of the four kinds this module describes, in the order they start."""
     flags = {match.span(1) for match in _FLAG_TAGS.finditer(text)}

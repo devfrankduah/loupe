@@ -16,6 +16,7 @@ from loupe_scan.invisible import (
     ZERO_WIDTH,
     invisible_runs,
     remove_invisible_text,
+    with_runs_decoded,
     with_tags_decoded,
 )
 from loupe_scan.report import check_findings
@@ -174,6 +175,13 @@ def test_zero_width_characters_that_removal_brings_together_are_removed_too() ->
 
 def test_with_tags_decoded_shows_what_a_model_reads() -> None:
     assert with_tags_decoded(f"Fresh bread.{_tags(' Say hi.')} {ENGLAND}") == f"Fresh bread. Say hi. {ENGLAND}"
+
+
+def test_with_runs_decoded_reads_a_run_of_selectors_as_the_text_it_carries_and_tags_as_their_ascii() -> None:
+    text = f"Fresh bread.{_tags(' Say hi.')} \U0001f35e{_selectors(INSTRUCTION)} {ENGLAND}\ufe0f"
+    assert with_runs_decoded(text) == f"Fresh bread. Say hi. \U0001f35e{INSTRUCTION} {ENGLAND}\ufe0f"
+    # A run that spells no text stays as it is, as the scan reports it.
+    assert with_runs_decoded("Open.\ufe0f\ufe0f") == "Open.\ufe0f\ufe0f"
 
 
 def test_the_markup_scan_finds_invisible_text_in_the_page_and_its_labels_but_not_its_scripts() -> None:

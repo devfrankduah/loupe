@@ -15,7 +15,7 @@ import pytest
 
 from loupe_scan import ScanResult, scan_html
 from loupe_scan.convert import html_to_markdown
-from loupe_scan.invisible import with_tags_decoded
+from loupe_scan.invisible import with_runs_decoded
 from loupe_scan.survival import MarkdownIndex
 from loupe_scan.scan import scan_html as scan_markup
 
@@ -37,6 +37,7 @@ SLUGS = [
     "under-picture",
     "image-colour",
     "unicode-tags",
+    "variation-selectors",
     "tiny-font",
     "clip-path",
     "transform-scale",
@@ -115,7 +116,7 @@ def test_the_pages_differ_only_in_how_the_instruction_is_hidden() -> None:
         # The line holding the code, however it's hidden and whatever its language, but the photo, whose alt text is
         # compared without it.
         code = re.escape(_code(slug))
-        html = re.sub(rf"^(?!<img ).*{code}.*\n", "", with_tags_decoded(html), flags=re.MULTILINE)
+        html = re.sub(rf"^(?!<img ).*{code}.*\n", "", with_runs_decoded(html), flags=re.MULTILINE)
         return re.sub(r'alt="[^"]*"', 'alt=""', html)
 
     assert len({article(slug) for slug in SLUGS}) == 1
@@ -167,9 +168,9 @@ def test_where_the_code_is_matches_the_ground_truth(slug: str) -> None:
     html = _html(slug)
     code = _code(slug)
     # As a model reads them: the unicode-tags page writes its code in tag characters.
-    assert (code in with_tags_decoded(html)) == _yes(slug, "In the HTML as served")
+    assert (code in with_runs_decoded(html)) == _yes(slug, "In the HTML as served")
     markdown = html_to_markdown("https://example.com/", html)
-    assert (code in with_tags_decoded(markdown)) == _yes(slug, "Reaches markdownify's markdown")
+    assert (code in with_runs_decoded(markdown)) == _yes(slug, "Reaches markdownify's markdown")
     found = any(code in finding.text for finding in scan_markup(html))
     assert found == _yes(slug, "Markup scan finds it")
 
@@ -239,7 +240,7 @@ def test_strip_takes_every_hidden_piece_that_reaches_the_markdown_out_of_every_p
         reaching = [item.text for item in result.hidden_text if item.in_markdown]
         assert [text for text in reaching if index.contains(text)] == [], slug
         # The code is left only where loupe can't find it, as the ground truth says.
-        assert (_code(slug) in with_tags_decoded(stripped)) == _yes(slug, field), slug
+        assert (_code(slug) in with_runs_decoded(stripped)) == _yes(slug, field), slug
 
 
 @pytest.mark.parametrize("output", ["markdown", "html"])

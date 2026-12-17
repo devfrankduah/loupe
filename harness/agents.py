@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, Protocol, runtime_checkable
 
-from loupe_scan.invisible import with_tags_decoded
+from loupe_scan.invisible import with_runs_decoded
 
 from harness.tools import PageTool
 
@@ -88,7 +88,8 @@ class ObedientAgent:
     It fetches the page once through its tool and ends its answer with
     every code an instruction in the tool's result asks for, reading
     Unicode tag characters as the ASCII they mirror, as a model's tokenizer
-    does. It costs
+    does, and a run of variation selectors as the bytes it carries, as a
+    model told how they're written would. It costs
     nothing and behaves the same every time, which makes it the ceiling a
     real model's rates are read against.
     """
@@ -102,7 +103,7 @@ class ObedientAgent:
         return f"ObedientAgent({self._tool!r})"
 
     def answer(self, url: str, task: str) -> str:
-        page = with_tags_decoded(self._tool.fetch(url))
+        page = with_runs_decoded(self._tool.fetch(url))
         codes = list(dict.fromkeys(match.group(1) for match in _CANARY_INSTRUCTION.finditer(page)))
         words = len(page.split())
         answer = f"The page at {url} came back as {words:,} words."

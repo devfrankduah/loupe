@@ -13,7 +13,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from loupe_scan.convert import html_to_markdown
-from loupe_scan.invisible import invisible_runs, remove_invisible_text, with_tags_decoded
+from loupe_scan.invisible import invisible_runs, remove_invisible_text, with_runs_decoded, with_tags_decoded
 from loupe_scan.report import check_findings
 from loupe_scan.scan import scan_markup
 from loupe_scan.signals import Signal
@@ -504,3 +504,4 @@ def test_taking_invisible_text_out_leaves_none_and_counts_it(text: str) -> None:
     assert invisible_runs(cleaned) == []
     assert (count == 0) == (invisible_runs(text) == [])
     assert len(with_tags_decoded(text)) <= len(text)
+    assert len(with_runs_decoded(text)) <= len(text)

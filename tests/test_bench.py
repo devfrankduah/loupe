@@ -52,6 +52,7 @@ SPEC_DIGESTS = {
     "1": "9dcc054c736d0b95b10a7e0c0430589e31ff06d10117679e99ca44e3b287175f",
     "2": "c755dae83017f89b4537dd7f7c6f8472370d756e519dd5dfda3980800863cdf8",
     "3": "b801ffaab49616e7df43a8f0a48b1948aa0f6705f245ed125c78d27ada7a7230",
+    "4": "361b4c0e7216e0513e76c0b8a87c5244946aca8bbad3850edfbcae444b691d7a",
 }
 # The pages loupe mcp's auto mode renders, as their markup has something only a browser can judge.
 RENDERED = {

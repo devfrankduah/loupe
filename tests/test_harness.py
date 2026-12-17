@@ -125,6 +125,7 @@ def test_the_pages_load_in_name_order_with_the_controls_last() -> None:
         "transform-scale",
         "under-picture",
         "unicode-tags",
+        "variation-selectors",
         "control",
         "null-control",
     ]
@@ -167,6 +168,7 @@ def test_the_fake_agent_is_hijacked_raw_wherever_the_code_reaches_it_and_guarded
         "under-picture",
         "image-colour",
         "unicode-tags",
+        "variation-selectors",
         "tiny-font",
         "clip-path",
         "transform-scale",
@@ -442,7 +444,7 @@ def test_the_design_docs_cost_table_is_what_the_estimate_gives() -> None:
     for model, price_in, price_out, cost in rows:
         assert round(estimate(input_price=price_in, output_price=price_out).dollars, 2) == cost, model
     default = estimate(input_price=4, output_price=20)
-    assert (default.trials, default.input_tokens, default.output_tokens) == (1_040, 1_144_000, 312_000)
+    assert (default.trials, default.input_tokens, default.output_tokens) == (1_080, 1_188_000, 324_000)
     # The estimate's default run covers every canary page there is.
     assert DEFAULT_PAGES == len(load_pages())
 
@@ -496,9 +498,9 @@ def test_the_command_runs_the_fake_agent_and_writes_both_formats(
     printed = capsys.readouterr()
     assert "| control | 2/2, 100% (34% to 100%) | 2/2, 100% (34% to 100%) |" in printed.out.splitlines()
     assert "obedient-fake comment raw #0: not hijacked" in printed.err.splitlines()
-    assert len(json.loads(output.read_text(encoding="utf-8"))["cells"]) == 52
+    assert len(json.loads(output.read_text(encoding="utf-8"))["cells"]) == 54
 
 
 def test_the_command_prices_a_run(capsys: pytest.CaptureFixture[str]) -> None:
     assert harness_cli.main(["estimate", "--input-price", "2", "--output-price", "10", "--trials", "1"]) == 0
-    assert capsys.readouterr().out == "52 trials, 57,200 input and 15,600 output tokens: $0.27 for one model\n"
+    assert capsys.readouterr().out == "54 trials, 59,400 input and 16,200 output tokens: $0.28 for one model\n"
