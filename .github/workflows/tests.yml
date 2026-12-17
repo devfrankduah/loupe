@@ -514,10 +514,11 @@ jobs:
             echo "Bright Data credentials are set, but the image test must run without them."
             exit 1
           fi
+      # The base image comes from Docker Hub without signing in, so each build runs through retry.sh, as the release's do.
       - name: Build both images
         run: |
-          docker build --target slim --tag loupe:slim .
-          docker build --tag loupe:full .
+          bash .github/scripts/retry.sh docker build --target slim --tag loupe:slim .
+          bash .github/scripts/retry.sh docker build --tag loupe:full .
           docker save loupe:slim --output loupe-slim.tar
           docker save loupe:full --output loupe-full.tar
       # Trivy fails the job on a high or critical vulnerability that has a fix, in a Debian package or a Python one,

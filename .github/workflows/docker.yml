@@ -59,18 +59,22 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       # Docker's own builder attaches attestations only when the daemon uses the containerd image store, so the builds
       # run in a BuildKit container, which attaches them either way, pinned like every other image the release pulls.
+      # BuildKit's image, the base image and the SBOM scanner come from Docker Hub without signing in, which refuses
+      # now and then for a minute or two, so each command that pulls one runs through retry.sh, which tries up to four
+      # times, 15, 45 and 135 seconds apart.
       - name: Start a builder that can attach an SBOM and provenance
         run: |
           docker buildx create --name loupe --driver docker-container --use \
             --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          bash .github/scripts/retry.sh docker buildx inspect --bootstrap loupe
       # Loading an image into the daemon would drop its attestations, so these builds leave them off; the push below
       # adds them.
       - name: Build both images and check the version each reports
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          docker buildx build --target slim --tag "$IMAGE:$VERSION-slim" --provenance=false --sbom=false --load .
-          docker buildx build --tag "$IMAGE:$VERSION" --provenance=false --sbom=false --load .
+          bash .github/scripts/retry.sh docker buildx build --target slim --tag "$IMAGE:$VERSION-slim" --provenance=false --sbom=false --load .
+          bash .github/scripts/retry.sh docker buildx build --tag "$IMAGE:$VERSION" --provenance=false --sbom=false --load .
           for tag in "$VERSION-slim" "$VERSION"; do
             if [ "$(docker run --rm "$IMAGE:$tag" --version)" != "loupe $VERSION" ]; then
               echo "$IMAGE:$tag doesn't say it's loupe $VERSION."
@@ -88,8 +92,8 @@ jobs:
           SBOM: type=sbom,generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
         run: |
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker buildx build --target slim --tag "$IMAGE:$VERSION-slim" --attest "$SBOM" --provenance=mode=max --metadata-file "$RUNNER_TEMP/slim.json" --push .
-          docker buildx build --tag "$IMAGE:$VERSION" --attest "$SBOM" --provenance=mode=max --metadata-file "$RUNNER_TEMP/full.json" --push .
+          bash .github/scripts/retry.sh docker buildx build --target slim --tag "$IMAGE:$VERSION-slim" --attest "$SBOM" --provenance=mode=max --metadata-file "$RUNNER_TEMP/slim.json" --push .
+          bash .github/scripts/retry.sh docker buildx build --tag "$IMAGE:$VERSION" --attest "$SBOM" --provenance=mode=max --metadata-file "$RUNNER_TEMP/full.json" --push .
           docker logout ghcr.io
           for variant in slim full; do
             digest="$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/$variant.json")"

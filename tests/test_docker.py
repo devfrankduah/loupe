@@ -30,6 +30,7 @@ TESTS_WORKFLOW = ROOT / ".github" / "workflows" / "tests.yml"
 PUBLISH_WORKFLOW = ROOT / ".github" / "workflows" / "docker.yml"
 DOCS = ROOT / "docs" / "docker.md"
 CHECK_RESULTS = ROOT / ".github" / "scripts" / "check_docker_results.py"
+RETRY = ROOT / ".github" / "scripts" / "retry.sh"
 # SHA-256 of seccomp/default.json in moby/profiles at the tag seccomp/v0.3.0, Docker's default profile, which
 # docker/seccomp.json is with one rule added. Taking a newer default means changing this and the rule's comment.
 DOCKER_DEFAULT_PROFILE_SHA256 = "6416b47770785a41ac59073cdc77d9fe98517df2799dc83ef207e622de3053f6"
@@ -244,8 +245,9 @@ def _job(workflow: Path, name: str) -> str:
 
 def test_ci_builds_both_images_from_the_checkout_and_checks_the_version_each_reports() -> None:
     job = _job(TESTS_WORKFLOW, "docker")
-    assert "docker build --target slim --tag loupe:slim .\n" in job
-    assert "docker build --tag loupe:full .\n" in job
+    assert "          bash .github/scripts/retry.sh docker build --target slim --tag loupe:slim .\n" in job
+    assert "          bash .github/scripts/retry.sh docker build --tag loupe:full .\n" in job
+    assert re.search(r"^\s*docker build ", job, re.MULTILINE) is None
     assert 'runpy.run_path("src/loupe_scan/_version.py")["__version__"]' in job
     assert 'if [ "$(docker run --rm "${hardened[@]}" "$image" --version)" != "loupe $version" ]; then' in job
 
@@ -552,7 +554,9 @@ def test_the_build_can_read_the_repository_and_write_packages_and_only_signing_c
 def test_it_checks_each_image_without_attestations_then_pushes_it_with_an_sbom_and_max_provenance() -> None:
     text = _publish_text()
     assert "      IMAGE: ghcr.io/devfrankduah/loupe\n" in text
-    assert re.findall(r"^\s*docker buildx build (.+)$", text, re.MULTILINE) == [
+    # Each build pulls from Docker Hub, so each runs through retry.sh, and none runs without it.
+    assert re.search(r"^\s*docker buildx build ", text, re.MULTILINE) is None
+    assert re.findall(r"^\s*bash \.github/scripts/retry\.sh docker buildx build (.+)$", text, re.MULTILINE) == [
         '--target slim --tag "$IMAGE:$VERSION-slim" --provenance=false --sbom=false --load .',
         '--tag "$IMAGE:$VERSION" --provenance=false --sbom=false --load .',
         '--target slim --tag "$IMAGE:$VERSION-slim" --attest "$SBOM" --provenance=mode=max'
@@ -569,6 +573,8 @@ def test_the_builder_and_the_sbom_scanner_are_pinned_by_digest() -> None:
     (builder,) = re.findall(r"--driver-opt image=(\S+)", text)
     assert builder.startswith("moby/buildkit:v") and _pinned(builder), builder
     assert "docker buildx create --name loupe --driver docker-container --use" in text
+    # Starting the builder pulls BuildKit's image, so it starts here, through retry.sh, not in the first build.
+    assert "\n          bash .github/scripts/retry.sh docker buildx inspect --bootstrap loupe\n" in text
     (generator,) = re.findall(r"SBOM: type=sbom,generator=(\S+)", text)
     assert generator.startswith("docker/buildkit-syft-scanner:") and _pinned(generator), generator
 
@@ -637,6 +643,51 @@ def _stubs(directory: Path, log: Path, metadata: dict[str, str]) -> dict[str, st
 DIGEST = "sha256:" + "ab" * 32
 
 
+def _push(
+    tmp_path: Path, slim: str, full: str, refusals: int = 0
+) -> tuple[subprocess.CompletedProcess[str], str, Path]:
+    """Runs the push step with stand-ins for docker and sleep, docker's first `refusals` builds failing as a registry
+    that refuses a pull would. Gives the result, what docker and sleep were asked to do, and the step's outputs."""
+    bash, jq = shutil.which("bash"), shutil.which("jq", path="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
+    if bash is None or jq is None:
+        pytest.skip("bash or jq isn't installed")
+    (script,) = [script for script in _run_scripts(_publish_text()) if "--push" in script]
+    log, output, refused = tmp_path / "log", tmp_path / "output", tmp_path / "refused"
+    stubs = _stubs(tmp_path / "bin", log, {"slim": slim, "full": full})
+    (tmp_path / "bin" / "docker").rename(tmp_path / "bin" / "docker-stand-in")
+    for name, body in (
+        (
+            "docker",
+            f'if [ "$1 $2" = "buildx build" ] && [ "$(wc -l < "{refused}")" -lt {refusals} ]; then\n'
+            f'  echo refused >> "{refused}"\n  echo "docker $* (refused)" >> "{log}"\n  exit 1\nfi\n'
+            f'exec "{tmp_path}/bin/docker-stand-in" "$@"\n',
+        ),
+        ("sleep", f'echo "sleep $*" >> "{log}"\n'),
+    ):
+        (tmp_path / "bin" / name).write_text("#!/bin/bash\n" + body, encoding="utf-8")
+        (tmp_path / "bin" / name).chmod(0o755)
+    refused.touch()
+    result = subprocess.run(
+        [bash, "-e", "-o", "pipefail", "-c", script],
+        # The step runs retry.sh from the checkout, as the workflow does.
+        cwd=ROOT,
+        stdin=subprocess.DEVNULL,
+        env={
+            **stubs,
+            "IMAGE": "ghcr.io/devfrankduah/loupe",
+            "VERSION": "1.2.3",
+            "SBOM": "type=sbom",
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_ACTOR": "someone",
+            "REGISTRY_TOKEN": "not-a-real-token",
+        },
+        capture_output=True,
+        text=True,
+    )
+    return result, log.read_text(encoding="utf-8"), output
+
+
 @pytest.mark.parametrize(
     ("slim", "full", "passes"),
     [
@@ -653,35 +704,109 @@ DIGEST = "sha256:" + "ab" * 32
 def test_the_push_passes_on_each_images_digest_and_fails_without_one(
     tmp_path: Path, slim: str, full: str, passes: bool
 ) -> None:
-    bash, jq = shutil.which("bash"), shutil.which("jq", path="/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin")
-    if bash is None or jq is None:
-        pytest.skip("bash or jq isn't installed")
-    (script,) = [script for script in _run_scripts(_publish_text()) if "--push" in script]
-    log, output = tmp_path / "log", tmp_path / "output"
-    result = subprocess.run(
-        [bash, "-e", "-o", "pipefail", "-c", script],
-        cwd=tmp_path,
-        stdin=subprocess.DEVNULL,
-        env={
-            **_stubs(tmp_path / "bin", log, {"slim": slim, "full": full}),
-            "IMAGE": "ghcr.io/devfrankduah/loupe",
-            "VERSION": "1.2.3",
-            "SBOM": "type=sbom",
-            "RUNNER_TEMP": str(tmp_path),
-            "GITHUB_OUTPUT": str(output),
-            "GITHUB_ACTOR": "someone",
-            "REGISTRY_TOKEN": "not-a-real-token",
-        },
-        capture_output=True,
-        text=True,
-    )
+    result, log, output = _push(tmp_path, slim, full)
     assert (result.returncode == 0) is passes, result.stdout + result.stderr
     if passes:
         assert output.read_text(encoding="utf-8") == f"slim={DIGEST}\nfull=sha256:{'cd' * 32}\n"
     else:
         assert "didn't report a digest" in result.stdout
         assert not output.exists() or "full=" not in output.read_text(encoding="utf-8")
-    assert "not-a-real-token" not in log.read_text(encoding="utf-8")
+    assert "not-a-real-token" not in log
+
+
+@pytest.mark.parametrize(
+    ("refusals", "passes", "waits"),
+    [(1, True, ["15"]), (3, True, ["15", "45", "135"]), (4, False, ["15", "45", "135"])],
+)
+def test_the_push_tries_a_refused_build_again_and_passes_on_what_the_last_try_pushed(
+    tmp_path: Path, refusals: int, passes: bool, waits: list[str]
+) -> None:
+    full = "sha256:" + "cd" * 32
+    result, log, output = _push(
+        tmp_path,
+        json.dumps({"containerimage.digest": DIGEST}),
+        json.dumps({"containerimage.digest": full}),
+        refusals,
+    )
+    assert (result.returncode == 0) is passes, result.stdout + result.stderr
+    assert [line.split()[1] for line in log.splitlines() if line.startswith("sleep ")] == waits
+    builds = [line for line in log.splitlines() if line.startswith("docker buildx build")]
+    assert sum(line.endswith("(refused)") for line in builds) == refusals
+    if passes:
+        assert output.read_text(encoding="utf-8") == f"slim={DIGEST}\nfull={full}\n"
+        assert [line for line in builds if not line.endswith("(refused)")] == [
+            "docker buildx build --target slim --tag ghcr.io/devfrankduah/loupe:1.2.3-slim --attest type=sbom"
+            f" --provenance=mode=max --metadata-file {tmp_path}/slim.json --push .",
+            "docker buildx build --tag ghcr.io/devfrankduah/loupe:1.2.3 --attest type=sbom"
+            f" --provenance=mode=max --metadata-file {tmp_path}/full.json --push .",
+        ]
+    else:
+        assert not output.exists() and "All 4 tries failed." in result.stderr
+        assert "docker logout ghcr.io" not in log
+
+
+def _retry(
+    tmp_path: Path, failures: int, *arguments: str
+) -> tuple[subprocess.CompletedProcess[str], list[str], list[str]]:
+    """Runs retry.sh on a stand-in command that fails with exit code 7 its first `failures` times, with a stand-in
+    sleep. Gives the result, the arguments the command got on each run, and each wait sleep was asked for."""
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("bash isn't installed")
+    stand_ins = tmp_path / "bin"
+    stand_ins.mkdir()
+    runs, waits = tmp_path / "runs", tmp_path / "waits"
+    runs.touch()
+    waits.touch()
+    (stand_ins / "flaky").write_text(
+        "#!/bin/bash\n"
+        f'printf \'[%s]\' "$@" >> "{runs}"\n'
+        f'echo >> "{runs}"\n'
+        f'if [ "$(wc -l < "{runs}")" -le {failures} ]; then exit 7; fi\n',
+        encoding="utf-8",
+    )
+    (stand_ins / "sleep").write_text(f'#!/bin/bash\necho "$*" >> "{waits}"\n', encoding="utf-8")
+    for stand_in in stand_ins.iterdir():
+        stand_in.chmod(0o755)
+    result = subprocess.run(
+        [bash, str(RETRY), *arguments],
+        cwd=tmp_path,
+        stdin=subprocess.DEVNULL,
+        env={"PATH": f"{stand_ins}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+    return result, runs.read_text(encoding="utf-8").splitlines(), waits.read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.parametrize(
+    ("failures", "exit_code", "waits"),
+    [(0, 0, []), (1, 0, ["15"]), (3, 0, ["15", "45", "135"]), (4, 7, ["15", "45", "135"]), (9, 7, ["15", "45", "135"])],
+)
+def test_retry_tries_up_to_four_times_waiting_longer_each_time_and_exits_as_the_last_try_did(
+    tmp_path: Path, failures: int, exit_code: int, waits: list[str]
+) -> None:
+    result, runs, waited = _retry(tmp_path, failures, "flaky", "--push", ".")
+    assert result.returncode == exit_code, result.stderr
+    assert runs == ["[--push][.]"] * min(failures + 1, 4)
+    assert waited == waits
+    assert result.stderr.count("failed with exit code 7. Trying again in") == len(waits)
+    assert ("All 4 tries failed." in result.stderr) is (exit_code != 0)
+
+
+def test_retry_hands_the_command_its_arguments_as_they_are_and_prints_none_of_them(tmp_path: Path) -> None:
+    arguments = ("flaky", "two words", "$(touch injected)", "--password=not-a-real-token", "")
+    result, runs, _ = _retry(tmp_path, 1, *arguments)
+    assert result.returncode == 0
+    assert runs == ["[two words][$(touch injected)][--password=not-a-real-token][]"] * 2
+    assert not (tmp_path / "injected").exists()
+    assert "not-a-real-token" not in result.stdout + result.stderr and "two words" not in result.stderr
+
+
+def test_retry_without_a_command_runs_nothing_and_fails(tmp_path: Path) -> None:
+    result, runs, waits = _retry(tmp_path, 0)
+    assert result.returncode == 2 and "Usage" in result.stderr
+    assert runs == [] and waits == []
 
 
 @pytest.mark.parametrize(

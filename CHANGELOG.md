@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The release's Docker builds try again when Docker Hub refuses a pull, up to three more times, 15, 45 and 135 seconds apart, before failing, and CI's image builds do the same. On 0.15.0's release Docker Hub refused the SBOM scanner's image once, which failed the push. Every image is still pinned by its digest, and the signing job signs what the last try pushed.
+
 ## 0.15.0 (16 December 2026)
 
 0.15.0 closes two ways a page could hold a scan, and `loupe mcp`'s `fetch_page` with it, for hours: an `attr()` in a `::before` or `::after` rule's `content` that never closes, and a long custom element name. The patterns that read them took time growing with the square of their length, and the scan's 30-second limit, checked between steps, couldn't stop one partway. A rendered scan now judges text under a picture, or in the colour of a picture behind it, from screenshots of the text with its letters and without, and auto mode renders a page with text on a picture, so an instruction hidden that way no longer passes every mode. A markup scan takes much less memory on a page with a long string in a stylesheet, 15 MB where a 1 MB string took 149, and on one whose stylesheets use up the selector budget, and the MCP docs warn that adding loupe to a project's shared configuration would write the Bright Data token into it. Upgrading: `loupe bench`'s spec is version 3, with the two new canary pages, so its reports don't compare with 0.14.1's, and auto mode now renders a page with text on a picture, which takes longer than a markup scan.
