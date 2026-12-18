@@ -50,6 +50,7 @@ It hasn't been tested in Firefox. The tests check what the build writes for Fire
 - It doesn't make the markdown an agent would read, so it can't say whether a piece reaches one.
 - Where a rendered scan reaches the bottom of a page, it waits for the network to go quiet in case more loads. The extension can't see the network and waits a moment instead.
 - Its markup checks read the live page, after the page's scripts ran, where loupe's markup scan reads the HTML as sent. Whether an aria-hidden element sits inside a hidden one is decided from the browser's computed style.
+- A rendered scan lists text that a fixed or sticky element, a dialog or a popover covers wherever the page scrolls, such as text under a cookie wall, as under an overlay. The extension runs the same check from the same file, but its popup and report don't list that text, so it reads as visible there.
 
 ## Permissions and privacy
 
