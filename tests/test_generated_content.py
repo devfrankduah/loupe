@@ -256,18 +256,18 @@ def test_a_rendered_scan_notes_the_rules_that_went_unjudged() -> None:
         except PlaywrightError as error:
             pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
     with open_renderer(None) as renderer:
-        report = scan_html_once(
-            PAST_THE_LIMIT,
-            "https://generated.test/",
-            backend=Backend.LOCAL,
-            markdown=False,
-            renderer=renderer,
-            supplied=True,
+        report, all_judged = (
+            scan_html_once(
+                html, "https://generated.test/", backend=Backend.LOCAL, markdown=False, renderer=renderer, supplied=True
+            )
+            for html in (PAST_THE_LIMIT, PAST_THE_LIMIT.replace(".d499::before", ".unused", 1))
         )
     assert report.rendered is not None and report.stylesheet_check is None
     assert report.rendered.notes.count(UNJUDGED_NOTE) == 1 and report.generated_unjudged == 1
     assert f"  note: {UNJUDGED_NOTE}" in render_text(report).splitlines()
     check_results([page_to_dict(report)])
+    assert all_judged.rendered is not None and all_judged.generated_unjudged == 0
+    assert not any("went unjudged" in note for note in all_judged.rendered.notes)
 
 
 def test_a_shadow_roots_elements_dont_count_for_the_pages_rules() -> None:
