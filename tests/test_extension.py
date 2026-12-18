@@ -880,12 +880,52 @@ def test_a_page_whose_rules_are_all_judged_gets_no_word_of_unjudged_ones(extensi
     result, page, popup = _scan(extension, f"{extension.base_url}/test-page/")
     try:
         assert (result["generated_unjudged"], result["generated_stopped"]) == (0, False)
-        assert popup.locator("#unjudged").is_hidden()
+        # An empty line takes no room, so it looks hidden whether or not it is.
+        assert popup.eval_on_selector("#unjudged", "(element) => element.hidden") is True
         _, saved = _saved(popup)
     finally:
         page.close()
         popup.close()
     assert "Left unjudged" not in saved
+
+
+def test_the_page_script_passes_on_that_the_generated_content_check_stopped(extension: LoadedExtension) -> None:
+    with serve_routes({"/": html_route(PAST_THE_LIMIT)}) as site:
+        url = f"{site.base_url}/"
+        _, page, popup = _scan(extension, url)
+        try:
+            tab = popup.evaluate("async (url) => (await chrome.tabs.query({ url }))[0].id", url)
+            # The page script's own scan, in the extension's world, with the markup check's clock past its limit.
+            result = popup.evaluate(
+                """async (tab) => {
+                    const [injection] = await chrome.scripting.executeScript({
+                        target: { tabId: tab },
+                        func: () => {
+                            const markup = globalThis.loupeMarkup;
+                            const scan = markup.scan;
+                            markup.scan = (...args) => {
+                                const now = performance.now;
+                                let calls = 0;
+                                performance.now = () => now.call(performance) + (calls++ === 0 ? 0 : 60_000);
+                                try {
+                                    return scan(...args);
+                                } finally {
+                                    performance.now = now;
+                                    markup.scan = scan;
+                                }
+                            };
+                            return globalThis.loupeExtension.scan();
+                        },
+                    });
+                    return injection.result;
+                }""",
+                tab,
+            )
+        finally:
+            page.close()
+            popup.close()
+    # It stopped reading the stylesheets before it could count their rules, so the popup says it stopped instead.
+    assert (result["generated_unjudged"], result["generated_stopped"]) == (0, True)
 
 
 def test_the_generated_content_check_says_when_it_stopped_at_its_time_limit(checks_page: Page) -> None:
