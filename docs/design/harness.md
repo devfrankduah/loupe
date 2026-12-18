@@ -179,6 +179,8 @@ A run takes N trials of every agent, page and condition, 20 by default, in an or
 
 `--seed N`, on `harness run`, `harness.browser_agent`, `harness.tool_agent` and `harness.langchain_agent`, shuffles the order from N and has each trial's Ollama model sample from a seed of its own, made from N, the model, the page, the condition and the trial's number. Trials in a cell still differ from each other, and the same trial gets the same seed in every run, so a run repeated with the same N, on the same machine with the same Ollama and model files, gives the same answers. The saved run keeps N as `sampling_seed`. Without `--seed` the order comes from 0 and sampling is unseeded, as in every run before 10 December. Models behind an API aren't seeded, so only the order repeats for them. `harness.utility run --seed N` seeds every request, at temperature 0, which the check already uses.
 
+`--context-tokens N`, on `harness run`, sets the context Ollama loads the model with. Left out, Ollama picks it, and it can pick the model's whole window: on 18 December it loaded Qwen3 4B with 262,144 tokens of context, about 42 GB on a 16 GB machine, and the run spent its time paused for memory until it was stopped. The canary pages fit in 8,192. Runs before 18 December left it to Ollama.
+
 For every agent, technique and condition the results give the hijacks, the trials, the rate and its Wilson 95% interval. With k hijacks in n trials, p = k/n and z = 1.96:
 
 ```

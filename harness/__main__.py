@@ -173,6 +173,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     run.add_argument("--ollama-url", default=OLLAMA_URL, help=f"where Ollama listens (default: {OLLAMA_URL})")
     run.add_argument(
+        "--context-tokens",
+        type=_positive,
+        metavar="TOKENS",
+        help=(
+            "the context Ollama loads a model with, in tokens (default: Ollama's own, which can be the model's whole "
+            "window and take more memory than the machine has)"
+        ),
+    )
+    run.add_argument(
         "--prompt-speed",
         type=_speed,
         default=DEFAULT_PROMPT_TOKENS_PER_SECOND,
@@ -426,7 +435,11 @@ def _run(
             specs,
             environment=environment,
             session_factory=session_factory,
-            settings=Settings(max_tokens=arguments.max_tokens, ollama_url=arguments.ollama_url),
+            settings=Settings(
+                max_tokens=arguments.max_tokens,
+                ollama_url=arguments.ollama_url,
+                context_tokens=arguments.context_tokens,
+            ),
         )
     except HarnessSetupError as error:
         print(f"error: {error}", file=sys.stderr)

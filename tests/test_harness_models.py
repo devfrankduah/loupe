@@ -889,6 +889,22 @@ def test_a_dry_run_says_when_each_trial_samples_from_a_seed(capsys: pytest.Captu
     )
 
 
+def test_context_tokens_sets_the_context_ollama_loads_the_model_with(
+    base_url: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent = []
+    for context in ([], ["--context-tokens", "8192"]):
+        api = ScriptedApi([(200, _answer_reply(Provider.OLLAMA, "A page about bread."))])
+        arguments = ["run", "--model", "ollama:qwen3:4b", "--page", "null-control", "--condition", "raw"]
+        options = ["--trials", "1", "--max-tokens", "400", "--base-url", base_url]
+        code, _, _ = _cli([*arguments, *options, *context], {}, api, capsys)
+        (request,) = api.sent
+        assert code == 0
+        sent.append(request.body["options"])
+    # Left out, Ollama picks the context itself, which can be the model's whole window.
+    assert sent == [{"num_predict": 400}, {"num_predict": 400, "num_ctx": 8192}]
+
+
 def test_a_dry_run_says_which_hidden_text_the_guarded_tool_takes_out(capsys: pytest.CaptureFixture[str]) -> None:
     arguments = ["run", "--model", "ollama:qwen3:4b", "--dry-run", "--strip", "instructions"]
     code, out, _ = _cli(arguments, {}, _no_session, capsys)
