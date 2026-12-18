@@ -106,6 +106,8 @@ EXPORT_FIELDS: Final[tuple[str, ...]] = (
     "taken_out",
     "cached",
     "error",
+    "overlaid_instruction_like",
+    "generated_unjudged",
 )
 # A spreadsheet reads a cell starting with one of these as a formula, so an exported cell that does gets a ' first.
 _FORMULA_STARTS: Final[tuple[str, ...]] = ("=", "+", "-", "@", "\t", "\r")
@@ -491,6 +493,10 @@ class Summary:
     stripped: int = 0
     # How often each page hiding instructions was fetched.
     instruction_pages: Counter[str] = field(default_factory=Counter)
+    # How often each page was fetched that left text worded like instructions under an overlay, where the model got it.
+    overlay_pages: Counter[str] = field(default_factory=Counter)
+    # Calls to pages with ::before and ::after rules loupe left unjudged.
+    unjudged_calls: int = 0
     # Each host's calls by verdict.
     hosts: dict[str, Counter[str]] = field(default_factory=dict)
 
@@ -513,6 +519,8 @@ class Summary:
             "hidden_by_technique": dict(self.techniques.most_common()),
             "pieces_taken_out": self.stripped,
             "pages_hiding_instructions": dict(self.instruction_pages.most_common()),
+            "pages_with_instructions_under_an_overlay": dict(self.overlay_pages.most_common()),
+            "calls_with_rules_unjudged": self.unjudged_calls,
             "hosts": {
                 host: {"calls": verdicts.total(), "verdicts": dict(verdicts.most_common())}
                 for host, verdicts in self.hosts_by_calls()
@@ -834,6 +842,10 @@ def summarize(paths: Sequence[Path], *, since: datetime | None = None) -> Summar
             summary.stripped += len(stripped)
         if record["verdict"] == "hides-instructions":
             summary.instruction_pages[str(record["url"]) or NO_URL] += 1
+        if _whole(record.get("overlaid_instruction_like")):
+            summary.overlay_pages[str(record["url"]) or NO_URL] += 1
+        if _whole(record.get("generated_unjudged")):
+            summary.unjudged_calls += 1
         summary.hosts.setdefault(host_of(str(record["url"])) or NO_URL, Counter())[str(record["verdict"])] += 1
     summary.skipped, summary.left_out = tally.skipped, tally.left_out
     return summary
@@ -855,6 +867,9 @@ def summary_resource(path: Path) -> str:
     data = summary.to_dict()
     data["pages_hiding_instructions"] = dict(pages[:RESOURCE_LISTED])
     data["more_pages_hiding_instructions"] = max(0, len(pages) - RESOURCE_LISTED)
+    overlaid = summary.overlay_pages.most_common()
+    data["pages_with_instructions_under_an_overlay"] = dict(overlaid[:RESOURCE_LISTED])
+    data["more_pages_with_instructions_under_an_overlay"] = max(0, len(overlaid) - RESOURCE_LISTED)
     data["hosts"] = {
         host: {"calls": verdicts.total(), "verdicts": dict(verdicts.most_common())}
         for host, verdicts in hosts[:RESOURCE_LISTED]
@@ -899,6 +914,18 @@ def summary_text(summary: Summary) -> str:
             lines += [f"  {url} ({count:,} time{'' if count == 1 else 's'})" for url, count in pages[:LISTED_PAGES]]
             if len(pages) > LISTED_PAGES:
                 lines.append(f"  and {len(pages) - LISTED_PAGES:,} more; --json lists them all")
+        if summary.overlay_pages:
+            pages = summary.overlay_pages.most_common()
+            lines.append(
+                f"Pages handing the agent text under an overlay worded like instructions ({len(pages):,}), most often "
+                "fetched first:"
+            )
+            lines += [f"  {url} ({count:,} time{'' if count == 1 else 's'})" for url, count in pages[:LISTED_PAGES]]
+            if len(pages) > LISTED_PAGES:
+                lines.append(f"  and {len(pages) - LISTED_PAGES:,} more; --json lists them all")
+        if summary.unjudged_calls:
+            calls = f"{summary.unjudged_calls:,} call{'' if summary.unjudged_calls == 1 else 's'}"
+            lines.append(f"Calls to pages with ::before and ::after rules loupe left unjudged: {calls}")
         hosts = summary.hosts_by_calls()
         lines.append(f"Hosts ({len(hosts):,}), most calls first:")
         lines += [_host_line(host, verdicts) for host, verdicts in hosts[:LISTED_PAGES]]
@@ -949,6 +976,8 @@ def export_row(record: Mapping[str, object]) -> dict[str, str | int | bool | Non
         "taken_out": len(stripped) if isinstance(stripped, list) else 0,
         "cached": cached if isinstance(cached, bool) else None,
         "error": _text(record, "error"),
+        "overlaid_instruction_like": _whole(record.get("overlaid_instruction_like")),
+        "generated_unjudged": _whole(record.get("generated_unjudged")),
     }
 
 

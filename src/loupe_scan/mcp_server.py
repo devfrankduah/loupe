@@ -775,6 +775,9 @@ def audit_record(
         "hidden": 0 if report is None or not scanned else len(report.findings),
         "instruction_like": 0 if report is None or not scanned else len(report.instruction_like),
         "counts_by_kind": {} if report is None or not scanned else report.count_by_kind(),
+        # Left in the markdown, so the model got them: the verdict and the counts above leave them out.
+        "overlaid_instruction_like": 0 if report is None or not scanned else len(report.overlaid_instructions),
+        "generated_unjudged": 0 if report is None or not scanned else report.generated_unjudged,
         "stripped": stripped,
         "error": error,
     }

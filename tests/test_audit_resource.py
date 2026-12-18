@@ -25,8 +25,11 @@ from loupe_scan.mcp_server import PageScanner, ServerSettings, build_server  # n
 from . import fake_upstream  # noqa: E402
 
 
-def _record(url: str, verdict: str, *, kinds: dict[str, int] | None = None, stripped: int = 0) -> dict[str, object]:
+def _record(
+    url: str, verdict: str, *, kinds: dict[str, int] | None = None, stripped: int = 0, overlaid: int = 0
+) -> dict[str, object]:
     return {
+        "overlaid_instruction_like": overlaid,
         "time": "2026-12-13T10:00:00Z",
         "tool": "fetch_page",
         "url": url,
@@ -107,6 +110,23 @@ def test_its_lists_are_cut_to_the_most_often_fetched_and_count_the_rest(
     assert data["pages_hiding_instructions"] == {"https://host0.example/": 3, "https://host2.example/": 2}
     assert data["more_pages_hiding_instructions"] == 1
     assert list(data["hosts"]) == ["host0.example", "host2.example"] and data["more_hosts"] == 1
+
+
+def test_its_pages_with_instructions_under_an_overlay_are_cut_the_same_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(audit, "RESOURCE_LISTED", 2)
+    records = [
+        _record(f"https://host{number}.example/", "no-hidden-text", overlaid=1)
+        for number, repeats in enumerate((1, 3, 2))
+        for _ in range(repeats)
+    ]
+    data = json.loads(audit.summary_resource(_log(tmp_path / "audit.jsonl", *records).path))
+    assert data["pages_with_instructions_under_an_overlay"] == {
+        "https://host1.example/": 3,
+        "https://host2.example/": 2,
+    }
+    assert data["more_pages_with_instructions_under_an_overlay"] == 1
 
 
 def test_it_adds_up_the_rotated_files_and_a_log_not_written_yet_adds_up_to_nothing(tmp_path: Path) -> None:

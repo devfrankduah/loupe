@@ -592,6 +592,12 @@ def test_flag_mode_leaves_markdown_holding_rules_loupe_left_unjudged_and_says_so
     assert f"unjudged: {UNJUDGED_NOTE}" in text.splitlines()
 
 
+def test_the_audit_record_counts_the_rules_left_unjudged_in_each_block() -> None:
+    blocks = [read_text(UNJUDGED_MARKDOWN, URL, ServerSettings())[1] for _ in range(2)]
+    record = mcp_proxy.audit_record("fetch", URL, ServerSettings(), blocks)
+    assert (record["outcome"], record["generated_unjudged"], record["overlaid_instruction_like"]) == ("withheld", 2, 0)
+
+
 def test_markdown_whose_rules_were_all_judged_has_them_taken_out() -> None:
     markdown = UNJUDGED_MARKDOWN.replace(".d499::before", ".unused", 1)
     text, read = read_text(markdown, URL, ServerSettings())

@@ -608,6 +608,8 @@ def audit_record(
         "hidden": sum(len(report.findings) for report in reports),
         "instruction_like": sum(len(report.instruction_like) for report in reports),
         "counts_by_kind": dict(counts),
+        "overlaid_instruction_like": sum(len(report.overlaid_instructions) for report in reports),
+        "generated_unjudged": sum(report.generated_unjudged for report in reports),
         "stripped": [
             entry
             for block in blocks
