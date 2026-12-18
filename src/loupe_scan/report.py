@@ -106,6 +106,8 @@ class PageReport:
     markdown: str | None = field(default=None, repr=False)
     # What on the page only a browser can judge, from a markup scan; empty for a rendered scan.
     needs_browser: tuple[Signal, ...] = ()
+    # ::before and ::after rules with words that went unjudged, past the most a page gets judged, from either scan.
+    generated_unjudged: int = 0
     # Findings the settings file's ignore rules took out of findings.
     ignored_findings: int = 0
     # Findings a --baseline file already held, taken out of findings so only new ones count.

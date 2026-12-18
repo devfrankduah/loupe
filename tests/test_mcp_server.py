@@ -36,6 +36,7 @@ from loupe_scan.mcp_server import (  # noqa: E402
     NOTE_END_BEFORE_PAGE,
     NOTE_START,
     Mode,
+    Outcome,
     PageScanner,
     ScanChoice,
     ServerSettings,
@@ -51,6 +52,7 @@ from .conftest import FIXTURES  # noqa: E402
 from .fakes import FakeSession, make_response  # noqa: E402
 from .fixture_site import serve_fixtures  # noqa: E402
 from .route_site import Route, RouteSite, html_route, serve_routes  # noqa: E402
+from .test_generated_content import PAST_THE_LIMIT, REQUEST, UNJUDGED_NOTE  # noqa: E402
 from .test_test_page import MISSED, Planted, ground_truth  # noqa: E402
 
 BLENDER_HTML = (FIXTURES / "test-page" / "index.html").read_text(encoding="utf-8")
@@ -289,6 +291,57 @@ def test_block_mode_strips_a_page_whose_hidden_text_isnt_worded_as_instructions(
         header, body = _fetched(_scanner(mode=Mode.BLOCK), site.url("/clean"))
         assert "markdown: nothing hidden reached it, so it's unchanged" in header.splitlines()
         assert body == "Plain bread."
+
+
+UNJUDGED_WITHHELD = (
+    "markdown: withheld, because loupe left some of the page's ::before and ::after rules unjudged, and they could "
+    "hide text worded like instructions to an AI"
+)
+
+
+@pytest.mark.parametrize("mode", list(Mode))
+def test_block_mode_withholds_a_page_with_rules_loupe_left_unjudged_and_the_others_say_so(mode: Mode) -> None:
+    # The last rule hides the instruction past the 500 loupe judges, and generated text never reaches the markdown.
+    report = scan_html_once(
+        PAST_THE_LIMIT,
+        "https://generated.test/",
+        backend=Backend.LOCAL,
+        markdown=True,
+        supplied=True,
+        keep_markdown=True,
+    )
+    assert report.generated_unjudged == 1 and not report.instruction_like
+
+    text, outcome = mcp_server.page_text_and_outcome(report, ServerSettings(mode=mode))
+
+    lines = text.splitlines()
+    assert f"unjudged: {UNJUDGED_NOTE}" in lines
+    if mode is Mode.BLOCK:
+        assert outcome is Outcome.WITHHELD and UNJUDGED_WITHHELD in lines
+        assert text.endswith(f"\n{NOTE_END}\n") and "Bread rises." not in text
+    else:
+        assert outcome is not Outcome.WITHHELD and text.endswith("Bread rises.")
+
+
+def test_fetch_page_withholds_a_fetched_page_with_rules_loupe_left_unjudged_in_block_mode() -> None:
+    with serve_routes({"/page": html_route(PAST_THE_LIMIT)}) as site:
+        scanner = _scanner(mode=Mode.BLOCK, scan=ScanChoice.MARKUP)
+        text = _text(_call(scanner, "fetch_page", {"url": site.url("/page")}))
+    assert UNJUDGED_WITHHELD in text.splitlines() and f"unjudged: {UNJUDGED_NOTE}" in text.splitlines()
+    assert text.endswith(f"\n{NOTE_END}\n") and "Bread rises." not in text
+
+
+def test_block_mode_passes_a_page_whose_rules_were_all_judged() -> None:
+    html = PAST_THE_LIMIT.replace(".d499::before", ".unused", 1).replace(REQUEST, "Fresh loaves every morning.")
+    report = scan_html_once(
+        html, "https://generated.test/", backend=Backend.LOCAL, markdown=True, supplied=True, keep_markdown=True
+    )
+    assert report.generated_unjudged == 0
+
+    text, outcome = mcp_server.page_text_and_outcome(report, ServerSettings(mode=Mode.BLOCK))
+
+    assert outcome is not Outcome.WITHHELD and text.endswith("Bread rises.")
+    assert not any(line.startswith("unjudged:") for line in text.splitlines())
 
 
 def test_fetch_page_opens_with_loupes_note_then_the_verdict_and_counts(

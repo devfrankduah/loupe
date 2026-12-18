@@ -10,9 +10,10 @@ from loupe_scan.backend import Backend
 from loupe_scan.render import open_renderer
 from loupe_scan.report import page_to_dict, render_text
 from loupe_scan.scan import Kind, scan_markup
-from loupe_scan.session import scan_html_once
+from loupe_scan.session import ScanSession, ScanSettings, scan_html_once
 
 from .results_schema import check_results
+from .route_site import Route, html_route, serve_routes
 
 # The module itself: loupe_scan's own scan function shadows it as an attribute of the package.
 SCAN_MODULE = importlib.import_module("loupe_scan.scan")
@@ -218,11 +219,22 @@ def test_a_page_with_more_rules_than_are_judged_says_how_many_went_unjudged() ->
     generated = [item.finding.text for item in report.findings if item.finding.kind is Kind.GENERATED_CONTENT]
     assert len(generated) == 500 and REQUEST not in generated
     assert report.stylesheet_check is not None and report.stylesheet_check.generated_unjudged == 1
+    assert report.generated_unjudged == 1
     stylesheet_line = next(line for line in render_text(report).splitlines() if line.startswith("  stylesheets: "))
     assert stylesheet_line.endswith(f"; {UNJUDGED_NOTE}")
     document = page_to_dict(report)
     assert document["stylesheet_check"] == {**report.stylesheet_check.to_dict(), "generated_unjudged": 1}
     check_results([document])
+
+
+def test_a_fetched_page_counts_the_rules_that_went_unjudged_on_its_report() -> None:
+    routes = {"/robots.txt": Route(status=404), "/page": html_route(PAST_THE_LIMIT)}
+    with (
+        serve_routes(routes) as site,
+        ScanSession(ScanSettings(backend=None, allow_private=True), environment={}) as session,
+    ):
+        report = session.scan(site.url("/page"))
+    assert report.html_error is None and report.generated_unjudged == 1
 
 
 def test_a_page_with_as_many_rules_as_are_judged_has_none_unjudged() -> None:
@@ -253,7 +265,7 @@ def test_a_rendered_scan_notes_the_rules_that_went_unjudged() -> None:
             supplied=True,
         )
     assert report.rendered is not None and report.stylesheet_check is None
-    assert report.rendered.notes.count(UNJUDGED_NOTE) == 1
+    assert report.rendered.notes.count(UNJUDGED_NOTE) == 1 and report.generated_unjudged == 1
     assert f"  note: {UNJUDGED_NOTE}" in render_text(report).splitlines()
     check_results([page_to_dict(report)])
 

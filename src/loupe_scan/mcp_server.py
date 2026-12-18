@@ -108,6 +108,7 @@ from loupe_scan.scan import Kind, ScanMode
 from loupe_scan.session import bright_data_client, endpoint_redactor, fetch_with_address, scan_html_once
 from loupe_scan.signals import Signal, describe
 from loupe_scan.strip import StripPolicy, left_in, strip_hidden_text
+from loupe_scan.stylesheets import unjudged_generated_rules
 from loupe_scan.survival import normalize_words
 from loupe_scan.urls import DomainPolicy, domain_name, redact_url, redact_urls, url_problem
 
@@ -483,10 +484,21 @@ def page_text_and_outcome(
             f"overlay: {overlaid:,} piece{'' if overlaid == 1 else 's'} of text that an overlay always covers, worded "
             "like instructions to an AI, left in the markdown, as a reader may close the overlay"
         )
+    unjudged = report.generated_unjudged
+    if unjudged:
+        lines.append(f"unjudged: {unjudged_generated_rules(unjudged)}")
     reached = sum(item.in_markdown is True for item in report.findings)
     body: str | None = markdown
     if settings.mode is Mode.BLOCK and report.instruction_like:
         lines.append("markdown: withheld, because the page hides text worded like instructions to an AI")
+        body = None
+        outcome = Outcome.WITHHELD
+    elif settings.mode is Mode.BLOCK and unjudged:
+        # Any rule loupe didn't judge could hold the instruction, as a page too large to judge could.
+        lines.append(
+            "markdown: withheld, because loupe left some of the page's ::before and ::after rules unjudged, and "
+            "they could hide text worded like instructions to an AI"
+        )
         body = None
         outcome = Outcome.WITHHELD
     elif settings.mode is Mode.FLAG:
@@ -495,6 +507,14 @@ def page_text_and_outcome(
         else:
             lines.append("markdown: unchanged, and no hidden text reached it")
         outcome = Outcome.FLAGGED
+    elif markdown_is_page and unjudged:
+        # The rules are in the markdown itself, words and all, and loupe can't take out what it didn't judge.
+        lines.append(
+            "markdown: withheld, because it holds ::before and ::after rules loupe left unjudged, so loupe couldn't "
+            "take all of the hidden text out of it"
+        )
+        body = None
+        outcome = Outcome.WITHHELD
     else:
         stripped = strip_hidden_text(markdown, report.findings, settings.strip, markdown_is_page=markdown_is_page)
         left = left_in(report.findings, settings.strip)
@@ -902,7 +922,8 @@ MODE_SENTENCES: Final[dict[Mode, str]] = {
     Mode.STRIP: "every piece of hidden text loupe finds in the markdown is taken out",
     Mode.FLAG: "the markdown is returned unchanged, with a header saying what's hidden in it",
     Mode.BLOCK: (
-        "a page hiding text worded like instructions to an AI is withheld, and hidden text is taken out of any other"
+        "a page hiding text worded like instructions to an AI, or with ::before and ::after rules loupe left "
+        "unjudged, is withheld, and hidden text is taken out of any other"
     ),
 }
 # The same, for strip and block under --strip instructions.
@@ -912,8 +933,8 @@ _INSTRUCTIONS_ONLY_SENTENCES: Final[dict[Mode, str]] = {
         "invisible characters, and other hidden text is left in"
     ),
     Mode.BLOCK: (
-        "a page hiding text worded like instructions to an AI is withheld, and any other page keeps its hidden text, "
-        "apart from invisible characters"
+        "a page hiding text worded like instructions to an AI, or with ::before and ::after rules loupe left "
+        "unjudged, is withheld, and any other page keeps its hidden text, apart from invisible characters"
     ),
 }
 
@@ -1162,7 +1183,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "what fetch_page does with hidden text: strip takes out every piece that reaches the markdown, flag "
             "leaves the markdown unchanged with a header saying what's in it, and block withholds a page hiding "
-            "text worded like instructions to an AI and strips any other (default: strip)"
+            "text worded like instructions to an AI, or with ::before and ::after rules loupe left unjudged, and "
+            "strips any other (default: strip)"
         ),
     )
     parser.add_argument(

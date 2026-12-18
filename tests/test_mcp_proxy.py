@@ -63,6 +63,7 @@ from loupe_scan.strip import StripPolicy  # noqa: E402
 
 from . import fake_upstream  # noqa: E402
 from .fake_upstream import HTML_PAGE, INSTRUCTION, MARKDOWN_PAGE, PLAIN_PAGE, TAGGED  # noqa: E402
+from .test_generated_content import DECOYS, REQUEST, UNJUDGED_NOTE  # noqa: E402
 from .test_mcp_server import _stdio_server  # noqa: E402
 from .route_site import RouteSite, serve_routes  # noqa: E402
 
@@ -568,6 +569,34 @@ def test_html_loupe_cant_make_markdown_from_is_withheld(monkeypatch: pytest.Monk
     assert "markdown: withheld, because loupe couldn't make markdown from the HTML" in text
     assert text.endswith(f"\n{NOTE_END}\n") and INSTRUCTION not in text
     assert read.report is None
+
+
+# Markdown carrying a stylesheet whose last rule, past the 500 loupe judges, hides an instruction in its own text.
+UNJUDGED_MARKDOWN = (
+    f'<style>{DECOYS}.note::before {{ content: "{REQUEST}"; display: none }}</style>\n\n'
+    '<p class="note">Bread rises.</p>\n'
+)
+
+
+@pytest.mark.parametrize("mode", [Mode.STRIP, Mode.BLOCK])
+def test_markdown_holding_rules_loupe_left_unjudged_is_withheld_where_hidden_text_comes_out(mode: Mode) -> None:
+    text, read = read_text(UNJUDGED_MARKDOWN, URL, ServerSettings(mode=mode))
+    assert read.outcome is Outcome.WITHHELD and REQUEST not in text
+    assert f"unjudged: {UNJUDGED_NOTE}" in text.splitlines()
+    assert read.report is not None and read.report.generated_unjudged == 1
+
+
+def test_flag_mode_leaves_markdown_holding_rules_loupe_left_unjudged_and_says_so() -> None:
+    text, read = read_text(UNJUDGED_MARKDOWN, URL, ServerSettings(mode=Mode.FLAG))
+    assert read.outcome is Outcome.FLAGGED and REQUEST in text
+    assert f"unjudged: {UNJUDGED_NOTE}" in text.splitlines()
+
+
+def test_markdown_whose_rules_were_all_judged_has_them_taken_out() -> None:
+    markdown = UNJUDGED_MARKDOWN.replace(".d499::before", ".unused", 1)
+    text, read = read_text(markdown, URL, ServerSettings())
+    assert read.outcome is Outcome.STRIPPED and REQUEST not in text and "Bread rises." in text
+    assert not any(line.startswith("unjudged:") for line in text.splitlines())
 
 
 def test_text_longer_than_loupe_reads_is_withheld_unread() -> None:

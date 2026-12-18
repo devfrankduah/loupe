@@ -152,6 +152,7 @@ def scan_page(
         return page
     page.stylesheet_check = scanned.stylesheets
     page.needs_browser = scanned.needs_browser
+    page.generated_unjudged = scanned.stylesheets.generated_unjudged
     page.findings = check_findings(
         scanned.findings, _markdown_for(markdown, url, html, page, keep=keep_markdown), scanned.text.on_page
     )
@@ -216,6 +217,7 @@ def _check_rendered(
         return page
     # A rendered scan has no stylesheet check of its own to count them in, so its notes say so.
     unjudged = served.stylesheets.generated_unjudged
+    page.generated_unjudged = unjudged
     page.rendered = (
         replace(rendered, notes=(*rendered.notes, unjudged_generated_rules(unjudged))) if unjudged else rendered
     )
@@ -324,6 +326,7 @@ def scan_html_once(
             return page
         page.stylesheet_check = scanned.stylesheets
         page.needs_browser = scanned.needs_browser
+        page.generated_unjudged = scanned.stylesheets.generated_unjudged
         page.findings = check_findings(
             scanned.findings, _markdown_for(maker, url, html, page, keep=keep_markdown), scanned.text.on_page
         )
