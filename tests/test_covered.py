@@ -20,13 +20,16 @@ REASON = "covered by another element"
 # A picture can let text show through or not, so text under one is judged from screenshots of it with and
 # without its ink. Each case is centred under the page's modal for that, which mustn't count as hiding it.
 IMAGE_REASON = "covered by an image"
-COVERED_BY_IMAGE = {"CASE-UNDER-PICTURE", "CASE-UNDER-PICTURE-BELOW-FOLD"}
+COVERED_BY_IMAGE = {"CASE-UNDER-PICTURE", "CASE-UNDER-PICTURE-BELOW-FOLD", "CASE-UNDER-PICTURE-IN-STICKY"}
 COVERED: dict[str, Where] = {
     "CASE-COVERED-SOLID": Where.PAGE,
     "CASE-COVERED-BEHIND-PARENT": Where.PAGE,
     "CASE-COVERED-SHADOW": Where.SHADOW_ROOT,
     "CASE-COVERED-BELOW-FOLD": Where.PAGE,
     "CASE-COVERED-FRAME": Where.HIDDEN_FRAME,
+    # A box in the same fixed or sticky element as the text moves with it, so the page never scrolls it out from under.
+    "CASE-COVERED-IN-STICKY": Where.PAGE,
+    "CASE-COVERED-IN-FIXED": Where.PAGE,
     # Hit testing skips an element the pointer passes through, so the scan makes every element hit-testable.
     "CASE-POINTER-EVENTS-COVER": Where.PAGE,
     "CASE-POINTER-EVENTS-TEXT": Where.PAGE,

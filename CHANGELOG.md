@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A rendered scan lists text that an overlay covers wherever the page scrolls: a fixed or sticky element, a dialog or a popover, such as a cookie wall or a box fixed over the whole screen. Once the scroll pass is done, text seen only under one is tried at nine scroll positions, from the one that puts it at the bottom of the screen to the one that puts it at the top, and text something pinned covers at all of them goes in the JSON's `rendering.under_overlay`, with its instruction phrases, and in the text report. It still counts as visible and stays in the markdown, since a cookie banner covers real text on most pages and a reader sees that text by closing it, but the verdict and `fetch_page`'s note name any of it worded like an instruction. Before, such text counted as visible and nothing mentioned it.
+- The rendered scan and the extension count text as covered when the box painted over it is in the same fixed or sticky element, dialog or popover as the text. They took a box in any fixed or sticky element for one the page scrolls under, so wrapping an instruction and a box over it in `position: sticky`, which lays them out as `position: relative` does, kept the instruction out of the covered check. A box in a fixed or sticky element the text isn't in still counts as one the page scrolls under.
 
 ## 0.16.0 (17 December 2026)
 

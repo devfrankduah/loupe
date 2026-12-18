@@ -227,24 +227,24 @@
     };
     // Fixed and sticky elements, dialogs and open popovers stay where they
     // are on screen while the page scrolls under them, and so does whatever
-    // is inside one.
-    const pinnedCache = new Map();
-    const pinned = (element) => {
-      let value = pinnedCache.get(element);
+    // is inside one. The nearest of element and its ancestors that is one,
+    // or null.
+    const pinCache = new Map();
+    const pin = (element) => {
+      let value = pinCache.get(element);
       if (value === undefined) {
         const position = style(element).position;
-        const parent = flatParent(element);
-        value =
-          position === "fixed" ||
-          position === "sticky" ||
-          element.localName === "dialog" ||
-          isOpenPopover(element) ||
-          (parent !== null && pinned(parent));
-        pinnedCache.set(element, value);
+        if (position === "fixed" || position === "sticky" || element.localName === "dialog" || isOpenPopover(element)) {
+          value = element;
+        } else {
+          const parent = flatParent(element);
+          value = parent === null ? null : pin(parent);
+        }
+        pinCache.set(element, value);
       }
       return value;
     };
-    return { style, box, pinned, viewport: describeViewport(style) };
+    return { style, box, pin, viewport: describeViewport(style) };
   }
 
   function isOpenPopover(element) {
@@ -761,10 +761,19 @@
     return background !== null && background[3] >= MIN_COVER_ALPHA ? "solid" : null;
   }
 
+  // Whether node, painted over target, stays put while the page scrolls
+  // target under it: it's in a fixed or sticky element, a dialog or a popover
+  // that target isn't in. A box in the same one as target moves with it, so
+  // no scrolling shows what it covers.
+  function pinnedOver(node, target, pass) {
+    const holder = pass.pin(node);
+    return holder !== null && !isFlatAncestor(holder, target);
+  }
+
   // Whether something solid is painted over box at the viewport point x, y.
-  // Something pinned, a fixed or sticky element, a dialog or a popover, gives
-  // PINNED rather than COVERED: the page scrolls under it, so what a header,
-  // a banner or a dialog covers at one step shows at another.
+  // Something pinned over it, a fixed or sticky element, a dialog or a
+  // popover, gives PINNED rather than COVERED: the page scrolls under it, so
+  // what a header, a banner or a dialog covers at one step shows at another.
   function pointCover(box, x, y, pass) {
     const stack = stackAt(box, x, y);
     const index = stack.indexOf(box);
@@ -775,7 +784,7 @@
     for (let above = 0; above < index; above += 1) {
       const node = stack[above];
       const paint = coverPaint(node, pass);
-      if (pass.pinned(node)) {
+      if (pinnedOver(node, box, pass)) {
         if (paint === "solid") pinned = true;
         continue;
       }
@@ -1662,7 +1671,7 @@
           const stack = stackAt(box, x, y);
           const below = stack.indexOf(box);
           for (const node of below < 0 ? stack : stack.slice(0, below)) {
-            if (node.style !== undefined && pass.pinned(node) && !isFlatAncestor(node, element)) covers.add(node);
+            if (node.style !== undefined && pinnedOver(node, element, pass)) covers.add(node);
           }
         }
       }
