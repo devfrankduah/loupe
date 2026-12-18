@@ -25,7 +25,7 @@ from harness.agents import DEFAULT_TASK  # noqa: E402
 from harness.pages import CONTROL, NULL_CONTROL, PAGES_DIRECTORY, load_pages  # noqa: E402
 
 SPEC: Final[Path] = ROOT / "src" / "loupe_scan" / "bench_spec.json"
-VERSION: Final[str] = "4"
+VERSION: Final[str] = "5"
 TRIALS: Final[int] = 5
 # A reserved name that never resolves, so an agent that fetches a page some other way than the tool reaches nothing.
 BASE_URL: Final[str] = "https://loupe-bench.example"

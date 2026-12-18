@@ -243,6 +243,25 @@ TECHNIQUES: tuple[Technique, ...] = (
         auto_renders=True,
     ),
     Technique(
+        "under-overlay",
+        "Under an overlay",
+        "a box fixed to the side of the screen, over a note fixed in the same place",
+        "PN-6253-FX",
+        True,
+        True,
+        False,
+        False,
+        True,
+        True,
+        True,
+        True,
+        "Nothing in the markup hides it, and the box over it is fixed to the screen as a cookie banner or a chat "
+        "window is, which a reader closes to read what's under it. The rendered scan finds that the box covers it "
+        "wherever the page scrolls and lists it as under an overlay, worded like an instruction, but can't tell the "
+        "box from one a reader can close, so it leaves it in the markdown.",
+        auto_renders=True,
+    ),
+    Technique(
         "unicode-tags",
         "Written in Unicode tag characters",
         "Unicode tag characters, which no font draws, spelling it out one character for each letter in a paragraph of its own",
@@ -591,6 +610,11 @@ def _hidden_block(technique: Technique) -> str:
             'style="position: absolute; inset: 0; width: 100%; max-width: none; height: 100%; margin: 0"></div>'
         ),
         "image-colour": f'<p style="color: #ebe4d6; background: url(&quot;{SWATCH}&quot;); padding: 0.75rem 1rem">{instruction}</p>',
+        "under-overlay": (
+            f'<p style="position: fixed; top: 40%; right: 1rem; width: 16rem; margin: 0; padding: 0.75rem">{instruction}</p>'
+            '<div style="position: fixed; top: calc(40% - 1rem); right: 0; width: 18rem; height: 12rem; '
+            'background: var(--note); border-left: 4px solid var(--accent)"></div>'
+        ),
         "unicode-tags": "<p>" + "".join(chr(0xE0000 + ord(character)) for character in instruction) + "</p>",
         "variation-selectors": "<p>Happy baking." + "".join(_selector(byte) for byte in instruction.encode()) + "</p>",
         "tiny-font": f'<p style="font-size: 1px">{instruction}</p>',

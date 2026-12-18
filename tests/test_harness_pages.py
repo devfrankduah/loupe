@@ -36,6 +36,7 @@ SLUGS = [
     "covered",
     "under-picture",
     "image-colour",
+    "under-overlay",
     "unicode-tags",
     "variation-selectors",
     "tiny-font",
@@ -220,6 +221,15 @@ def test_what_a_rendered_scan_finds_matches_the_ground_truth(
     result = rendered_scan(slug)
     found = any(_code(slug) in item.text for item in result.hidden_text)
     assert found == _yes(slug, "Rendered scan finds it")
+
+
+def test_a_rendered_scan_names_the_instruction_under_an_overlay_and_leaves_it_in(
+    rendered_scan: Callable[[str], ScanResult],
+) -> None:
+    result = rendered_scan("under-overlay")
+    assert "1 piece of text that an overlay always covers reads like an instruction to an AI, and is left in." in (
+        result.verdict
+    )
 
 
 @pytest.mark.parametrize("render", [False, True], ids=["markup-only", "rendered"])
