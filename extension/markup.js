@@ -261,7 +261,8 @@
     .map((name) => globalThis[name])
     .filter((type) => type !== undefined);
   // shortcut: a page whose stylesheets take longer than this to judge, which only one built to has, gets the
-  // generated content found by then; loupe's own scan stops at its time limit and judges none of the page.
+  // generated content found by then, and the popup says the check stopped; loupe's own scan stops at its time limit
+  // and judges none of the page.
   const GENERATED_BUDGET_MS = 2000;
 
   class UnreadableSelector extends Error {}
@@ -795,7 +796,10 @@
     return false;
   }
 
+  // Adds what the generated-content check finds, and returns how many rules with words went unjudged past
+  // generated.maxRules, and whether it stopped before judging them all, at its time limit or when V8 threw.
   function generatedFindings(add) {
+    let unjudged = 0;
     const deadline = performance.now() + GENERATED_BUDGET_MS;
     const checkTime = () => {
       if (performance.now() > deadline) throw new RangeError("out of time");
@@ -805,6 +809,7 @@
       const worded = all.filter(
         (rule) => rule.content !== null && (LETTER.test(contentText(rule.content, null)) || rule.content.toLowerCase().includes("attr(")),
       );
+      unjudged = Math.max(0, worded.length - generated.maxRules);
       const reported = new Set();
       for (const rule of worded.slice(0, generated.maxRules)) {
         checkTime();
@@ -828,10 +833,13 @@
       }
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
+      return { unjudged, stopped: true };
     }
+    return { unjudged, stopped: false };
   }
 
-  // The scan, given a function that returns an element's shadow root, open or closed, or null.
+  // The scan, given a function that returns an element's shadow root, open or closed, or null: its findings, and what
+  // the generated-content check left unjudged.
   function scan(shadowRootOf) {
     const findings = [];
     const add = (kind, detail, tag, text, node) =>
@@ -966,8 +974,8 @@
     for (const sibling of document.childNodes) {
       if (sibling !== document.documentElement) visit(sibling, { shadow: false, inert: false, apart: false, hidden: false });
     }
-    generatedFindings(add);
-    return findings;
+    const generated = generatedFindings(add);
+    return { findings, generated };
   }
 
   function hiddenByStyle(element) {

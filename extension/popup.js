@@ -68,6 +68,9 @@ function checkedResult(result) {
       Array.isArray(result.viewport) && result.viewport.length === 2
         ? [whole(result.viewport[0], "the window's width"), whole(result.viewport[1], "the window's height")]
         : refuse("the window's size isn't two numbers"),
+    generated_unjudged: whole(result.generated_unjudged, "generated_unjudged"),
+    generated_stopped:
+      typeof result.generated_stopped === "boolean" ? result.generated_stopped : refuse("generated_stopped isn't true or false"),
     pieces: pieces.map((piece, index) => {
       if (piece === null || typeof piece !== "object") refuse("a piece isn't an object");
       if (!known.has(piece.kind)) refuse("a piece's kind isn't one loupe has");
@@ -152,6 +155,10 @@ function showResult(result) {
     item.append(quote);
     list.append(item);
   }
+
+  const unjudged = globalThis.loupeReport.unjudged(result);
+  element("unjudged").hidden = unjudged === null;
+  element("unjudged").textContent = unjudged ?? "";
 
   const leftOut = element("left-out");
   leftOut.hidden = result.left_out === 0;

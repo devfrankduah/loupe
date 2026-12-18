@@ -43,6 +43,17 @@
     return `${instruction} ${count(result.total, "piece", "pieces")} of hidden text in all, ${characters}. The markdown wasn't checked.`;
   }
 
+  // What the generated-content check left unjudged, in loupe_scan.stylesheets.unjudged_generated_rules's words, or
+  // null when it judged every rule.
+  function unjudged(result) {
+    if (result.generated_stopped) {
+      return "loupe stopped judging ::before and ::after rules at its time limit, so some with words went unjudged.";
+    }
+    if (result.generated_unjudged === 0) return null;
+    const left = count(result.generated_unjudged, "more ::before or ::after rule", "more ::before or ::after rules");
+    return `${left} with words went unjudged, past the most loupe judges on a page.`;
+  }
+
   // The name to save it under: the page's host and the time, in characters any file system takes.
   function fileName(url, savedAt) {
     let host = "";
@@ -131,6 +142,7 @@
       );
     }
 
+    const unjudgedRules = unjudged(result);
     // The scanner gives the window's size as [width, height].
     const [width, height] = Array.isArray(result.viewport) ? result.viewport : [];
     const windowSize =
@@ -144,6 +156,7 @@
         ["Scan", `Rendered in the browser it was open in, by loupe's extension${windowSize}`],
         ["Saved", `${savedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`],
         ["Markdown", "Not checked"],
+        ...(unjudgedRules === null ? [] : [["Left unjudged", unjudgedRules]]),
       ]),
       ...result.pieces.map(finding),
     );
@@ -195,5 +208,5 @@
     return `<!doctype html>\n${page.documentElement.outerHTML}\n`;
   }
 
-  globalThis.loupeReport = { build, fileName, verdict, visible };
+  globalThis.loupeReport = { build, fileName, verdict, visible, unjudged };
 })();

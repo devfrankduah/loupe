@@ -51,6 +51,7 @@ from harness.pages import PAGES_DIRECTORY  # noqa: E402
 
 from .fixture_site import serve_fixtures  # noqa: E402
 from .route_site import html_route, serve_routes  # noqa: E402
+from .test_generated_content import PAST_THE_LIMIT, REQUEST, UNJUDGED_NOTE  # noqa: E402
 from .test_test_page import check_scan, expected_totals  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -790,7 +791,7 @@ def test_the_extensions_markup_checks_find_what_a_rendered_scan_keeps_from_the_m
         if finding.kind not in SUPERSEDED_BY_RENDERING
     ]
     found = checks_page.evaluate(
-        "loupeMarkup.scan((element) => element.shadowRoot)"
+        "loupeMarkup.scan((element) => element.shadowRoot).findings"
         ".map((f) => [f.kind, f.detail, f.tag, f.text, f.instruction_phrases])"
     )
     assert len(expected) > 20
@@ -856,6 +857,70 @@ def test_the_extension_reports_what_a_stylesheets_after_rule_adds_as_render_mode
         popup.close()
 
 
+def test_the_popup_and_its_report_say_how_many_rules_went_unjudged(extension: LoadedExtension) -> None:
+    with serve_routes({"/": html_route(PAST_THE_LIMIT)}) as site:
+        result, page, popup = _scan(extension, f"{site.base_url}/")
+        try:
+            assert (result["generated_unjudged"], result["generated_stopped"]) == (1, False)
+            assert not any(REQUEST in piece["text"] for piece in result["pieces"])
+            assert popup.locator("#unjudged").is_visible()
+            assert popup.inner_text("#unjudged") == f"{UNJUDGED_NOTE}."
+            _, saved = _saved(popup)
+        finally:
+            page.close()
+            popup.close()
+    facts = {
+        _only(row, "dt").get_text(): _only(row, "dd").get_text()
+        for row in BeautifulSoup(saved, "html.parser").select(".page-facts > div")
+    }
+    assert facts["Left unjudged"] == f"{UNJUDGED_NOTE}."
+
+
+def test_a_page_whose_rules_are_all_judged_gets_no_word_of_unjudged_ones(extension: LoadedExtension) -> None:
+    result, page, popup = _scan(extension, f"{extension.base_url}/test-page/")
+    try:
+        assert (result["generated_unjudged"], result["generated_stopped"]) == (0, False)
+        assert popup.locator("#unjudged").is_hidden()
+        _, saved = _saved(popup)
+    finally:
+        page.close()
+        popup.close()
+    assert "Left unjudged" not in saved
+
+
+def test_the_generated_content_check_says_when_it_stopped_at_its_time_limit(checks_page: Page) -> None:
+    generated = checks_page.evaluate(
+        """() => {
+            const now = performance.now;
+            let calls = 0;
+            // Every reading after the one that sets the deadline is past it.
+            performance.now = () => now.call(performance) + (calls++ === 0 ? 0 : 60_000);
+            try {
+                return loupeMarkup.scan((element) => element.shadowRoot).generated;
+            } finally {
+                performance.now = now;
+            }
+        }"""
+    )
+    assert generated == {"unjudged": 0, "stopped": True}
+    assert checks_page.evaluate("loupeMarkup.scan((element) => element.shadowRoot).generated") == {
+        "unjudged": 0,
+        "stopped": False,
+    }
+    sentences = checks_page.evaluate(
+        """() => [[true, 0], [true, 3], [false, 0], [false, 1], [false, 1200]].map(([stopped, unjudged]) =>
+            loupeReport.unjudged({ generated_stopped: stopped, generated_unjudged: unjudged }))"""
+    )
+    stopped = "loupe stopped judging ::before and ::after rules at its time limit, so some with words went unjudged."
+    assert sentences == [
+        stopped,
+        stopped,
+        None,
+        f"{UNJUDGED_NOTE}.",
+        "1,200 more ::before or ::after rules with words went unjudged, past the most loupe judges on a page.",
+    ]
+
+
 def test_the_phrase_check_reads_a_long_run_of_punctuation_once(checks_page: Page) -> None:
     # The pattern for "you are" read a run of punctuation again from each character in it: 4.5 seconds over 100,000
     # dots in Chromium, and the time grows with the square of the run.
@@ -877,7 +942,7 @@ def test_a_long_run_of_spaces_in_the_pages_text_is_read_once(checks_page: Page) 
         page.add_script_tag(content=builder.rules_script())
         page.add_script_tag(content=(SOURCE / "markup.js").read_text(encoding="utf-8"))
         started = time.monotonic()
-        found = page.evaluate("loupeMarkup.scan((element) => element.shadowRoot).map((f) => [f.kind, f.text])")
+        found = page.evaluate("loupeMarkup.scan((element) => element.shadowRoot).findings.map((f) => [f.kind, f.text])")
         elapsed = time.monotonic() - started
     finally:
         page.close()
@@ -940,7 +1005,7 @@ def test_the_extension_reads_generated_content_from_the_stylesheets_a_page_links
             page.add_script_tag(content=builder.rules_script())
             page.add_script_tag(content=(SOURCE / "markup.js").read_text(encoding="utf-8"))
             found = page.evaluate(
-                "(kind) => loupeMarkup.scan((element) => element.shadowRoot)"
+                "(kind) => loupeMarkup.scan((element) => element.shadowRoot).findings"
                 ".filter((f) => f.kind === kind).map((f) => [f.detail, f.text])",
                 Kind.GENERATED_CONTENT.value,
             )
@@ -975,7 +1040,7 @@ def test_a_content_string_of_millions_of_characters_leaves_the_rest_of_the_style
         page.add_script_tag(content=(SOURCE / "markup.js").read_text(encoding="utf-8"))
         started = time.monotonic()
         found = page.evaluate(
-            "(kind) => loupeMarkup.scan((element) => element.shadowRoot)"
+            "(kind) => loupeMarkup.scan((element) => element.shadowRoot).findings"
             ".filter((f) => f.kind === kind).map((f) => [f.detail, f.text])",
             Kind.GENERATED_CONTENT.value,
         )
@@ -1306,6 +1371,8 @@ GOOD_RESULT: dict[str, Any] = {
     "left_out": 0,
     "scroll_steps": 1,
     "viewport": [1280, 800],
+    "generated_unjudged": 0,
+    "generated_stopped": False,
 }
 
 
@@ -1337,6 +1404,10 @@ def _changed(change: str) -> dict[str, Any]:
         result["instruction_like"] = 2
     elif change == "left-out":
         result["left_out"] = 1
+    elif change == "unjudged":
+        result["generated_unjudged"] = "1"
+    elif change == "stopped":
+        result["generated_stopped"] = "no"
     return result
 
 
@@ -1355,6 +1426,8 @@ def _changed(change: str) -> dict[str, Any]:
         ("too-many", "pieces isn't a list of at most 500"),
         ("instructions", "its counts don't add up"),
         ("left-out", "its pieces don't add up to the total"),
+        ("unjudged", "generated_unjudged isn't a whole number"),
+        ("stopped", "generated_stopped isn't true or false"),
     ],
 )
 def test_the_popup_refuses_a_result_that_doesnt_hold_together(

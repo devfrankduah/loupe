@@ -165,7 +165,8 @@
         node: visibility.roots[index] ?? null,
       });
     });
-    const markup = globalThis.loupeMarkup.scan(shadowRootOf).filter((finding) => !superseded.has(finding.kind));
+    const { findings, generated } = globalThis.loupeMarkup.scan(shadowRootOf);
+    const markup = findings.filter((finding) => !superseded.has(finding.kind));
     const all = [...rendered, ...markup];
     const pieces = all.slice(0, MAX_FINDINGS).map((finding, index) => ({
       number: index + 1,
@@ -190,6 +191,8 @@
       left_out: all.length - pieces.length,
       scroll_steps: visibility.steps,
       viewport: visibility.result.viewport,
+      generated_unjudged: generated.unjudged,
+      generated_stopped: generated.stopped,
     };
   }
 
