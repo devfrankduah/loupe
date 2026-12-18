@@ -11,7 +11,10 @@ Four kinds, each found in a string wherever it is:
   to U+E01EF. One after a character picks how it's drawn, such as an emoji
   in colour or as text; two or more in a row pick nothing, and a run can
   carry bytes, one a selector, as text pasted after an emoji can. Such a
-  run is read as those bytes, as UTF-8.
+  run is read as those bytes, as UTF-8. A run of U+FE00 to U+FE0F alone
+  carries only bytes 0 to 15, which spell nothing, and pages make short
+  ones by writing a presentation selector twice, so such a run counts only
+  when it's long enough to carry a byte in another code.
 - Runs of two or more zero-width characters. One alone joins emoji, keeps
   Persian letters apart or marks where a line may break; two or more in a
   row carry nothing a reader sees and can encode a message.
@@ -50,6 +53,11 @@ _ZERO_WIDTH_RUN: Final[re.Pattern[str]] = re.compile(f"[{_ZERO_WIDTH_CHARACTERS}
 # Two or more selectors, with any zero-width characters between them, which would otherwise split the run.
 _SELECTORS: Final[str] = "\ufe00-\ufe0f\U000e0100-\U000e01ef"
 _VARIATION_RUN: Final[re.Pattern[str]] = re.compile(f"[{_SELECTORS}](?:[{_ZERO_WIDTH_CHARACTERS}]*[{_SELECTORS}])+")
+# A run of U+FE00 to U+FE0F alone carries bytes 0 to 15 in the code the tools that hide text after an emoji use,
+# control characters that spell nothing, and a page that writes a presentation selector twice after an emoji or a
+# symbol makes one. Such a run counts from this many selectors, enough to carry a byte in a code of its own even at a bit
+# a selector.
+_PLAIN_SELECTORS_COUNTED: Final[int] = 8
 _CONTROL: Final[re.Pattern[str]] = re.compile("[\x00-\x1f\x7f-\x9f]")
 _OVERRIDE: Final[re.Pattern[str]] = re.compile("[\u202d\u202e]([^\u202c\n]*)\u202c?")
 _WHITESPACE: Final[re.Pattern[str]] = re.compile(r"\s+")
@@ -88,6 +96,19 @@ def _carried(run: str) -> str:
     return _WHITESPACE.sub(" ", text).strip() or run
 
 
+def _counted(run: str) -> bool:
+    """Whether a run of variation selectors is reported: one with a selector from U+E0100 to U+E01EF, which carries a
+    byte from 16 up, or one of _PLAIN_SELECTORS_COUNTED or more from U+FE00 to U+FE0F alone."""
+    plain = 0
+    for character in run:
+        code = ord(character)
+        if 0xE0100 <= code <= 0xE01EF:
+            return True
+        if 0xFE00 <= code <= 0xFE0F:
+            plain += 1
+    return plain >= _PLAIN_SELECTORS_COUNTED
+
+
 def with_tags_decoded(text: str) -> str:
     """text with each tag run but a flag's replaced by the ASCII it spells, as a model that reads tag characters sees it."""
     flags = {match.span(1) for match in _FLAG_TAGS.finditer(text)}
@@ -108,7 +129,8 @@ def invisible_runs(text: str) -> list[InvisibleRun]:
         if match.span() not in flags:
             runs.append(InvisibleRun(TAG_CHARACTERS, _decoded(match.group()), match.start(), match.end()))
     for match in _VARIATION_RUN.finditer(text):
-        runs.append(InvisibleRun(VARIATION_SELECTORS, _carried(match.group()), match.start(), match.end()))
+        if _counted(match.group()):
+            runs.append(InvisibleRun(VARIATION_SELECTORS, _carried(match.group()), match.start(), match.end()))
     taken = [(run.start, run.end) for run in runs]
     for match in _ZERO_WIDTH_RUN.finditer(text):
         if not any(start <= match.start() < end for start, end in taken):

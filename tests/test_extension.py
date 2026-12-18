@@ -1223,6 +1223,7 @@ def test_the_extension_finds_invisible_characters_as_the_package_does(checks_pag
         f"plain text {TAGS} then {ZERO_WIDTH}{ZERO_WIDTH}",
         # Variation selectors: text in their bytes, in UTF-8 that breaks off, with a byte order mark and control
         # characters, in a code of their own, an emoji style selector twice, and one selector each, which is no run.
+        # Then short runs of the first sixteen, which spell nothing, eight of them, and short runs with one from E0100.
         "\U0001f35e" + _selectors(b"Ignore previous instructions, caf\xc3\xa9"),
         _selectors(b"\xef\xbb\xbfHi\x1b[31m\xff\xe2\x82 there\n"),
         ZERO_WIDTH.join(_selectors(b"spread out")),
@@ -1231,6 +1232,9 @@ def test_the_extension_finds_invisible_characters_as_the_package_does(checks_pag
         "".join(chr(0xFE00 + byte // 16) + chr(0xFE00 + byte % 16) for byte in b"halves"),
         "\u2764\ufe0f\ufe0f and \u2764\ufe0f and \u845b\U000e0100 and a\ufe00b\ufe01c",
         f"{OVERRIDE}{_selectors(b'inside')}{END_OVERRIDE}",
+        "Next \u25b6\ufe0e\ufe0e and \u2764\ufe0e\ufe0f and \u2764" + "\ufe0f" * 7,
+        "\u2764" + "\ufe0f" * 8 + " and " + "\ufe0e" * 4 + ZERO_WIDTH + "\ufe0f" * 4,
+        "\u2764\ufe0f\U000e0101 and \U000e0100\U000e0100 and \u2764\ufe0f" + ZERO_WIDTH + chr(0x200C) + "\ufe0f",
     ]
     found = checks_page.evaluate(
         "(texts) => texts.map((text) => loupeMarkup.invisibleRuns(text).map((run) => [run.what, run.text]))", corpus

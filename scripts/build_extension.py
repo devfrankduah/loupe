@@ -200,6 +200,7 @@ def rules() -> dict[str, object]:
             "tagRun": javascript_pattern(invisible._TAG_RUN.pattern),
             "flagTags": javascript_pattern(invisible._FLAG_TAGS.pattern),
             "variationRun": javascript_pattern(invisible._VARIATION_RUN.pattern),
+            "plainSelectorsCounted": invisible._PLAIN_SELECTORS_COUNTED,
             "zeroWidthRun": javascript_pattern(invisible._ZERO_WIDTH_RUN.pattern),
             "override": javascript_pattern(invisible._OVERRIDE.pattern),
         },

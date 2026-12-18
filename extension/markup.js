@@ -166,6 +166,19 @@
     return normalize(text.replaceAll("\ufffd", "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")) || run;
   }
 
+  // Whether a run of variation selectors is reported: one with a selector
+  // from U+E0100, which carries a byte from 16 up, or a long enough one of
+  // U+FE00 to U+FE0F alone, as loupe_scan.invisible._counted judges it.
+  function counted(run) {
+    let plain = 0;
+    for (const character of run) {
+      const code = character.codePointAt(0);
+      if (code >= 0xe0100 && code <= 0xe01ef) return true;
+      if (code >= 0xfe00 && code <= 0xfe0f) plain += 1;
+    }
+    return plain >= invisible.plainSelectorsCounted;
+  }
+
   // Every run of tag characters, variation selectors, zero-width characters
   // or overridden letters in text, as loupe_scan.invisible.invisible_runs
   // finds them.
@@ -180,6 +193,7 @@
       }
     }
     for (const match of text.matchAll(VARIATION_RUN)) {
+      if (!counted(match[0])) continue;
       const end = match.index + match[0].length;
       runs.push({ what: invisible.variationSelectors, text: carried(match[0]), start: match.index, end });
     }

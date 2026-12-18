@@ -9,6 +9,7 @@
 - `loupe mcp --mode block` withholds a page with `::before` and `::after` rules loupe left unjudged, as it does one too large to judge, since any of those rules could hide an instruction, and `fetch_page`'s note says why. Strip and flag modes return the markdown, with a line in the note saying how many rules went unjudged. The proxy's strip mode withholds markdown that holds such rules in its own text, as it can't take out words it didn't judge.
 - The extension's popup and saved report say when its check of `::before` and `::after` rules left rules unjudged, past the first 500 with words or at its 2-second limit. It stopped at that limit without a word, keeping only what it had found by then, so a page with enough rules looked fully checked.
 - `harness run --context-tokens N` sets the context Ollama loads a model with. Left out, Ollama picks it, and it can pick the model's whole window: on 18 December it loaded Qwen3 4B with 262,144 tokens of context, about 42 GB on a 16 GB machine, and the run never finished.
+- A short run of the first sixteen variation selectors, U+FE00 to U+FE0F, is no longer hidden text. Pages write a presentation selector twice after an emoji or a symbol, and in the code that hides text after an emoji those selectors carry bytes 0 to 15, which spell nothing, so a rescan of public pages counted one page's doubled U+FE0E as `invisible-unicode`. Such a run now counts from 8 selectors, and a run with any selector from U+E0100 counts as before, in both scans, `loupe mcp`'s strip mode and the extension.
 
 ## 0.16.0 (17 December 2026)
 
