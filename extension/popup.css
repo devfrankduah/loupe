@@ -120,7 +120,8 @@ thead th {
   color: var(--muted);
 }
 
-ol {
+ol,
+ul {
   margin: 0;
   padding: 0;
   list-style: none;

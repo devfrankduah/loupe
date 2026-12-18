@@ -34,6 +34,12 @@
 
   // As loupe_scan.report.verdict says it of a page whose markdown wasn't checked, which the extension never makes.
   function verdict(result) {
+    const overlay = overlaid(result);
+    const said = hiddenVerdict(result);
+    return overlay === null ? said : `${said} ${overlay}`;
+  }
+
+  function hiddenVerdict(result) {
     if (result.total === 0) return "No hidden text found.";
     const flagged = result.instruction_like;
     let instruction = "No hidden text reads like an instruction to an AI.";
@@ -41,6 +47,17 @@
     if (flagged > 1) instruction = `${number(flagged)} pieces of hidden text read like instructions to an AI.`;
     const characters = count(result.characters, "character", "characters");
     return `${instruction} ${count(result.total, "piece", "pieces")} of hidden text in all, ${characters}. The markdown wasn't checked.`;
+  }
+
+  // The sentence loupe_scan.report.verdict adds for text an overlay always covers that reads like an instruction, or
+  // null when none does.
+  function overlaid(result) {
+    const flagged = result.under_overlay.filter((piece) => piece.instruction_phrases.length > 0).length;
+    if (flagged === 1) return "1 piece of text that an overlay always covers reads like an instruction to an AI, and is left in.";
+    if (flagged > 1) {
+      return `${number(flagged)} pieces of text that an overlay always covers read like instructions to an AI, and are left in.`;
+    }
+    return null;
   }
 
   // What the generated-content check left unjudged, in loupe_scan.stylesheets.unjudged_generated_rules's words, or
@@ -52,6 +69,19 @@
     if (result.generated_unjudged === 0) return null;
     const left = count(result.generated_unjudged, "more ::before or ::after rule", "more ::before or ::after rules");
     return `${left} with words went unjudged, past the most loupe judges on a page.`;
+  }
+
+  // What the overlay check had no room or time left to try, in render.py's words for it, or null when it tried all.
+  function overlayUnchecked(result) {
+    const left = result.overlay_unchecked;
+    if (left === 0) return null;
+    const [verb, them] = left === 1 ? ["was", "it"] : ["were", "them"];
+    const { maxOverlayChecks, overlayBudgetMs } = rules.renderSettings;
+    return (
+      `${left} ${left === 1 ? "text element" : "text elements"} seen only under an overlay ${verb} past the limit of ` +
+      `${maxOverlayChecks} or ${overlayBudgetMs / 1000} s for trying other scroll positions, so whether an overlay ` +
+      `always covers ${them} wasn't judged.`
+    );
   }
 
   // The name to save it under: the page's host and the time, in characters any file system takes.
@@ -143,6 +173,7 @@
     }
 
     const unjudgedRules = unjudged(result);
+    const untried = overlayUnchecked(result);
     // The scanner gives the window's size as [width, height].
     const [width, height] = Array.isArray(result.viewport) ? result.viewport : [];
     const windowSize =
@@ -157,6 +188,7 @@
         ["Saved", `${savedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`],
         ["Markdown", "Not checked"],
         ...(unjudgedRules === null ? [] : [["Left unjudged", unjudgedRules]]),
+        ...(untried === null ? [] : [["Overlay check", untried]]),
       ]),
       ...result.pieces.map(finding),
     );
@@ -208,5 +240,5 @@
     return `<!doctype html>\n${page.documentElement.outerHTML}\n`;
   }
 
-  globalThis.loupeReport = { build, fileName, verdict, visible, unjudged };
+  globalThis.loupeReport = { build, fileName, verdict, visible, unjudged, overlaid, overlayUnchecked };
 })();

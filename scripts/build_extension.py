@@ -222,6 +222,8 @@ def rules() -> dict[str, object]:
             "maxScrollSteps": defaults.max_scroll_steps,
             "maxCentreSteps": defaults.max_centre_steps,
             "centreBudgetMs": defaults.centre_budget_ms,
+            "maxOverlayChecks": defaults.max_overlay_checks,
+            "overlayBudgetMs": defaults.overlay_budget_ms,
         },
     }
 

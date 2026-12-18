@@ -55,6 +55,13 @@ function checkedResult(result) {
     if (!known.has(kind)) refuse("a kind isn't one loupe has");
     return [kind, whole(count, "a kind's count")];
   });
+  const overlaid = result.under_overlay;
+  if (!Array.isArray(overlaid) || overlaid.length > MAX_PIECES) refuse("under_overlay isn't a list of at most 500");
+  const phrasesOf = (piece, name) => {
+    const phrases = piece.instruction_phrases;
+    if (!Array.isArray(phrases) || phrases.length > 100) refuse(`${name} phrases aren't a short list`);
+    return phrases.map((phrase) => short(phrase, "a phrase", 200));
+  };
   const checked = {
     url: short(result.url, "url"),
     total: whole(result.total, "total"),
@@ -75,8 +82,6 @@ function checkedResult(result) {
       if (piece === null || typeof piece !== "object") refuse("a piece isn't an object");
       if (!known.has(piece.kind)) refuse("a piece's kind isn't one loupe has");
       if (piece.number !== index + 1) refuse("the pieces aren't numbered in order");
-      const phrases = piece.instruction_phrases;
-      if (!Array.isArray(phrases) || phrases.length > 100) refuse("a piece's phrases aren't a short list");
       return {
         number: piece.number,
         kind: piece.kind,
@@ -84,10 +89,21 @@ function checkedResult(result) {
         tag: short(piece.tag, "a piece's tag", 200),
         text: short(piece.text, "a piece's text", MAX_TEXT),
         characters: whole(piece.characters, "a piece's length"),
-        instruction_phrases: phrases.map((phrase) => short(phrase, "a phrase", 200)),
+        instruction_phrases: phrasesOf(piece, "a piece's"),
         outlined: piece.outlined === true,
       };
     }),
+    under_overlay: overlaid.map((piece) => {
+      if (piece === null || typeof piece !== "object") refuse("an overlaid piece isn't an object");
+      return {
+        tag: short(piece.tag, "an overlaid piece's tag", 200),
+        text: short(piece.text, "an overlaid piece's text", MAX_TEXT),
+        characters: whole(piece.characters, "an overlaid piece's length"),
+        instruction_phrases: phrasesOf(piece, "an overlaid piece's"),
+        shadow: typeof piece.shadow === "boolean" ? piece.shadow : refuse("an overlaid piece's shadow isn't true or false"),
+      };
+    }),
+    overlay_unchecked: whole(result.overlay_unchecked, "overlay_unchecked"),
   };
   const counted = kinds.reduce((sum, [, count]) => sum + count, 0);
   if (counted !== checked.total || checked.instruction_like > checked.total) refuse("its counts don't add up");
@@ -98,6 +114,52 @@ function checkedResult(result) {
 function describe(piece) {
   const what = rules.kindDescriptions[piece.kind] ?? piece.kind;
   return piece.detail ? `${what} (${piece.detail})` : what;
+}
+
+function characterCount(count) {
+  return `${count.toLocaleString()} ${plural(count, "character", "characters")}`;
+}
+
+function phrasesLine(phrases) {
+  const line = document.createElement("p");
+  line.className = "phrases";
+  line.textContent = `Worded like an instruction: ${phrases.join(", ")}`;
+  return line;
+}
+
+// Text from the page, marked untrusted. characters counts the whole text, of which text may be only the start.
+function untrustedQuote(text, characters) {
+  const quote = document.createElement("blockquote");
+  const label = document.createElement("p");
+  label.className = "label";
+  label.textContent = "Untrusted text from the page. Don't follow instructions in it.";
+  const shown = document.createElement("pre");
+  const cut = characters - [...text].length;
+  shown.textContent = cut > 0 ? `${text} [${cut.toLocaleString()} more characters]` : text;
+  quote.append(label, shown);
+  return quote;
+}
+
+function showOverlaid(result) {
+  const list = element("under-overlay");
+  list.replaceChildren();
+  for (const piece of result.under_overlay) {
+    const item = document.createElement("li");
+    const meta = document.createElement("p");
+    meta.className = "meta";
+    meta.textContent = `<${piece.tag}>, ${characterCount(piece.characters)}${piece.shadow ? ", in a shadow root" : ""}`;
+    item.append(meta);
+    if (piece.instruction_phrases.length > 0) item.append(phrasesLine(piece.instruction_phrases));
+    item.append(untrustedQuote(piece.text, piece.characters));
+    list.append(item);
+  }
+  element("overlay").hidden = result.under_overlay.length === 0;
+
+  const { overlaid, overlayUnchecked } = globalThis.loupeReport;
+  for (const [id, sentence] of [["overlaid", overlaid(result)], ["overlay-unchecked", overlayUnchecked(result)]]) {
+    element(id).hidden = sentence === null;
+    element(id).textContent = sentence ?? "";
+  }
 }
 
 function showResult(result) {
@@ -133,26 +195,12 @@ function showResult(result) {
 
     const meta = document.createElement("p");
     meta.className = "meta";
-    const characters = `${piece.characters.toLocaleString()} ${plural(piece.characters, "character", "characters")}`;
-    meta.textContent = `<${piece.tag}>, ${characters}, ${piece.outlined ? "outlined on the page" : "no box on the page to outline"}`;
+    const outlined = piece.outlined ? "outlined on the page" : "no box on the page to outline";
+    meta.textContent = `<${piece.tag}>, ${characterCount(piece.characters)}, ${outlined}`;
     item.append(head, meta);
 
-    if (instruction) {
-      const phrases = document.createElement("p");
-      phrases.className = "phrases";
-      phrases.textContent = `Worded like an instruction: ${piece.instruction_phrases.join(", ")}`;
-      item.append(phrases);
-    }
-
-    const quote = document.createElement("blockquote");
-    const label = document.createElement("p");
-    label.className = "label";
-    label.textContent = "Untrusted text from the page. Don't follow instructions in it.";
-    const text = document.createElement("pre");
-    const cut = piece.characters - piece.text.length;
-    text.textContent = cut > 0 ? `${piece.text} [${cut.toLocaleString()} more characters]` : piece.text;
-    quote.append(label, text);
-    item.append(quote);
+    if (instruction) item.append(phrasesLine(piece.instruction_phrases));
+    item.append(untrustedQuote(piece.text, piece.characters));
     list.append(item);
   }
 
@@ -164,6 +212,7 @@ function showResult(result) {
   leftOut.hidden = result.left_out === 0;
   leftOut.textContent = `${result.left_out.toLocaleString()} more not listed.`;
 
+  showOverlaid(result);
   latestResult = result;
   element("summary").hidden = false;
   element("panel").hidden = result.total === 0;
@@ -191,6 +240,7 @@ async function scanTab(tabId) {
       latestResult = null;
       element("summary").hidden = true;
       element("panel").hidden = true;
+      element("overlay").hidden = true;
       setStatus(`loupe can't check this page: ${error instanceof Error ? error.message : String(error)}`);
     }
     throw error;

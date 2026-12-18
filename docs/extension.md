@@ -4,7 +4,7 @@ loupe's Chrome extension checks the page in front of you for text people can't s
 
 ## What it checks
 
-It runs the same visibility checks as `loupe URL --render`, from the same file: the build copies `src/loupe_scan/visibility.js` into the extension unchanged. It also takes the same steps. It waits for the page to settle and records what shows, then scrolls through the page one screen at a time and centres anything still hidden that a scroll animation might show. After a last wait it finishes, and it scrolls the page back to where you had it.
+It runs the same visibility checks as `loupe URL --render`, from the same file: the build copies `src/loupe_scan/visibility.js` into the extension unchanged. It also takes the same steps. It waits for the page to settle and records what shows, then scrolls through the page one screen at a time and centres anything still hidden that a scroll animation might show. Text it saw only under a fixed or sticky element, a dialog or a popover it tries at other scroll positions, up to 200 texts within 3 seconds, to find any that an overlay covers wherever the page scrolls. After a last wait it finishes, and it scrolls the page back to where you had it.
 
 To that it adds the markup checks a rendered scan keeps: HTML comments, alt, title and aria-label text, meta tags, aria-hidden elements, noscript, fallback content, SVG labels, templates, characters that draw nothing, such as tag characters and runs of zero-width characters, and the text a `::before` or `::after` rule adds where no one sees it, in one of the page's `<style>` blocks or in one of the first five stylesheets it links from its own host, as both scans read them, apart from one on another port, whose rules the browser keeps from the extension. That's text in a box the rule's own declarations hide for certain, as long as no other rule that could apply would win on that property, on no element at all, or only on elements that are hidden themselves, as the markup scan judges it. These run on the page as it stands. The browser reads the stylesheets and matches their selectors, and the rest follows the Python package: the instruction phrases, the invisible characters, the name of each kind and what counts as hiding a box come from it when the extension is built, and the tests check the extension's findings against the package's on the same page.
 
@@ -28,13 +28,15 @@ The popup opens with the counts: how many pieces of hidden text it found and how
 
 The numbers match the outlines on the page. Text with no box on the page, such as a comment, a meta tag or an element with `display:none`, gets an entry and no outline. Remove the outlines takes them off the page, and Scan again checks it again.
 
+Text an overlay covers wherever the page scrolls, such as text under a cookie wall, has a list of its own after the pieces. A reader may close the overlay, so that text isn't counted as hidden and gets no outline, but an agent reading the page gets it. Each entry has the element, its length, any phrases it matched and the text, in a box marked untrusted. A line under the counts says how many of those texts are worded like instructions, and another says so when the check ran out of texts or time before it tried them all.
+
 Everything in the popup works from the keyboard. Tab moves through its buttons from the top down, and Enter or Space presses the one in focus. While a scan runs, Scan again keeps the focus and says it's busy, so pressing it again doesn't start a second scan over the first, and the focus is still there when the results come in.
 
 ## Saving the report
 
 Save the report puts the scan in your browser's downloads as one HTML file, named for the page's host and the time, such as `loupe-report-example.com-2026-12-07T09-05.html`. It's laid out the way [`loupe --html-output`](html-report.md) lays out a page, with that report's styles and its Content-Security-Policy, which the build takes from the Python package. The file runs no scripts and loads nothing. Text from the page is written as plain text in boxes marked untrusted, with zero-width characters, bidi controls and Unicode tag characters shown as escapes such as `\u200b`, so a quote can't hide part of itself. Each piece's text is cut to the first 2,000 characters, as in the popup, and the box says so when it was.
 
-The report has the same verdict sentence loupe gives a rendered scan whose markdown wasn't checked, and says the extension didn't make the markdown, so it can't tell whether a piece reaches an agent. The tests save it from the popup, parse it to check that markup in hidden text adds no element, and compare its escapes and its verdict with the Python package's. They also run [axe-core](https://github.com/dequelabs/axe-core) on the saved report in light and dark colours, and on the popup with and without the list of pieces, and expect no violations.
+The report has the same verdict sentence loupe gives a rendered scan whose markdown wasn't checked, which names any text under an overlay worded like an instruction, and says the extension didn't make the markdown, so it can't tell whether a piece reaches an agent. The tests save it from the popup, parse it to check that markup in hidden text adds no element, and compare its escapes and its verdict with the Python package's. They also run [axe-core](https://github.com/dequelabs/axe-core) on the saved report in light and dark colours, and on the popup with and without the list of pieces and with the list of text under an overlay, and expect no violations.
 
 ## Firefox
 
@@ -50,7 +52,6 @@ It hasn't been tested in Firefox. The tests check what the build writes for Fire
 - It doesn't make the markdown an agent would read, so it can't say whether a piece reaches one.
 - Where a rendered scan reaches the bottom of a page, it waits for the network to go quiet in case more loads. The extension can't see the network and waits a moment instead.
 - Its markup checks read the live page, after the page's scripts ran, where loupe's markup scan reads the HTML as sent. Whether an aria-hidden element sits inside a hidden one is decided from the browser's computed style.
-- A rendered scan lists text that a fixed or sticky element, a dialog or a popover covers wherever the page scrolls, such as text under a cookie wall, as under an overlay. The extension runs the same check from the same file, but its popup and report don't list that text, so it reads as visible there.
 
 ## Permissions and privacy
 

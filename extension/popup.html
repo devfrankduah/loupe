@@ -24,6 +24,8 @@
           <thead><tr><th scope="col">Technique</th><th scope="col">Pieces</th></tr></thead>
           <tbody></tbody>
         </table>
+        <p id="overlaid" class="note" hidden></p>
+        <p id="overlay-unchecked" class="note" hidden></p>
         <p id="unjudged" class="note" hidden></p>
         <button type="button" id="save">Save the report</button>
       </section>
@@ -33,6 +35,11 @@
         <ol id="pieces"></ol>
         <p id="left-out" class="note" hidden></p>
         <button type="button" id="clear">Remove the outlines</button>
+      </section>
+      <section id="overlay" aria-labelledby="overlay-heading" hidden>
+        <h2 id="overlay-heading">Text under an overlay</h2>
+        <p class="note">A fixed or sticky element, a dialog or a popover, such as a cookie wall, covers this text wherever the page scrolls. A reader may close it, so the text isn't counted as hidden and has no outline, but an agent reading the page gets it.</p>
+        <ul id="under-overlay"></ul>
       </section>
     </main>
     <footer>

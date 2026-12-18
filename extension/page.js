@@ -2,8 +2,9 @@
 // visibility.js and markup.js. It checks the page the way loupe's rendered
 // scan does (_check_document in src/loupe_scan/render.py): wait for it to
 // settle, record what shows, scroll through it one screen at a time, centre
-// what's still hidden, settle again and finish. Then it outlines each piece
-// of hidden text that has a box on the page and returns what it found.
+// what's still hidden, try text seen only under an overlay at other scroll
+// positions, settle again and finish. Then it outlines each piece of hidden
+// text that has a box on the page and returns what it found.
 //
 // It installs one object, loupeExtension, with scan() and clear().
 (() => {
@@ -80,10 +81,11 @@
       await delay(settings.scrollPauseMs);
       scanner.recheck();
     }
+    const overlay = scanner.overlayCheck(settings.maxOverlayChecks, settings.overlayBudgetMs);
     await scanner.settle(settings.settleTimeoutMs);
     scanner.adoptShadowRoots(...closedShadowRoots());
     const result = scanner.finish();
-    return { result, roots: scanner.hiddenRoots(), steps };
+    return { result, roots: scanner.hiddenRoots(), steps, overlayUnchecked: overlay.unchecked };
   }
 
   function clear() {
@@ -179,6 +181,21 @@
       box: boxOf(finding.node),
     }));
     outline(pieces);
+    // Text an overlay covers wherever the page scrolls counts as visible, as in a rendered scan, so it's no finding and
+    // gets no outline, but an agent reading the page gets it. overlayCheck() tries no more than maxOverlayChecks texts,
+    // fewer than the popup takes, so all of it is listed.
+    const underOverlay = [];
+    for (const unit of visibility.result.overlay_units) {
+      const text = normalize(unit.text);
+      if (!text) continue;
+      underOverlay.push({
+        tag: unit.tag,
+        text: characters(text).slice(0, MAX_TEXT).join(""),
+        characters: characters(text).length,
+        instruction_phrases: instructionPhrases(text),
+        shadow: unit.shadow,
+      });
+    }
     const byKind = {};
     for (const finding of all) byKind[finding.kind] = (byKind[finding.kind] ?? 0) + 1;
     return {
@@ -193,6 +210,8 @@
       viewport: visibility.result.viewport,
       generated_unjudged: generated.unjudged,
       generated_stopped: generated.stopped,
+      under_overlay: underOverlay,
+      overlay_unchecked: visibility.overlayUnchecked,
     };
   }
 
