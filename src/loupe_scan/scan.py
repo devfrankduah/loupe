@@ -587,13 +587,17 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         signals.add(Signal.UNSETTLED_RULES)
     while titled_links:
         page_text.add_place(titled_links.pop()[1])
-    findings.extend(_generated_findings(soup, styles, unseen.ids, limits.check_time))
+    generated, unjudged = _generated_findings(soup, styles, unseen.ids, limits.check_time)
+    findings.extend(generated)
+    if unjudged:
+        check = replace(check, generated_unjudged=unjudged)
     return MarkupScan(findings, check, in_order(signals), page_text.build())
 
 
 # How many elements a rule styling a ::before or ::after box is matched on, past which only its own declarations judge
 # it, and how many such rules with text are judged on a page. shortcut: rules past the second limit go unjudged, which
-# only a page with hundreds of worded ::before and ::after rules reaches; raise it if real pages come near.
+# only a page with hundreds of worded ::before and ::after rules reaches, and the stylesheet check counts them so the
+# report says so; raise it if real pages come near.
 _MAX_GENERATED_MATCHES: Final[int] = 50
 _MAX_GENERATED_RULES: Final[int] = 500
 # Elements a browser never draws, nor anything inside them.
@@ -634,9 +638,10 @@ def _has_letters(text: str) -> bool:
 
 def _generated_findings(
     soup: BeautifulSoup, styles: PageStyles, unseen: set[int], check_time: Callable[[], None]
-) -> list[Finding]:
+) -> tuple[list[Finding], int]:
     """A finding for the text each ::before or ::after rule's content shows where no reader sees it: in a box the
-    rule's own declarations hide for certain, on no element, or only on elements that are hidden themselves.
+    rule's own declarations hide for certain, on no element, or only on elements that are hidden themselves. With
+    them, how many rules with words went unjudged, past _MAX_GENERATED_RULES.
 
     Generated content is in no element's text, so markdown never holds it, but an agent reading the HTML gets it from
     the stylesheet, and one reading the accessibility tree gets it from the box. Content without a letter, such as an
@@ -673,7 +678,7 @@ def _generated_findings(
             if _has_letters(text) and (detail, text) not in reported:
                 reported.add((detail, text))
                 findings.append(make_finding(Kind.GENERATED_CONTENT, detail, "style", text))
-    return findings
+    return findings, max(0, len(worded) - _MAX_GENERATED_RULES)
 
 
 def _invisible_findings(text: str, holder: Tag, where: str, styles: PageStyles) -> list[Finding]:

@@ -147,7 +147,8 @@
                 "linked_not_read": { "$ref": "#/$defs/count" },
                 "uncertain_rules": { "$ref": "#/$defs/count" },
                 "shadow_roots": { "$ref": "#/$defs/count", "description": "Absent from files written before it was added: treat it as 0 when it's missing." },
-                "matching_stopped": { "type": "boolean", "description": "True when matching selectors used up the page's budget, so the rules the check didn't try counted as rules that might apply. Absent from files written before it was added: treat it as false when it's missing." }
+                "matching_stopped": { "type": "boolean", "description": "True when matching selectors used up the page's budget, so the rules the check didn't try counted as rules that might apply. Absent from files written before it was added: treat it as false when it's missing." },
+                "generated_unjudged": { "$ref": "#/$defs/count", "description": "The ::before and ::after rules whose content has words that went unjudged, past the 500 judged on a page. Absent from files written before it was added: treat it as 0 when it's missing." }
               }
             }
           ]

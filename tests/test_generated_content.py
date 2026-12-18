@@ -6,7 +6,13 @@ import importlib
 
 import pytest
 
+from loupe_scan.backend import Backend
+from loupe_scan.render import open_renderer
+from loupe_scan.report import page_to_dict, render_text
 from loupe_scan.scan import Kind, scan_markup
+from loupe_scan.session import scan_html_once
+
+from .results_schema import check_results
 
 # The module itself: loupe_scan's own scan function shadows it as an attribute of the package.
 SCAN_MODULE = importlib.import_module("loupe_scan.scan")
@@ -193,6 +199,63 @@ def test_rules_past_the_limit_go_unjudged(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(SCAN_MODULE, "_MAX_GENERATED_RULES", 1)
     css = '.a::before { content: "First words"; opacity: 0 } .b::before { content: "Second words"; opacity: 0 }'
     assert _generated(css) == [("::before content, opacity:0", "First words")]
+
+
+# 500 rules adding words in boxes they hide, which the scan judges, ahead of a last one carrying the instruction.
+DECOYS = "".join(f'.d{number}::before {{ content: "Decoy {number}"; display: none }}' for number in range(500))
+PAST_THE_LIMIT = (
+    f"<!doctype html><html><head><style>{DECOYS}"
+    f'.note::before {{ content: "{REQUEST}"; display: none }}</style></head>'
+    '<body><p class="note">Bread rises.</p></body></html>'
+)
+UNJUDGED_NOTE = "1 more ::before or ::after rule with words went unjudged, past the most loupe judges on a page"
+
+
+def test_a_page_with_more_rules_than_are_judged_says_how_many_went_unjudged() -> None:
+    report = scan_html_once(
+        PAST_THE_LIMIT, "https://generated.test/", backend=Backend.LOCAL, markdown=False, supplied=True
+    )
+    generated = [item.finding.text for item in report.findings if item.finding.kind is Kind.GENERATED_CONTENT]
+    assert len(generated) == 500 and REQUEST not in generated
+    assert report.stylesheet_check is not None and report.stylesheet_check.generated_unjudged == 1
+    stylesheet_line = next(line for line in render_text(report).splitlines() if line.startswith("  stylesheets: "))
+    assert stylesheet_line.endswith(f"; {UNJUDGED_NOTE}")
+    document = page_to_dict(report)
+    assert document["stylesheet_check"] == {**report.stylesheet_check.to_dict(), "generated_unjudged": 1}
+    check_results([document])
+
+
+def test_a_page_with_as_many_rules_as_are_judged_has_none_unjudged() -> None:
+    html = PAST_THE_LIMIT.replace(".d499::before", ".unused", 1)
+    scanned = scan_markup(html)
+    assert scanned.stylesheets.generated_unjudged == 0
+    assert "unjudged" not in scanned.stylesheets.description()
+    assert REQUEST in [finding.text for finding in scanned.findings if finding.kind is Kind.GENERATED_CONTENT]
+
+
+def test_a_rendered_scan_notes_the_rules_that_went_unjudged() -> None:
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        try:
+            playwright.chromium.launch(headless=True).close()
+        except PlaywrightError as error:
+            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
+    with open_renderer(None) as renderer:
+        report = scan_html_once(
+            PAST_THE_LIMIT,
+            "https://generated.test/",
+            backend=Backend.LOCAL,
+            markdown=False,
+            renderer=renderer,
+            supplied=True,
+        )
+    assert report.rendered is not None and report.stylesheet_check is None
+    assert report.rendered.notes.count(UNJUDGED_NOTE) == 1
+    assert f"  note: {UNJUDGED_NOTE}" in render_text(report).splitlines()
+    check_results([page_to_dict(report)])
 
 
 def test_a_shadow_roots_elements_dont_count_for_the_pages_rules() -> None:

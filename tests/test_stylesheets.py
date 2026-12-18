@@ -892,6 +892,7 @@ def test_a_local_scan_reads_the_pages_same_host_stylesheet_and_says_the_check_is
         "uncertain_rules": 0,
         "shadow_roots": 0,
         "matching_stopped": False,
+        "generated_unjudged": 0,
     }
     check_results([document])
 

@@ -237,6 +237,7 @@ def test_a_markup_only_fetch_applies_the_pages_same_host_stylesheet() -> None:
         "uncertain_rules": 0,
         "shadow_roots": 0,
         "matching_stopped": False,
+        "generated_unjudged": 0,
     }
     assert [finding["kind"] for finding in report["findings"]] == ["stylesheet"]
 

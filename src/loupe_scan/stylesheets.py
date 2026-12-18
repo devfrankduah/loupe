@@ -258,6 +258,8 @@ class StylesheetCheck:
     # True when matching selectors used up the page's MatchBudget, so the rules it didn't try counted as rules that
     # might apply.
     matching_stopped: bool = False
+    # ::before and ::after rules whose content has words, past the most a page gets judged, which went unjudged.
+    generated_unjudged: int = 0
 
     def to_dict(self) -> dict[str, int | bool]:
         """The counts by field name, as the JSON's stylesheet_check gives them."""
@@ -268,6 +270,7 @@ class StylesheetCheck:
             "uncertain_rules": self.uncertain_rules,
             "shadow_roots": self.shadow_roots,
             "matching_stopped": self.matching_stopped,
+            "generated_unjudged": self.generated_unjudged,
         }
 
     def description(self) -> str:
@@ -286,7 +289,14 @@ class StylesheetCheck:
             text += (
                 "; it stopped matching selectors at its limit for a page, and took the rest as rules that might apply"
             )
+        if self.generated_unjudged:
+            text += f"; {unjudged_generated_rules(self.generated_unjudged)}"
         return text
+
+
+def unjudged_generated_rules(count: int) -> str:
+    """How a report words count ::before and ::after rules with words left unjudged, in its stylesheet line or a note."""
+    return f"{_count(count, 'more ::before or ::after rule')} with words went unjudged, past the most loupe judges on a page"
 
 
 def _count(number: int, noun: str) -> str:

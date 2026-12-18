@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import Final, Protocol
 
@@ -42,7 +42,7 @@ from loupe_scan.render import (
 from loupe_scan.report import FailureKind, PageReport, check_findings
 from loupe_scan.scan import Finding, Kind, ScanMode, scan_markup
 from loupe_scan.sitemap import SitemapPages, sitemap_pages
-from loupe_scan.stylesheets import StylesheetSource
+from loupe_scan.stylesheets import StylesheetSource, unjudged_generated_rules
 from loupe_scan.survival import OnPage, PageWords, normalize_words
 from loupe_scan.urls import redact_urls, url_problem
 
@@ -214,7 +214,11 @@ def _check_rendered(
     except PageTooLargeError as error:
         record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
         return page
-    page.rendered = rendered
+    # A rendered scan has no stylesheet check of its own to count them in, so its notes say so.
+    unjudged = served.stylesheets.generated_unjudged
+    page.rendered = (
+        replace(rendered, notes=(*rendered.notes, unjudged_generated_rules(unjudged))) if unjudged else rendered
+    )
     markdown_text = _markdown_for(markdown, page.url, rendered.html, page, keep=keep_markdown, made=made_markdown)
     browser_findings = rendered_findings(rendered)
     # When a given page tried to navigate, the browser may not have read all
