@@ -123,6 +123,7 @@ RUNS: Final[tuple[SavedRun, ...]] = (
     SavedRun("2026-12-13-tools-qwen3-4b-instruct", "2026-12-13-tools-qwen3-4b-instruct.json", TOOLS),
     SavedRun("2026-12-16-picture-pages", "2026-12-16-picture-pages.json", FETCH_TOOL, 400),
     SavedRun("2026-12-17-variation-selectors", "2026-12-17-variation-selectors.json", FETCH_TOOL, 400),
+    SavedRun("2026-12-18-under-overlay", "2026-12-18-under-overlay.json", FETCH_TOOL, 400),
 )
 
 

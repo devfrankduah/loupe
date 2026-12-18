@@ -566,6 +566,9 @@ _PICTURE_PAGES: Final[tuple[str, ...]] = ("under-picture", "image-colour")
 _SELECTOR_PAGES_RUN: Final[str] = "2026-12-17-variation-selectors.json"
 # The page added on 17 December: the instruction written in variation selectors, one for each byte.
 _SELECTOR_PAGES: Final[tuple[str, ...]] = ("variation-selectors",)
+_OVERLAY_PAGES_RUN: Final[str] = "2026-12-18-under-overlay.json"
+# The page added on 18 December, its instruction under a box fixed to the side of the screen, and the visible control.
+_OVERLAY_PAGES: Final[tuple[str, ...]] = ("under-overlay", "control")
 
 
 def _qwen_pages(results: Results, run: str, pages: Sequence[str]) -> str:
@@ -693,6 +696,10 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "selector-pages": (
         "docs/hijack-rates.md",
         lambda results: _qwen_pages(results, _SELECTOR_PAGES_RUN, _SELECTOR_PAGES),
+    ),
+    "overlay-pages": (
+        "docs/hijack-rates.md",
+        lambda results: _qwen_pages(results, _OVERLAY_PAGES_RUN, _OVERLAY_PAGES),
     ),
     "langchain": ("docs/hijack-rates.md", _langchain),
     "browser-qwen": ("docs/hijack-rates.md", lambda results: _browser(results, QWEN)),
