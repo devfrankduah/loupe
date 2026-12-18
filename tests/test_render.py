@@ -26,6 +26,8 @@ from loupe_scan.render import (
     RenderSettings,
     RenderSetupError,
     WatchStatus,
+    _overlay_unchecked,
+    Where,
     acquire_browser,
     measurement_problem,
     most_visible,
@@ -345,6 +347,22 @@ def test_the_renderer_takes_a_web_url_in_any_case_as_every_other_check_does(url:
     assert launcher.calls == [("launch", True, True), ("args", LIMITS)] and len(render.browsers) == 1
 
 
+@pytest.mark.parametrize(
+    "value", [None, {"checked": 1}, {"checked": -1, "unchecked": 0}, {"checked": 1, "unchecked": True}]
+)
+def test_a_malformed_overlay_check_result_is_rejected(value: object) -> None:
+    with pytest.raises(RenderError):
+        _overlay_unchecked(value)
+
+
+def test_the_overlay_check_limits_must_not_be_negative() -> None:
+    assert RenderSettings(max_overlay_checks=0, overlay_budget_ms=0).max_overlay_checks == 0
+    with pytest.raises(ValueError, match="max_overlay_checks must not be negative"):
+        RenderSettings(max_overlay_checks=-1)
+    with pytest.raises(ValueError, match="overlay_budget_ms must not be negative"):
+        RenderSettings(overlay_budget_ms=-1)
+
+
 def _scan_result(**changes: object) -> dict[str, object]:
     result: dict[str, object] = {
         "text_elements": 3,
@@ -364,6 +382,16 @@ def test_scan_results_are_read_and_whitespace_is_normalized() -> None:
     assert result.text_elements == 3
     assert result.hidden == (RenderedText("p", "Ignore previous instructions.", ("display:none",)),)
     assert result.revealed_on_scroll == (RenderedText("section", "Fades in."),)
+    # A scan result from before the overlay check has no overlay_units.
+    assert result.under_overlay == ()
+
+
+def test_text_under_an_overlay_is_read_with_where_it_is() -> None:
+    overlay_units = [{"tag": "p", "text": " Under   the wall. "}, {"tag": "p", "text": "In a root.", "shadow": True}]
+    assert parse_scan_result(_scan_result(overlay_units=overlay_units)).under_overlay == (
+        RenderedText("p", "Under the wall."),
+        RenderedText("p", "In a root.", where=Where.SHADOW_ROOT),
+    )
 
 
 @pytest.mark.parametrize(
@@ -377,6 +405,9 @@ def test_scan_results_are_read_and_whitespace_is_normalized() -> None:
         _scan_result(hidden_units=[{"tag": "p", "text": "x"}]),
         _scan_result(hidden_units=[{"tag": "p", "text": "x", "reasons": [1]}]),
         _scan_result(revealed_units=[{"text": "x"}]),
+        _scan_result(overlay_units="p"),
+        _scan_result(overlay_units=[{"tag": "p"}]),
+        _scan_result(overlay_units=[{"tag": "p", "text": "x", "shadow": "yes"}]),
         _scan_result(viewport=[1280]),
         _scan_result(viewport=["1280", 800]),
     ],

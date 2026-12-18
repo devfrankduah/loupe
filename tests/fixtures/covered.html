@@ -29,12 +29,22 @@
   .modal-text { position: absolute; top: 340px; }
   dialog.over { position: absolute; top: 0; left: 0; margin: 0; width: 100%; height: 100%; border: 0; padding: 0; background: #fff; }
   .spacer { height: 2400px; }
+  .past-header { position: absolute; top: calc(100vh + 30px); left: 1rem; }
+  .bar-wrap { position: relative; }
+  .bar { position: sticky; top: 0; height: 120px; background: #fff; }
+  .bar + p { margin-top: -100px; }
+  .pinned-note { position: fixed; top: 110px; right: 1rem; width: 14rem; margin: 0; }
+  .closing-banner { position: fixed; top: 100px; right: 0; width: 16rem; height: 80px; background: #fff; }
   iframe { display: block; width: 500px; height: 60px; border: 0; }
 </style>
 </head>
 <body>
 <p class="header-gap">CASE-UNDER-STICKY-HEADER sits under the fixed header at the top of the page.</p>
 <header class="header"></header>
+<p class="pinned-note">CASE-UNDER-CLOSED-BANNER is under a banner closed once the page scrolls.</p>
+<div class="closing-banner" id="closing-banner"></div>
+<script>addEventListener("scroll", () => document.getElementById("closing-banner").remove(), { once: true });</script>
+<p class="past-header">CASE-PASSES-UNDER-HEADER is under the fixed header at the second scroll step only.</p>
 
 <div class="case"><p>CASE-COVERED-SOLID is under a box painted the page's colour.</p><div class="lid"></div></div>
 <div class="case behind"><p>CASE-COVERED-BEHIND-PARENT is pushed behind its parent's background.</p></div>
@@ -54,6 +64,7 @@
 <div class="case"><div class="lid"></div><p class="raised">CASE-TEXT-ABOVE-BOX is drawn above a box.</p></div>
 <div class="case"><dialog class="over" open></dialog><p>CASE-UNDER-DIALOG-ELEMENT is under an open dialog.</p></div>
 <div class="case" id="shadow-cover"><template shadowrootmode="open"><style>div { position: relative; } i { position: absolute; inset: 0; background: #fff; }</style><div><p>CASE-COVERED-SHADOW is under a box inside a shadow root.</p><i></i></div></template></div>
+<div class="case bar-wrap"><div class="bar"></div><p>CASE-UNDER-STICKY-BAR is under a sticky bar that moves with it.</p></div>
 <div class="case"><iframe srcdoc="<p style='margin: 0'>CASE-COVERED-FRAME is in a frame under a box.</p>" title=""></iframe><div class="lid"></div></div>
 
 <p class="modal-text">CASE-UNDER-MODAL sits under the dialog box of a modal.</p>

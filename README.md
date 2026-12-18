@@ -140,6 +140,7 @@ https://devfrankduah.github.io/loupe/test-page/
   html: 5859 chars, markdown: 2344 chars (converted here by markdownify 1.2.4, an approximation of what agent tools produce)
   rendered in local Chromium (version 159.0.8154.6): 33 text elements, 1 scroll steps, reached the bottom, 1 centred
   revealed on scroll: 0 (not counted as hidden)
+  under an overlay wherever it scrolls: 0 (left in, not counted as hidden)
   static inline-style candidates: 1 (visible at load 0, revealed on scroll 0, still hidden 1, not matched 0)
   findings: 11 (comment 1, label-attribute 1, meta 3, rendered-hidden 6)
   in markdown: 6, not in markdown: 4, not compared: 1
@@ -158,6 +159,7 @@ Line by line:
 - `html` and `markdown` are the sizes of the two versions loupe compared, and the brackets say where the markdown came from. Made on your machine, it's an approximation. Through Bright Data, it's what Bright Data's Fetch API returns.
 - The `rendered` line says how the browser check went. "Reached the bottom" means it scrolled the whole page, and "centred" counts elements it moved to the middle of the screen to give scroll animations a chance to show them.
 - `revealed on scroll` counts text that started invisible and appeared as the page scrolled. People see it, so it isn't counted as hidden.
+- `under an overlay` counts text that a fixed or sticky element, a dialog or a popover covers wherever the page scrolls, such as text under a cookie wall. A reader may close the overlay, so it's left in the markdown and isn't counted as hidden, but the verdict names any of it worded like an instruction.
 - `static inline-style candidates` are the elements the markup check flagged for an inline style, and where each one ended up in the browser.
 - Without `--render`, a `stylesheets` line says what the markup scan's stylesheet check read: the page's `<style>` blocks, the stylesheets linked from its own host, and how many rules it couldn't be sure apply. It's always a partial check.
 - `findings` counts every piece of text a reader can't see but an agent gets, by kind.
@@ -264,7 +266,7 @@ With `--render`, loupe loads the page in Chromium at 1280 by 800 and scrolls it 
 A rendered scan still misses some things, or counts them as hidden when a reader would see them:
 
 - Text coloured like a solid background is caught, and so is text under anything solid that scrolls with the page. A rendered scan judges text on or under an image, a picture or a gradient of several colours from screenshots of it, with and without its letters, for up to 24 elements a page; past that, in a frame, or without rendering, it counts as visible, and the notes count what loupe couldn't judge.
-- Text under a fixed or sticky element, a dialog or a popover counts as visible, since the page scrolls under those. A cookie banner or a sticky header covers real text on most pages, which a reader sees by scrolling or closing the banner, so when loupe does find text under a fixed or sticky element, it will report it and leave it in the markdown: taking it out would cut real text from pages that hide nothing.
+- Text under a fixed or sticky element, a dialog or a popover counts as visible, since the page scrolls under those. Text one covers wherever the page scrolls is listed as under an overlay and left in the markdown: a cookie banner covers real text on most pages, which a reader sees by closing it, so taking it out would cut real text from pages that hide nothing. It doesn't count for `--fail-on` or `--mode block`, an overlay that's a picture rather than a solid colour isn't counted, and a frame whose box sits under an overlay in its parent isn't checked for it.
 - Text that appears only after a click, a hover or keyboard focus, such as menus, tabs, dialogs and skip links, counts as hidden, and so does a closed `<details>`.
 - Only one screen size is checked. Text a page shows only at other sizes, such as a phone-only line, counts as hidden.
 - Frames past 20 a page or 30 seconds aren't checked, and neither are frames that don't load or that loupe refused; the notes count them. Text in a frame is judged against the frame's own viewport, so a frame partly clipped in its parent counts as showing all of it. A closed shadow root a script attaches after the first check is checked only at the end.

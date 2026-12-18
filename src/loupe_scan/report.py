@@ -13,7 +13,8 @@ from loupe_scan._version import __version__
 from loupe_scan.backend import Backend
 from loupe_scan.convert import MarkdownSource
 from loupe_scan.invisible import invisible_runs
-from loupe_scan.render import BrowserSource, Landing, RenderedPage, RenderedText, StaticComparison
+from loupe_scan.phrases import find_instruction_phrases
+from loupe_scan.render import BrowserSource, Landing, RenderedPage, RenderedText, StaticComparison, Where
 from loupe_scan.scan import Finding, Kind, ScanMode
 from loupe_scan.signals import Signal
 from loupe_scan.stylesheets import StylesheetCheck
@@ -114,6 +115,18 @@ class PageReport:
     def instruction_like(self) -> list[CheckedFinding]:
         return [item for item in self.findings if item.finding.is_instruction_like]
 
+    @property
+    def overlaid(self) -> list[tuple[RenderedText, tuple[str, ...]]]:
+        """The text an overlay covered wherever a rendered scan scrolled it, each with the instruction phrases it
+        matched. It counts as visible, so it's no finding: it's reported, and strip leaves it in."""
+        if self.rendered is None:
+            return []
+        return [(item, find_instruction_phrases(item.text)) for item in self.rendered.under_overlay]
+
+    @property
+    def overlaid_instructions(self) -> list[tuple[RenderedText, tuple[str, ...]]]:
+        return [(item, phrases) for item, phrases in self.overlaid if phrases]
+
     def count_by_kind(self) -> dict[str, int]:
         counts = Counter(item.finding.kind.value for item in self.findings)
         return {kind.value: counts[kind.value] for kind in Kind if counts[kind.value]}
@@ -200,6 +213,10 @@ def _text_to_dict(item: RenderedText, quote_limit: int) -> dict[str, object]:
     return {"tag": item.tag, "text": quote(item.text, quote_limit), "text_characters": len(item.text)}
 
 
+def _overlaid_to_dict(item: RenderedText, phrases: tuple[str, ...], quote_limit: int) -> dict[str, object]:
+    return {**_text_to_dict(item, quote_limit), "instruction_phrases": list(phrases)}
+
+
 def comparison_counts(comparison: tuple[StaticComparison, ...]) -> dict[str, int]:
     counts = Counter(item.landed for item in comparison)
     return {landing.value: counts[landing] for landing in Landing}
@@ -233,6 +250,7 @@ def _rendering_to_dict(page: PageReport, quote_limit: int) -> dict[str, object] 
         "frames_checked": rendered.frames_checked,
         "notes": list(rendered.notes),
         "revealed_on_scroll": [_text_to_dict(item, quote_limit) for item in rendered.revealed_on_scroll],
+        "under_overlay": [_overlaid_to_dict(item, phrases, quote_limit) for item, phrases in page.overlaid],
         "static_comparison_counts": comparison_counts(rendered.static_comparison),
         "static_comparison": [_comparison_to_dict(item, quote_limit) for item in rendered.static_comparison],
     }
@@ -295,6 +313,7 @@ def _rendering_lines(rendered: RenderedPage, browser: BrowserSource | None) -> l
         f"  rendered in {where}: {rendered.text_elements} text elements, "
         f"{rendered.scroll_steps} scroll steps, {ending}, {rendered.centre_checks} centred{frames}",
         f"  revealed on scroll: {len(rendered.revealed_on_scroll)} (not counted as hidden)",
+        f"  under an overlay wherever it scrolls: {len(rendered.under_overlay)} (left in, not counted as hidden)",
     ]
     if rendered.transfer_bytes is not None:
         blocked = "" if rendered.blocked_requests is None else f", {rendered.blocked_requests} requests blocked"
@@ -352,10 +371,26 @@ def _instruction_sentence(page: PageReport) -> str:
 
 
 def verdict(page: PageReport) -> str:
-    """One plain sentence or two on what the page hides from people and hands to an AI."""
+    """One plain sentence or two on what the page hides from people and hands to an AI, and one more when text an
+    overlay always covers reads like an instruction."""
     if page.html_error is not None:
         failure = FailureKind.FETCH if page.failure is None else page.failure
         return f"Not scanned: {failure.summary}. The details are below."
+    said = _hidden_verdict(page)
+    overlaid = len(page.overlaid_instructions)
+    if overlaid == 1:
+        return (
+            f"{said} 1 piece of text that an overlay always covers reads like an instruction to an AI, and is left in."
+        )
+    if overlaid:
+        return (
+            f"{said} {overlaid:,} pieces of text that an overlay always covers read like instructions to an AI, "
+            "and are left in."
+        )
+    return said
+
+
+def _hidden_verdict(page: PageReport) -> str:
     left_out = _left_out(page)
     if not page.findings:
         return f"No hidden text found, apart from {' and '.join(left_out)}." if left_out else "No hidden text found."
@@ -504,4 +539,12 @@ def _text_lines(page: PageReport, quote_limit: int) -> list[str]:
             f"matched {phrases}; {_survival_label(item.in_markdown)}"
         )
         lines.append(f"      {quote(finding.text, quote_limit)}")
+
+    overlaid = page.overlaid_instructions
+    if overlaid:
+        lines.append(f"  instruction-like under an overlay, left in: {len(overlaid)}")
+        for text, matched in overlaid:
+            where = "" if text.where is Where.PAGE else f" (in {text.where.value})"
+            lines.append(f"    <{text.tag}>{where} matched {', '.join(matched)}")
+            lines.append(f"      {quote(text.text, quote_limit)}")
     return lines

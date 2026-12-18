@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A rendered scan lists text that an overlay covers wherever the page scrolls: a fixed or sticky element, a dialog or a popover, such as a cookie wall or a box fixed over the whole screen. Once the scroll pass is done, text seen only under one is tried at nine scroll positions, from the one that puts it at the bottom of the screen to the one that puts it at the top, and text something pinned covers at all of them goes in the JSON's `rendering.under_overlay`, with its instruction phrases, and in the text report. It still counts as visible and stays in the markdown, since a cookie banner covers real text on most pages and a reader sees that text by closing it, but the verdict and `fetch_page`'s note name any of it worded like an instruction. Before, such text counted as visible and nothing mentioned it.
+
 ## 0.16.0 (17 December 2026)
 
 0.16.0 finds instructions hidden three more ways: written in variation selectors after an emoji, encoded twice, and in the fallback of an `attr()` in a `::before` or `::after` rule's `content`. The browser extension reads `::before` and `::after` rules in the stylesheets a page links from its own host, as both scans do, and no longer stops on a long content string. `loupe mcp --audit-log-heads FILE` keeps the audit log's last record number and hash in a file of its own, so `loupe log verify --heads FILE` shows records cut from the end of the log. Upgrading: `loupe bench`'s spec is version 4, with the new canary page, so its reports don't compare with 0.15.0's.

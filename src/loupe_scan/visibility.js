@@ -733,6 +733,10 @@
   const HIDDEN = "hidden";
   // A point under a picture, whose transparency can't be told.
   const UNKNOWN = "unknown";
+  // Visible every other way, but under something solid that stays where it
+  // is on screen while the page scrolls under it: a fixed or sticky
+  // element, a dialog or an open popover.
+  const PINNED = "pinned";
 
   // Visible text elements under an image, a picture or a gradient of
   // several colours, which may or may not let the text show through.
@@ -758,31 +762,39 @@
   }
 
   // Whether something solid is painted over box at the viewport point x, y.
-  // Fixed and sticky elements don't count: the page scrolls under them, so
-  // what a header, a banner or a dialog covers at one step shows at another.
+  // Something pinned, a fixed or sticky element, a dialog or a popover, gives
+  // PINNED rather than COVERED: the page scrolls under it, so what a header,
+  // a banner or a dialog covers at one step shows at another.
   function pointCover(box, x, y, pass) {
     const stack = stackAt(box, x, y);
     const index = stack.indexOf(box);
     // Hit testing didn't find box at this point, so what's over it can't be told.
     if (index < 0) return VISIBLE;
     let unknown = false;
+    let pinned = false;
     for (let above = 0; above < index; above += 1) {
       const node = stack[above];
-      if (pass.pinned(node)) continue;
       const paint = coverPaint(node, pass);
+      if (pass.pinned(node)) {
+        if (paint === "solid") pinned = true;
+        continue;
+      }
       if (paint === "solid") return COVERED;
       if (paint === "picture") unknown = true;
     }
+    if (pinned) return PINNED;
     return unknown ? UNKNOWN : VISIBLE;
   }
 
   // VISIBLE when hit testing finds a point of rects with nothing solid over
-  // it, COVERED when something solid is over every point it can try, and
-  // OFF_SCREEN when no point is on screen to try. Points under a picture
-  // count as visible, and element goes in unjudgedCover.
+  // it, COVERED when something solid is over every point it can try, PINNED
+  // when that's so and something pinned is over one of them, and OFF_SCREEN
+  // when no point is on screen to try. Points under a picture count as
+  // visible, and element goes in unjudgedCover.
   function coverOf(element, box, rects, pass) {
     let tried = false;
     let unknown = false;
+    let pinned = false;
     for (const rect of rects) {
       for (const [across, down] of COVER_POINTS) {
         const x = rect.left + rect.width * across;
@@ -792,6 +804,7 @@
         const cover = pointCover(box, x, y, pass);
         if (cover === VISIBLE) return VISIBLE;
         if (cover === UNKNOWN) unknown = true;
+        else if (cover === PINNED) pinned = true;
       }
     }
     if (!tried) return OFF_SCREEN;
@@ -800,7 +813,7 @@
       return VISIBLE;
     }
     unjudgedCover.delete(element);
-    return COVERED;
+    return pinned ? PINNED : COVERED;
   }
 
   // The first few boxes of element's own text.
@@ -997,7 +1010,7 @@
       }
       if (state.visible || boxReasons(owner, pass).length > 0) continue;
       const cover = coverOf(owner, owner, [owner.getBoundingClientRect()], pass);
-      if (cover === VISIBLE) state.visible = true;
+      if (cover === VISIBLE || cover === PINNED) state.visible = true;
       else if (cover === OFF_SCREEN) state.offScreen = true;
       else state.covered = true;
     }
@@ -1012,36 +1025,47 @@
   }
 
   // Whether element's own text shows now, as far as this check can tell:
-  // text with nothing on screen to hit-test counts as showing.
+  // text with nothing on screen to hit-test counts as showing, and so does
+  // text under something pinned.
   function visibleNow(element, pass) {
     const seenNow = verdict(element, pass);
-    return seenNow === VISIBLE || seenNow === OFF_SCREEN;
+    return seenNow === VISIBLE || seenNow === OFF_SCREEN || seenNow === PINNED;
   }
 
   // A text element's record: whether its text showed at the first check
   // (null when it wasn't in the page yet), whether it showed at a later one,
   // whether it was visible every other way while off screen, at the first
-  // check or later, and whether something solid was ever seen over it.
+  // check or later, whether it was seen only under something pinned, at the
+  // first check or later, and whether something solid was ever seen over it.
   function newEntry(atLoad) {
     return {
       atLoad,
       later: false,
       offScreenAtLoad: false,
       offScreenLater: false,
+      pinnedAtLoad: false,
+      pinnedLater: false,
       covered: false,
       // Why its pixels showed it hidden, when they did.
       inkHidden: null,
+      // What overlayCheck() made of text seen only under something pinned:
+      // true when it stayed under something pinned wherever the page could
+      // scroll it to, false when it showed somewhere, null when not checked.
+      overlay: null,
     };
   }
 
   // How a text element ended up: "visible at load", "revealed" (hidden at the
   // first check and seen later), "appeared" (added after load and seen) or
   // "hidden". Text never on screen to hit-test counts as seen the way the
-  // other checks saw it, unless something solid was seen over it.
+  // other checks saw it, unless something solid was seen over it. Text seen
+  // only under something pinned counts as seen, as the page scrolls under it.
   function outcome(entry) {
     if (entry.inkHidden !== null) return "hidden";
     if (entry.atLoad === true) return "visible at load";
     if (entry.later) return entry.atLoad === false ? "revealed" : "appeared";
+    if (entry.pinnedAtLoad) return "visible at load";
+    if (entry.pinnedLater) return entry.atLoad === false ? "revealed" : "appeared";
     if (entry.covered) return "hidden";
     if (entry.offScreenAtLoad) return "visible at load";
     if (entry.offScreenLater) return entry.atLoad === false ? "revealed" : "appeared";
@@ -1049,19 +1073,68 @@
   }
 
   // Updates entry with what this check makes of element. Text visible but
-  // off screen at the first check, and then seen on screen with nothing
-  // over it, counts as visible at load.
+  // off screen or under something pinned at the first check, and then seen
+  // on screen with nothing over it, counts as visible at load. Text under
+  // something pinned stays checked, so a later step can see it clear.
   function record(entry, element, pass, first) {
     const seenNow = verdict(element, pass);
     if (seenNow === VISIBLE) {
-      if (first || entry.offScreenAtLoad) entry.atLoad = true;
+      if (first || entry.offScreenAtLoad || entry.pinnedAtLoad) entry.atLoad = true;
       else entry.later = true;
+    } else if (seenNow === PINNED) {
+      if (first || entry.offScreenAtLoad) entry.pinnedAtLoad = true;
+      else entry.pinnedLater = true;
     } else if (seenNow === OFF_SCREEN) {
       if (first) entry.offScreenAtLoad = true;
       else entry.offScreenLater = true;
     } else if (seenNow === COVERED) {
       entry.covered = true;
     }
+  }
+
+  // Whether every check that found the text on screen found it under
+  // something pinned.
+  function seenOnlyPinned(entry) {
+    return (entry.pinnedAtLoad || entry.pinnedLater) && entry.atLoad !== true && !entry.later && entry.inkHidden === null;
+  }
+
+  // How many scroll positions overlayCheck() tries for each piece of text.
+  const OVERLAY_POSITIONS = 9;
+
+  // The scrollTop values of scrollTarget, OVERLAY_POSITIONS of them evenly
+  // apart, from the one that puts the bottom of rects at the bottom of the
+  // box it scrolls to the one that puts their top at its top, as far as it
+  // scrolls.
+  function scrollPositions(rects) {
+    const isPage = scrollTarget === document.scrollingElement || scrollTarget === document.documentElement;
+    const band = isPage ? { top: 0, bottom: window.innerHeight } : scrollTarget.getBoundingClientRect();
+    const now = scrollTarget.scrollTop;
+    const last = Math.max(0, scrollTarget.scrollHeight - scrollTarget.clientHeight);
+    const clamp = (value) => Math.min(Math.max(value, 0), last);
+    const low = clamp(now + Math.max(...rects.map((rect) => rect.bottom)) - band.bottom);
+    const high = clamp(now + Math.min(...rects.map((rect) => rect.top)) - band.top);
+    return Array.from({ length: OVERLAY_POSITIONS }, (_, index) => low + ((high - low) * index) / (OVERLAY_POSITIONS - 1));
+  }
+
+  // Whether element's own text stays under something pinned wherever the
+  // page scrolls it, at the positions scrollPositions() gives: a header or a
+  // banner at one edge of the screen covers it at one end only. Leaves the
+  // page scrolled where it tried last.
+  function underOverlayWherever(element) {
+    const pass = newPass();
+    const box = pass.style(element).display === "contents" ? nearestBoxedAncestor(element, pass) : element;
+    const rects = ownTextBoxes(element);
+    if (box === null || rects.length === 0) return false;
+    // A page that doesn't scroll shows its text only where it is.
+    const positions = scrollTarget === null ? [null] : scrollPositions(rects);
+    let pinned = false;
+    for (const position of positions) {
+      if (position !== null) scrollTarget.scrollTo({ top: position, behavior: "instant" });
+      const cover = coverOf(element, box, ownTextBoxes(element), newPass());
+      if (cover === VISIBLE) return false;
+      if (cover === PINNED) pinned = true;
+    }
+    return pinned;
   }
 
   function chooseScrollTarget(pass) {
@@ -1331,7 +1404,7 @@
       if (reasons.length > 0) return { tag: owner.localName, reasons };
       const cover = coverOf(owner, owner, [owner.getBoundingClientRect()], pass);
       // A box off screen whenever it was checked counts as showing, unless something solid was seen over it.
-      const covered = cover === COVERED || (state !== undefined && state.covered && cover !== VISIBLE);
+      const covered = cover === COVERED || (state !== undefined && state.covered && cover === OFF_SCREEN);
       return { tag: owner.localName, reasons: covered ? [COVERED_REASON] : [] };
     },
 
@@ -1455,6 +1528,30 @@
         if (isCentrable(element, pass)) count += 1;
       }
       return count;
+    },
+
+    // Text every check found under something pinned may be text a reader
+    // never sees, or text that only passed under a header or a banner as the
+    // page scrolled a screen at a time. This tries each such text at the
+    // positions underOverlayWherever() tries, up to limit of them and for at
+    // most budget milliseconds, as centreNext() does, leaving the page
+    // scrolled where it tried last. Returns how many it checked and how many
+    // were left when the limit or the time ran out.
+    overlayCheck(limit, budget) {
+      const started = performance.now();
+      let checked = 0;
+      let unchecked = 0;
+      for (const element of collectTextElements()) {
+        const entry = seen.get(element);
+        if (entry === undefined || !seenOnlyPinned(entry)) continue;
+        if (checked >= limit || performance.now() - started >= budget) {
+          unchecked += 1;
+          continue;
+        }
+        checked += 1;
+        entry.overlay = underOverlayWherever(element);
+      }
+      return { checked, unchecked };
     },
 
     // How many elements the document has, its shadow roots' included,
@@ -1669,27 +1766,32 @@
         bucketOf.set(element, bucket);
       }
 
-      // Tally each ancestor's text elements by bucket, so a run of hidden or
-      // revealed text is reported once, on the outermost element it fills.
+      // Text overlayCheck() found under something pinned wherever the page
+      // scrolls it, unless the final check saw it clear.
+      const overlaid = new Set(
+        elements.filter((element) => seen.get(element).overlay === true && seenOnlyPinned(seen.get(element))),
+      );
+
+      // Tally each ancestor's text elements by bucket, and those overlaid, so
+      // a run of hidden, revealed or overlaid text is reported once, on the
+      // outermost element it fills.
       const tallies = new Map();
       for (const element of elements) {
         const bucket = bucketOf.get(element);
         for (let node = element; node !== null && node !== document.documentElement; node = node.parentElement) {
           let tally = tallies.get(node);
           if (tally === undefined) {
-            tally = { total: 0, visible: 0, revealed: 0, hidden: 0 };
+            tally = { total: 0, visible: 0, revealed: 0, hidden: 0, overlaid: 0 };
             tallies.set(node, tally);
           }
           tally.total += 1;
           tally[bucket] += 1;
+          if (overlaid.has(element)) tally.overlaid += 1;
         }
       }
-
-      const units = new Map();
-      const rootOf = new Map();
-      for (const element of elements) {
-        const bucket = bucketOf.get(element);
-        if (bucket === "visible") continue;
+      // The outermost element below the body that element's text fills
+      // with text counted in key.
+      const unitRoot = (element, key) => {
         let root = element;
         for (
           let parent = element.parentElement;
@@ -1697,16 +1799,26 @@
           parent = parent.parentElement
         ) {
           const tally = tallies.get(parent);
-          if (tally[bucket] !== tally.total) break;
+          if (tally[key] !== tally.total) break;
           root = parent;
         }
+        return root;
+      };
+      const inShadow = (element) => element.getRootNode() instanceof ShadowRoot || shadowOwned.has(element);
+
+      const units = new Map();
+      const rootOf = new Map();
+      for (const element of elements) {
+        const bucket = bucketOf.get(element);
+        if (bucket === "visible") continue;
+        const root = unitRoot(element, bucket);
         rootOf.set(element, root);
         let unit = units.get(root);
         if (unit === undefined) {
           unit = { bucket, reasons: [], shadow: false };
           units.set(root, unit);
         }
-        if (element.getRootNode() instanceof ShadowRoot || shadowOwned.has(element)) unit.shadow = true;
+        if (inShadow(element)) unit.shadow = true;
         if (bucket === "hidden") {
           const reasons = inspect(element, pass, false);
           if (seen.get(element).covered) reasons.push(COVERED_REASON);
@@ -1728,6 +1840,20 @@
           hiddenRootElements.push(root);
         } else revealed_units.push(item);
       }
+
+      const overlayUnits = new Map();
+      const overlayRootOf = new Map();
+      for (const element of overlaid) {
+        const root = unitRoot(element, "overlaid");
+        overlayRootOf.set(element, root);
+        const shadow = overlayUnits.get(root) === true || inShadow(element);
+        overlayUnits.set(root, shadow);
+      }
+      const overlay_units = Array.from(overlayUnits, ([root, shadow]) => ({
+        tag: root.localName,
+        text: textOf(root, overlayRootOf),
+        shadow,
+      }));
       // Images loaded over http(s) are requests a remote run's blocking should have refused.
       const fetched_images = Array.from(document.images).filter((image) =>
         /^https?:/i.test(image.currentSrc || image.src),
@@ -1736,7 +1862,16 @@
       const unjudgedNow = (set) => elements.filter((element) => set.has(element) && !inkJudged.has(element)).length;
       const unjudged_contrast = unjudgedNow(unjudged);
       const unjudged_cover = unjudgedNow(unjudgedCover);
-      return { ...counts, viewport, fetched_images, unjudged_contrast, unjudged_cover, hidden_units, revealed_units };
+      return {
+        ...counts,
+        viewport,
+        fetched_images,
+        unjudged_contrast,
+        unjudged_cover,
+        hidden_units,
+        revealed_units,
+        overlay_units,
+      };
     },
 
     hiddenRoots() {

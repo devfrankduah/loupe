@@ -179,6 +179,11 @@ class RenderSettings:
     # scroll pass, and how long it may take in all. 0 steps turns it off.
     max_centre_steps: int = 200
     centre_budget_ms: float = 60_000
+    # Text every check found under a fixed or sticky element, a dialog or a popover is tried at several scroll
+    # positions for whether it shows at any: at most this many elements a document, all within this much time. A
+    # screen-sized scroll step can stop with any line under a sticky header, so most pages have some to try.
+    max_overlay_checks: int = 200
+    overlay_budget_ms: float = 3_000
     # Playwright resource types to refuse, from BLOCKABLE_RESOURCE_TYPES.
     blocked_resource_types: frozenset[str] = frozenset()
     # Add up the bytes received over the network for each page.
@@ -210,7 +215,7 @@ class RenderSettings:
         ):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1")
-        for name in ("max_centre_steps", "max_frames"):
+        for name in ("max_centre_steps", "max_overlay_checks", "max_frames"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative")
         for name in (
@@ -222,6 +227,7 @@ class RenderSettings:
             "scroll_pause_ms",
             "settle_timeout_ms",
             "centre_budget_ms",
+            "overlay_budget_ms",
             "frame_budget_ms",
         ):
             if getattr(self, name) < 0:
@@ -340,6 +346,9 @@ class RenderedPage:
     # Where html came from after HTTP redirects, which its links resolve against. A script can move the page
     # elsewhere afterwards, so final_url isn't that. None when not known, and then no linked stylesheet is read.
     served_url: str | None = None
+    # Text a fixed or sticky element, a dialog or a popover covered wherever the page scrolled it. It counts as
+    # visible, as a cookie banner or a header covers real text on most pages, so it's reported and left in.
+    under_overlay: tuple[RenderedText, ...] = ()
 
 
 class PageRenderer(Protocol):
@@ -795,6 +804,8 @@ class ScanResult:
     unjudged_contrast: int = 0
     # Visible text elements under an image, a picture or a many-coloured gradient, which may or may not show through.
     unjudged_cover: int = 0
+    # Text something pinned covered wherever the page scrolled it, as RenderedPage.under_overlay describes.
+    under_overlay: tuple[RenderedText, ...] = ()
 
 
 def _viewport(record: Mapping[str, object]) -> tuple[int, int] | None:
@@ -820,6 +831,7 @@ def parse_scan_result(value: object) -> ScanResult:
         fetched_images=_count(record, "fetched_images") if "fetched_images" in record else 0,
         unjudged_contrast=_count(record, "unjudged_contrast") if "unjudged_contrast" in record else 0,
         unjudged_cover=_count(record, "unjudged_cover") if "unjudged_cover" in record else 0,
+        under_overlay=_texts(record, "overlay_units", with_reasons=False) if "overlay_units" in record else (),
     )
 
 
@@ -1122,6 +1134,15 @@ class _DocumentCheck:
     settled_at_final_check: bool
     # Closed shadow roots that couldn't be handed to the scanner, or None when they couldn't be looked for.
     unopened_shadow_roots: int | None
+    # Text seen only under something pinned that wasn't tried at other scroll positions, when a limit ran out.
+    overlay_unchecked: int = 0
+
+
+def _overlay_unchecked(value: object) -> int:
+    """How many texts visibility.js's overlayCheck() had no room or time left to try."""
+    record = _mapping(value, "the overlay check's result")
+    _count(record, "checked")
+    return _count(record, "unchecked")
 
 
 def _refuse_too_many_elements(world: _IsolatedWorld) -> None:
@@ -1246,6 +1267,9 @@ def _check_document(
         page.wait_for_timeout(settings.scroll_pause_ms)
         world.call("recheck")
     uncentred = _int(world.call("uncentredCount")) or 0
+    overlay_unchecked = _overlay_unchecked(
+        world.call("overlayCheck", settings.max_overlay_checks, int(settings.overlay_budget_ms))
+    )
 
     settled_last = world.call("settle", int(settings.settle_timeout_ms)) is True
     # Again, for roots a script attached since.
@@ -1262,6 +1286,7 @@ def _check_document(
         settled_at_first_check=settled_first,
         settled_at_final_check=settled_last,
         unopened_shadow_roots=unopened,
+        overlay_unchecked=overlay_unchecked,
     )
 
 
@@ -1371,6 +1396,7 @@ _FRAME_TEXT_LIMIT: Final[int] = 100_000
 class _FramesCheck:
     hidden: list[RenderedText] = field(default_factory=list)
     revealed: list[RenderedText] = field(default_factory=list)
+    under_overlay: list[RenderedText] = field(default_factory=list)
     text_elements: int = 0
     unjudged_contrast: int = 0
     unjudged_cover: int = 0
@@ -1380,6 +1406,8 @@ class _FramesCheck:
     over_limit: int = 0
     # Frames whose scroll or centring stopped at a limit.
     cut_short: int = 0
+    # Text seen only under something pinned in a frame that wasn't tried at other scroll positions.
+    overlay_unchecked: int = 0
     unopened_shadow_roots: int = 0
     shadow_roots_unsearched: bool = False
     listed: bool = True
@@ -1482,6 +1510,10 @@ def _check_frame(
     check.revealed.extend(
         dataclasses.replace(item, where=_IN_FRAME.get(item.where, item.where)) for item in result.revealed_on_scroll
     )
+    check.under_overlay.extend(
+        dataclasses.replace(item, where=_IN_FRAME.get(item.where, item.where)) for item in result.under_overlay
+    )
+    check.overlay_unchecked += document.overlay_unchecked
     check.text_elements += result.text_elements
     check.unjudged_contrast += result.unjudged_contrast
     check.unjudged_cover += result.unjudged_cover
@@ -1723,6 +1755,14 @@ def _scan_with_session(
             f"{_plural(unjudged, 'text element')} {'sits' if unjudged == 1 else 'sit'} on an image or a "
             "gradient of several colours, so whether the text stands out from it wasn't judged"
         )
+    overlay_unchecked = checked.overlay_unchecked + frames.overlay_unchecked
+    if overlay_unchecked:
+        verb, them = ("was", "it") if overlay_unchecked == 1 else ("were", "them")
+        notes.append(
+            f"{_plural(overlay_unchecked, 'text element')} seen only under an overlay {verb} past the limit of "
+            f"{settings.max_overlay_checks} or {_seconds(settings.overlay_budget_ms)} for trying other scroll "
+            f"positions, so whether an overlay always covers {them} wasn't judged"
+        )
     under_pictures = result.unjudged_cover + frames.unjudged_cover
     if under_pictures:
         notes.append(
@@ -1757,6 +1797,7 @@ def _scan_with_session(
         html=html,
         hidden=result.hidden + tuple(frames.hidden),
         revealed_on_scroll=result.revealed_on_scroll + tuple(frames.revealed),
+        under_overlay=result.under_overlay + tuple(frames.under_overlay),
         text_elements=result.text_elements + frames.text_elements,
         scroll_steps=checked.steps,
         reached_bottom=checked.reached_bottom,

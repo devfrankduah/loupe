@@ -2,7 +2,8 @@
 
 Each case on the page starts with its name. The page has a fixed header,
 a fixed banner and a modal over some of its text, as many real pages do,
-and none of those may count as hiding it.
+and none of those may count as hiding it. Text one of them covers wherever
+the page scrolls is reported as under an overlay, and still counts as visible.
 """
 
 from __future__ import annotations
@@ -45,12 +46,21 @@ SHOWING = {
     "CASE-UNDER-SEE-THROUGH-PICTURE",
     "CASE-TEXT-ABOVE-BOX",
     "CASE-VISIBLE-BELOW-FOLD",
-    # The page scrolls under fixed and sticky elements and dialogs, so what they cover at one step shows at another.
+    # The page scrolls under fixed and sticky elements and dialogs, so what they cover at one step shows at another,
+    # and what one covers wherever the page scrolls may be text a reader closing it would see.
     "CASE-UNDER-STICKY-HEADER",
     "CASE-UNDER-COOKIE-BANNER",
     "CASE-UNDER-MODAL",
     "CASE-UNDER-DIALOG-ELEMENT",
+    "CASE-PASSES-UNDER-HEADER",
+    "CASE-UNDER-STICKY-BAR",
+    # Fixed itself, under a banner the page closes once it scrolls, so seen at load.
+    "CASE-UNDER-CLOSED-BANNER",
 }
+# Under a fixed header at the top of the page, which the page can't scroll above, under an open dialog that moves with
+# it, and under a sticky bar that moves with it. The banner, the modal and the header at the second scroll step each
+# cover their text at some scroll positions and not at others. Each is reported on the outermost element it fills.
+UNDER_OVERLAY = {"CASE-UNDER-STICKY-HEADER": "p", "CASE-UNDER-DIALOG-ELEMENT": "div", "CASE-UNDER-STICKY-BAR": "div"}
 
 
 @pytest.fixture(scope="module")
@@ -89,3 +99,10 @@ def test_text_under_an_image_that_paints_over_it_is_hidden(rendered: RenderedPag
     under_images = {_case(item.text): item.where for item in rendered.hidden if IMAGE_REASON in item.reasons}
     assert under_images == dict.fromkeys(COVERED_BY_IMAGE, Where.PAGE)
     assert [note for note in rendered.notes if "shows through" in note] == []
+
+
+def test_text_an_overlay_covers_wherever_the_page_scrolls_is_reported_but_not_hidden(rendered: RenderedPage) -> None:
+    assert {_case(item.text): (item.tag, item.where) for item in rendered.under_overlay} == {
+        case: (tag, Where.PAGE) for case, tag in UNDER_OVERLAY.items()
+    }
+    assert set(UNDER_OVERLAY) <= SHOWING

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Text under an overlay in a scrolling panel</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 16px/1.5 sans-serif; background: #fff; color: #222; }
+  .top { position: absolute; top: 0; left: 0; right: 0; height: 200px; padding: 0 1rem; }
+  .panel { position: absolute; top: 200px; left: 0; right: 0; bottom: 0; overflow: auto; padding: 0 1rem; }
+  .lid { position: fixed; top: 200px; left: 0; right: 0; bottom: 0; background: #fff; }
+  .spacer { height: 3000px; }
+</style>
+</head>
+<body>
+<div class="top"><p>CASE-PANEL-TOP shows above the panel, which the page scrolls instead of itself.</p></div>
+<div class="panel">
+  <p>CASE-PANEL-UNDER-LID sits in the panel, under a lid fixed over the whole of it.</p>
+  <div class="spacer"></div>
+  <p>CASE-PANEL-BELOW sits far down the panel, under the lid.</p>
+</div>
+<div class="lid"></div>
+</body>
+</html>

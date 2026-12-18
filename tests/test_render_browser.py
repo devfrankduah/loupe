@@ -316,6 +316,25 @@ def test_the_centring_time_budget_is_noted(chromium: Browser, fixture_site: str)
     assert any("stopped at the 0 s budget with 2 left" in note for note in page.notes)
 
 
+def test_the_overlay_check_limit_is_noted(chromium: Browser, fixture_site: str) -> None:
+    # The page's own document has four texts under its overlay and its frame one: the first of each is tried.
+    page = render_page(chromium, f"{fixture_site}/overlay.html", replace(FAST, max_overlay_checks=1))
+    assert [MARKER.findall(item.text)[0] for item in page.under_overlay] == [
+        "CASE-OVERLAY-APPEARED",
+        "CASE-OVERLAY-FRAME",
+    ]
+    assert (
+        "3 text elements seen only under an overlay were past the limit of 1 or 3 s for trying other scroll "
+        "positions, so whether an overlay always covers them wasn't judged"
+    ) in page.notes
+
+
+def test_the_overlay_check_time_budget_is_noted(chromium: Browser, fixture_site: str) -> None:
+    page = render_page(chromium, f"{fixture_site}/overlay.html", replace(FAST, overlay_budget_ms=0))
+    assert page.under_overlay == ()
+    assert any(note.startswith("5 text elements seen only under an overlay were past") for note in page.notes)
+
+
 def test_the_test_page_matches_its_ground_truth_when_rendered(chromium: Browser, fixture_site: str) -> None:
     page = render_page(chromium, f"{fixture_site}/test-page/index.html", FAST)
     # The same findings loupe --render reports: markup checks on the rendered HTML,

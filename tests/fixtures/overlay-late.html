@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>An overlay that opens once the page scrolls</title>
+<style>
+  body { margin: 0; font: 16px/1.5 sans-serif; background: #fff; color: #222; }
+  header { position: fixed; top: 0; left: 0; right: 0; height: 120px; background: #fff; }
+  .ink { margin: 0; padding: 8px; color: #fdfdfd; background: linear-gradient(#ffffff, #fbfbfb); }
+  main { padding-top: 360px; min-height: 600px; }
+  .waiting, .gone { opacity: 0; }
+  .banner { position: fixed; left: 0; right: 0; bottom: 0; height: 300px; background: #fff; }
+  .popup { position: fixed; inset: 0; background: #fff; }
+</style>
+</head>
+<body>
+<p class="ink">CASE-LATE-INK is near-white on near-white, under the header at the top of the page.</p>
+<header></header>
+<main>
+  <p>CASE-LATE-SEEN-AT-LOAD is seen before the popup opens over it.</p>
+  <p class="waiting" id="seen-later">CASE-LATE-SEEN-LATER shows once the page scrolls, before the popup opens over it.</p>
+  <p class="waiting" id="revealed">CASE-LATE-REVEALED shows only once the popup is open over it.</p>
+  <p class="gone">CASE-LATE-GONE never shows.</p>
+  <p>CASE-LATE-UNDER-BANNER is under a banner that closes once the page scrolls, before the popup opens over it.</p>
+</main>
+<div class="banner"></div>
+<script>
+  // Like a newsletter popup: it opens when the reader, having reached the end, scrolls back up.
+  let reachedEnd = false;
+  addEventListener("scroll", () => {
+    document.getElementById("seen-later").classList.remove("waiting");
+    document.querySelector(".banner")?.remove();
+    if (scrollY + innerHeight >= document.documentElement.scrollHeight - 2) {
+      reachedEnd = true;
+    } else if (reachedEnd && document.querySelector(".popup") === null) {
+      const popup = document.createElement("div");
+      popup.className = "popup";
+      document.body.append(popup);
+      document.getElementById("revealed").classList.remove("waiting");
+    }
+  });
+</script>
+</body>
+</html>

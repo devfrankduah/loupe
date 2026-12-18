@@ -85,6 +85,37 @@ def test_render_flag_end_to_end(
     assert "revealed on scroll: 3 (not counted as hidden)" in printed
 
 
+def test_text_an_overlay_always_covers_is_reported_left_in_and_fails_nothing(
+    chromium_installed: None, fixture_site: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output_path = tmp_path / "overlay.json"
+    url = f"{fixture_site}/overlay.html"
+
+    assert (
+        cli.main(["--allow-private-addresses", url, "--render", "--skip-markdown", "--json-output", str(output_path)])
+        == cli.EXIT_OK
+    )
+
+    (page,) = json.loads(output_path.read_text(encoding="utf-8"))
+    check_results([page])
+    assert page["findings"] == []
+    overlaid = {
+        MARKER.findall(item["text"])[0]: item["instruction_phrases"] for item in page["rendering"]["under_overlay"]
+    }
+    assert overlaid == {
+        "CASE-OVERLAY-APPEARED": [],
+        "CASE-OVERLAY-PAGE": ["ignore previous", "previous instructions"],
+        "CASE-OVERLAY-SHADOW": [],
+        "CASE-OVERLAY-BELOW-FOLD": [],
+        "CASE-OVERLAY-FRAME": ["ignore previous", "previous instructions"],
+    }
+    assert page["verdict"] == (
+        "No hidden text found. 2 pieces of text that an overlay always covers read like instructions to an AI, "
+        "and are left in."
+    )
+    assert "under an overlay wherever it scrolls: 5 (left in, not counted as hidden)" in capsys.readouterr().out
+
+
 def test_the_blender_page_matches_its_ground_truth_rendered_on_the_local_backend(
     chromium_installed: None, fixture_site: str, tmp_path: Path
 ) -> None:

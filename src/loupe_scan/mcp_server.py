@@ -477,6 +477,12 @@ def page_text_and_outcome(
     if decision is not None:
         lines.append(f"mode: {decision.why}")
     lines.append(_found_line(report))
+    overlaid = len(report.overlaid_instructions)
+    if overlaid:
+        lines.append(
+            f"overlay: {overlaid:,} piece{'' if overlaid == 1 else 's'} of text that an overlay always covers, worded "
+            "like instructions to an AI, left in the markdown, as a reader may close the overlay"
+        )
     reached = sum(item.in_markdown is True for item in report.findings)
     body: str | None = markdown
     if settings.mode is Mode.BLOCK and report.instruction_like:

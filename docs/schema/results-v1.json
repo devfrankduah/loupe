@@ -189,6 +189,16 @@
         "text_characters": { "$ref": "#/$defs/count" }
       }
     },
+    "overlaidText": {
+      "type": "object",
+      "required": ["tag", "text", "text_characters", "instruction_phrases"],
+      "properties": {
+        "tag": { "type": "string" },
+        "text": { "type": "string" },
+        "text_characters": { "$ref": "#/$defs/count" },
+        "instruction_phrases": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "rendering": {
       "type": "object",
       "required": [
@@ -232,6 +242,11 @@
           "type": "array",
           "items": { "$ref": "#/$defs/renderedText" },
           "description": "Text that was hidden at load and showed on scrolling. It isn't counted as hidden."
+        },
+        "under_overlay": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/overlaidText" },
+          "description": "Text a fixed or sticky element, a dialog or a popover covered wherever the page scrolled it. It counts as visible, isn't counted as hidden and is left in the markdown. Absent from files written before it was added."
         },
         "static_comparison_counts": {
           "type": "object",
