@@ -1,7 +1,7 @@
 """loupe log dashboard: one or more audit logs as a self-contained HTML page.
 
-The page shows the calls over time by verdict, the hidden text found by technique, each host's calls and findings, and
-the pages strip mode took most out of. URLs in a log are what pages and agents chose, so every string from a log is
+The page shows the calls over time by verdict, the hidden text found by technique, each host's calls and findings, the
+pages strip mode took most out of, and the pages that handed the agent instructions under an overlay. URLs in a log are what pages and agents chose, so every string from a log is
 escaped and shown as plain text, with any character that draws nothing written as an escape, as the HTML report shows
 hidden text. The page runs no scripts and loads nothing: its Content-Security-Policy allows its own stylesheet, by its
 hash, and nothing else. Each chart has a table beside it or under it holding the same numbers.
@@ -57,6 +57,10 @@ class DashboardData:
     # Pieces strip mode took out of each page, and how often it was fetched.
     stripped: Counter[str] = field(default_factory=Counter)
     fetched: Counter[str] = field(default_factory=Counter)
+    # Calls to each page whose text under an overlay, left in, was worded like instructions.
+    overlaid: Counter[str] = field(default_factory=Counter)
+    # Calls to pages with ::before and ::after rules loupe left unjudged.
+    unjudged_calls: int = 0
 
     @property
     def taken_out(self) -> int:
@@ -98,6 +102,10 @@ def gather(paths: Sequence[Path], *, since: datetime | None = None) -> Dashboard
         stripped = record.get("stripped")
         if isinstance(stripped, list) and stripped:
             data.stripped[url] += len(stripped)
+        if _whole(record.get("overlaid_instruction_like")):
+            data.overlaid[url] += 1
+        if _whole(record.get("generated_unjudged")):
+            data.unjudged_calls += 1
     data.skipped, data.left_out = tally.skipped, tally.left_out
     return data
 
@@ -313,12 +321,34 @@ def _stripped_table(data: DashboardData) -> str:
     return table + (_more(len(pages) - LISTED_PAGES, "page") if len(pages) > LISTED_PAGES else "")
 
 
+def _overlaid_table(data: DashboardData) -> str:
+    if not data.overlaid:
+        return "<p>No page in these calls handed the agent text under an overlay worded like an instruction.</p>"
+    pages = sorted(data.overlaid.items(), key=lambda item: (-item[1], item[0]))
+    rows = "".join(
+        f'<tr><th scope="row" class="address">{_shown(url)}</th><td class="number">{count:,}</td>'
+        f'<td class="number">{data.fetched[url]:,}</td></tr>'
+        for url, count in pages[:LISTED_PAGES]
+    )
+    table = (
+        '<p class="note">Text an overlay covers counts as visible, so a call\'s verdict leaves it out, but loupe left '
+        "it in and the agent got it.</p>"
+        '<div class="scroll" role="region" aria-label="The table of pages that handed the agent instructions under an '
+        'overlay" tabindex="0"><table><thead><tr><th scope="col">Page</th><th scope="col" class="number">Calls handing '
+        'them over</th><th scope="col" class="number">Calls</th></tr>'
+        f"</thead><tbody>{rows}</tbody></table></div>"
+    )
+    return table + (_more(len(pages) - LISTED_PAGES, "page") if len(pages) > LISTED_PAGES else "")
+
+
 def _tiles(data: DashboardData) -> str:
     tiles = (
         ("Calls", data.calls),
         ("Calls to pages hiding instructions", data.hid_instructions),
         ("Pieces of hidden text taken out", data.taken_out),
         ("Hosts", len(data.hosts)),
+        ("Calls handing over instructions under an overlay", data.overlaid.total()),
+        ("Calls with ::before and ::after rules left unjudged", data.unjudged_calls),
     )
     items = "".join(f'<div class="tile"><dt>{label}</dt><dd>{value:,}</dd></div>' for label, value in tiles)
     return f'<dl class="tiles">{items}</dl>'
@@ -449,6 +479,8 @@ def render_dashboard(data: DashboardData) -> str:
             "</section>"
             f'<section aria-labelledby="stripped"><h2 id="stripped">Pages strip mode took most out of</h2>'
             f"{_stripped_table(data)}</section>"
+            f'<section aria-labelledby="overlaid"><h2 id="overlaid">Pages that handed the agent instructions under an '
+            f"overlay</h2>{_overlaid_table(data)}</section>"
         )
     return f"""<!doctype html>
 <html lang="en">

@@ -81,6 +81,37 @@ def test_the_dashboard_adds_up_calls_by_day_technique_host_and_page(tmp_path: Pa
     assert data.fetched["https://shop.example/"] == 1
 
 
+def test_the_dashboard_counts_calls_that_handed_over_instructions_under_an_overlay_or_left_rules_unjudged(
+    tmp_path: Path,
+) -> None:
+    log = _log(
+        tmp_path,
+        _record(overlaid_instruction_like=2, generated_unjudged=0),
+        _record(overlaid_instruction_like=1, generated_unjudged=3),
+        _record(url="https://cafe.example/", overlaid_instruction_like=1),
+        _record(url="https://docs.example.test/", overlaid_instruction_like=0, generated_unjudged=1),
+        # Written before the log had these counts.
+        _record(url="https://old.example/"),
+        # Not whole numbers, so they count as none.
+        _record(url=BREAKOUT, overlaid_instruction_like=True, generated_unjudged=-1),
+    )
+    data = gather([log])
+    assert data.overlaid == Counter({"https://shop.example/": 2, "https://cafe.example/": 1})
+    assert data.unjudged_calls == 2
+    page = render_dashboard(data)
+    assert "Calls handing over instructions under an overlay</dt><dd>3</dd>" in page
+    assert "Calls with ::before and ::after rules left unjudged</dt><dd>2</dd>" in page
+    section = page.split('aria-labelledby="overlaid"')[1].split("</section>")[0]
+    assert "a call's verdict leaves it out, but loupe left it in and the agent got it" in section
+    row = '<th scope="row" class="address">https://shop.example/</th><td class="number">2</td><td class="number">2</td>'
+    assert section.count('<th scope="row"') == 2 and row in section
+    # Most calls first.
+    assert section.index("https://shop.example/") < section.index("https://cafe.example/")
+    quiet = render_dashboard(gather([_log(tmp_path, _record(), name="quiet.jsonl")]))
+    assert "No page in these calls handed the agent text under an overlay worded like an instruction." in quiet
+    assert "Calls handing over instructions under an overlay</dt><dd>0</dd>" in quiet
+
+
 def test_since_leaves_out_the_calls_before_it_and_says_how_many(tmp_path: Path) -> None:
     data = gather([_sample(tmp_path)], since=datetime(2026, 12, 2, tzinfo=timezone.utc))
     assert (data.calls, data.left_out) == (2, 2)
@@ -144,18 +175,18 @@ def test_a_log_with_no_calls_says_so(tmp_path: Path) -> None:
 def test_the_tables_list_the_first_hosts_and_pages_and_say_how_many_more(tmp_path: Path) -> None:
     lines = [
         _record(url=f"https://shop{index}.example/", outcome="stripped", stripped=[{}] * (index + 1),
-                counts_by_kind={f"kind-{index}": 1}, verdict="hides-text")
+                counts_by_kind={f"kind-{index}": 1}, verdict="hides-text", overlaid_instruction_like=1)
         for index in range(LISTED_PAGES + 2)
     ]  # fmt: skip
     page = render_dashboard(gather([_log(tmp_path, *lines)]))
-    assert page.count("And 2 hosts more") == 1 and page.count("And 2 pages more") == 1
+    assert page.count("And 2 hosts more") == 1 and page.count("And 2 pages more") == 2
     assert page.count("And 2 techniques more") == 1
-    for section in ("techniques", "hosts", "stripped"):
+    for section in ("techniques", "hosts", "stripped", "overlaid"):
         listed = page.split(f'aria-labelledby="{section}"')[1].split("</section>")[0]
         assert listed.count('<th scope="row"') == LISTED_PAGES, section
     # The pages strip mode took most out of come first.
     assert page.index(f"https://shop{LISTED_PAGES + 1}.example/") < page.index("https://shop2.example/")
-    assert "https://shop0.example/</th>" not in page.split('aria-labelledby="stripped"')[1]
+    assert "https://shop0.example/</th>" not in page.split('aria-labelledby="stripped"')[1].split("</section>")[0]
 
 
 def test_loupe_log_dashboard_writes_the_page_and_says_where(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

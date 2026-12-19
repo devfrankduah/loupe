@@ -36,7 +36,8 @@ def chromium() -> Iterator[Browser]:
 
 
 def _busy_page(tmp_path: Path) -> str:
-    """A month of calls of every verdict, many hosts and pages, and a URL written to break out of its cell."""
+    """A month of calls of every verdict, many hosts and pages, instructions under an overlay, and a URL written to
+    break out of its cell."""
     verdicts = ["hides-instructions", "hides-text", "no-hidden-text", "not-scanned", "no-text"]
     lines = [
         _record(
@@ -46,6 +47,8 @@ def _busy_page(tmp_path: Path) -> str:
             counts_by_kind={["inline-style", "stylesheet", "comment"][index % 3]: 1 + index % 4},
             outcome="stripped",
             stripped=[{}] * (index % 6),
+            overlaid_instruction_like=index % 2,
+            generated_unjudged=index % 3,
         )
         for index in range(240)
     ]
