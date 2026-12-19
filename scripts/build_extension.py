@@ -210,6 +210,7 @@ def rules() -> dict[str, object]:
             "contentSecurityPolicy": html_report.CONTENT_SECURITY_POLICY,
             "heldApartPaths": re.findall(r'<path d="([^"]+)"/>', html_report._HELD_APART),
             "informationUri": INFORMATION_URI,
+            "overlayNote": html_report.OVERLAY_NOTE,
             # html_report.visible writes these as escapes: report.printable's characters first, then format characters.
             "unprintable": _character_class(lambda character: report._UNPRINTABLE.fullmatch(character) is not None),
             "format": _character_class(lambda character: unicodedata.category(character) == "Cf"),

@@ -1,4 +1,5 @@
-"""One scan as a self-contained HTML page, for --html-output: each page's verdict and every finding on it.
+"""One scan as a self-contained HTML page, for --html-output: each page's verdict, every finding on it and the text
+an overlay covers.
 
 Text from a page, the hidden text above all, may be written to steer an AI, and an AI may read this page. So every
 string that came from a page is escaped and shown as plain text, never as markup, with any character that draws
@@ -16,6 +17,7 @@ from collections.abc import Callable, Sequence
 from typing import Final
 
 from loupe_scan._version import __version__
+from loupe_scan.render import RenderedText, Where
 from loupe_scan.report import CheckedFinding, PageReport, page_result, printable, quote, scripts_caveat, verdict
 from loupe_scan.sarif import INFORMATION_URI, KIND_DESCRIPTIONS
 from loupe_scan.scan import Finding, Kind, ScanMode
@@ -107,17 +109,17 @@ def _reach(item: CheckedFinding, page: PageReport) -> str:
     return "Maybe: it's too short to compare with the markdown"
 
 
-def _instruction(finding: Finding) -> str:
-    if not finding.is_instruction_like:
+def _instruction(phrases: Sequence[str]) -> str:
+    if not phrases:
         return "No"
     # loupe's own list of phrases, so nothing here came from the page.
-    matched = ", ".join(f"<q>{html.escape(phrase)}</q>" for phrase in finding.instruction_phrases)
+    matched = ", ".join(f"<q>{html.escape(phrase)}</q>" for phrase in phrases)
     return f"<strong>Yes</strong>: it matched {matched}"
 
 
-def _quoted(finding: Finding, quote_limit: int, shown: _Shown) -> str:
-    characters = len(finding.text)
-    quoted = quote(finding.text, quote_limit)
+def _quoted(text: str, quote_limit: int, shown: _Shown) -> str:
+    characters = len(text)
+    quoted = quote(text, quote_limit)
     if len(quoted) < characters:
         size = (
             f'the first {len(quoted):,} of {characters:,} characters, cut by <code class="option">--quote-chars</code>'
@@ -143,14 +145,52 @@ def _finding(number: int, item: CheckedFinding, page: PageReport, quote_limit: i
         ("Element", _element(finding, shown)),
         ("Location", _location(finding)),
         ("Reaches the agent", _reach(item, page)),
-        ("Worded like an instruction to an AI", _instruction(finding)),
+        ("Worded like an instruction to an AI", _instruction(finding.instruction_phrases)),
     ]
     return (
         '<article class="finding">'
         f"<h3>Finding {number}: {html.escape(short)}</h3>"
         f"{_facts(rows, 'finding-facts')}"
-        f"{_quoted(finding, quote_limit, shown)}"
+        f"{_quoted(finding.text, quote_limit, shown)}"
         "</article>"
+    )
+
+
+def _overlaid(number: int, item: RenderedText, phrases: tuple[str, ...], quote_limit: int, shown: _Shown) -> str:
+    element = f"<code>{shown(f'<{item.tag}>')}</code>"
+    if item.where is not Where.PAGE:
+        element += f", in {html.escape(item.where.value)}"
+    rows = [("Element", element), ("Worded like an instruction to an AI", _instruction(phrases))]
+    return (
+        '<article class="overlaid">'
+        f"<h4>Text {number} under an overlay</h4>"
+        f"{_facts(rows, 'finding-facts')}"
+        f"{_quoted(item.text, quote_limit, shown)}"
+        "</article>"
+    )
+
+
+# Said once for all of a page's text under an overlay. The browser extension's saved report says it too.
+OVERLAY_NOTE: Final[str] = (
+    "A fixed or sticky element, a dialog or a popover, such as a cookie wall, covers this text wherever the page "
+    "scrolls. A reader may close it, so the text isn't counted as hidden and is left in, but an agent reading the page "
+    "gets it."
+)
+
+
+def _overlay_section(index: int, page: PageReport, quote_limit: int, shown: _Shown) -> str:
+    overlaid = page.overlaid
+    if not overlaid:
+        return ""
+    items = "".join(
+        _overlaid(number, item, phrases, quote_limit, shown) for number, (item, phrases) in enumerate(overlaid, start=1)
+    )
+    return (
+        f'<section class="under-overlay" aria-labelledby="page-{index}-overlay">'
+        f'<h3 id="page-{index}-overlay">Text under an overlay</h3>'
+        f"<p>{html.escape(OVERLAY_NOTE)}</p>"
+        f"{items}"
+        "</section>"
     )
 
 
@@ -166,6 +206,7 @@ def _page_section(index: int, page: PageReport, quote_limit: int, shown: _Shown)
         f'<p class="verdict">{shown(said)}</p>'
         f"{_page_facts(page, shown)}"
         f"{findings}"
+        f"{_overlay_section(index, page, quote_limit, shown)}"
         "</section>"
     )
 
@@ -224,9 +265,12 @@ dl div { display: grid; grid-template-columns: minmax(8rem, 13rem) 1fr; gap: 0 1
 dt { color: var(--muted); }
 dd { margin: 0; }
 .page-facts { margin-bottom: 1.5rem; }
-.finding { background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px; padding: 1rem 1.25rem 1.25rem;
-  margin: 1.25rem 0 0; }
-.finding h3 { font-size: 1.125rem; line-height: 1.35; margin: 0 0 0.5rem; }
+.finding, .overlaid { background: var(--sheet); border: 1px solid var(--rule); border-radius: 6px;
+  padding: 1rem 1.25rem 1.25rem; margin: 1.25rem 0 0; }
+.finding h3, .overlaid h4 { font-size: 1.125rem; line-height: 1.35; margin: 0 0 0.5rem; }
+.under-overlay { margin-top: 2rem; }
+.under-overlay > h3 { font-size: 1.125rem; margin: 0 0 0.5rem; }
+.under-overlay > p { color: var(--ink-2); margin: 0; }
 .untrusted { margin: 1rem 0 0; border: 2px dashed var(--muted); border-radius: 4px; background: var(--held); }
 .untrusted figcaption { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem;
   border-bottom: 1px dashed var(--rule); color: var(--ink-2); font-size: 0.9375rem; }

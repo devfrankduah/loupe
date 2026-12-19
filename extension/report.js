@@ -136,7 +136,24 @@
         if (index > 0) matched.push(", ");
         matched.push(make("q", {}, phrase));
       });
-      return make("span", {}, make("strong", {}, "Yes"), ": it matched ", ...matched);
+      // A fragment, so the cell holds what loupe_scan.html_report writes in it and nothing more.
+      const cell = page.createDocumentFragment();
+      cell.append(make("strong", {}, "Yes"), ": it matched ", ...matched);
+      return cell;
+    }
+
+    function untrusted(text, characters) {
+      const kept = [...text].length;
+      const size =
+        kept < characters
+          ? `the first ${number(kept)} of ${number(characters)} characters, as many as the extension keeps`
+          : count(characters, "character", "characters");
+      return make(
+        "figure",
+        { class: "untrusted" },
+        make("figcaption", {}, heldApart(), make("span", {}, `Untrusted text from the page, shown as plain text: ${size}`)),
+        make("pre", { translate: "no" }, visible(text)),
+      );
     }
 
     function finding(piece) {
@@ -153,22 +170,29 @@
         ["Reaches the agent", "Maybe: the markdown wasn't checked"],
         ["Worded like an instruction to an AI", instruction(piece)],
       );
-      const kept = [...piece.text].length;
-      const size =
-        kept < piece.characters
-          ? `the first ${number(kept)} of ${number(piece.characters)} characters, as many as the extension keeps`
-          : count(piece.characters, "character", "characters");
       return make(
         "article",
         { class: "finding" },
         make("h3", {}, `Finding ${piece.number}: ${rules.kindDescriptions[piece.kind] ?? piece.kind}`),
         facts("finding-facts", rows),
-        make(
-          "figure",
-          { class: "untrusted" },
-          make("figcaption", {}, heldApart(), make("span", {}, `Untrusted text from the page, shown as plain text: ${size}`)),
-          make("pre", { translate: "no" }, visible(piece.text)),
-        ),
+        untrusted(piece.text, piece.characters),
+      );
+    }
+
+    // As loupe_scan.html_report lists a page's text under an overlay.
+    function overlaidText(piece, index) {
+      const element = page.createDocumentFragment();
+      element.append(code(`<${piece.tag}>`));
+      if (piece.shadow) element.append(", in a shadow root");
+      return make(
+        "article",
+        { class: "overlaid" },
+        make("h4", {}, `Text ${index + 1} under an overlay`),
+        facts("finding-facts", [
+          ["Element", element],
+          ["Worded like an instruction to an AI", instruction(piece)],
+        ]),
+        untrusted(piece.text, piece.characters),
       );
     }
 
@@ -194,6 +218,17 @@
     );
     if (result.left_out > 0) {
       section.append(make("p", {}, `${count(result.left_out, "more piece isn't", "more pieces aren't")} listed: the extension keeps the first ${number(result.pieces.length)}.`));
+    }
+    if (result.under_overlay.length > 0) {
+      section.append(
+        make(
+          "section",
+          { class: "under-overlay", "aria-labelledby": "page-1-overlay" },
+          make("h3", { id: "page-1-overlay" }, "Text under an overlay"),
+          make("p", {}, shared.overlayNote),
+          ...result.under_overlay.map(overlaidText),
+        ),
+      );
     }
 
     page.documentElement.setAttribute("lang", "en");

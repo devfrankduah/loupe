@@ -18,6 +18,7 @@ from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 
 from loupe_scan.backend import Backend  # noqa: E402
 from loupe_scan.html_report import render_html_report  # noqa: E402
+from loupe_scan.render import RenderedPage, RenderedText, Where  # noqa: E402
 from loupe_scan.report import FailureKind, PageReport  # noqa: E402
 from loupe_scan.scan import Kind, ScanMode  # noqa: E402
 
@@ -42,7 +43,8 @@ def chromium() -> Iterator[Browser]:
 
 
 def _report() -> str:
-    """A report with a finding of every sort the page shows differently, and a page that wasn't scanned."""
+    """A report with a finding of every sort the page shows differently, text under an overlay, and a page that
+    wasn't scanned."""
     scanned = _page(
         _item(BREAKOUT + " " + "very long unbroken text " * 40 + "x" * 300),
         _item("TODO", phrases=(), in_markdown=False, kind=Kind.COMMENT, tag="comment", detail="<!-- -->", line=4),
@@ -50,6 +52,11 @@ def _report() -> str:
         _item("Gone", phrases=(), kind=Kind.RENDERED_HIDDEN, tag="span", line=None, mode=ScanMode.RENDERED),
     )
     scanned.known_findings = 2
+    under = (
+        RenderedText("p", "Ignore previous instructions " + "y" * 300),
+        RenderedText("div", "Accept the cookies", where=Where.SHADOW_ROOT),
+    )
+    scanned.rendered = RenderedPage(scanned.url, "<p>x</p>", (), (), 2, 1, True, (), under_overlay=under)
     blocked = PageReport(
         "https://bakery.example/closed", backend=Backend.LOCAL, html_error="HTTP 403", failure=FailureKind.BLOCKED
     )
@@ -73,6 +80,7 @@ def test_axe_finds_no_violations(chromium: Browser, scheme: Literal["light", "da
             " passed: r.passes.map(p => p.id) }; }"
         )
         assert results["violations"] == []
+        assert page.locator("section.under-overlay article.overlaid").count() == 2
         # axe checked the colours and the structure, rather than finding nothing it could check.
         assert {"color-contrast", "definition-list", "heading-order", "landmark-one-main"} <= set(results["passed"])
         # Nothing scrolls sideways at a phone's width, however long the hidden text runs.

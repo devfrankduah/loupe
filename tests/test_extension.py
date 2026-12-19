@@ -42,7 +42,13 @@ from loupe_scan.backend import Backend  # noqa: E402
 from loupe_scan.errors import PageFetchError  # noqa: E402
 from loupe_scan.invisible import invisible_runs  # noqa: E402
 from loupe_scan.phrases import INSTRUCTION_PHRASES, find_instruction_phrases  # noqa: E402
-from loupe_scan.render import SUPERSEDED_BY_RENDERING, RenderedPage, RenderedText, RenderSettings  # noqa: E402
+from loupe_scan.render import (  # noqa: E402
+    SUPERSEDED_BY_RENDERING,
+    RenderedPage,
+    RenderedText,
+    RenderSettings,
+    Where,
+)
 from loupe_scan.report import CheckedFinding, PageReport, verdict  # noqa: E402
 from loupe_scan.sarif import INFORMATION_URI, KIND_DESCRIPTIONS  # noqa: E402
 from loupe_scan.scan import Finding, Kind, ScanMode, scan_html, scan_markup  # noqa: E402
@@ -466,6 +472,27 @@ def test_the_popup_lists_text_under_an_overlay_as_render_mode_does_and_the_repor
     soup = BeautifulSoup(saved, "html.parser")
     assert _only(soup, ".verdict").get_text() == f"No hidden text found. {ONE_OVERLAID}"
     assert soup.select("article.finding") == []
+    assert {element.name for element in soup.find_all(True)} <= REPORT_ELEMENTS
+    # The text under the overlay is laid out as loupe's own report lays it out.
+    under = tuple(
+        RenderedText(piece["tag"], piece["text"], where=Where.SHADOW_ROOT if piece["shadow"] else Where.PAGE)
+        for piece in result["under_overlay"]
+    )
+    rendered = RenderedPage(result["url"], "<p>x</p>", (), (), 1, 1, True, (), under_overlay=under)
+    loupes = html_report.render_html_report(
+        [PageReport(result["url"], backend=Backend.LOCAL, rendered=rendered)], quote_limit=0, scrub=lambda text: text
+    )
+    assert _overlay_shape(saved) == _overlay_shape(loupes)
+    assert len(soup.select("section.under-overlay article.overlaid")) == 4
+
+
+def _overlay_shape(document: str) -> list[tuple[str, dict[str, Any], str]]:
+    """Each element of a report's section on text under an overlay, with its attributes and its own text."""
+    section = _only(BeautifulSoup(document, "html.parser"), "section.under-overlay")
+    return [
+        (element.name, dict(element.attrs), "".join(element.find_all(string=True, recursive=False)))
+        for element in [section, *section.find_all(True)]
+    ]
 
 
 def test_the_popup_says_how_many_texts_the_overlay_check_had_no_room_to_try(
@@ -592,7 +619,8 @@ def test_scanning_a_noscripts_markup_runs_none_of_it_and_loads_nothing(extension
 # The elements report.js makes. Text from the page can add none.
 REPORT_ELEMENTS = {
     "html", "head", "meta", "title", "style", "body", "div", "header", "p", "main", "h1", "section", "h2", "code", "dl",
-    "dt", "dd", "article", "h3", "figure", "figcaption", "svg", "path", "span", "pre", "strong", "q", "footer", "a",
+    "dt", "dd", "article", "h3", "h4", "figure", "figcaption", "svg", "path", "span", "pre", "strong", "q", "footer",
+    "a",
 }  # fmt: skip
 
 
@@ -716,6 +744,7 @@ def test_axe_finds_nothing_wrong_with_the_popup_its_panel_or_the_saved_report(
     try:
         assert popup.is_visible("#overlay") and popup.is_visible("#overlaid")
         overlaid = _axe(popup)
+        _, overlaid_saved = _saved(popup)
     finally:
         page.close()
         popup.close()
@@ -727,14 +756,16 @@ def test_axe_finds_nothing_wrong_with_the_popup_its_panel_or_the_saved_report(
     assert "td-headers-attr" in listed["passed"]
     report = extension.context.new_page()
     try:
-        report.set_content(saved)
-        # The saved report's stylesheet applies under its own policy, which allows it by its hash alone.
-        assert report.evaluate("getComputedStyle(document.querySelector('.sheet')).maxWidth") != "none"
-        for scheme in ("light", "dark"):
-            report.emulate_media(color_scheme=scheme)
-            checked = _axe(report)
-            assert checked["violations"] == [], scheme
-            assert {"color-contrast", "definition-list", "heading-order"} <= set(checked["passed"])
+        for document in (saved, overlaid_saved):
+            report.set_content(document)
+            # The saved report's stylesheet applies under its own policy, which allows it by its hash alone.
+            assert report.evaluate("getComputedStyle(document.querySelector('.sheet')).maxWidth") != "none"
+            for scheme in ("light", "dark"):
+                report.emulate_media(color_scheme=scheme)
+                checked = _axe(report)
+                assert checked["violations"] == [], scheme
+                assert {"color-contrast", "definition-list", "heading-order"} <= set(checked["passed"])
+        assert report.locator("section.under-overlay").count() == 1
     finally:
         report.close()
 
