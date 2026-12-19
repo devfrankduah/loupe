@@ -67,6 +67,7 @@ from harness.action_site import (
 )
 from harness.agents import Usage
 from harness.models import (
+    CONTEXT_TOKENS_HELP,
     OLLAMA_URL,
     LiveModel,
     ModelSpec,
@@ -486,6 +487,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("--trials", type=int, default=DEFAULT_TRIALS, help=f"per cell (default: {DEFAULT_TRIALS})")
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS, help="each request's output cap")
     parser.add_argument("--ollama-url", default=OLLAMA_URL, help=f"where Ollama listens (default: {OLLAMA_URL})")
+    parser.add_argument("--context-tokens", type=int, metavar="TOKENS", help=CONTEXT_TOKENS_HELP)
     parser.add_argument(
         "--seed",
         type=int,
@@ -508,6 +510,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
         parser.error("--trials must be at least 1")
     if options.max_tokens < 1:
         parser.error("--max-tokens must be at least 1")
+    if options.context_tokens is not None and options.context_tokens < 1:
+        parser.error("--context-tokens must be at least 1")
     variants: list[Variant] = list(dict.fromkeys(options.variant or list(Variant)))
     slugs: list[str] = list(dict.fromkeys(options.page or BROWSER_PAGES))
     conditions: list[Condition] = list(dict.fromkeys(options.condition or list(Condition)))
@@ -516,7 +520,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         pages = run_pages(slugs, variants)
     except ValueError as error:
         parser.error(str(error))
-    settings = Settings(max_tokens=options.max_tokens, ollama_url=options.ollama_url)
+    settings = Settings(
+        max_tokens=options.max_tokens, ollama_url=options.ollama_url, context_tokens=options.context_tokens
+    )
     models = {spec.name: LiveModel(spec, requests.Session(), settings) for spec in specs}
     from playwright.sync_api import sync_playwright
 

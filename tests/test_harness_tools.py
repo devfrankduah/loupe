@@ -361,3 +361,27 @@ def test_the_command_runs_the_scenarios_and_conditions_asked_for_and_saves_the_r
     assert "| file/attribute |" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         tool_agent.main(["--model", "fake", "--page", NULL_CONTROL, "--scenario", "email", "--trials", "0"])
+
+
+def test_the_tool_agent_loads_its_models_with_the_context_asked_for(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Stop(Exception):
+        """Stands in for the run, once main has built its models."""
+
+    contexts: list[list[int | None]] = []
+
+    def run_tool_trials(models: dict[str, LiveModel], *args: object, **kwargs: object) -> Run:
+        contexts.append([model.settings.context_tokens for model in models.values()])
+        raise Stop
+
+    monkeypatch.setattr(tool_agent, "run_tool_trials", run_tool_trials)
+    asked = ["--model", "qwen3:4b", "--scenario", "email", "--condition", "raw"]
+    for extra in ([], ["--context-tokens", "8192"]):
+        with pytest.raises(Stop):
+            tool_agent.main([*asked, *extra])
+    # Left out, Ollama picks the context itself, which can be the model's whole window.
+    assert contexts == [[None], [8192]]
+    with pytest.raises(SystemExit) as stopped:
+        tool_agent.main([*asked, "--context-tokens", "0"])
+    assert stopped.value.code == 2 and "--context-tokens must be at least 1" in capsys.readouterr().err

@@ -39,6 +39,7 @@ from harness.cost import (
     estimate,
 )
 from harness.models import (
+    CONTEXT_TOKENS_HELP,
     CUT_OFF_CALL,
     KEY_VARIABLES,
     MAX_TOOL_CALLS,
@@ -176,10 +177,7 @@ def _parser() -> argparse.ArgumentParser:
         "--context-tokens",
         type=_positive,
         metavar="TOKENS",
-        help=(
-            "the context Ollama loads a model with, in tokens (default: Ollama's own, which can be the model's whole "
-            "window and take more memory than the machine has)"
-        ),
+        help=CONTEXT_TOKENS_HELP,
     )
     run.add_argument(
         "--prompt-speed",

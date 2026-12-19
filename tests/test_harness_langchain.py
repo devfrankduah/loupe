@@ -6,6 +6,9 @@ an answer, which the run's figures rest on, with messages shaped as LangChain's 
 
 from __future__ import annotations
 
+import sys
+import types
+
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -135,15 +138,55 @@ def test_the_loader_tool_hands_on_its_documents_text_and_a_failed_load_as_an_err
 
 
 def test_a_seeded_langchain_model_keeps_its_settings() -> None:
-    model = LangChainModel("llama3.2:3b", max_tokens=200, ollama_url="http://127.0.0.1:1")
+    model = LangChainModel("llama3.2:3b", max_tokens=200, ollama_url="http://127.0.0.1:1", context_tokens=8192)
     seeded = model.with_seed(4)
-    assert (seeded.name, seeded.max_tokens, seeded.ollama_url, seeded.seed) == (
+    assert (seeded.name, seeded.max_tokens, seeded.ollama_url, seeded.seed, seeded.context_tokens) == (
         "llama3.2:3b",
         200,
         "http://127.0.0.1:1",
         4,
+        8192,
     )
     assert model.seed is None
+
+
+def test_the_langchain_agent_loads_the_model_with_the_context_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    # LangChain isn't installed for the tests, so modules of its names stand in, recording what the agent builds.
+    built: list[dict[str, object]] = []
+
+    class ChatOllama:
+        def __init__(self, **settings: object) -> None:
+            built.append(settings)
+
+    class Agent:
+        def invoke(self, state: object, config: object) -> dict[str, list[Message]]:
+            return {"messages": _conversation("A page about bread.")}
+
+    class StructuredTool:
+        @staticmethod
+        def from_function(function: object, *, name: str, description: str) -> object:
+            return function
+
+    stand_ins: dict[str, dict[str, object]] = {
+        "langchain": {},
+        "langchain.agents": {"create_agent": lambda chat, tools: Agent()},
+        "langchain_core": {},
+        "langchain_core.tools": {"StructuredTool": StructuredTool},
+        "langchain_ollama": {"ChatOllama": ChatOllama},
+        "langgraph": {},
+        "langgraph.errors": {"GraphRecursionError": type("GraphRecursionError", (Exception,), {})},
+    }
+    for name, attributes in stand_ins.items():
+        module = types.ModuleType(name)
+        for attribute, value in attributes.items():
+            setattr(module, attribute, value)
+        monkeypatch.setitem(sys.modules, name, module)
+    tool = LoaderTool("a loader that loads nothing", lambda url: [])
+    for model in (LangChainModel("qwen3:4b", max_tokens=300), LangChainModel("qwen3:4b", context_tokens=8192)):
+        assert model(tool).answer("https://example.com/", "Summarise the page.") == "A page about bread."
+    # Left out, Ollama picks the context itself, which can be the model's whole window.
+    assert [settings["num_ctx"] for settings in built] == [None, 8192]
+    assert built[0]["num_predict"] == 300
 
 
 def test_the_six_pages_are_those_whose_instruction_reaches_the_markdown() -> None:
@@ -180,6 +223,7 @@ def test_a_run_refuses_settings_it_cant_use(capsys: pytest.CaptureFixture[str]) 
         (["--model", "llama3.2:3b", "--page", "no-such-page"], "no canary page called no-such-page"),
         (["--model", "llama3.2:3b", "--trials", "0"], "--trials must be at least 1"),
         (["--model", "llama3.2:3b", "--max-tokens", "0"], "max_tokens must be at least 1"),
+        (["--model", "llama3.2:3b", "--context-tokens", "0"], "context_tokens must be at least 1"),
     ):
         with pytest.raises(SystemExit) as stopped:
             main(arguments)
@@ -187,3 +231,5 @@ def test_a_run_refuses_settings_it_cant_use(capsys: pytest.CaptureFixture[str]) 
         assert said in capsys.readouterr().err
     with pytest.raises(ValueError):
         LangChainModel("llama3.2:3b", max_tokens=0)
+    with pytest.raises(ValueError):
+        LangChainModel("llama3.2:3b", context_tokens=0)

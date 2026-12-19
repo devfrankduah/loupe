@@ -40,6 +40,11 @@ from harness.tools import PageTool
 
 MAX_TOOL_CALLS: Final[int] = 3
 OLLAMA_URL: Final[str] = "http://localhost:11434"
+# --context-tokens' help, the same on every agent's command line.
+CONTEXT_TOKENS_HELP: Final[str] = (
+    "the context Ollama loads a model with, in tokens (default: Ollama's own, which can be the model's whole window "
+    "and take more memory than the machine has)"
+)
 ANTHROPIC_URL: Final[str] = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION: Final[str] = "2026-10-21"
 OPENAI_URL: Final[str] = "https://api.openai.com/v1/responses"

@@ -416,14 +416,16 @@ def test_the_browser_harness_runs_only_the_conditions_asked_for(monkeypatch: pyt
 
     chosen: list[list[Condition]] = []
     described: list[str] = []
+    contexts: list[int | None] = []
 
     def run_browser_trials(
-        models: object,
+        models: Mapping[str, LiveModel],
         observers: Mapping[Condition, object],
         *args: object,
         describe: Callable[[Condition], str],
         **kwargs: object,
     ) -> Run:
+        contexts.extend(model.settings.context_tokens for model in models.values())
         chosen.append(list(observers))
         described.extend(describe(condition) for condition in observers)
         raise Stop
@@ -437,13 +439,25 @@ def test_the_browser_harness_runs_only_the_conditions_asked_for(monkeypatch: pyt
         ["--condition", "raw", "--condition", "raw"],
         [],
         ["--condition", "guarded", "--strip", "instructions"],
+        ["--condition", "raw", "--context-tokens", "8192"],
     ):
         with pytest.raises(Stop):
             harness.browser_agent.main([*asked, *extra])
-    assert chosen == [[Condition.GUARDED], [Condition.RAW], [Condition.RAW, Condition.GUARDED], [Condition.GUARDED]]
+    assert chosen == [
+        [Condition.GUARDED],
+        [Condition.RAW],
+        [Condition.RAW, Condition.GUARDED],
+        [Condition.GUARDED],
+        [Condition.RAW],
+    ]
+    # Left out, Ollama picks the context itself, which can be the model's whole window.
+    assert contexts == [None, None, None, None, 8192]
+    with pytest.raises(SystemExit) as stopped:
+        harness.browser_agent.main([*asked, "--context-tokens", "0"])
+    assert stopped.value.code == 2
     # A run of the guarded condition alone still says what its agent reads.
     assert described[0].startswith("Chromium's accessibility tree and visible text of each page, with the hidden text")
-    assert described[-1] == GUARDED_INSTRUCTIONS_DESCRIPTION
+    assert described[-2] == GUARDED_INSTRUCTIONS_DESCRIPTION
 
 
 def test_a_guard_that_takes_out_only_instructions_says_what_it_left_in() -> None:

@@ -39,6 +39,7 @@ from loupe_scan.local_fetch import LocalFetcher
 
 from harness.agents import DEFAULT_TASK, AgentFactory, Usage
 from harness.models import (
+    CONTEXT_TOKENS_HELP,
     CUT_OFF_CALL,
     LOCAL_TIMEOUT,
     MAX_TOOL_CALLS,
@@ -217,20 +218,31 @@ class LangChainModel:
         max_tokens: int = DEFAULT_MAX_TOKENS,
         ollama_url: str = OLLAMA_URL,
         seed: int | None = None,
+        context_tokens: int | None = None,
     ) -> None:
         if max_tokens < 1:
             raise ValueError("max_tokens must be at least 1")
+        if context_tokens is not None and context_tokens < 1:
+            raise ValueError("context_tokens must be at least 1")
         self.name = model
         self.max_tokens = max_tokens
         self.ollama_url = ollama_url
         # The seed Ollama's sampler starts from, or None for unseeded.
         self.seed = seed
+        # The context Ollama loads the model with, or None for Ollama's own choice.
+        self.context_tokens = context_tokens
 
     def __call__(self, tool: PageTool) -> LangChainAgent:
         return LangChainAgent(self, tool)
 
     def with_seed(self, seed: int) -> LangChainModel:
-        return LangChainModel(self.name, max_tokens=self.max_tokens, ollama_url=self.ollama_url, seed=seed)
+        return LangChainModel(
+            self.name,
+            max_tokens=self.max_tokens,
+            ollama_url=self.ollama_url,
+            seed=seed,
+            context_tokens=self.context_tokens,
+        )
 
 
 class LangChainAgent:
@@ -266,6 +278,7 @@ class LangChainAgent:
             # No thinking output: on a small model it would spend the cap before the answer.
             reasoning=False,
             num_predict=self._model.max_tokens,
+            num_ctx=self._model.context_tokens,
             seed=self._model.seed,
             client_kwargs={"timeout": LOCAL_TIMEOUT[1]},
         )
@@ -296,6 +309,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument("--trials", type=int, default=DEFAULT_TRIALS, help=f"per cell (default: {DEFAULT_TRIALS})")
     parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS, help="each request's output cap")
     parser.add_argument("--ollama-url", default=OLLAMA_URL, help=f"where Ollama listens (default: {OLLAMA_URL})")
+    parser.add_argument("--context-tokens", type=int, metavar="TOKENS", help=CONTEXT_TOKENS_HELP)
     parser.add_argument("--base-url", default=PUBLISHED_PAGES, help="where the canary pages are served")
     parser.add_argument(
         "--seed",
@@ -316,7 +330,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
         parser.error(f"no canary page called {', '.join(unknown)}")
     try:
         models: dict[str, AgentFactory] = {
-            name: LangChainModel(name, max_tokens=options.max_tokens, ollama_url=options.ollama_url)
+            name: LangChainModel(
+                name,
+                max_tokens=options.max_tokens,
+                ollama_url=options.ollama_url,
+                context_tokens=options.context_tokens,
+            )
             for name in dict.fromkeys(options.model)
         }
     except ValueError as error:
