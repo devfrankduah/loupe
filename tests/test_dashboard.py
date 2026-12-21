@@ -166,6 +166,14 @@ def test_text_from_the_log_is_shown_as_text_and_the_page_allows_no_script(tmp_pa
     assert f'content="{CONTENT_SECURITY_POLICY}"' in page
 
 
+def test_a_count_of_nothing_another_program_wrote_charts_nothing(tmp_path: Path) -> None:
+    # Charting it divided by the largest count, which was 0, so the dashboard stopped with a traceback.
+    log = _log(tmp_path, _record(counts_by_kind={"css-hidden": 0, "comment": -2, "label-attribute": True}))
+    data = gather([log])
+    assert (data.calls, data.techniques, data.hosts["shop.example"].found) == (1, Counter(), 0)
+    assert "<!doctype html>" in render_dashboard(data)
+
+
 def test_a_log_with_no_calls_says_so(tmp_path: Path) -> None:
     page = render_dashboard(gather([_log(tmp_path, "not a record\n")]))
     assert "No tool calls in the audit log" in page and "<svg" not in page

@@ -18,6 +18,7 @@
 - `loupe log dashboard` shows the audit log's new counts: how many calls handed the agent instructions under an overlay and how many left `::before` and `::after` rules unjudged, and a table of the pages that handed over such instructions, most calls first.
 - A text built to be slow to read for instructions keeps to the scan's time limit. Since 0.16.0 decoded a second layer, one text can have 17 readings as long as itself, each searched for every phrase, and the markup scan checked its 30 seconds only between elements, so a page of 8.9 MB, under the 10 MB a fetched page may have, held a scan for 41 seconds. The phrase check now reads the clock before each search in a text of 4,096 characters or more, judging what a rendered scan found gets 30 seconds of its own, where it had no limit, and a page past either is too large to judge. The phrases of text under an overlay are worked out once a page, where every output that read them worked them out again.
 - Every `loupe log` command skips a line whose time can't be put in UTC, such as 1 January of the year 1 at +23:59, as a line loupe didn't write. `loupe log dashboard` stopped on one with a traceback, and `summary` and `export` showed it as a time. loupe writes no such time, but a log can hold another program's lines.
+- `loupe log dashboard` charts nothing for a count of 0 in a line's `counts_by_kind`. A log whose only counts were 0 stopped it with a traceback, as it divided by the largest. loupe writes no count of 0, but a log can hold another program's lines.
 
 ## 0.16.0 (17 December 2026)
 

@@ -96,8 +96,10 @@ def gather(paths: Sequence[Path], *, since: datetime | None = None) -> Dashboard
         counts = record.get("counts_by_kind")
         if isinstance(counts, dict):
             for kind, count in counts.items():
-                data.techniques[str(kind)] += _whole(count)
-                host.found += _whole(count)
+                # loupe lists only the kinds it found, so a count of 0 is another program's, and charts nothing.
+                if _whole(count):
+                    data.techniques[str(kind)] += _whole(count)
+                    host.found += _whole(count)
         data.fetched[url] += 1
         stripped = record.get("stripped")
         if isinstance(stripped, list) and stripped:
