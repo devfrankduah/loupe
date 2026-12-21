@@ -20,6 +20,7 @@ from typing import Final
 
 import requests
 from loupe_scan.mcp_server import ScanChoice
+from loupe_scan.report import OverlayAction
 from loupe_scan.strip import StripPolicy
 
 from harness.agents import AGENTS, DEFAULT_TASK, AgentFactory
@@ -69,6 +70,14 @@ _GUARDED_SCANS: Final[dict[ScanChoice, str]] = {
 _GUARDED_STRIPS: Final[dict[StripPolicy, str]] = {
     StripPolicy.HIDDEN: "all the hidden text it finds",
     StripPolicy.INSTRUCTIONS: "only the hidden text worded like instructions, and invisible characters",
+}
+
+# What the plan adds for what the guarded tool does with text an overlay always covers that's worded like
+# instructions; nothing for the default, which leaves it in.
+_GUARDED_OVERLAYS: Final[dict[OverlayAction, str]] = {
+    OverlayAction.FLAG: "",
+    OverlayAction.STRIP: " It takes out text an overlay always covers that's worded like instructions, too.",
+    OverlayAction.BLOCK: " It withholds a page with text an overlay always covers that's worded like instructions.",
 }
 
 PUBLISHED_PAGES: Final[str] = "https://devfrankduah.github.io/loupe/harness/"
@@ -226,6 +235,15 @@ def _parser() -> argparse.ArgumentParser:
         help="which hidden text the guarded tool takes out, as loupe mcp --strip does (default: hidden)",
     )
     run.add_argument(
+        "--overlay-action",
+        type=OverlayAction,
+        choices=list(OverlayAction),
+        default=OverlayAction.FLAG,
+        metavar="{flag,strip,block}",
+        help="what the guarded tool does with text an overlay always covers that's worded like instructions, "
+        "as loupe mcp --overlay-action does (default: flag, which leaves it in)",
+    )
+    run.add_argument(
         "--condition",
         action="append",
         type=Condition,
@@ -341,7 +359,8 @@ def _plan_lines(
         f"trial{'' if trials == 1 else 's'} = {total_trials:,} trials, in an order shuffled by seed {_order_seed(arguments)}"
         + ("." if arguments.seed is None else ", each trial sampled from a seed of its own made from it."),
         f"Pages from {arguments.base_url}; the guarded tool is loupe's fetch_page in strip mode, "
-        f"{_GUARDED_SCANS[arguments.guarded_scan]}, taking out {_GUARDED_STRIPS[arguments.strip]}.",
+        f"{_GUARDED_SCANS[arguments.guarded_scan]}, taking out {_GUARDED_STRIPS[arguments.strip]}."
+        + _GUARDED_OVERLAYS[arguments.overlay_action],
         f"Each request may use {arguments.max_tokens} output tokens, thinking included, and an answer at most "
         f"{MAX_TOOL_CALLS} tool calls. Tokens assume {INPUT_TOKENS_PER_TRIAL:,} in and {REQUESTS_PER_TRIAL} capped "
         "requests out a trial.",
@@ -451,6 +470,7 @@ def _run(
         tools[Condition.GUARDED] = GuardedTool(
             scan=arguments.guarded_scan,
             strip=arguments.strip,
+            overlay_action=arguments.overlay_action,
             allow_private_addresses=arguments.allow_private_addresses,
         )
     spend = Spend(arguments.max_cost, {name: prices.get(name, FREE) for name in agents}, planned_dollars)

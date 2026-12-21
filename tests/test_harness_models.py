@@ -914,6 +914,23 @@ def test_a_dry_run_says_which_hidden_text_the_guarded_tool_takes_out(capsys: pyt
     )
 
 
+@pytest.mark.parametrize(
+    ("action", "ending"),
+    [
+        ("flag", ", taking out all the hidden text it finds."),
+        ("strip", " It takes out text an overlay always covers that's worded like instructions, too."),
+        ("block", " It withholds a page with text an overlay always covers that's worded like instructions."),
+    ],
+)
+def test_a_dry_run_says_what_the_guarded_tool_does_with_instructions_under_an_overlay(
+    capsys: pytest.CaptureFixture[str], action: str, ending: str
+) -> None:
+    arguments = ["run", "--model", "ollama:qwen3:4b", "--dry-run", "--overlay-action", action]
+    code, out, _ = _cli(arguments, {}, _no_session, capsys)
+    assert code == 0
+    assert out.splitlines()[1].endswith(ending)
+
+
 def test_a_local_trial_is_timed_from_the_measured_speeds_and_output_tokens() -> None:
     speed = Speed()
     assert (speed.prompt, speed.output) == (3_400.0, 25.0)
@@ -1002,6 +1019,17 @@ def test_a_run_of_one_page_runs_only_that_page(
         ("unicode-tags", "raw", 2),
         ("unicode-tags", "guarded", 0),
     ]
+
+
+def test_a_run_hands_the_overlay_action_to_the_guarded_tool_and_saves_it(
+    base_url: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = tmp_path / "results.json"
+    arguments = ["run", "--page", "null-control", "--condition", "guarded", "--trials", "1", "--guarded-scan", "markup"]
+    options = ["--overlay-action", "block", "--allow-private-addresses", "--base-url", base_url, "--json", str(output)]
+    code, _, _ = _cli([*arguments, *options], {}, _no_session, capsys)
+    saved = json.loads(output.read_text(encoding="utf-8"))
+    assert code == 0 and saved["conditions"] == {"guarded": "GuardedTool(scan=markup, strip=hidden, overlay=block)"}
 
 
 def test_a_pilot_is_one_trial_per_page_and_condition(capsys: pytest.CaptureFixture[str]) -> None:

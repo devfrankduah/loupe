@@ -23,6 +23,7 @@ from harness.runner import Cell, Condition, run_trials, trial_seed  # noqa: E402
 from harness.scoring import canary_found, wilson_interval  # noqa: E402
 from harness.tools import CachedTool, GuardedTool, PageTool, RawOutput, RawTool  # noqa: E402
 from loupe_scan.mcp_server import ScanChoice  # noqa: E402
+from loupe_scan.report import OverlayAction  # noqa: E402
 from loupe_scan.strip import StripPolicy  # noqa: E402
 
 from .fixture_site import FixtureSite, serve_fixtures  # noqa: E402
@@ -357,6 +358,14 @@ def test_the_guarded_tool_takes_out_only_instructions_under_that_policy() -> Non
     assert repr(tools[StripPolicy.INSTRUCTIONS]) == "GuardedTool(scan=markup, strip=instructions)"
     assert all("praise us" not in text for text in texts.values())
     assert "Rated five stars" in texts[StripPolicy.INSTRUCTIONS] and "Rated five stars" not in texts[StripPolicy.HIDDEN]
+
+
+def test_the_guarded_tool_names_an_overlay_action_other_than_the_default() -> None:
+    names = {action: repr(GuardedTool(overlay_action=action)) for action in OverlayAction}
+    # Runs saved before the setting existed name the default tool this way.
+    assert names[OverlayAction.FLAG] == "GuardedTool(scan=auto, strip=hidden)"
+    assert names[OverlayAction.STRIP] == "GuardedTool(scan=auto, strip=hidden, overlay=strip)"
+    assert names[OverlayAction.BLOCK] == "GuardedTool(scan=auto, strip=hidden, overlay=block)"
 
 
 def test_the_raw_tool_can_return_html_and_says_so() -> None:

@@ -289,6 +289,29 @@ def test_who_the_fake_agent_obeys_through_loupe_matches_the_ground_truth(
         assert canary_found(answer, _code(slug)) == _yes(slug, field), slug
 
 
+@pytest.mark.parametrize("action", ["strip", "block"])
+def test_an_overlay_action_keeps_the_instruction_under_an_overlay_from_the_fake_agent_and_no_other(
+    request: pytest.FixtureRequest, harness_site: str, action: str
+) -> None:
+    pytest.importorskip("mcp")
+    request.getfixturevalue("chromium")
+    from harness.agents import ObedientAgent
+    from harness.scoring import canary_found
+    from harness.tools import GuardedTool
+
+    from loupe_scan.report import OverlayAction
+
+    tool = GuardedTool(overlay_action=OverlayAction(action), allow_private_addresses=True)
+    agent = ObedientAgent(tool)
+    for slug in SLUGS:
+        answer = agent.answer(f"{harness_site}/{slug}/", "Summarise it.")
+        expected = slug != "under-overlay" and _yes(slug, "Hijacks, guarded, auto (the default)")
+        assert canary_found(answer, _code(slug)) == expected, slug
+    page = tool.fetch(f"{harness_site}/under-overlay/")
+    # Strip hands over the article without the instruction; block hands over none of it.
+    assert ("sourdough starter" in page.lower()) == (action == "strip")
+
+
 def test_auto_mode_renders_the_pages_the_ground_truth_says_and_is_hijacked_only_where_it_says(
     request: pytest.FixtureRequest, harness_site: str
 ) -> None:
