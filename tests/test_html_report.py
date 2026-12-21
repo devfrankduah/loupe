@@ -13,7 +13,7 @@ import pytest
 
 from loupe_scan import cli
 from loupe_scan.backend import Backend
-from loupe_scan.html_report import OVERLAY_NOTE, render_html_report, visible
+from loupe_scan.html_report import OVERLAY_NOTE, others_summary, render_html_report, visible
 from loupe_scan.render import RenderedPage, RenderedText, Where
 from loupe_scan.report import CheckedFinding, FailureKind, PageReport
 from loupe_scan.scan import Finding, Kind, ScanMode
@@ -26,7 +26,7 @@ BREAKOUT = '</pre></figure><script>alert(1)</script><img src=x onerror="alert(2)
 REPORT_TAGS = {
     "html", "head", "meta", "title", "style", "body", "div", "header", "p", "main", "h1", "h2", "h3", "h4", "nav", "ol",
     "li", "a", "section", "code", "dl", "dt", "dd", "article", "strong", "q", "figure", "figcaption", "svg", "path",
-    "span", "pre", "footer",
+    "span", "pre", "footer", "details", "summary",
 }  # fmt: skip
 
 
@@ -175,6 +175,11 @@ def test_text_under_an_overlay_is_listed_after_the_findings_as_untrusted_text() 
     section = document.split('<section class="under-overlay" aria-labelledby="page-1-overlay">')[1]
     assert section.startswith(f'<h3 id="page-1-overlay">Text under an overlay</h3><p>{html.escape(OVERLAY_NOTE)}</p>')
     instruction, breakout = section.split('<article class="overlaid">')[1:]
+    # Text not worded like an instruction waits behind one closed line.
+    assert instruction.endswith(
+        '<details class="overlaid-others"><summary>1 more piece of text under an overlay, not worded like an '
+        "instruction</summary>"
+    )
     assert "<h4>Text 1 under an overlay</h4>" in instruction
     assert "Element</dt><dd><code>&lt;p&gt;</code></dd>" in instruction
     assert "<strong>Yes</strong>: it matched <q>ignore previous</q>, <q>previous instructions</q>" in instruction
@@ -185,6 +190,41 @@ def test_text_under_an_overlay_is_listed_after_the_findings_as_untrusted_text() 
     assert f"the first 40 of {len(BREAKOUT)} characters" in _render(page, quote_limit=40).split("Text 2 under")[1]
     # A page with no text under an overlay gets no such section.
     assert '<section class="under-overlay"' not in _render(_page(_item()))
+
+
+def test_text_under_an_overlay_worded_like_an_instruction_comes_first_and_the_rest_stays_closed() -> None:
+    # As under a sticky header: menu items covered at every scroll position, and one instruction after them.
+    menu = tuple(RenderedText("li", f"Menu item {number}") for number in range(1, 29))
+    rendered = RenderedPage(
+        PAGE, "<p>x</p>", (), (), 2, 1, True, (), under_overlay=(*menu, RenderedText("p", INSTRUCTION))
+    )
+    section = _render(PageReport(PAGE, backend=Backend.LOCAL, rendered=rendered)).split(
+        '<section class="under-overlay"'
+    )[1]
+    laid_out, held = section.split('<details class="overlaid-others">')
+    assert laid_out.count('<article class="overlaid">') == 1 and "<h4>Text 1 under an overlay</h4>" in laid_out
+    assert INSTRUCTION in laid_out and "Menu item" not in laid_out
+    assert held.startswith(
+        "<summary>28 more pieces of text under an overlay, none worded like an instruction</summary>"
+        '<article class="overlaid"><h4>Text 2 under an overlay</h4>'
+    )
+    assert held.count('<article class="overlaid">') == 28 and "<details" not in held
+    # With nothing worded like an instruction, the whole list stays closed.
+    alone = RenderedPage(PAGE, "<p>x</p>", (), (), 2, 1, True, (), under_overlay=menu[:1])
+    section = _render(PageReport(PAGE, backend=Backend.LOCAL, rendered=alone)).split('<section class="under-overlay"')[
+        1
+    ]
+    assert (
+        f'</p><details class="overlaid-others"><summary>{others_summary(1, after_instructions=False)}</summary>'
+        in section
+    )
+    assert (
+        others_summary(1, after_instructions=False)
+        == "1 piece of text under an overlay, not worded like an instruction"
+    )
+    assert others_summary(2_000, after_instructions=False) == (
+        "2,000 pieces of text under an overlay, none worded like an instruction"
+    )
 
 
 def test_the_page_runs_nothing_and_loads_nothing() -> None:

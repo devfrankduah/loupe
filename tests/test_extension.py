@@ -456,12 +456,22 @@ def test_the_popup_lists_text_under_an_overlay_as_render_mode_does_and_the_repor
         assert popup.inner_text("#status") == "loupe found no hidden text on this page."
         assert popup.inner_text("#overlaid") == ONE_OVERLAID and popup.locator("#overlaid").is_visible()
         assert popup.locator("#panel").is_hidden() and popup.locator("#overlay").is_visible()
-        assert popup.locator("#under-overlay > li").count() == 4
-        assert popup.locator("#under-overlay blockquote .label").all_inner_texts() == [UNTRUSTED_LABEL] * 4
+        # Only the text worded like an instruction is listed open; the rest waits behind one closed line.
+        assert popup.locator("#under-overlay > li").count() == 1
+        assert popup.locator("#under-overlay blockquote .label").all_inner_texts() == [UNTRUSTED_LABEL]
         assert popup.locator("#under-overlay .phrases").all_inner_texts() == [
             "Worded like an instruction: ignore previous, previous instructions"
         ]
-        assert popup.locator("#under-overlay .meta", has_text="in a shadow root").count() == 1
+        assert popup.inner_text("#overlay-others-summary") == (
+            "3 more pieces of text under an overlay, none worded like an instruction"
+        )
+        assert popup.locator("#under-overlay-others > li").count() == 3
+        assert popup.locator("#under-overlay-others > li").first.is_hidden()
+        popup.click("#overlay-others-summary")
+        assert popup.locator("#under-overlay-others > li").first.is_visible()
+        assert popup.locator("#under-overlay-others blockquote .label").all_inner_texts() == [UNTRUSTED_LABEL] * 3
+        assert popup.locator("#under-overlay-others .phrases").count() == 0
+        assert popup.locator("#under-overlay-others .meta", has_text="in a shadow root").count() == 1
         assert popup.locator("#overlay-unchecked").is_hidden()
         # The outlines are for hidden text only.
         assert page.locator("loupe-extension-outlines").count() == 0
@@ -483,7 +493,40 @@ def test_the_popup_lists_text_under_an_overlay_as_render_mode_does_and_the_repor
         [PageReport(result["url"], backend=Backend.LOCAL, rendered=rendered)], quote_limit=0, scrub=lambda text: text
     )
     assert _overlay_shape(saved) == _overlay_shape(loupes)
-    assert len(soup.select("section.under-overlay article.overlaid")) == 4
+    assert len(soup.select("section.under-overlay > article.overlaid")) == 1
+    assert len(soup.select("section.under-overlay > details.overlaid-others > article.overlaid")) == 3
+
+
+def test_a_cookie_wall_over_ordinary_text_is_one_closed_line_in_the_popup_and_the_saved_report(
+    extension: LoadedExtension, tmp_path: Path
+) -> None:
+    (tmp_path / "cookies.html").write_text(
+        '<!doctype html><html lang="en"><meta charset="utf-8"><title>Cookies</title>'
+        "<style>body { margin: 0 } .wall { position: fixed; inset: 0; background: #fff }</style>"
+        "<p>Fresh bread every morning.</p><p>Open from seven.</p>"
+        '<div class="wall"><p>Accept the cookies to read on.</p></div>',
+        encoding="utf-8",
+    )
+    with serve_fixtures(tmp_path) as site:
+        result, page, popup = _scan(extension, f"{site.base_url}/cookies.html")
+        try:
+            assert [piece["instruction_phrases"] for piece in result["under_overlay"]] == [[], []]
+            assert popup.locator("#overlay").is_visible() and popup.locator("#overlaid").is_hidden()
+            assert popup.locator("#under-overlay").is_hidden()
+            assert popup.inner_text("#overlay-others-summary") == (
+                "2 pieces of text under an overlay, none worded like an instruction"
+            )
+            _, saved = _saved(popup)
+        finally:
+            page.close()
+            popup.close()
+    under = tuple(RenderedText(piece["tag"], piece["text"]) for piece in result["under_overlay"])
+    rendered = RenderedPage(result["url"], "<p>x</p>", (), (), 1, 1, True, (), under_overlay=under)
+    loupes = html_report.render_html_report(
+        [PageReport(result["url"], backend=Backend.LOCAL, rendered=rendered)], quote_limit=0, scrub=lambda text: text
+    )
+    assert _overlay_shape(saved) == _overlay_shape(loupes)
+    assert BeautifulSoup(saved, "html.parser").select("section.under-overlay > article.overlaid") == []
 
 
 def _overlay_shape(document: str) -> list[tuple[str, dict[str, Any], str]]:
@@ -529,6 +572,9 @@ def test_the_popup_says_how_many_texts_the_overlay_check_had_no_room_to_try(
             )
             assert popup.inner_text("#overlay-unchecked") == note and popup.locator("#overlay-unchecked").is_visible()
             shown = popup.locator("#under-overlay pre").first.inner_text()
+            assert popup.inner_text("#overlay-others-summary") == (
+                f"{len(listed) - 1:,} more pieces of text under an overlay, none worded like an instruction"
+            )
             assert shown.startswith("<img src=x") and shown.endswith(f" [{len(first) - 2000} more characters]")
             assert popup.locator("img").count() == 0
             assert popup.title() == "loupe" and page.title() == "Covered"
@@ -620,7 +666,7 @@ def test_scanning_a_noscripts_markup_runs_none_of_it_and_loads_nothing(extension
 REPORT_ELEMENTS = {
     "html", "head", "meta", "title", "style", "body", "div", "header", "p", "main", "h1", "section", "h2", "code", "dl",
     "dt", "dd", "article", "h3", "h4", "figure", "figcaption", "svg", "path", "span", "pre", "strong", "q", "footer",
-    "a",
+    "a", "details", "summary",
 }  # fmt: skip
 
 
@@ -744,14 +790,17 @@ def test_axe_finds_nothing_wrong_with_the_popup_its_panel_or_the_saved_report(
     try:
         assert popup.is_visible("#overlay") and popup.is_visible("#overlaid")
         overlaid = _axe(popup)
+        # And with the closed list of text not worded like an instruction opened.
+        popup.click("#overlay-others-summary")
+        opened = _axe(popup)
         _, overlaid_saved = _saved(popup)
     finally:
         page.close()
         popup.close()
-    for checked in (empty, listed, overlaid):
+    for checked in (empty, listed, overlaid, opened):
         assert checked["violations"] == []
         assert {"color-contrast", "button-name", "landmark-unique"} & set(checked["passed"])
-    for checked in (listed, overlaid):
+    for checked in (listed, overlaid, opened):
         assert {"color-contrast", "list"} <= set(checked["passed"])
     assert "td-headers-attr" in listed["passed"]
     report = extension.context.new_page()
@@ -760,6 +809,7 @@ def test_axe_finds_nothing_wrong_with_the_popup_its_panel_or_the_saved_report(
             report.set_content(document)
             # The saved report's stylesheet applies under its own policy, which allows it by its hash alone.
             assert report.evaluate("getComputedStyle(document.querySelector('.sheet')).maxWidth") != "none"
+            report.evaluate("document.querySelectorAll('details').forEach((list) => { list.open = true; })")
             for scheme in ("light", "dark"):
                 report.emulate_media(color_scheme=scheme)
                 checked = _axe(report)

@@ -140,22 +140,31 @@ function untrustedQuote(text, characters) {
   return quote;
 }
 
+function overlaidItem(piece) {
+  const item = document.createElement("li");
+  const meta = document.createElement("p");
+  meta.className = "meta";
+  meta.textContent = `<${piece.tag}>, ${characterCount(piece.characters)}${piece.shadow ? ", in a shadow root" : ""}`;
+  item.append(meta);
+  if (piece.instruction_phrases.length > 0) item.append(phrasesLine(piece.instruction_phrases));
+  item.append(untrustedQuote(piece.text, piece.characters));
+  return item;
+}
+
 function showOverlaid(result) {
-  const list = element("under-overlay");
-  list.replaceChildren();
-  for (const piece of result.under_overlay) {
-    const item = document.createElement("li");
-    const meta = document.createElement("p");
-    meta.className = "meta";
-    meta.textContent = `<${piece.tag}>, ${characterCount(piece.characters)}${piece.shadow ? ", in a shadow root" : ""}`;
-    item.append(meta);
-    if (piece.instruction_phrases.length > 0) item.append(phrasesLine(piece.instruction_phrases));
-    item.append(untrustedQuote(piece.text, piece.characters));
-    list.append(item);
-  }
+  const { overlaid, overlayUnchecked, othersSummary } = globalThis.loupeReport;
+  // A cookie wall or a sticky header covers ordinary text on many pages, so only text worded like an instruction is
+  // listed open, and the rest waits behind one closed line, as in the saved report.
+  const instructions = result.under_overlay.filter((piece) => piece.instruction_phrases.length > 0);
+  const others = result.under_overlay.filter((piece) => piece.instruction_phrases.length === 0);
+  element("under-overlay").replaceChildren(...instructions.map(overlaidItem));
+  element("under-overlay").hidden = instructions.length === 0;
+  element("under-overlay-others").replaceChildren(...others.map(overlaidItem));
+  element("overlay-others-summary").textContent = others.length > 0 ? othersSummary(others.length, instructions.length > 0) : "";
+  element("overlay-others").hidden = others.length === 0;
+  element("overlay-others").open = false;
   element("overlay").hidden = result.under_overlay.length === 0;
 
-  const { overlaid, overlayUnchecked } = globalThis.loupeReport;
   for (const [id, sentence] of [["overlaid", overlaid(result)], ["overlay-unchecked", overlayUnchecked(result)]]) {
     element(id).hidden = sentence === null;
     element(id).textContent = sentence ?? "";

@@ -162,6 +162,16 @@ li {
   margin: 4px 0 0;
 }
 
+#overlay-others {
+  margin: 8px 0 0;
+}
+
+#overlay-others > summary {
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+}
+
 .phrases {
   color: var(--instruction);
   font-size: 13px;

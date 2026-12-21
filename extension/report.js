@@ -60,6 +60,14 @@
     return null;
   }
 
+  // As loupe_scan.html_report.others_summary: the line the closed list of text under an overlay not worded like an
+  // instruction opens with.
+  function othersSummary(others, afterInstructions) {
+    const more = afterInstructions ? "more " : "";
+    if (others === 1) return `1 ${more}piece of text under an overlay, not worded like an instruction`;
+    return `${number(others)} ${more}pieces of text under an overlay, none worded like an instruction`;
+  }
+
   // What the generated-content check left unjudged, in loupe_scan.stylesheets.unjudged_generated_rules's words, or
   // null when it judged every rule.
   function unjudged(result) {
@@ -220,15 +228,28 @@
       section.append(make("p", {}, `${count(result.left_out, "more piece isn't", "more pieces aren't")} listed: the extension keeps the first ${number(result.pieces.length)}.`));
     }
     if (result.under_overlay.length > 0) {
-      section.append(
-        make(
-          "section",
-          { class: "under-overlay", "aria-labelledby": "page-1-overlay" },
-          make("h3", { id: "page-1-overlay" }, "Text under an overlay"),
-          make("p", {}, shared.overlayNote),
-          ...result.under_overlay.map(overlaidText),
-        ),
+      // As loupe's report: text worded like an instruction laid out, and the rest behind one closed line.
+      const instructions = result.under_overlay.filter((piece) => piece.instruction_phrases.length > 0);
+      const others = result.under_overlay.filter((piece) => piece.instruction_phrases.length === 0);
+      const articles = [...instructions, ...others].map(overlaidText);
+      const overlay = make(
+        "section",
+        { class: "under-overlay", "aria-labelledby": "page-1-overlay" },
+        make("h3", { id: "page-1-overlay" }, "Text under an overlay"),
+        make("p", {}, shared.overlayNote),
+        ...articles.slice(0, instructions.length),
       );
+      if (others.length > 0) {
+        overlay.append(
+          make(
+            "details",
+            { class: "overlaid-others" },
+            make("summary", {}, othersSummary(others.length, instructions.length > 0)),
+            ...articles.slice(instructions.length),
+          ),
+        );
+      }
+      section.append(overlay);
     }
 
     page.documentElement.setAttribute("lang", "en");
@@ -275,5 +296,5 @@
     return `<!doctype html>\n${page.documentElement.outerHTML}\n`;
   }
 
-  globalThis.loupeReport = { build, fileName, verdict, visible, unjudged, overlaid, overlayUnchecked };
+  globalThis.loupeReport = { build, fileName, verdict, visible, unjudged, overlaid, overlayUnchecked, othersSummary };
 })();

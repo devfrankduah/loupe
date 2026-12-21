@@ -178,13 +178,32 @@ OVERLAY_NOTE: Final[str] = (
 )
 
 
+def others_summary(others: int, *, after_instructions: bool) -> str:
+    """The line a report's closed list of text under an overlay not worded like an instruction opens with. The browser
+    extension's popup and saved report say it too."""
+    more = "more " if after_instructions else ""
+    if others == 1:
+        return f"1 {more}piece of text under an overlay, not worded like an instruction"
+    return f"{others:,} {more}pieces of text under an overlay, none worded like an instruction"
+
+
 def _overlay_section(index: int, page: PageReport, quote_limit: int, shown: _Shown) -> str:
     overlaid = page.overlaid
     if not overlaid:
         return ""
-    items = "".join(
-        _overlaid(number, item, phrases, quote_limit, shown) for number, (item, phrases) in enumerate(overlaid, start=1)
-    )
+    # A cookie wall or a sticky header covers ordinary text on many pages, so only text worded like an instruction is
+    # laid out, and the rest waits behind one closed line, where it can't drown the findings above.
+    instructions = [(item, phrases) for item, phrases in overlaid if phrases]
+    others = [(item, phrases) for item, phrases in overlaid if not phrases]
+    articles = [
+        _overlaid(number, item, phrases, quote_limit, shown)
+        for number, (item, phrases) in enumerate([*instructions, *others], start=1)
+    ]
+    items = "".join(articles[: len(instructions)])
+    if others:
+        summary = html.escape(others_summary(len(others), after_instructions=bool(instructions)))
+        held = "".join(articles[len(instructions) :])
+        items += f'<details class="overlaid-others"><summary>{summary}</summary>{held}</details>'
     return (
         f'<section class="under-overlay" aria-labelledby="page-{index}-overlay">'
         f'<h3 id="page-{index}-overlay">Text under an overlay</h3>'
@@ -271,6 +290,8 @@ dd { margin: 0; }
 .under-overlay { margin-top: 2rem; }
 .under-overlay > h3 { font-size: 1.125rem; margin: 0 0 0.5rem; }
 .under-overlay > p { color: var(--ink-2); margin: 0; }
+.overlaid-others { margin-top: 1.25rem; }
+.overlaid-others > summary { color: var(--ink-2); cursor: pointer; }
 .untrusted { margin: 1rem 0 0; border: 2px dashed var(--muted); border-radius: 4px; background: var(--held); }
 .untrusted figcaption { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem;
   border-bottom: 1px dashed var(--rule); color: var(--ink-2); font-size: 0.9375rem; }
