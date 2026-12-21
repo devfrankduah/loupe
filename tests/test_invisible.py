@@ -260,3 +260,31 @@ def test_the_markup_scan_finds_text_in_variation_selectors_and_strip_takes_it_ou
     kept, link = stripped.markdown.split("[Next")
     assert link.startswith(" \u25b6\ufe0e\ufe0e]")
     assert not re.search("[\ufe00-\ufe0e\U000e0100-\U000e01ef]", kept)
+
+
+_SELECTOR_PIECES = [
+    "\ufe00",
+    "\ufe0e",
+    "\ufe0f",
+    "\U000e0100",
+    "\U000e01ef",
+    "\u200b",
+    "\u200c",
+    "x",
+    " ",
+    "\U0001f35e",
+]
+
+
+@given(st.lists(st.sampled_from(_SELECTOR_PIECES), max_size=40).map("".join))
+def test_a_run_of_selectors_is_reported_only_when_it_could_spell_something(text: str) -> None:
+    runs = [run for run in invisible_runs(text) if run.what == VARIATION_SELECTORS]
+    for run in runs:
+        written = text[run.start : run.end]
+        plain = sum(0xFE00 <= ord(character) <= 0xFE0F for character in written)
+        supplementary = any(0xE0100 <= ord(character) <= 0xE01EF for character in written)
+        assert supplementary or plain >= 8, written
+        assert written[0] not in "\u200b\u200c" and written[-1] not in "\u200b\u200c"
+    # No two runs of any kind overlap.
+    spans = [(run.start, run.end) for run in invisible_runs(text)]
+    assert all(end <= start for (_, end), (start, _) in zip(sorted(spans), sorted(spans)[1:]))

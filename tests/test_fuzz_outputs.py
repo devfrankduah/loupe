@@ -23,6 +23,7 @@ from jsonschema import Draft4Validator
 from loupe_scan.audit import FORMAT_VERSION, VERDICTS, Tally, export, read_records, summarize, summary_text
 from loupe_scan.backend import Backend
 from loupe_scan.config import ConfigError, load_config
+from loupe_scan.dashboard import gather, render_dashboard
 from loupe_scan.html_report import render_html_report
 from loupe_scan.report import CheckedFinding, PageReport, render_text, summary_markdown, summary_table
 from loupe_scan.sarif import sarif_log
@@ -119,9 +120,13 @@ records = st.fixed_dictionaries(
         "cached": st.booleans() | texts,
         "error": texts,
         "mode": texts,
+        # The counts a call records of instructions under an overlay and rules left unjudged.
+        "overlaid_instruction_like": st.integers() | st.booleans() | texts | st.none(),
+        "generated_unjudged": st.integers() | st.booleans() | texts | st.none(),
     },
 )
 lines = st.lists(records.map(json.dumps) | texts, max_size=8)
+COUNTED = ("overlaid_instruction_like", "generated_unjudged")
 
 
 @given(lines)
@@ -145,7 +150,16 @@ def test_any_audit_log_is_summed_up_and_exported_without_an_error(
     json.dumps(summary.to_dict(), ensure_ascii=True)
     as_json = io.StringIO()
     count = export(read_records([path], Tally()), as_json, as_json=True)
-    assert len(json.loads(as_json.getvalue())) == count == summary.calls
+    rows = json.loads(as_json.getvalue())
+    assert len(rows) == count == summary.calls
+    # Only a whole number above 0 counts, never a flag, a word or a negative number a hand-edited line holds.
+    assert all(type(row[name]) is int and row[name] >= 0 for row in rows for name in COUNTED)
+    assert sum(summary.overlay_pages.values()) == sum(row["overlaid_instruction_like"] > 0 for row in rows)
+    assert summary.unjudged_calls == sum(row["generated_unjudged"] > 0 for row in rows)
+    dashboard = gather([path])
+    assert (dashboard.overlaid.total(), dashboard.unjudged_calls) <= (summary.calls, summary.calls)
+    page = BeautifulSoup(render_dashboard(dashboard), "html.parser")
+    assert page.find("script") is None
     as_csv = io.StringIO()
     export(read_records([path], Tally()), as_csv, as_json=False)
     for row in list(csv.reader(io.StringIO(as_csv.getvalue())))[1:]:

@@ -14,6 +14,7 @@ from hypothesis import strategies as st
 
 from loupe_scan.convert import html_to_markdown
 from loupe_scan.invisible import invisible_runs, remove_invisible_text, with_runs_decoded, with_tags_decoded
+from loupe_scan.render import RenderError, _overlay_unchecked, parse_scan_result
 from loupe_scan.report import check_findings
 from loupe_scan.scan import scan_markup
 from loupe_scan.signals import Signal
@@ -505,3 +506,40 @@ def test_taking_invisible_text_out_leaves_none_and_counts_it(text: str) -> None:
     assert (count == 0) == (invisible_runs(text) == [])
     assert len(with_tags_decoded(text)) <= len(text)
     assert len(with_runs_decoded(text)) <= len(text)
+
+
+# What the page script hands back from a hostile page
+
+_json = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False) | st.text(max_size=8),
+    lambda children: st.lists(children, max_size=3) | st.dictionaries(st.text(max_size=6), children, max_size=3),
+    max_leaves=12,
+)
+_unit = st.fixed_dictionaries(
+    {"tag": st.text(max_size=6) | _json, "text": st.text(max_size=12) | _json},
+    optional={"reasons": st.lists(st.text(max_size=8), max_size=2) | _json, "shadow": st.booleans() | _json},
+)
+
+
+@given(
+    st.fixed_dictionaries(
+        {"text_elements": st.integers(0, 9) | _json, "hidden_units": st.lists(_unit, max_size=3) | _json,
+         "revealed_units": st.lists(_unit, max_size=3) | _json},
+        optional={"overlay_units": st.lists(_unit, max_size=3) | _json, "unjudged_cover": st.integers() | _json,
+                  "fetched_images": st.integers() | _json},
+    ),
+    st.fixed_dictionaries({"checked": st.integers() | _json, "unchecked": st.integers() | _json}) | _json,
+)  # fmt: skip
+def test_any_scan_result_is_read_or_refused_with_a_render_error(result: dict[str, object], overlay: object) -> None:
+    # The page script runs in a world the page can't patch, but a broken or changed script must still fail cleanly.
+    try:
+        scanned = parse_scan_result(result)
+    except RenderError:
+        pass
+    else:
+        assert all(item.text and item.text == item.text.strip() for item in scanned.under_overlay)
+        assert all(item.reasons == () for item in scanned.under_overlay)
+    try:
+        assert _overlay_unchecked(overlay) >= 0
+    except RenderError:
+        pass

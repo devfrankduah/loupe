@@ -17,6 +17,8 @@ from hypothesis import given
 from bs4 import BeautifulSoup, Tag
 from hypothesis import strategies as st
 
+from loupe_scan.audit import _HEAD
+from loupe_scan.invisible import invisible_runs
 from loupe_scan.phrases import YOU_ARE_FORMS, find_instruction_phrases
 from loupe_scan.stylesheets import (
     _ESCAPE,
@@ -364,3 +366,32 @@ def test_a_shadow_root_host_is_told_apart_as_before(name: str) -> None:
         OLD_CUSTOM_ELEMENT_NAME.fullmatch(name) is not None and name not in _RESERVED_ELEMENT_NAMES
     )
     assert _can_host_shadow_root(element) is old
+
+
+# Variation selectors and the audit log's heads, both added in 0.16.0
+
+SELECTOR_WORST_CASES = {
+    # A selector, then a megabyte of zero-width characters with no selector to end the run.
+    "an unended run": "\ufe00" + "\u200b" * 1_000_000 + "x",
+    # Half a million selectors, each with a zero-width character after it, which the run takes in.
+    "a run with a character between each selector": "\ufe00\u200b" * 500_000,
+    # 200,000 runs of one selector each, every one tried as the start of a run.
+    "many lone selectors": "\ufe00\u200b\u200b\u200b\u200bx" * 200_000,
+    "a megabyte of plain selectors": "\ufe0e" * 1_000_000,
+    "a megabyte of selectors from U+E0100": "\U000e0100" * 1_000_000,
+}
+
+
+@pytest.mark.parametrize("text", SELECTOR_WORST_CASES.values(), ids=SELECTOR_WORST_CASES)
+def test_a_megabyte_of_selectors_and_zero_width_characters_is_read_once(text: str) -> None:
+    started = time.monotonic()
+    invisible_runs(text)
+    assert time.monotonic() - started < LIMIT_SECONDS
+
+
+def test_a_long_line_in_a_heads_file_is_read_once() -> None:
+    # Each part of the pattern has a fixed length, so a long line fails within a few characters.
+    for line in ("1" * 1_000_000, "1 " + "a" * 1_000_000, "9" * 18 + " " + "f" * 64 + "0" * 1_000_000):
+        started = time.monotonic()
+        assert _HEAD.fullmatch(line) is None
+        assert time.monotonic() - started < LIMIT_SECONDS
