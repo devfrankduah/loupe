@@ -1493,8 +1493,10 @@ def _overlaid_report(
     page_text: str | None = None,
     findings: tuple[CheckedFinding, ...] = (),
     where: Where = Where.PAGE,
+    untried: int = 0,
 ) -> PageReport:
-    """A rendered report whose covered texts an overlay always covers, with markdown kept as fetch_page keeps it."""
+    """A rendered report whose covered texts an overlay always covers, and with untried texts the overlay check had
+    no time to try, with markdown kept as fetch_page keeps it."""
     rendered = RenderedPage(
         "https://bakery.test/",
         "<p>x</p>",
@@ -1506,6 +1508,7 @@ def _overlaid_report(
         (),
         page_text=page_text,
         under_overlay=tuple(RenderedText("p", text, where=where) for text in covered),
+        overlay_untried=untried,
     )
     return PageReport(
         url="https://bakery.test/",
@@ -1540,6 +1543,35 @@ def test_overlay_action_block_withholds_a_page_with_instructions_under_an_overla
     assert text.endswith(f"\n{NOTE_END}\n") and "Fresh bread" not in text
     # A cookie wall alone covers text no reader would take for an instruction, so the page goes through.
     text, outcome = mcp_server.page_text_and_outcome(_overlaid_report("Fresh bread.\n", COOKIES), settings)
+    assert outcome is not Outcome.WITHHELD and text.endswith("Fresh bread.\n")
+
+
+UNTRIED_WITHHELD = (
+    "markdown: withheld, because loupe didn't try whether an overlay always covers some of the page's text, which "
+    "could be worded like instructions to an AI"
+)
+
+
+@pytest.mark.parametrize(
+    ("mode", "action"),
+    [(Mode.STRIP, OverlayAction.STRIP), (Mode.BLOCK, OverlayAction.STRIP), (Mode.FLAG, OverlayAction.BLOCK),
+     (Mode.STRIP, OverlayAction.BLOCK)],
+)  # fmt: skip
+def test_strip_and_block_withhold_a_page_with_text_the_overlay_check_had_no_time_to_try(
+    mode: Mode, action: OverlayAction
+) -> None:
+    # The check tries 200 texts a document for 3 seconds, so 200 decoys under a cookie wall would leave an instruction
+    # after them untried, counted as visible, and handed over.
+    report = _overlaid_report("Fresh bread.\n", COOKIES, untried=1)
+    text, outcome = mcp_server.page_text_and_outcome(report, ServerSettings(mode=mode, overlay_action=action))
+    assert outcome is Outcome.WITHHELD and UNTRIED_WITHHELD in text.splitlines() and "Fresh bread" not in text
+    # Flag hands over the page as it always does, the note saying what went untried.
+    text, outcome = mcp_server.page_text_and_outcome(report, ServerSettings(mode=Mode.STRIP))
+    assert outcome is not Outcome.WITHHELD and text.endswith("Fresh bread.\n")
+    # And with everything tried, the page goes through.
+    text, outcome = mcp_server.page_text_and_outcome(
+        _overlaid_report("Fresh bread.\n", COOKIES), ServerSettings(mode=mode, overlay_action=action)
+    )
     assert outcome is not Outcome.WITHHELD and text.endswith("Fresh bread.\n")
 
 
@@ -1656,8 +1688,16 @@ def test_the_audit_log_counts_instructions_under_an_overlay_only_when_the_model_
     ("action", "sentence"),
     [
         (OverlayAction.FLAG, None),
-        (OverlayAction.STRIP, "worded like instructions to an AI, is taken out of the markdown on this server."),
-        (OverlayAction.BLOCK, "worded like instructions to an AI, is withheld on this server."),
+        (
+            OverlayAction.STRIP,
+            "worded like instructions to an AI, is taken out of the markdown on this server, and a page whose text "
+            "loupe couldn't all try for that is withheld.",
+        ),
+        (
+            OverlayAction.BLOCK,
+            "worded like instructions to an AI, is withheld on this server, and so is a page whose text loupe couldn't "
+            "all try for that.",
+        ),
     ],
 )
 def test_the_server_tells_the_model_what_it_does_with_instructions_under_an_overlay(

@@ -529,6 +529,15 @@ def page_text_and_outcome(
         )
         body = None
         outcome = Outcome.WITHHELD
+    elif settings.overlay_action is not OverlayAction.FLAG and report.rendered and report.rendered.overlay_untried:
+        # Text left untried could be an instruction an overlay always covers, which this server would act on, and
+        # loupe can't take out text it didn't try, as a page could put many decoys under a cookie wall before it.
+        lines.append(
+            "markdown: withheld, because loupe didn't try whether an overlay always covers some of the page's text, "
+            "which could be worded like instructions to an AI"
+        )
+        body = None
+        outcome = Outcome.WITHHELD
     elif settings.mode is Mode.BLOCK and unjudged:
         # Any rule loupe didn't judge could hold the instruction, as a page too large to judge could.
         lines.append(
@@ -1031,11 +1040,12 @@ def _instructions(settings: ServerSettings) -> str:
 _OVERLAY_SENTENCES: Final[dict[OverlayAction, str]] = {
     OverlayAction.STRIP: (
         " Text a fixed or sticky element, a dialog or a popover always covers, when it's worded like instructions to "
-        "an AI, is taken out of the markdown on this server."
+        "an AI, is taken out of the markdown on this server, and a page whose text loupe couldn't all try for that is "
+        "withheld."
     ),
     OverlayAction.BLOCK: (
         " A page with text a fixed or sticky element, a dialog or a popover always covers, worded like instructions to "
-        "an AI, is withheld on this server."
+        "an AI, is withheld on this server, and so is a page whose text loupe couldn't all try for that."
     ),
 }
 

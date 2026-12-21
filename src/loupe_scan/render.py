@@ -349,6 +349,9 @@ class RenderedPage:
     # Text a fixed or sticky element, a dialog or a popover covered wherever the page scrolled it. It counts as
     # visible, as a cookie banner or a header covers real text on most pages, so it's reported and left in.
     under_overlay: tuple[RenderedText, ...] = ()
+    # Text seen only under one of those that the check had no room or time left to try at other scroll positions, so
+    # whether it's under an overlay wherever the page scrolls wasn't judged. It counts as visible, and a note says so.
+    overlay_untried: int = 0
 
 
 class PageRenderer(Protocol):
@@ -1816,6 +1819,7 @@ def _scan_with_session(
         stopped_navigations=0 if supplied is None else supplied.stopped_navigations,
         page_text=page_text,
         frames_checked=frames.checked,
+        overlay_untried=overlay_unchecked,
     )
 
 
