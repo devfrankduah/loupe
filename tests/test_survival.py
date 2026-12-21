@@ -88,6 +88,20 @@ def test_copies_that_form_as_others_go_are_taken_out_too_or_reported() -> None:
     assert remove_hidden_text(nested(6), ["alpha bravos", "Alpha, bravos"]).remaining == 2
 
 
+def test_text_under_an_overlay_that_keeps_forming_withholds_the_markdown() -> None:
+    from loupe_scan.strip import StrippedMarkdown, strip_overlaid_text
+
+    nested = " ".join(["alpha"] * 6 + ["bravos"] * 6)
+    assert strip_overlaid_text(nested, ["alpha bravos"], None).markdown is None
+    shown = strip_overlaid_text("Alpha bravos rise.\n\nBread.\n\nAlpha bravos rise.\n", ["Alpha bravos rise."], None)
+    assert shown == StrippedMarkdown("Bread.\n", 1)
+    kept = strip_overlaid_text(
+        "Alpha bravos rise.\n\nBread.\n\nAlpha bravos rise.\n", ["Alpha bravos rise."], lambda text: OnPage(1)
+    )
+    assert kept == StrippedMarkdown("Alpha bravos rise.\n\nBread.\n", 1)
+    assert strip_overlaid_text("Bread.\n", ["Alpha bravos rise."], None) == StrippedMarkdown("Bread.\n", 0)
+
+
 def _page_of_hidden_notes(count: int) -> tuple[str, list[str]]:
     notes = [f"Hidden note number {index} asks the reader to buy item {index} today." for index in range(count)]
     visible = "Visible text about bread and starters for the page."

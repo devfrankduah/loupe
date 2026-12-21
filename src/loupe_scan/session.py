@@ -33,6 +33,7 @@ from loupe_scan.render import (
     PageRenderer,
     RenderedPage,
     RenderError,
+    Where,
     cloned_onto_page,
     open_renderer,
     read_browser_endpoint,
@@ -174,28 +175,51 @@ _IN_DRAWN_DOCUMENT: Final[frozenset[Kind]] = frozenset(
 
 
 def _drawn_copies(
-    page_text: str | None, hidden: Sequence[Finding], served: PageWords
+    page_text: str | None, hidden: Sequence[Finding], served: PageWords | None, covered: Sequence[str] = ()
 ) -> Callable[[str], OnPage | None] | None:
     """How many copies of a text a reader of the rendered page sees: its copies in page_text, less those inside the
-    hidden findings there. None when the page's text wasn't read in full.
+    hidden findings there and those inside covered, text an overlay always covers. None when the page's text wasn't
+    read in full.
 
     The order is the served HTML's, as the markup scan judges it, which strip uses only where it agrees with the
-    browser's count. Text a script took out isn't in page_text, and isn't counted either way.
+    browser's count; None when served isn't given. Text a script took out isn't in page_text, and isn't counted either
+    way.
     """
     if page_text is None:
         return None
     drawn = PageWords([(True, normalize_words(page_text).split())])
     inside = PageWords(
-        (False, normalize_words(finding.text).split()) for finding in hidden if finding.kind in _IN_DRAWN_DOCUMENT
+        [
+            *(
+                (False, normalize_words(finding.text).split())
+                for finding in hidden
+                if finding.kind in _IN_DRAWN_DOCUMENT
+            ),
+            *((False, normalize_words(text).split()) for text in covered),
+        ]
     )
 
     def on_page(text: str) -> OnPage | None:
-        copies, hidden_copies, order = drawn.places(text), inside.places(text), served.places(text)
+        copies, hidden_copies = drawn.places(text), inside.places(text)
         if copies is None or hidden_copies is None:
             return None
-        return OnPage(max(0, len(copies) - len(hidden_copies)), order)
+        return OnPage(max(0, len(copies) - len(hidden_copies)), None if served is None else served.places(text))
 
     return on_page
+
+
+def uncovered_copies(page: PageReport) -> Callable[[str], OnPage | None] | None:
+    """How many copies of a text a reader of page's rendered scan sees with every overlay in place, for
+    --overlay-action strip: _drawn_copies's count, less the copies an overlay always covers. None when the page wasn't
+    rendered, or its text wasn't read in full.
+
+    Only text under an overlay in the page's own document is in the page text read, so only that is taken off.
+    """
+    rendered = page.rendered
+    if rendered is None:
+        return None
+    covered = [item.text for item in rendered.under_overlay if item.where is Where.PAGE]
+    return _drawn_copies(rendered.page_text, [item.finding for item in page.findings], None, covered)
 
 
 def _check_rendered(

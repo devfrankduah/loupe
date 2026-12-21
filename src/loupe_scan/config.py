@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from loupe_scan.report import FailOn, PageReport
+from loupe_scan.report import FailOn, OverlayAction, PageReport
 from loupe_scan.scan import Finding, Kind, normalize_whitespace
 from loupe_scan.strip import StripPolicy
 
@@ -26,7 +26,7 @@ LOUPE_TOML: Final[str] = "loupe.toml"
 PYPROJECT_TOML: Final[str] = "pyproject.toml"
 # The file's values for loupe's two scans, as the command line names them.
 SCAN_MODES: Final[dict[str, bool]] = {"markup": False, "render": True}
-_KEYS: Final[tuple[str, ...]] = ("scan", "fail-on", "allow-private-addresses", "ignore", "strip")
+_KEYS: Final[tuple[str, ...]] = ("scan", "fail-on", "allow-private-addresses", "ignore", "strip", "overlay-action")
 _RULE_KEYS: Final[tuple[str, ...]] = ("kind", "tag", "url", "text", "reason")
 
 
@@ -67,6 +67,8 @@ class Config:
     ignore: tuple[IgnoreRule, ...] = ()
     # Which hidden text loupe mcp's strip and block modes take out, when it's started with --config.
     strip: StripPolicy | None = None
+    # What loupe and loupe mcp do with text an overlay always covers that's worded like an instruction to an AI.
+    overlay_action: OverlayAction | None = None
 
 
 def find_config(directory: Path) -> tuple[Path, Mapping[str, object]] | None:
@@ -116,6 +118,7 @@ def parse_config(table: Mapping[str, object], path: Path) -> Config:
     scan = _optional_choice(table, "scan", tuple(SCAN_MODES), path)
     fail_on = _optional_choice(table, "fail-on", tuple(item.value for item in FailOn), path)
     strip = _optional_choice(table, "strip", tuple(item.value for item in StripPolicy), path)
+    overlay_action = _optional_choice(table, "overlay-action", tuple(item.value for item in OverlayAction), path)
     allow_private = table.get("allow-private-addresses")
     if allow_private is not None and not isinstance(allow_private, bool):
         raise ConfigError(f"{path}: allow-private-addresses must be true or false")
@@ -129,6 +132,7 @@ def parse_config(table: Mapping[str, object], path: Path) -> Config:
         allow_private_addresses=allow_private,
         ignore=tuple(_ignore_rule(rule, number, path) for number, rule in enumerate(rules, 1)),
         strip=None if strip is None else StripPolicy(strip),
+        overlay_action=None if overlay_action is None else OverlayAction(overlay_action),
     )
 
 

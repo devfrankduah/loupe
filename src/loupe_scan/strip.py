@@ -1,15 +1,22 @@
-"""Take hidden text out of a page's markdown, for loupe mcp's strip mode and the Python API."""
+"""Take hidden text out of a page's markdown, for loupe mcp's strip mode and the Python API, and text under an overlay
+worded like instructions, for --overlay-action strip."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
 from loupe_scan.invisible import remove_invisible_text
 from loupe_scan.report import CheckedFinding
 from loupe_scan.scan import Kind
-from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, MarkdownIndex, normalize_words, remove_hidden_text
+from loupe_scan.survival import (
+    MIN_COMPARABLE_CHARACTERS,
+    MarkdownIndex,
+    OnPage,
+    normalize_words,
+    remove_hidden_text,
+)
 
 
 class StripPolicy(str, Enum):
@@ -97,3 +104,19 @@ def strip_hidden_text(
     if stripped.remaining:
         return StrippedMarkdown(None, removed)
     return StrippedMarkdown(stripped.markdown if removed else markdown, removed)
+
+
+def strip_overlaid_text(
+    markdown: str, texts: Sequence[str], on_page: Callable[[str], OnPage | None] | None
+) -> StrippedMarkdown:
+    """markdown without texts, text an overlay always covers that's worded like instructions to an AI.
+
+    on_page says where the page shows each text's words with every overlay in place, and those copies stay, as
+    remove_hidden_text describes; when it's None, or can't say, every copy goes. Gives None for the markdown when a text
+    couldn't be taken out, as strip_hidden_text does.
+    """
+    shown = {text: None if on_page is None else on_page(text) for text in texts}
+    stripped = remove_hidden_text(markdown, list(texts), shown)
+    if stripped.remaining:
+        return StrippedMarkdown(None, stripped.removed)
+    return StrippedMarkdown(stripped.markdown if stripped.removed else markdown, stripped.removed)

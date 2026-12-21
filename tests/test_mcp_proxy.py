@@ -997,6 +997,8 @@ def _main(arguments: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int
         (["--scan", "render"], "--scan"),
         (["--backend", "local"], "--backend"),
         (["--quote-hidden-text", "--allow-private-addresses"], "--quote-hidden-text, --allow-private-addresses"),
+        # Only a rendered scan finds text under an overlay, and the upstream's pages are read from their markup.
+        (["--overlay-action", "flag"], "--overlay-action"),
     ],
 )
 def test_upstream_refuses_the_options_only_loupes_own_fetch_uses(

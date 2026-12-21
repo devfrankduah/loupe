@@ -82,7 +82,7 @@ from loupe_scan.audit import (
     summary_resource,
 )
 from loupe_scan.backend import Backend, choose_backend
-from loupe_scan.config import ConfigError, load_config
+from loupe_scan.config import Config, ConfigError, load_config
 from loupe_scan.errors import BlockedError, PageFetchError, SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, BrightDataClient
 from loupe_scan.local_fetch import (
@@ -97,6 +97,7 @@ from loupe_scan.report import (
     DEFAULT_QUOTE_CHARACTERS,
     CheckedFinding,
     FailureKind,
+    OverlayAction,
     PageReport,
     page_result,
     quote,
@@ -105,9 +106,15 @@ from loupe_scan.report import (
 )
 from loupe_scan.report import scripts_caveat as report_scripts_caveat
 from loupe_scan.scan import Kind, ScanMode
-from loupe_scan.session import bright_data_client, endpoint_redactor, fetch_with_address, scan_html_once
+from loupe_scan.session import (
+    bright_data_client,
+    endpoint_redactor,
+    fetch_with_address,
+    scan_html_once,
+    uncovered_copies,
+)
 from loupe_scan.signals import Signal, describe
-from loupe_scan.strip import StripPolicy, left_in, strip_hidden_text
+from loupe_scan.strip import StripPolicy, StrippedMarkdown, left_in, strip_hidden_text, strip_overlaid_text
 from loupe_scan.stylesheets import unjudged_generated_rules
 from loupe_scan.survival import normalize_words
 from loupe_scan.urls import DomainPolicy, domain_name, redact_url, redact_urls, url_problem
@@ -123,6 +130,12 @@ class Mode(str, Enum):
     STRIP = "strip"
     FLAG = "flag"
     BLOCK = "block"
+
+
+# Flag mode promises the markdown comes back unchanged, so nothing is taken out of it.
+FLAG_KEEPS_THE_MARKDOWN: Final[str] = (
+    "--mode flag leaves the markdown unchanged, so it takes --overlay-action flag or block, not strip"
+)
 
 
 class ScanChoice(str, Enum):
@@ -141,6 +154,8 @@ class ServerSettings:
     mode: Mode = Mode.STRIP
     # Which hidden text strip and block modes take out.
     strip: StripPolicy = StripPolicy.HIDDEN
+    # What fetch_page does with text an overlay always covers that's worded like instructions to an AI.
+    overlay_action: OverlayAction = OverlayAction.FLAG
     scan: ScanChoice = ScanChoice.AUTO
     # None picks the backend from the environment, as the command line does.
     backend: Backend | None = None
@@ -160,6 +175,8 @@ class ServerSettings:
             raise ValueError("max_characters must be at least 1")
         if self.calls_at_once < 1:
             raise ValueError("calls_at_once must be at least 1")
+        if self.mode is Mode.FLAG and self.overlay_action is OverlayAction.STRIP:
+            raise ValueError(FLAG_KEEPS_THE_MARKDOWN)
 
 
 @dataclass(frozen=True)
@@ -389,6 +406,18 @@ def _pieces(number: int) -> str:
     return f"{number:,} piece{'' if number == 1 else 's'} of hidden text"
 
 
+def _overlaid_pieces(number: int) -> str:
+    return f"{number:,} piece{'' if number == 1 else 's'} of text"
+
+
+# What fetch_page does with text an overlay always covers that's worded like instructions, by --overlay-action.
+_OVERLAY_ENDINGS: Final[dict[OverlayAction, str]] = {
+    OverlayAction.FLAG: "left in the markdown, as a reader may close the overlay",
+    OverlayAction.STRIP: "which this server takes out of any markdown it returns",
+    OverlayAction.BLOCK: "so this server withholds the markdown",
+}
+
+
 def _found_line(report: PageReport) -> str:
     reached = sum(item.in_markdown is True for item in report.findings)
     flagged = len(report.instruction_like)
@@ -478,11 +507,11 @@ def page_text_and_outcome(
     if decision is not None:
         lines.append(f"mode: {decision.why}")
     lines.append(_found_line(report))
-    overlaid = len(report.overlaid_instructions)
+    overlaid = [item.text for item, _ in report.overlaid_instructions]
     if overlaid:
         lines.append(
-            f"overlay: {overlaid:,} piece{'' if overlaid == 1 else 's'} of text that an overlay always covers, worded "
-            "like instructions to an AI, left in the markdown, as a reader may close the overlay"
+            f"overlay: {_overlaid_pieces(len(overlaid))} that an overlay always covers, worded like instructions to an "
+            f"AI, {_OVERLAY_ENDINGS[settings.overlay_action]}"
         )
     unjudged = report.generated_unjudged
     if unjudged:
@@ -491,6 +520,13 @@ def page_text_and_outcome(
     body: str | None = markdown
     if settings.mode is Mode.BLOCK and report.instruction_like:
         lines.append("markdown: withheld, because the page hides text worded like instructions to an AI")
+        body = None
+        outcome = Outcome.WITHHELD
+    elif settings.overlay_action is OverlayAction.BLOCK and overlaid:
+        lines.append(
+            "markdown: withheld, because text an overlay always covers is worded like instructions to an AI, and "
+            "this server withholds such a page"
+        )
         body = None
         outcome = Outcome.WITHHELD
     elif settings.mode is Mode.BLOCK and unjudged:
@@ -517,6 +553,9 @@ def page_text_and_outcome(
         outcome = Outcome.WITHHELD
     else:
         stripped = strip_hidden_text(markdown, report.findings, settings.strip, markdown_is_page=markdown_is_page)
+        uncovered = StrippedMarkdown(stripped.markdown, 0)
+        if stripped.markdown is not None and settings.overlay_action is OverlayAction.STRIP and overlaid:
+            uncovered = strip_overlaid_text(stripped.markdown, overlaid, uncovered_copies(report))
         left = left_in(report.findings, settings.strip)
         # Said whenever the policy leaves hidden text in, so the model knows the markdown still holds some.
         kept = f", and {_pieces(left)} not worded like instructions left in, as this server takes out only those"
@@ -524,9 +563,19 @@ def page_text_and_outcome(
             lines.append("markdown: withheld, because loupe couldn't take all of the hidden text out of it")
             body = None
             outcome = Outcome.WITHHELD
-        elif stripped.removed:
-            lines.append(f"markdown: {_pieces(stripped.removed)} taken out{kept if left else ''}")
-            body = stripped.markdown
+        elif uncovered.markdown is None:
+            lines.append(
+                "markdown: withheld, because loupe couldn't take all of the text under an overlay worded like "
+                "instructions out of it"
+            )
+            body = None
+            outcome = Outcome.WITHHELD
+        elif stripped.removed or uncovered.removed:
+            taken = [_pieces(stripped.removed)] if stripped.removed else []
+            if uncovered.removed:
+                taken.append(f"{_overlaid_pieces(uncovered.removed)} under an overlay")
+            lines.append(f"markdown: {' and '.join(taken)} taken out{kept if left else ''}")
+            body = uncovered.markdown
             outcome = Outcome.STRIPPED
         elif left:
             lines.append(f"markdown: unchanged{kept}")
@@ -755,6 +804,12 @@ def stripped_entries(report: PageReport, outcome: str, policy: StripPolicy) -> l
     ]
 
 
+# The outcomes that hand the model the page's markdown.
+_HANDED_OVER: Final[frozenset[str]] = frozenset(
+    outcome.value for outcome in (Outcome.STRIPPED, Outcome.UNCHANGED, Outcome.FLAGGED)
+)
+
+
 def audit_record(
     tool: str, url: str, scanner: PageScanner, fetched: FetchedPage | None, outcome: str, error: str | None
 ) -> dict[str, object]:
@@ -762,6 +817,15 @@ def audit_record(
     scanned = fetched is not None and fetched.problem is None and error is None
     report = None if fetched is None else fetched.report
     stripped = [] if report is None else stripped_entries(report, outcome, scanner.settings.strip)
+    # Text under an overlay reaches the model only in markdown fetch_page hands over with it left in.
+    overlaid_left_in = 0
+    if (
+        report is not None
+        and scanned
+        and outcome in _HANDED_OVER
+        and scanner.settings.overlay_action is OverlayAction.FLAG
+    ):
+        overlaid_left_in = len(report.overlaid_instructions)
     return {
         "tool": tool,
         "url": url,
@@ -776,7 +840,7 @@ def audit_record(
         "instruction_like": 0 if report is None or not scanned else len(report.instruction_like),
         "counts_by_kind": {} if report is None or not scanned else report.count_by_kind(),
         # Left in the markdown, so the model got them: the verdict and the counts above leave them out.
-        "overlaid_instruction_like": 0 if report is None or not scanned else len(report.overlaid_instructions),
+        "overlaid_instruction_like": overlaid_left_in,
         "generated_unjudged": 0 if report is None or not scanned else report.generated_unjudged,
         "stripped": stripped,
         "error": error,
@@ -959,7 +1023,21 @@ def _instructions(settings: ServerSettings) -> str:
         "loupe judges text colour only against a solid background, so text on an image counts as visible; it counts "
         "text as covered only under something solid that scrolls with the page, not under a fixed header, a banner or "
         "a picture; and its markdown is its own conversion, which can differ from what other tools make."
+        f"{_OVERLAY_SENTENCES.get(settings.overlay_action, '')}"
     )
+
+
+# What the server does with text an overlay always covers, for the model, when it does more than say so.
+_OVERLAY_SENTENCES: Final[dict[OverlayAction, str]] = {
+    OverlayAction.STRIP: (
+        " Text a fixed or sticky element, a dialog or a popover always covers, when it's worded like instructions to "
+        "an AI, is taken out of the markdown on this server."
+    ),
+    OverlayAction.BLOCK: (
+        " A page with text a fixed or sticky element, a dialog or a popover always covers, worded like instructions to "
+        "an AI, is withheld on this server."
+    ),
+}
 
 
 def _unfit_arguments(tool: str, error: ValidationError) -> str:
@@ -1060,6 +1138,7 @@ def build_server(scanner: PageScanner, *, audit_summary: bool = False) -> MCPSer
             "Fetch a web page and return it as markdown, after loupe checks it for text hidden from people that "
             f"an AI would read. On this server {mode_sentence(settings)}, and {_SCAN_SENTENCES[settings.scan]}. "
             "A short header gives loupe's verdict, which scan ran and why, and the counts before the markdown."
+            f"{_OVERLAY_SENTENCES.get(settings.overlay_action, '')}"
         ),
         annotations=reading,
         structured_output=False,
@@ -1202,12 +1281,25 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--overlay-action",
+        type=OverlayAction,
+        choices=list(OverlayAction),
+        metavar="{flag,strip,block}",
+        help=(
+            "what fetch_page does with text an overlay such as a cookie wall always covers, when it's worded like an "
+            "instruction to an AI: flag leaves it in and says so in the header, as a reader may close the overlay, "
+            "strip takes it out, and block withholds the page. Only a rendered scan finds such text, and strip can't "
+            "go with --mode flag (default: the settings file's overlay-action, or flag)"
+        ),
+    )
+    parser.add_argument(
         "--config",
         type=Path,
         metavar="PATH",
         help=(
-            "read strip from this settings file, a loupe.toml or a pyproject.toml with [tool.loupe]. loupe mcp reads "
-            "no settings file unless given one, since it often starts in whatever folder an agent works in"
+            "read strip and overlay-action from this settings file, a loupe.toml or a pyproject.toml with "
+            "[tool.loupe]. loupe mcp reads no settings file unless given one, since it often starts in whatever folder "
+            "an agent works in"
         ),
     )
     parser.add_argument(
@@ -1395,6 +1487,8 @@ _FETCHING_OPTIONS: Final[tuple[tuple[str, str, object], ...]] = (
     ("--zone", "zone", DEFAULT_UNLOCKER_ZONE),
     ("--quote-hidden-text", "quote_hidden_text", False),
     ("--allow-private-addresses", "allow_private_addresses", False),
+    # Only a rendered scan finds text under an overlay, and an upstream's pages are read from their markup alone.
+    ("--overlay-action", "overlay_action", None),
 )
 
 
@@ -1403,27 +1497,40 @@ def _note(message: str) -> None:
     print(f"loupe mcp: {redact_urls(message)}", file=sys.stderr, flush=True)
 
 
-def _strip_policy(given: StripPolicy | None, config: Path | None) -> StripPolicy:
-    """The strip policy: --strip, else the settings file's, else hidden. Raises ConfigError for a file that can't
+def _policies(
+    strip: StripPolicy | None, overlay_action: OverlayAction | None, config: Path | None, *, upstream: bool
+) -> tuple[StripPolicy, OverlayAction]:
+    """The strip policy and overlay action: each flag, else the settings file's, else hidden and flag. With
+    --upstream, the file's overlay action is said not to apply and left out. Raises ConfigError for a file that can't
     be read."""
-    if given is not None:
-        return given
-    if config is None:
-        return StripPolicy.HIDDEN
-    return load_config(config, Path()).strip or StripPolicy.HIDDEN
+    settings = Config() if config is None else load_config(config, Path())
+    from_file = settings.overlay_action
+    if upstream and from_file not in (None, OverlayAction.FLAG):
+        _note(
+            f"leaving out the settings file's overlay-action, {from_file.value}: loupe reads an upstream's pages from "
+            "their markup alone, which never finds text under an overlay"
+        )
+        from_file = None
+    return strip or settings.strip or StripPolicy.HIDDEN, overlay_action or from_file or OverlayAction.FLAG
 
 
 def main(argv: Sequence[str]) -> int:
     parser = _build_parser()
     arguments = parser.parse_args(argv)
     try:
-        strip = _strip_policy(arguments.strip, arguments.config)
+        strip, overlay_action = _policies(
+            arguments.strip, arguments.overlay_action, arguments.config, upstream=arguments.upstream is not None
+        )
     except ConfigError as error:
         _note(str(error))
+        return EXIT_SETUP_FAILED
+    if arguments.mode is Mode.FLAG and overlay_action is OverlayAction.STRIP:
+        _note(FLAG_KEEPS_THE_MARKDOWN)
         return EXIT_SETUP_FAILED
     settings = ServerSettings(
         mode=arguments.mode,
         strip=strip,
+        overlay_action=overlay_action,
         scan=arguments.scan,
         backend=arguments.backend,
         zone=arguments.zone,
@@ -1507,6 +1614,7 @@ def main(argv: Sequence[str]) -> int:
         _note(
             f"serving fetch_page, scan_page and scan_html over stdio: {settings.mode.value} mode, "
             f"strip {settings.strip.value}, "
+            f"overlay {settings.overlay_action.value}, "
             f"{settings.scan.value} scan, "
             f"{scanner.backend.value} backend{logging}"
         )

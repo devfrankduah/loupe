@@ -114,6 +114,15 @@ def test_text_an_overlay_always_covers_is_reported_left_in_and_fails_nothing(
         "and are left in."
     )
     assert "under an overlay wherever it scrolls: 5 (left in, not counted as hidden)" in capsys.readouterr().out
+    # Under an action that keeps such text from an agent, it fails the run as hidden instructions would.
+    assert (
+        cli.main(["--allow-private-addresses", url, "--render", "--skip-markdown", "--overlay-action", "block"])
+        == cli.EXIT_FINDINGS
+    )
+    assert capsys.readouterr().err.splitlines()[-1] == (
+        "loupe: exit 1: 1 page with hidden text worded like instructions to an AI or text under an overlay worded "
+        "like instructions to an AI (--fail-on instructions, --overlay-action block)"
+    )
 
 
 def test_the_blender_page_matches_its_ground_truth_rendered_on_the_local_backend(

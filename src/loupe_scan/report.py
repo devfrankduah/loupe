@@ -152,6 +152,22 @@ class FailOn(str, Enum):
     NEVER = "never"
 
 
+class OverlayAction(str, Enum):
+    """What loupe does with text an overlay always covers that's worded like an instruction to an AI.
+
+    Such text counts as visible, since a reader may close the overlay, so by default it's only reported. Text under an
+    overlay that isn't worded like an instruction is left alone under every action, as a cookie wall covers a whole
+    page.
+    """
+
+    # Report it and leave it in.
+    FLAG = "flag"
+    # Take it out of loupe mcp's markdown, and count it for --fail-on.
+    STRIP = "strip"
+    # Withhold loupe mcp's markdown for a page holding it, and count it for --fail-on.
+    BLOCK = "block"
+
+
 def findings_counted(page: PageReport, fail_on: FailOn) -> list[CheckedFinding]:
     """The page's findings that fail_on counts."""
     if fail_on is FailOn.INSTRUCTIONS:

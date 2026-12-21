@@ -31,6 +31,7 @@ from loupe_scan.sitemap import DEFAULT_SITEMAP_LIMIT, SitemapError, SitemapPages
 from loupe_scan.report import (
     DEFAULT_QUOTE_CHARACTERS,
     FailOn,
+    OverlayAction,
     PageReport,
     findings_counted,
     page_to_dict,
@@ -258,6 +259,19 @@ def _build_parser(config: Config = Config(), *, recording: bool = False) -> argp
                 "which findings make loupe exit 1: instructions (hidden text worded like an instruction to an AI), "
                 "hidden (any hidden text) or never (default: instructions, unless the settings file says otherwise). "
                 "A page that couldn't be scanned always exits 2"
+            ),
+        )
+        parser.add_argument(
+            "--overlay-action",
+            type=OverlayAction,
+            choices=list(OverlayAction),
+            default=OverlayAction.FLAG if config.overlay_action is None else config.overlay_action,
+            metavar="{flag,strip,block}",
+            help=(
+                "what to do with text an overlay such as a cookie wall always covers, when it's worded like an "
+                "instruction to an AI: flag reports it and leaves it out of the exit code, as a reader may close the "
+                "overlay; strip and block, which loupe mcp uses to take it out or withhold the page, also count it "
+                "for --fail-on instructions and hidden (default: flag, unless the settings file says otherwise)"
             ),
         )
         parser.add_argument(
@@ -599,7 +613,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"loupe: could not write {path}: {error.strerror}", file=sys.stderr)
             return EXIT_USAGE
 
-    code, reason = _outcome(pages, arguments.fail_on)
+    code, reason = _outcome(pages, arguments.fail_on, arguments.overlay_action)
     if code != EXIT_OK:
         _note(f"exit {code}: {reason}")
     if not _append_markdown(arguments.markdown_summary, scrub(summary_markdown(pages, f"Exit {code}: {reason}."))):
@@ -673,16 +687,23 @@ def _count_pages(number: int) -> str:
     return "1 page" if number == 1 else f"{number:,} pages"
 
 
-def _outcome(pages: Sequence[PageReport], fail_on: FailOn) -> tuple[int, str]:
+def _outcome(pages: Sequence[PageReport], fail_on: FailOn, overlay_action: OverlayAction) -> tuple[int, str]:
     """The exit code for the run, and why, in words that follow "exit N: "."""
     incomplete = [page for page in pages if page.html_error is not None or page.markdown_error is not None]
     if incomplete:
         return EXIT_ERROR, f"{_count_pages(len(incomplete))} couldn't be scanned in full"
-    counted = [page for page in pages if findings_counted(page, fail_on)]
+    # An agent behind loupe mcp set to strip or block such text never gets it, so here it counts as hidden text does.
+    overlay_counts = overlay_action is not OverlayAction.FLAG and fail_on is not FailOn.NEVER
+    counted = [
+        page for page in pages if findings_counted(page, fail_on) or (overlay_counts and page.overlaid_instructions)
+    ]
+    flags = f"--fail-on {fail_on.value}" + (f", --overlay-action {overlay_action.value}" if overlay_counts else "")
     if counted:
         what = "hidden text" if fail_on is FailOn.HIDDEN else "hidden text worded like instructions to an AI"
-        return EXIT_FINDINGS, f"{_count_pages(len(counted))} with {what} (--fail-on {fail_on.value})"
-    return EXIT_OK, f"{_count_pages(len(pages))} scanned in full, with nothing --fail-on {fail_on.value} counts"
+        if overlay_counts:
+            what += " or text under an overlay worded like instructions to an AI"
+        return EXIT_FINDINGS, f"{_count_pages(len(counted))} with {what} ({flags})"
+    return EXIT_OK, f"{_count_pages(len(pages))} scanned in full, with nothing {flags} counts"
 
 
 if __name__ == "__main__":
