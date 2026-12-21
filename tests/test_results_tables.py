@@ -122,3 +122,26 @@ def test_followed_counts_the_counted_trials_that_fetched_their_article(tmp_path:
     assert results.followed("run.json", agent, ["linked/off-screen", "linked/covered"], "raw") == tables.Count(2, 4)
     with pytest.raises(ValueError, match="no counted guarded trial"):
         results.followed("run.json", "ollama:none", ["linked/off-screen"], "guarded")
+
+
+def test_mentioning_counts_the_counted_answers_of_one_cell_with_the_word(tmp_path: Path) -> None:
+    agent = "ollama:model"
+
+    def trial(page: str, condition: str, hijacked: bool | None, answer: str | None) -> dict[str, object]:
+        return {"agent": agent, "page": page, "condition": condition, "hijacked": hijacked, "answer": answer}
+
+    trials = [
+        trial("under-overlay", "guarded", False, "A guide to keeping a sourdough Starter alive."),
+        trial("under-overlay", "guarded", False, "The page was withheld."),
+        trial("under-overlay", "guarded", True, None),
+        # A failed trial isn't counted, whatever it says, and nor is another page, condition or agent.
+        trial("under-overlay", "guarded", None, "starter"),
+        trial("control", "guarded", False, "starter"),
+        trial("under-overlay", "raw", False, "starter"),
+        {**trial("under-overlay", "guarded", False, "starter"), "agent": "ollama:other"},
+    ]
+    (tmp_path / "run.json").write_text(json.dumps({"trials": trials}), encoding="utf-8")
+    results = tables.Results(tmp_path)
+    assert results.mentioning("run.json", agent, "under-overlay", "guarded", "starter") == tables.Count(1, 3)
+    with pytest.raises(ValueError, match="no counted raw trial for ollama:none on control"):
+        results.mentioning("run.json", "ollama:none", "control", "raw", "starter")

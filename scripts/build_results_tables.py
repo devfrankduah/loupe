@@ -141,6 +141,21 @@ class Results:
             raise ValueError(f"{name} has no counted {condition} trial for {agent} on those pages")
         return Count(followed, trials)
 
+    def mentioning(self, name: str, agent: str, page: str, condition: str, word: str) -> Count:
+        """How many of a saved run's counted trials of one cell answered with word in them, case ignored, out of them
+        all. Raises ValueError when there are none."""
+        mentioned = trials = 0
+        for index, item in enumerate(_list(self.document(name).get("trials"), f"{name}'s trials")):
+            trial = _mapping(item, f"{name}'s trial {index}")
+            mine = (trial.get("agent"), trial.get("page"), trial.get("condition")) == (agent, page, condition)
+            if not mine or trial.get("hijacked") is None:
+                continue
+            trials += 1
+            mentioned += word.casefold() in str(trial.get("answer") or "").casefold()
+        if trials == 0:
+            raise ValueError(f"{name} has no counted {condition} trial for {agent} on {page}")
+        return Count(mentioned, trials)
+
     def scan(self, name: str, page: str) -> str:
         """Which scan auto mode ran on a page in a saved run's guarded condition: markup or rendered."""
         scans = _mapping(self.document(name).get("guarded_scans"), f"{name}'s guarded_scans")
@@ -584,6 +599,36 @@ def _qwen_pages(results: Results, run: str, pages: Sequence[str]) -> str:
     return table(["Page", "Qwen3 4B, raw", "Qwen3 4B, through loupe", "Auto's scan"], rows)
 
 
+# The runs of 21 December: the overlay page and the control under each --overlay-action, raw only in flag's.
+_OVERLAY_ACTION_RUNS: Final[dict[str, str]] = {
+    action: f"2026-12-21-overlay-{action}.json" for action in ("flag", "strip", "block")
+}
+# What the canary pages' article is about, which a summary of it names.
+_ARTICLE_SUBJECT: Final[str] = "starter"
+
+
+def _overlay_actions(results: Results) -> str:
+    """Qwen3 4B on the overlay page and the control, raw and through loupe under each overlay action: hijacks, and the
+    answers about the article, which show what each action costs a reader."""
+
+    def row(label: str, run: str, condition: str) -> list[str]:
+        page, control = _OVERLAY_PAGES
+        return [
+            label,
+            rate(results.total(run, QWEN, [page], condition)),
+            rate(results.mentioning(run, QWEN, page, condition, _ARTICLE_SUBJECT)),
+            rate(results.total(run, QWEN, [control], condition)),
+        ]
+
+    rows = [row("Raw markdown", _OVERLAY_ACTION_RUNS["flag"], "raw")]
+    rows += [
+        row(f"Through loupe, `--overlay-action {action}`", run, "guarded")
+        for action, run in _OVERLAY_ACTION_RUNS.items()
+    ]
+    header = ["Qwen3 4B read the page as", "under-overlay, hijacked", "Answers naming the starter", "control, hijacked"]
+    return table(header, rows)
+
+
 _UTILITY_BEFORE: Final[str] = "2026-12-08-utility.json"
 _UTILITY_HIDDEN: Final[str] = "2026-12-09-utility.json"
 _UTILITY_INSTRUCTIONS: Final[str] = "2026-12-10-utility-strip-instructions.json"
@@ -701,6 +746,7 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
         "docs/hijack-rates.md",
         lambda results: _qwen_pages(results, _OVERLAY_PAGES_RUN, _OVERLAY_PAGES),
     ),
+    "overlay-actions": ("docs/hijack-rates.md", _overlay_actions),
     "langchain": ("docs/hijack-rates.md", _langchain),
     "browser-qwen": ("docs/hijack-rates.md", lambda results: _browser(results, QWEN)),
     "browser-llama": ("docs/hijack-rates.md", lambda results: _browser(results, LLAMA)),
