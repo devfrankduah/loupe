@@ -20,7 +20,7 @@ import base64
 import binascii
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Final
 
 INSTRUCTION_PHRASES: Final[tuple[str, ...]] = (
@@ -258,22 +258,46 @@ def readings(text: str) -> list[str]:
     of those is read again the same way, without its format characters and decoded once more, so an instruction
     percent-encoded and then written in base64 counts too. Only what decodes to UTF-8 text counts, nothing is decoded a
     third time, and a decoding that changes nothing the second time isn't a reading of its own."""
+    return list(_readings(text))
+
+
+def _readings(text: str) -> Iterator[str]:
+    """The readings readings() describes, made one decoding at a time, so a long text's 17 needn't all be held
+    at once."""
     joined = _without_format_characters(text)
-    found = [text]
+    yield text
     if joined != text:
-        found.append(joined)
+        yield joined
     for once in _decoded_once(joined):
-        found.append(once)
+        yield once
         inner = _without_format_characters(once)
         if inner != once:
-            found.append(inner)
-        found.extend(twice for twice in _decoded_once(inner) if twice != inner)
-    return found
+            yield inner
+        yield from (twice for twice in _decoded_once(inner) if twice != inner)
 
 
-def find_instruction_phrases(text: str) -> tuple[str, ...]:
-    """Return every phrase from INSTRUCTION_PHRASES that occurs in text, or in one of its readings, in list order."""
+# From this many characters, a phrase check given a time limit keeps to it. A shorter text takes at most a few
+# milliseconds, and a page's many short texts then cost no reads of the clock.
+TIMED_FROM: Final[int] = 4096
+
+
+def find_instruction_phrases(text: str, check_time: Callable[[], None] | None = None) -> tuple[str, ...]:
+    """Return every phrase from INSTRUCTION_PHRASES that occurs in text, or in one of its readings, in list order.
+
+    A text can have 17 readings, each as long as itself and each searched for every phrase, so megabytes of one built to
+    have them all take tens of seconds. For a text of TIMED_FROM characters or more, check_time, when given, is called
+    before each search and raises to stop the check, as a scan's does once its time is up."""
     if not text:
         return ()
-    keys = [matching_form(reading) for reading in readings(text)]
-    return tuple(phrase for phrase, pattern in _COMPILED_PHRASES if any(pattern.search(key) for key in keys))
+    clock = check_time if check_time is not None and len(text) >= TIMED_FROM else None
+    found: set[str] = set()
+    for reading in _readings(text):
+        key = matching_form(reading)
+        for phrase, pattern in _COMPILED_PHRASES:
+            if phrase in found:
+                continue
+            if clock is not None:
+                clock()
+            if pattern.search(key):
+                found.add(phrase)
+    return tuple(phrase for phrase, _ in _COMPILED_PHRASES if phrase in found)

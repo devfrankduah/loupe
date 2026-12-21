@@ -80,6 +80,18 @@ class CheckedFinding:
     on_page: OnPage | None = field(default=None, compare=False, repr=False)
 
 
+# Each text under an overlay, with the instruction phrases it matched.
+Overlaid = list[tuple[RenderedText, tuple[str, ...]]]
+
+
+def overlaid_texts(rendered: RenderedPage | None, check_time: Callable[[], None] | None = None) -> Overlaid:
+    """Each text an overlay covered wherever a rendered scan scrolled it, with the instruction phrases it matched, each
+    long text's phrase check keeping to check_time."""
+    if rendered is None:
+        return []
+    return [(item, find_instruction_phrases(item.text, check_time)) for item in rendered.under_overlay]
+
+
 @dataclass
 class PageReport:
     url: str
@@ -113,17 +125,25 @@ class PageReport:
     # Findings a --baseline file already held, taken out of findings so only new ones count.
     known_findings: int = 0
 
+    # The rendered page overlaid was last worked out for, and what it gave.
+    _overlaid: tuple[RenderedPage | None, Overlaid] | None = field(default=None, init=False, repr=False, compare=False)
+
     @property
     def instruction_like(self) -> list[CheckedFinding]:
         return [item for item in self.findings if item.finding.is_instruction_like]
 
     @property
-    def overlaid(self) -> list[tuple[RenderedText, tuple[str, ...]]]:
+    def overlaid(self) -> Overlaid:
         """The text an overlay covered wherever a rendered scan scrolled it, each with the instruction phrases it
-        matched. It counts as visible, so it's no finding: it's reported, and strip leaves it in."""
-        if self.rendered is None:
-            return []
-        return [(item, find_instruction_phrases(item.text)) for item in self.rendered.under_overlay]
+        matched. It counts as visible, so it's no finding: it's reported, and strip leaves it in. The phrases are
+        worked out once for each rendered page, since every output reads them."""
+        if self._overlaid is None or self._overlaid[0] is not self.rendered:
+            self._overlaid = (self.rendered, overlaid_texts(self.rendered))
+        return self._overlaid[1]
+
+    def keep_overlaid(self, overlaid: Overlaid) -> None:
+        """Keep overlaid as what overlaid_texts gives the page's rendered page, worked out under a time limit."""
+        self._overlaid = (self.rendered, overlaid)
 
     @property
     def overlaid_instructions(self) -> list[tuple[RenderedText, tuple[str, ...]]]:

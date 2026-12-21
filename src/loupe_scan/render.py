@@ -409,9 +409,12 @@ class ScannerWorld(Protocol):
     def call_with_data(self, method: str, data: object) -> object: ...
 
 
-def rendered_findings(page: RenderedPage) -> list[Finding]:
+def rendered_findings(page: RenderedPage, check_time: Callable[[], None] | None = None) -> list[Finding]:
+    """A finding for each text the browser hid. check_time is the time limit for judging the page, which a long text's
+    phrase check keeps to."""
     return [
-        make_finding(Kind.RENDERED_HIDDEN, item.detail, item.tag, item.text, ScanMode.RENDERED) for item in page.hidden
+        make_finding(Kind.RENDERED_HIDDEN, item.detail, item.tag, item.text, ScanMode.RENDERED, check_time=check_time)
+        for item in page.hidden
     ]
 
 
@@ -877,8 +880,9 @@ def cloned_onto_page(finding: Finding, page_text: str) -> bool:
     return bool(words) and not _PageWords(page_text).gone(words)
 
 
-def removed_by_scripts(html: str, page_text: str) -> list[Finding]:
-    """Text in the HTML as served that the page's scripts took out, as rendered findings, in document order.
+def removed_by_scripts(html: str, page_text: str, check_time: Callable[[], None] | None = None) -> list[Finding]:
+    """Text in the HTML as served that the page's scripts took out, as rendered findings, in document order, each
+    text's phrase check keeping to check_time when it's long.
 
     An element counts when its text, its own text outside its children, and
     the text of each of its children long enough to compare, are gone from
@@ -916,6 +920,7 @@ def removed_by_scripts(html: str, page_text: str) -> list[Finding]:
                     text,
                     ScanMode.RENDERED,
                     line=element.sourceline,
+                    check_time=check_time,
                 )
             )
             continue

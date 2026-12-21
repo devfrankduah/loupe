@@ -40,8 +40,8 @@ from loupe_scan.render import (
     removed_by_scripts,
     rendered_findings,
 )
-from loupe_scan.report import FailureKind, PageReport, check_findings
-from loupe_scan.scan import Finding, Kind, ScanMode, scan_markup
+from loupe_scan.report import FailureKind, PageReport, check_findings, overlaid_texts
+from loupe_scan.scan import Finding, Kind, ScanMode, scan_markup, time_limit
 from loupe_scan.sitemap import SitemapPages, sitemap_pages
 from loupe_scan.stylesheets import StylesheetSource, unjudged_generated_rules
 from loupe_scan.survival import OnPage, PageWords, normalize_words
@@ -239,14 +239,30 @@ def _check_rendered(
     except PageTooLargeError as error:
         record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
         return page
+    # What the browser found gets as long to judge as the served HTML had, and a page whose texts take longer, as
+    # megabytes built to be slow for the phrase check can, is too large to judge.
+    check_time = time_limit()
+    # Text the page's scripts took out never shows, but an agent reading
+    # markdown made from the served HTML still gets it. Where the browser
+    # stopped reading given HTML early, the rest was never on the page to
+    # take out, so the check doesn't run.
+    try:
+        browser_findings = rendered_findings(rendered, check_time)
+        removed: list[Finding] = []
+        if rendered.page_text is not None and not rendered.stopped_navigations:
+            removed = removed_by_scripts(rendered.html, rendered.page_text, check_time)
+        overlaid = overlaid_texts(rendered, check_time)
+    except PageTooLargeError as error:
+        record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
+        return page
     # A rendered scan has no stylesheet check of its own to count them in, so its notes say so.
     unjudged = served.stylesheets.generated_unjudged
     page.generated_unjudged = unjudged
     page.rendered = (
         replace(rendered, notes=(*rendered.notes, unjudged_generated_rules(unjudged))) if unjudged else rendered
     )
+    page.keep_overlaid(overlaid)
     markdown_text = _markdown_for(markdown, page.url, rendered.html, page, keep=keep_markdown, made=made_markdown)
-    browser_findings = rendered_findings(rendered)
     # When a given page tried to navigate, the browser may not have read all
     # of its HTML, so the markup checks' guesses stay, except where the
     # browser reported the same text itself.
@@ -264,13 +280,6 @@ def _check_rendered(
             for finding in markup_findings
             if finding.kind is not Kind.TEMPLATE or not cloned_onto_page(finding, page_text)
         ]
-    # Text the page's scripts took out never shows, but an agent reading
-    # markdown made from the served HTML still gets it. Where the browser
-    # stopped reading given HTML early, the rest was never on the page to
-    # take out, so the check doesn't run.
-    removed: list[Finding] = []
-    if rendered.page_text is not None and not rendered.stopped_navigations:
-        removed = removed_by_scripts(rendered.html, rendered.page_text)
     on_page = _drawn_copies(rendered.page_text, markup_findings + browser_findings, served.text)
     checked = check_findings(markup_findings + browser_findings + removed, markdown_text, on_page)
     removed_ids = {id(finding) for finding in removed}

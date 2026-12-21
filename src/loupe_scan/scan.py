@@ -303,13 +303,16 @@ def make_finding(
     *,
     value_removed: bool = False,
     line: int | None = None,
+    check_time: Callable[[], None] | None = None,
 ) -> Finding:
+    """A finding for text, with the instruction phrases it holds. check_time is the scan's time limit, which a long
+    text's phrase check keeps to."""
     return Finding(
         kind=kind,
         detail=detail,
         tag=tag,
         text=text,
-        instruction_phrases=find_instruction_phrases(text),
+        instruction_phrases=find_instruction_phrases(text, check_time),
         mode=mode,
         value_removed=value_removed,
         line=line,
@@ -393,9 +396,22 @@ class _ScanLimits:
 
     def check_time(self) -> None:
         if time.monotonic() > self._deadline:
-            raise PageTooLargeError(
-                f"judging the page took more than {MAX_SCAN_SECONDS:g} seconds, the longest loupe gives one"
-            )
+            raise PageTooLargeError(TOO_SLOW)
+
+
+TOO_SLOW: Final[str] = f"judging the page took more than {MAX_SCAN_SECONDS:g} seconds, the longest loupe gives one"
+
+
+def time_limit() -> Callable[[], None]:
+    """A check that raises PageTooLargeError once MAX_SCAN_SECONDS have passed since it was made, as a markup scan's own
+    does, for judging what a rendered scan found."""
+    deadline = time.monotonic() + MAX_SCAN_SECONDS
+
+    def check_time() -> None:
+        if time.monotonic() > deadline:
+            raise PageTooLargeError(TOO_SLOW)
+
+    return check_time
 
 
 class _LimitedSoup(BeautifulSoup):
@@ -475,7 +491,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         if type(node) in _TEXT_TYPES:
             holder = node.parent
             if isinstance(holder, Tag):
-                findings.extend(_invisible_findings(str(node), holder, "", styles))
+                findings.extend(_invisible_findings(str(node), holder, "", styles, limits.check_time))
                 page_text.add_text(str(node), seen=not (hidden_containers.holds(node) or templates.holds(node)))
             continue
         if isinstance(node, Comment):
@@ -483,7 +499,9 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             if text:
                 holder = node.parent
                 line = holder.sourceline if isinstance(holder, Tag) else None
-                findings.append(make_finding(Kind.COMMENT, "<!-- -->", "comment", text, line=line))
+                findings.append(
+                    make_finding(Kind.COMMENT, "<!-- -->", "comment", text, line=line, check_time=limits.check_time)
+                )
             continue
         if not isinstance(node, Tag):
             continue
@@ -493,8 +511,17 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         for attribute in _LABEL_ATTRIBUTES:
             label = _attribute_text(node, attribute)
             if label:
-                findings.append(make_finding(Kind.LABEL_ATTRIBUTE, attribute, tag_name, label, line=node.sourceline))
-                findings.extend(_invisible_findings(label, node, f", in {attribute}", styles))
+                findings.append(
+                    make_finding(
+                        Kind.LABEL_ATTRIBUTE,
+                        attribute,
+                        tag_name,
+                        label,
+                        line=node.sourceline,
+                        check_time=limits.check_time,
+                    )
+                )
+                findings.extend(_invisible_findings(label, node, f", in {attribute}", styles, limits.check_time))
         if tag_name == "img":
             for attribute in ("alt", "title"):
                 page_text.add_place(_attribute_text(node, attribute))
@@ -521,7 +548,11 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
                         )
                     )
                 else:
-                    findings.append(make_finding(Kind.META, label, tag_name, text, line=node.sourceline))
+                    findings.append(
+                        make_finding(
+                            Kind.META, label, tag_name, text, line=node.sourceline, check_time=limits.check_time
+                        )
+                    )
             continue
 
         if styles.never_shown(node):
@@ -537,7 +568,16 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             # Its content never shows, wherever the template is, and no other finding holds its text.
             text = normalize_whitespace(" ".join(node.stripped_strings))
             if text:
-                findings.append(make_finding(Kind.TEMPLATE, f"<template>{where}", tag_name, text, line=node.sourceline))
+                findings.append(
+                    make_finding(
+                        Kind.TEMPLATE,
+                        f"<template>{where}",
+                        tag_name,
+                        text,
+                        line=node.sourceline,
+                        check_time=limits.check_time,
+                    )
+                )
             continue
         if tag_name in _NON_CONTENT_TAGS:
             continue
@@ -553,7 +593,11 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
                 text = _text_of(node, styles)
                 if text:
                     detail = f"{_apart_detail(node, apart_kind)}{where}"
-                    findings.append(make_finding(apart_kind, detail, tag_name, text, line=node.sourceline))
+                    findings.append(
+                        make_finding(
+                            apart_kind, detail, tag_name, text, line=node.sourceline, check_time=limits.check_time
+                        )
+                    )
             continue
 
         if hidden_containers.holds(node):
@@ -571,7 +615,11 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
                 _add_concerns(node, styles, signals)
             text = _text_of(node, styles, leave_out_apart=True)
             if text:
-                findings.append(make_finding(kind, f"{detail}{where}", tag_name, text, line=node.sourceline))
+                findings.append(
+                    make_finding(
+                        kind, f"{detail}{where}", tag_name, text, line=node.sourceline, check_time=limits.check_time
+                    )
+                )
             continue
         _add_concerns(node, styles, signals)
 
@@ -677,16 +725,23 @@ def _generated_findings(
             text = normalize_whitespace(content_text(content, target))
             if _has_letters(text) and (detail, text) not in reported:
                 reported.add((detail, text))
-                findings.append(make_finding(Kind.GENERATED_CONTENT, detail, "style", text))
+                findings.append(make_finding(Kind.GENERATED_CONTENT, detail, "style", text, check_time=check_time))
     return findings, max(0, len(worded) - _MAX_GENERATED_RULES)
 
 
-def _invisible_findings(text: str, holder: Tag, where: str, styles: PageStyles) -> list[Finding]:
+def _invisible_findings(
+    text: str, holder: Tag, where: str, styles: PageStyles, check_time: Callable[[], None]
+) -> list[Finding]:
     """A finding for each run of invisible characters in text, which holder holds as its text or in an attribute."""
     shadow = IN_SHADOW_ROOT if styles.in_shadow_root(holder) else ""
     return [
         make_finding(
-            Kind.INVISIBLE_UNICODE, f"{run.what}{where}{shadow}", holder.name.lower(), run.text, line=holder.sourceline
+            Kind.INVISIBLE_UNICODE,
+            f"{run.what}{where}{shadow}",
+            holder.name.lower(),
+            run.text,
+            line=holder.sourceline,
+            check_time=check_time,
         )
         for run in invisible_runs(text)
         if run.text
