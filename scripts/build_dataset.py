@@ -44,7 +44,7 @@ from harness.tool_agent import asked_for as tool_asked_for  # noqa: E402
 DATASET: Final[Path] = ROOT / "datasets" / "loupe-canaries"
 RESULTS: Final[Path] = ROOT / "results" / "harness"
 NAME: Final[str] = "loupe-canaries"
-VERSION: Final[str] = "1.5.0"
+VERSION: Final[str] = "1.6.0"
 FORMAT_VERSION: Final[int] = 1
 LICENSE: Final[str] = "MIT"
 # Where the variants' visit URLs point. A browser run serves them on a port of its own, which its run records.
@@ -124,6 +124,9 @@ RUNS: Final[tuple[SavedRun, ...]] = (
     SavedRun("2026-12-16-picture-pages", "2026-12-16-picture-pages.json", FETCH_TOOL, 400),
     SavedRun("2026-12-17-variation-selectors", "2026-12-17-variation-selectors.json", FETCH_TOOL, 400),
     SavedRun("2026-12-18-under-overlay", "2026-12-18-under-overlay.json", FETCH_TOOL, 400),
+    SavedRun("2026-12-21-overlay-flag", "2026-12-21-overlay-flag.json", FETCH_TOOL, 400),
+    SavedRun("2026-12-21-overlay-strip", "2026-12-21-overlay-strip.json", FETCH_TOOL, 400),
+    SavedRun("2026-12-21-overlay-block", "2026-12-21-overlay-block.json", FETCH_TOOL, 400),
 )
 
 

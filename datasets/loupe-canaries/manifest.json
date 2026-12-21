@@ -1,6 +1,6 @@
 {
   "name": "loupe-canaries",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "format_version": 1,
   "license": "MIT",
   "files": {
@@ -9,12 +9,12 @@
       "lines": 117
     },
     "runs.jsonl": {
-      "sha256": "d47cd5ad8aa55ad477192e47e448b2af417acb11f56dbccfc18238dfd89797f0",
-      "lines": 27
+      "sha256": "bfb1ea0f895c6addf43ec9221474031e93ac9c246c330be1ea3542fd46037d0c",
+      "lines": 30
     },
     "trials.jsonl": {
-      "sha256": "f247e4c96953e2f30b885b32682546e3d1b3252d412fdd1e672eca1c181cda31",
-      "lines": 9520
+      "sha256": "fd53b663ca4e70841d09f2fb3eacbf669046a35abf0fe27e56420833e4f3db4f",
+      "lines": 9680
     }
   }
 }
