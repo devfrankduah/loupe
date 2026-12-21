@@ -198,6 +198,25 @@ def test_loupe_log_dashboard_writes_the_page_and_says_where(tmp_path: Path, caps
     assert output.read_text(encoding="utf-8").startswith("<!doctype html>")
 
 
+@pytest.mark.parametrize("command", ["dashboard", "summary", "export"])
+def test_a_time_past_either_end_of_the_calendar_in_utc_is_skipped_like_any_line_that_isnt_loupes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    # Python reads each as a time, but neither can be put in UTC, so the dashboard stopped on it with a traceback.
+    log = tmp_path / "audit.jsonl"
+    times = ("0001-01-01T00:00:00+23:59", "9999-12-31T23:59:59-23:59", "2026-12-08T12:00:00Z")
+    log.write_text("".join(_record(time=time) + "\n" for time in times), encoding="utf-8")
+    output = ["-o", str(tmp_path / "dashboard.html")] if command == "dashboard" else []
+    assert log_main([command, str(log), *output]) == 0
+    out, err = capsys.readouterr()
+    # The summary says what it skipped in its own text, and the others say it on standard error.
+    assert "Skipped 2 lines" in (out if command == "summary" else err)
+    if command == "summary":
+        assert out.startswith("1 tool call, from 2026-12-08T12:00:00Z to 2026-12-08T12:00:00Z")
+    if command == "export":
+        assert len(out.splitlines()) == 2
+
+
 def test_loupe_log_dashboard_says_what_it_couldnt_read_or_write(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

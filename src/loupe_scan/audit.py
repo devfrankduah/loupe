@@ -402,7 +402,8 @@ class AuditLog:
 
 
 def parsed_time(text: str) -> datetime | None:
-    """text as a time with an offset, taken as UTC when it has none, or None when it isn't one in ISO 8601."""
+    """text as a time with an offset, taken as UTC when it has none, or None when it isn't one in ISO 8601 or falls
+    outside the calendar in UTC."""
     # Python 3.10 reads neither a Z for UTC nor every form of ISO 8601, only the forms datetime.isoformat writes.
     if text[-1:] in ("Z", "z"):
         text = f"{text[:-1]}+00:00"
@@ -410,7 +411,14 @@ def parsed_time(text: str) -> datetime | None:
         parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
-    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+    parsed = parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+    try:
+        parsed.astimezone(timezone.utc)
+    except OverflowError:
+        # An offset that takes it past either end of the calendar, as on 1 January of the year 1 at +23:59, which no
+        # call loupe logged has, and which can't be put beside other times.
+        return None
+    return parsed
 
 
 def since_time(value: str, now: datetime) -> datetime:
