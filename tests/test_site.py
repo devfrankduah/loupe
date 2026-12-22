@@ -11,7 +11,7 @@ import pytest
 from loupe_scan import cli
 from loupe_scan.backend import Backend
 from loupe_scan.render import Landing
-from loupe_scan.scan import ScanMode
+from loupe_scan.scan import Kind, ScanMode
 from loupe_scan.site import (
     HIDING_METHODS,
     ReportFormatError,
@@ -301,6 +301,7 @@ def test_every_finding_is_counted_under_exactly_one_hiding_method() -> None:
         _finding("inline-style", "display:none, opacity:0", text, True),
         _finding("inline-style", "opacity:0", text, False),
         _finding("inline-style", "font-size:0", text, False),
+        _finding("stylesheet", "visibility:hidden", text, False),
         _finding("aria-hidden", 'aria-hidden="true"', text, None),
         _finding("label-attribute", "alt", text, True),
         _finding("meta", "name=description", text, False),
@@ -312,13 +313,17 @@ def test_every_finding_is_counted_under_exactly_one_hiding_method() -> None:
         _finding("invisible-unicode", "tag characters", text, True),
         _finding("json-ld", "json-ld", text, False),
         _finding("http-header", "x-robots-tag", text, False),
+        _finding("generated-content", "::before, font-size:0", text, False),
+        _rendered_finding(text, "covered"),
     ]
-    page = load_results(_results(_page("https://a.test/", findings)))[0]
+    page = load_results(_results(_rendered_page("https://a.test/", findings)))[0]
     groups = group_by_method(list(page.findings))
 
     assert sum(len(members) for _, members in groups) == len(findings)
-    assert [len(members) for _, members in groups] == [2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    assert [len(members) for _, members in groups] == [2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
     assert len(groups) == len(HIDING_METHODS)
+    # A kind added later needs a group too, or its findings would count toward a page's total and show in no row.
+    assert {Kind(finding["kind"]) for finding in findings} == set(Kind)
 
 
 def test_byline_gives_the_date_and_page_count_and_nothing_personal() -> None:

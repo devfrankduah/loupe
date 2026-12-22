@@ -459,6 +459,16 @@ HIDING_METHODS: Final[tuple[HidingMethod, ...]] = (
         "instruction.",
         lambda finding: finding.kind is Kind.HTTP_HEADER,
     ),
+    HidingMethod(
+        "Text added by styles",
+        "What a ::before or ::after rule adds where no reader sees it. No element holds it, and markdown never does.",
+        lambda finding: finding.kind is Kind.GENERATED_CONTENT,
+    ),
+    HidingMethod(
+        "Hidden when the page was drawn",
+        "Text a real browser didn't show: hidden by a style, covered, outside the page, or removed by a script.",
+        lambda finding: finding.kind is Kind.RENDERED_HIDDEN,
+    ),
 )
 
 
