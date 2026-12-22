@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 import requests
 
-from loupe_scan.local_fetch import FetchError
+from loupe_scan.local_fetch import FetchedHtml, FetchError
 from loupe_scan.public_proxy import PublicOnlyProxy, public_addresses
 
 from .route_site import Route, RouteSite, html_route, serve_routes
@@ -262,7 +262,7 @@ def test_loupe_mcp_guards_its_rendered_scans_unless_private_addresses_are_allowe
         yield None
 
     monkeypatch.setattr(mcp_server, "open_renderer", fake_open_renderer)
-    monkeypatch.setattr(mcp_server, "fetch_with_address", lambda source, url: ("<p>x</p>", url))
+    monkeypatch.setattr(mcp_server, "fetch_with_address", lambda source, url: FetchedHtml("<p>x</p>", url))
 
     def note(message: str) -> None:
         return None

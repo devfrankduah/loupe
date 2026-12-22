@@ -89,6 +89,16 @@ KIND_DESCRIPTIONS: Final[dict[Kind, tuple[str, str]]] = {
         "reading the HTML gets it from the stylesheet and one reading the accessibility tree gets it from the page. "
         "loupe reports it where the rule hides it, matches no element, or matches only hidden ones.",
     ),
+    Kind.JSON_LD: (
+        "Text in a JSON-LD block",
+        "A script of type application/ld+json holds structured data for search engines and other programs. A browser "
+        "never draws it, but an agent reading the page's HTML gets its strings.",
+    ),
+    Kind.HTTP_HEADER: (
+        "Text in an HTTP header",
+        "The server sent this header with the page. No reader sees it, but a program reading the response does. "
+        "loupe reports a header addressed to AI, crawlers or robots, or one worded like an instruction.",
+    ),
 }
 _RULE_INDEX: Final[dict[Kind, int]] = {kind: index for index, kind in enumerate(Kind)}
 # HTML's own tag names, and loupe's names for what isn't an element, such as comment. A custom element's name is the
@@ -145,6 +155,9 @@ def _message(item: CheckedFinding) -> str:
     if finding.kind is Kind.COMMENT:
         # A comment's tag and detail are loupe's placeholders, "comment" and "<!-- -->", rather than an element's.
         hidden, element = "", "an HTML comment"
+    elif finding.kind is Kind.HTTP_HEADER:
+        # A header's name is the server's to choose, as a custom element's is the page's, so it isn't repeated.
+        hidden, element = "", "an HTTP header"
     else:
         hidden = f", hidden by {_detail(finding.detail)}," if finding.detail else ""
         element = "a custom element" if tag == CUSTOM_ELEMENT else f"a <{tag}> element"

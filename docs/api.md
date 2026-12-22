@@ -164,6 +164,9 @@ How a piece of text was hidden. The values are part of the JSON format.
 - `Kind.RENDERED_HIDDEN`, `'rendered-hidden'`: Found by loupe_scan.render: a browser drew the page and this text never showed.
 - `Kind.INVISIBLE_UNICODE`, `'invisible-unicode'`: Tag characters, variation selectors, zero-width characters or a bidi override, as loupe_scan.invisible describes: drawn as nothing, or out of order, though a model reads them. Found in the text itself, so both scans find it the same way.
 - `Kind.GENERATED_CONTENT`, `'generated-content'`: Text a ::before or ::after rule's content shows where no reader sees it, as _generated_findings describes. The markup scan finds it in the page's styles, and a rendered scan keeps what the markup scan found.
+- `Kind.JSON_LD`, `'json-ld'`: The strings in a &lt;script type="application/ld+json"&gt; block: structured data a page gives search engines and other programs, never drawn. One finding a block.
+- `Kind.HTTP_HEADER`, `'http-header'`: A header the server sent with the page, which only a program reading the response gets. Only headers whose name is addressed to AI, crawlers or robots, or whose value reads like an instruction, are reported.
+- `not_rendered_by_design: bool`, a property: True for text a page carries for programs and assistive tools, which no reader is meant to see, as against text the page hides: NOT_RENDERED_BY_DESIGN lists them.
 
 ### `ScanMode` (str, Enum)
 

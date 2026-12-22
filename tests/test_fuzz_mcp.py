@@ -21,6 +21,7 @@ from mcp.client import Client  # noqa: E402
 from mcp.types import CallToolResult, TextContent  # noqa: E402
 
 from loupe_scan import mcp_server  # noqa: E402
+from loupe_scan.local_fetch import FetchedHtml  # noqa: E402
 from loupe_scan.mcp_proxy import build_proxy_server  # noqa: E402
 from loupe_scan.mcp_server import PageScanner, ScanChoice, ServerSettings, build_server  # noqa: E402
 
@@ -58,8 +59,8 @@ ARGUMENTS = st.dictionaries(NAMES, JSON, max_size=4)
 TOOLS = st.sampled_from(["fetch_page", "scan_page", "scan_html", "fetch_page", "scan_page", "scan_html", "nothing"])
 
 
-def _fetched(source: object, url: str) -> tuple[str, str]:
-    return PAGE, url
+def _fetched(source: object, url: str) -> FetchedHtml:
+    return FetchedHtml(PAGE, url)
 
 
 def _text(result: CallToolResult) -> str:

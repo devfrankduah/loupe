@@ -88,6 +88,8 @@ def _page_facts(page: PageReport, shown: _Shown) -> str:
 def _element(finding: Finding, shown: _Shown) -> str:
     if finding.kind is Kind.COMMENT:
         return "An HTML comment"
+    if finding.kind is Kind.HTTP_HEADER:
+        return "An HTTP header"
     return f"<code>{shown(f'<{finding.tag}>')}</code>"
 
 

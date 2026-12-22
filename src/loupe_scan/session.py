@@ -24,7 +24,13 @@ from loupe_scan.fetch import (
     MissingTokenError,
     read_token_from_environment,
 )
-from loupe_scan.local_fetch import REPOSITORY_URL, LocalFetcher, NonPublicAddressError, RobotsDisallowedError
+from loupe_scan.local_fetch import (
+    REPOSITORY_URL,
+    FetchedHtml,
+    LocalFetcher,
+    NonPublicAddressError,
+    RobotsDisallowedError,
+)
 from loupe_scan.render import (
     BROWSER_ENDPOINT_VARIABLE,
     ENDPOINT_PLACEHOLDER,
@@ -41,7 +47,7 @@ from loupe_scan.render import (
     rendered_findings,
 )
 from loupe_scan.report import FailureKind, PageReport, check_findings, overlaid_texts
-from loupe_scan.scan import Finding, Kind, ScanMode, scan_markup, time_limit
+from loupe_scan.scan import Finding, Kind, ScanMode, header_findings, scan_markup, time_limit
 from loupe_scan.sitemap import SitemapPages, sitemap_pages
 from loupe_scan.stylesheets import StylesheetSource, unjudged_generated_rules
 from loupe_scan.survival import OnPage, PageWords, normalize_words
@@ -97,12 +103,12 @@ class HtmlSource(Protocol):
     def fetch_html(self, url: str) -> str: ...
 
 
-def fetch_with_address(source: HtmlSource, url: str) -> tuple[str, str]:
-    """url's HTML from source, and where it came from: after redirects when the local fetcher followed them."""
+def fetch_with_address(source: HtmlSource, url: str) -> FetchedHtml:
+    """url's HTML from source, where it came from, after redirects when the local fetcher followed them, and the
+    headers it came with, which only the local fetcher keeps."""
     if isinstance(source, LocalFetcher):
-        fetched = source.fetch_page(url)
-        return fetched.html, fetched.final_url
-    return source.fetch_html(url), url
+        return source.fetch_page(url)
+    return FetchedHtml(source.fetch_html(url), url)
 
 
 def record_failure(
@@ -141,13 +147,14 @@ def scan_page(
     """
     page = PageReport(url=url, backend=backend)
     try:
-        html, address = fetch_with_address(source, url)
+        fetched = fetch_with_address(source, url)
     except PageFetchError as error:
         record_failure(page, error, otherwise=FailureKind.FETCH)
         return page
+    html = fetched.html
     page.html_characters = len(html)
     try:
-        scanned = scan_markup(html, page_url=address, stylesheets=stylesheets)
+        scanned = scan_markup(html, page_url=fetched.final_url, stylesheets=stylesheets)
     except PageTooLargeError as error:
         record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
         return page
@@ -155,7 +162,9 @@ def scan_page(
     page.needs_browser = scanned.needs_browser
     page.generated_unjudged = scanned.stylesheets.generated_unjudged
     page.findings = check_findings(
-        scanned.findings, _markdown_for(markdown, url, html, page, keep=keep_markdown), scanned.text.on_page
+        [*scanned.findings, *header_findings(fetched.headers)],
+        _markdown_for(markdown, url, html, page, keep=keep_markdown),
+        scanned.text.on_page,
     )
     return page
 
@@ -231,7 +240,10 @@ def _check_rendered(
     stylesheets: StylesheetSource | None,
     keep_markdown: bool = False,
     made_markdown: str | None = None,
+    headers: Sequence[tuple[str, str]] = (),
 ) -> PageReport:
+    """headers are those the page came with when loupe fetched it before giving it to the browser, and the browser's
+    own when it loaded the page itself."""
     page.html_characters = len(rendered.html)
     # First, so a page too large to judge costs no markdown and no other check.
     try:
@@ -272,6 +284,7 @@ def _check_rendered(
         for finding in served.findings
         if finding.kind not in SUPERSEDED_BY_RENDERING or (judged is not None and finding.text not in judged)
     ]
+    markup_findings.extend(header_findings(headers or rendered.served_headers))
     # A template a script copied into the page shows through the copy, which the browser judged above.
     page_text = rendered.page_text
     if page_text is not None:
@@ -328,6 +341,7 @@ def scan_html_once(
     stylesheets: StylesheetSource | None = None,
     address: str | None = None,
     made_markdown: str | None = None,
+    headers: Sequence[tuple[str, str]] = (),
 ) -> PageReport:
     """Scan html as the page at url without fetching url, whoever fetched the HTML.
 
@@ -345,7 +359,8 @@ def scan_html_once(
     made_markdown is markdown already made from this html, as a markup scan
     of it makes, which a rendered scan uses rather than convert the page
     again: the browser is given html, and its result's html is that same
-    string.
+    string. headers are the HTTP headers html came with, when known, for
+    the header check.
     """
     maker = local_markdown() if markdown else None
     page_url = url if address is None else address
@@ -361,7 +376,9 @@ def scan_html_once(
         page.needs_browser = scanned.needs_browser
         page.generated_unjudged = scanned.stylesheets.generated_unjudged
         page.findings = check_findings(
-            scanned.findings, _markdown_for(maker, url, html, page, keep=keep_markdown), scanned.text.on_page
+            [*scanned.findings, *header_findings(headers)],
+            _markdown_for(maker, url, html, page, keep=keep_markdown),
+            scanned.text.on_page,
         )
         return page
     page = PageReport(url=url, backend=backend, mode=ScanMode.RENDERED, browser=renderer.source, supplied_html=supplied)
@@ -378,6 +395,7 @@ def scan_html_once(
         stylesheets=stylesheets,
         keep_markdown=keep_markdown,
         made_markdown=made_markdown,
+        headers=headers,
     )
 
 

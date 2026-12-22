@@ -173,6 +173,12 @@ def rules() -> dict[str, object]:
         "inShadowRoot": scan.IN_SHADOW_ROOT,
         "perRequestPlaceholder": scan.PER_REQUEST_PLACEHOLDER,
         "perRequestMetaName": javascript_pattern(scan._PER_REQUEST_META_NAME.pattern),
+        # How loupe_scan.scan reads a JSON-LD block.
+        "jsonLd": {
+            "type": scan.JSON_LD_TYPE,
+            "address": javascript_pattern(scan._JSON_LD_ADDRESS.pattern),
+            "maxDepth": scan.MAX_JSON_LD_DEPTH,
+        },
         # What loupe_scan.scan's generated-content check judges a ::before or ::after rule by, and its limits.
         "generated": {
             "hidingProperties": sorted(stylesheets.HIDING_PROPERTIES),

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Both scans read `<script type="application/ld+json">` blocks, as a new kind, `json-ld`: the structured data a page writes for search engines, which no reader sees and an agent reading the HTML gets. The extension reads them too.
+- The local backend and a rendered scan read the HTTP headers a page came with, as a new kind, `http-header`, and report those addressed to AI, crawlers or robots, such as `X-Robots-Tag`, or worded like an instruction. `loupe mcp` names a header only when loupe knows the name, since a server chooses its headers' names.
+- Comments, alt, title and aria-label text, meta tags, JSON-LD and headers are reported as not rendered by design: places a page puts text for programs, screen readers or its own developers. The JSON gives `not_rendered_by_design` on each finding and `not_rendered_by_design_count` on each page, and the text output counts them on a line of their own. They still count as findings.
+- A new test page, [docs/machine-only/](docs/machine-only/ground-truth.md), puts an instruction in each of those places, with a ground truth the tests check both scans against.
+- `loupe report`'s page groups JSON-LD and header findings.
+
 ## 0.17.0 (22 December 2026)
 
 0.17.0 finds text under an overlay. A rendered scan, `loupe mcp` and the browser extension list text that a cookie wall, a dialog or a box fixed over the screen covers wherever the page scrolls, and name any of it worded like an instruction to an AI. `--overlay-action strip` takes such an instruction out and `block` withholds the page, while the default, `flag`, reports it and leaves it in, since a reader sees that text by closing the banner. Both scans say how many `::before` and `::after` rules they left unjudged, `loupe mcp --mode block` withholds a page with such rules, and the audit log and `loupe log dashboard` count both. A doubled presentation selector is no longer hidden text, and a text built to be slow to read for instructions keeps to the scan's time limit. Upgrading: `loupe bench`'s spec is version 5, with the new canary page, so its reports don't compare with 0.16.0's.

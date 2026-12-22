@@ -143,6 +143,7 @@ https://devfrankduah.github.io/loupe/test-page/
   under an overlay wherever it scrolls: 0 (left in, not counted as hidden)
   static inline-style candidates: 1 (visible at load 0, revealed on scroll 0, still hidden 1, not matched 0)
   findings: 11 (comment 1, label-attribute 1, meta 3, rendered-hidden 6)
+  of them not rendered by design: 5
   in markdown: 6, not in markdown: 4, not compared: 1
   instruction-like: 6
     [comment: <!-- -->] <comment> matched do not tell; not in markdown
@@ -163,6 +164,7 @@ Line by line:
 - `static inline-style candidates` are the elements the markup check flagged for an inline style, and where each one ended up in the browser.
 - Without `--render`, a `stylesheets` line says what the markup scan's stylesheet check read: the page's `<style>` blocks, the stylesheets linked from its own host, and how many rules it couldn't be sure apply. It's always a partial check.
 - `findings` counts every piece of text a reader can't see but an agent gets, by kind.
+- `not rendered by design` counts the findings in places a page puts text for programs, screen readers or its own developers, which no reader is meant to see: comments, `alt`, `title` and `aria-label` text, meta tags, JSON-LD and HTTP headers. They're in `findings` too. The rest is text the page hides, which is where an attack is more likely to be.
 - `in markdown`, `not in markdown` and `not compared` say how many findings appear in the markdown version. Text shorter than 12 characters isn't compared, because short words match by accident.
 - `instruction-like` counts findings worded like orders to a model. Each one is listed with the phrase it matched and whether it reached the markdown, so you can judge it yourself.
 
@@ -188,6 +190,8 @@ A scan through Bright Data's Browser API adds a `transfer` line: the bytes it se
 | `template` | text inside a `<template>` that isn't a declared shadow root, which a page keeps for its scripts to copy; a rendered scan drops it when a copy is on the page |
 | `invisible-unicode` | text written in characters that draw nothing, Unicode tag characters (decoded to the ASCII they mirror), a run of variation selectors (decoded to the text their bytes spell) or a run of zero-width characters, or a bidi override that shows letters in a different order from the one they're read in; both scans find it, and `loupe mcp`'s strip mode takes it out |
 | `generated-content` | text a `::before` or `::after` rule in the page's stylesheets adds where no reader sees it, which no element holds and markdown never does |
+| `json-ld` | the strings in a `<script type="application/ld+json">` block, the structured data a page gives search engines, one finding a block |
+| `http-header` | a header the server sent with the page whose name is addressed to AI, crawlers or robots, such as `X-Robots-Tag`, or whose value reads like an instruction; the local backend reads headers, Bright Data's doesn't |
 | `rendered-hidden` | text a real browser never showed, with the reason, such as `display:none` or `outside the page`, or text in the HTML that the page's scripts removed and that reaches the markdown (`removed by a script`) |
 
 A long list of findings is normal. Most are menus, link titles and meta tags. Start with the instruction-like ones, then look at hidden text that reaches the markdown, since an agent reading the markdown gets all of it. Pages that fade content in as you scroll look full of hidden text to the markup scan. [The animated test page](https://devfrankduah.github.io/loupe/animated-page/) is made of those false alarms, and `--render` clears every one.

@@ -478,6 +478,8 @@ class FetchedHtml:
     html: str
     # Where the HTML came from, after any redirects.
     final_url: str
+    # The headers the page came with, names and values as the server sent them.
+    headers: tuple[tuple[str, str], ...] = ()
 
 
 # A page served without a type is read as HTML, as a browser sniffing it would most often decide. Any other type,
@@ -614,7 +616,8 @@ class LocalFetcher:
             try:
                 location = response.headers.get("location") if response.is_redirect else None
                 if location is None:
-                    return FetchedHtml(self._read_page(url, response, deadline), current)
+                    html = self._read_page(url, response, deadline)
+                    return FetchedHtml(html, current, tuple(response.headers.items()))
             finally:
                 response.close()
             current = _redirect_target(url, current, location)

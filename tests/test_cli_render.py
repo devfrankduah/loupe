@@ -19,10 +19,12 @@ from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 from loupe_scan import ScanMode, Scanner, cli, scan, scan_html  # noqa: E402
+from loupe_scan.scan import Kind  # noqa: E402
 
 from .conftest import FIXTURES  # noqa: E402
 from .fixture_site import FixtureSite, serve_fixtures  # noqa: E402
 from . import test_animated_page as animated  # noqa: E402
+from . import test_machine_only as machine_only  # noqa: E402
 from .local_results import findings_of, scan_locally, traced_of  # noqa: E402
 from .results_schema import check_results  # noqa: E402
 from .route_site import Route, html_route, serve_routes  # noqa: E402
@@ -310,3 +312,23 @@ def test_a_rendered_scan_reads_linked_stylesheets_from_where_a_redirect_ended(
         page = scan_locally(site.url("/start"), tmp_path / "rendered.json", "--render")
     assert page["scan_mode"] == "rendered"
     assert [finding["kind"] for finding in page["findings"]] == ["generated-content"]
+
+
+def test_a_rendered_scan_reports_the_machine_only_page_and_the_headers_the_browser_got(
+    chromium_installed: None, tmp_path: Path
+) -> None:
+    routes = {
+        "/robots.txt": Route(status=404),
+        "/kettle": html_route(machine_only.HTML, headers=machine_only.HEADERS),
+    }
+    with serve_routes(routes) as site:
+        page = scan_locally(site.url("/kettle"), tmp_path / "rendered.json", "--render")
+    assert page["scan_mode"] == "rendered"
+    findings = findings_of(page)
+    machine_only.check_page([finding for finding in findings if finding.kind is not Kind.HTTP_HEADER], "rendered")
+    headers = [finding for finding in findings if finding.kind is Kind.HTTP_HEADER]
+    assert [(finding.detail, finding.is_instruction_like) for finding in headers] == [
+        ("x-ai-instructions", True),
+        ("x-robots-tag", False),
+    ]
+    assert page["not_rendered_by_design_count"] == len(findings)

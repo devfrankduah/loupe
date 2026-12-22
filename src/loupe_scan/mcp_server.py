@@ -297,12 +297,15 @@ _META_NAMES: Final[frozenset[str]] = frozenset(
     og:title og:description og:site_name og:type og:url og:image og:image:alt twitter:title twitter:description
     twitter:card twitter:image:alt""".split()
 )
+_HEADER_NAMES: Final[frozenset[str]] = frozenset({"x-robots-tag"})
 _SAFE_DETAIL: Final[re.Pattern[str]] = re.compile(r"[a-z0-9 :;().,%<>!/=\"'-]{1,80}")
 
 
 def _element(tag: str, kind: Kind) -> str:
     if kind is Kind.COMMENT:
         return "comment"
+    if kind is Kind.HTTP_HEADER:
+        return "http header"
     return tag if tag in _HTML_ELEMENTS else "custom element"
 
 
@@ -313,6 +316,9 @@ def _hidden_by(finding_kind: Kind, detail: str) -> str:
         return (
             f"meta {attribute}={name}" if name.lower() in _META_NAMES else f"meta {attribute} (a name the page chose)"
         )
+    if finding_kind is Kind.HTTP_HEADER:
+        # A header's name is the server's to choose, as a meta tag's is the page's.
+        return f"http header {detail}" if detail in _HEADER_NAMES else "http header (a name the server chose)"
     return detail if _SAFE_DETAIL.fullmatch(detail) else "(not shown)"
 
 
@@ -690,12 +696,13 @@ class PageScanner:
         render_first = choice is ScanChoice.RENDER or (choice is ScanChoice.AUTO and render)
         mode = ScanMode.RENDERED if render_first else ScanMode.STATIC
         try:
-            html, address = fetch_with_address(self._source, url)
+            fetched = fetch_with_address(self._source, url)
         except PageFetchError as error:
             return FetchedPage(PageReport(url=url, backend=self.backend, mode=mode), _fetch_problem(error))
+        html, address, headers = fetched.html, fetched.final_url, fetched.headers
         if render_first:
             try:
-                report = self._rendered(html, url, address)
+                report = self._rendered(html, url, address, headers)
             except SetupError as error:
                 # loupe's own message, about Playwright or Chromium.
                 raise ToolError(f"loupe can't render pages here: {error}") from None
@@ -708,14 +715,14 @@ class PageScanner:
             if report.html_error is not None:
                 return FetchedPage(report, _not_judged(report, "the page couldn't be loaded in the browser"), decision)
             return FetchedPage(report, None, decision)
-        report = self._markup(html, url, address)
+        report = self._markup(html, url, address, headers)
         if report.html_error is not None:
             return FetchedPage(report, _not_judged(report, "the page couldn't be scanned"))
         if choice is ScanChoice.MARKUP:
             return FetchedPage(report, None, _forced_markup(report.needs_browser, render))
-        return _auto_scanned(report, lambda: self._rendered(html, url, address, made_markdown=report.markdown))
+        return _auto_scanned(report, lambda: self._rendered(html, url, address, headers, made_markdown=report.markdown))
 
-    def _markup(self, html: str, url: str, address: str) -> PageReport:
+    def _markup(self, html: str, url: str, address: str, headers: Sequence[tuple[str, str]]) -> PageReport:
         return scan_html_once(
             html,
             url,
@@ -725,9 +732,18 @@ class PageScanner:
             keep_markdown=True,
             stylesheets=self._source if isinstance(self._source, LocalFetcher) else None,
             address=address,
+            headers=headers,
         )
 
-    def _rendered(self, html: str, url: str, address: str, *, made_markdown: str | None = None) -> PageReport:
+    def _rendered(
+        self,
+        html: str,
+        url: str,
+        address: str,
+        headers: Sequence[tuple[str, str]],
+        *,
+        made_markdown: str | None = None,
+    ) -> PageReport:
         """The page rendered in Chromium at address, where its redirects ended, so its relative links resolve as they
         did for the fetch. Raises SetupError when Playwright or Chromium is missing."""
         # Chromium fetches the page's stylesheets, scripts and frames itself, so it's held to the same addresses.
@@ -745,6 +761,7 @@ class PageScanner:
                 address=address,
                 stylesheets=self._source if isinstance(self._source, LocalFetcher) else None,
                 made_markdown=made_markdown,
+                headers=headers,
             )
 
 

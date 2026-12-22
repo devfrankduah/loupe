@@ -24,7 +24,9 @@
         "template",
         "rendered-hidden",
         "invisible-unicode",
-        "generated-content"
+        "generated-content",
+        "json-ld",
+        "http-header"
       ]
     },
     "landing": { "enum": ["visible at load", "revealed on scroll", "still hidden", "not matched"] },
@@ -112,6 +114,10 @@
           "propertyNames": { "$ref": "#/$defs/kind" },
           "additionalProperties": { "type": "integer", "minimum": 1 }
         },
+        "not_rendered_by_design_count": {
+          "$ref": "#/$defs/count",
+          "description": "Findings in comments, alt, title or aria-label text, meta tags, JSON-LD or HTTP headers, which no reader is meant to see. They're counted in findings too. Absent from files loupe 0.17.0 and earlier wrote, so treat it as missing information there."
+        },
         "instruction_like_count": {
           "$ref": "#/$defs/count",
           "description": "Findings worded like instructions to an AI, the ones --fail-on instructions counts."
@@ -166,6 +172,10 @@
       "properties": {
         "mode": { "$ref": "#/$defs/scanMode" },
         "kind": { "$ref": "#/$defs/kind" },
+        "not_rendered_by_design": {
+          "type": "boolean",
+          "description": "True for a kind no reader is meant to see: comment, label-attribute, meta, json-ld or http-header. Absent from files loupe 0.17.0 and earlier wrote."
+        },
         "detail": { "type": "string", "description": "How the text was hidden, such as display:none or alt." },
         "tag": { "type": "string" },
         "text": { "type": "string", "description": "The hidden text, cut to --quote-chars characters." },

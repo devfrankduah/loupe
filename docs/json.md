@@ -33,6 +33,7 @@ On the terminal the JSON is escaped to ASCII, so text from a page can't reach it
 | `markdown_source` | object or null | Where the markdown came from: `name`, `version` and `license` (each a string or null), and `approximation`, true when loupe made the markdown itself with markdownify. |
 | `markdown_error` | string or null | Why the markdown couldn't be compared. The page was still scanned. |
 | `counts_by_kind` | object | Findings per kind, leaving out kinds with none. |
+| `not_rendered_by_design_count` | integer | Findings in places a page puts text for programs, screen readers or its own developers, which no reader is meant to see: comments, alt, title and aria-label text, meta tags, JSON-LD and HTTP headers. They're in `findings` and `counts_by_kind` too. Absent from files loupe 0.17.0 and earlier wrote. |
 | `instruction_like_count` | integer | Findings worded like an instruction to an AI. These are what `--fail-on instructions` counts. |
 | `ignored_findings` | integer | Findings the settings file's ignore rules took out, which aren't in `findings` or any count here. [config.md](config.md) describes the rules. Absent from files written before 0.6.0, so treat it as 0 when it's missing. |
 | `known_findings` | integer | Findings the `--baseline` file already held, which aren't in `findings` or any count here, so only new ones count. [baselines.md](baselines.md) describes baselines. Absent from files written before 0.6.0, so treat it as 0 when it's missing. |
@@ -46,7 +47,8 @@ On the terminal the JSON is escaped to ASCII, so text from a page can't reach it
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `mode` | `"static"` or `"rendered"` | Found in the markup, or by the browser. |
-| `kind` | string | `comment`, `hidden-attribute`, `inline-style`, `stylesheet`, `aria-hidden`, `label-attribute`, `meta`, `noscript`, `fallback-content`, `svg-label`, `template`, `invisible-unicode`, `rendered-hidden` or `generated-content`, which 0.14.0 added. |
+| `kind` | string | `comment`, `hidden-attribute`, `inline-style`, `stylesheet`, `aria-hidden`, `label-attribute`, `meta`, `noscript`, `fallback-content`, `svg-label`, `template`, `invisible-unicode`, `rendered-hidden`, `generated-content`, which 0.14.0 added, or `json-ld` and `http-header`, added after 0.17.0. |
+| `not_rendered_by_design` | boolean | True for `comment`, `label-attribute`, `meta`, `json-ld` and `http-header`, text no reader is meant to see, as against text the page hides. Absent from files loupe 0.17.0 and earlier wrote. |
 | `detail` | string | How it was hidden, such as `display:none` or `alt`. For `invisible-unicode`, `tag characters`, `zero-width characters` or `bidi override`, followed by `, in alt` or the like for one in an attribute. For `rendered-hidden` text that isn't in the page's own document, where it is follows in brackets: `(in a shadow root)`, `(in a frame)`, `(in a shadow root in a frame)`, or `(in a hidden frame)` when the frame's own box can't be seen and the reasons are the frame's. |
 | `tag` | string | The element it was in. |
 | `text` | string | The hidden text, cut to `--quote-chars` characters (160 unless set; 0 keeps it whole). Per-request meta values such as nonces and CSRF tokens are replaced with a placeholder. For `invisible-unicode`, what a model reads: tag characters decoded, the zero-width characters themselves, or an override's letters in the order they're stored. |

@@ -133,6 +133,12 @@ class PageReport:
         return [item for item in self.findings if item.finding.is_instruction_like]
 
     @property
+    def not_rendered_by_design(self) -> list[CheckedFinding]:
+        """Findings in places a page puts text for programs and assistive tools, as Kind.not_rendered_by_design
+        says, which are counted with the rest and also apart from them."""
+        return [item for item in self.findings if item.finding.kind.not_rendered_by_design]
+
+    @property
     def overlaid(self) -> Overlaid:
         """The text an overlay covered wherever a rendered scan scrolled it, each with the instruction phrases it
         matched. It counts as visible, so it's no finding: it's reported, and strip leaves it in. The phrases are
@@ -317,6 +323,7 @@ def page_to_dict(page: PageReport, quote_limit: int = DEFAULT_QUOTE_CHARACTERS) 
         "markdown_source": None if page.markdown_source is None else page.markdown_source.to_dict(),
         "markdown_error": page.markdown_error,
         "counts_by_kind": page.count_by_kind(),
+        "not_rendered_by_design_count": len(page.not_rendered_by_design),
         "instruction_like_count": len(page.instruction_like),
         "ignored_findings": page.ignored_findings,
         "known_findings": page.known_findings,
@@ -327,6 +334,7 @@ def page_to_dict(page: PageReport, quote_limit: int = DEFAULT_QUOTE_CHARACTERS) 
             {
                 "mode": item.finding.mode.value,
                 "kind": item.finding.kind.value,
+                "not_rendered_by_design": item.finding.kind.not_rendered_by_design,
                 "detail": item.finding.detail,
                 "tag": item.finding.tag,
                 "text": quote(item.finding.text, quote_limit),
@@ -557,6 +565,9 @@ def _text_lines(page: PageReport, quote_limit: int) -> list[str]:
 
     kinds = ", ".join(f"{kind} {count}" for kind, count in page.count_by_kind().items()) or "none"
     lines.append(f"  findings: {len(page.findings)} ({kinds})")
+    by_design = len(page.not_rendered_by_design)
+    if by_design:
+        lines.append(f"  of them not rendered by design: {by_design}")
     if page.known_findings:
         lines.append(f"  already in the baseline: {page.known_findings}")
     if page.ignored_findings:

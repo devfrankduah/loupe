@@ -448,6 +448,17 @@ HIDING_METHODS: Final[tuple[HidingMethod, ...]] = (
         "nothing, or out of order.",
         lambda finding: finding.kind is Kind.INVISIBLE_UNICODE,
     ),
+    HidingMethod(
+        "Structured data",
+        "JSON-LD blocks a page writes for search engines and other programs. Browsers never show them.",
+        lambda finding: finding.kind is Kind.JSON_LD,
+    ),
+    HidingMethod(
+        "HTTP headers",
+        "Headers the server sent with the page that are addressed to AI, crawlers or robots, or worded like an "
+        "instruction.",
+        lambda finding: finding.kind is Kind.HTTP_HEADER,
+    ),
 )
 
 

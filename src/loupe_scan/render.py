@@ -346,6 +346,9 @@ class RenderedPage:
     # Where html came from after HTTP redirects, which its links resolve against. A script can move the page
     # elsewhere afterwards, so final_url isn't that. None when not known, and then no linked stylesheet is read.
     served_url: str | None = None
+    # The headers the page came with when the browser loaded it itself, for the header check. Empty for HTML given to
+    # the browser.
+    served_headers: tuple[tuple[str, str], ...] = ()
     # Text a fixed or sticky element, a dialog or a popover covered wherever the page scrolled it. It counts as
     # visible, as a cookie banner or a header covers real text on most pages, so it's reported and left in.
     under_overlay: tuple[RenderedText, ...] = ()
@@ -1645,9 +1648,9 @@ def _scan_loaded_page(
             _detach_quietly(session)
 
 
-def _served_html(page: Page, url: str, settings: RenderSettings) -> tuple[str, str]:
-    """Load url and return the HTML the site served and its address after HTTP redirects, raising
-    PageBlockedError when it turned the browser away."""
+def _served_html(page: Page, url: str, settings: RenderSettings) -> tuple[str, str, tuple[tuple[str, str], ...]]:
+    """Load url and return the HTML the site served, its address after HTTP redirects and the headers it came with,
+    raising PageBlockedError when it turned the browser away."""
     response = page.goto(url, wait_until="domcontentloaded", timeout=settings.navigation_timeout_ms)
     if response is None:
         raise RenderError("the browser got no response")
@@ -1664,7 +1667,7 @@ def _served_html(page: Page, url: str, settings: RenderSettings) -> tuple[str, s
     challenge = blocked_by_content(html) if settings.stop_at_challenges else None
     if challenge is not None:
         raise PageBlockedError(f"the site turned loupe away ({challenge})")
-    return html, response.url
+    return html, response.url, tuple(response.headers.items())
 
 
 def _scan_with_session(
@@ -1680,8 +1683,9 @@ def _scan_with_session(
     supplied = None if supplied_html is None else _SuppliedDocument(page, supplied_html)
 
     notes: list[str] = []
+    served_headers: tuple[tuple[str, str], ...] = ()
     if supplied_html is None:
-        html, served_url = _served_html(page, url, settings)
+        html, served_url, served_headers = _served_html(page, url, settings)
     else:
         # A page that starts another navigation while it loads never fires
         # its load event, even once that navigation is stopped, and Playwright
@@ -1802,6 +1806,7 @@ def _scan_with_session(
     return RenderedPage(
         final_url=page.url,
         served_url=served_url,
+        served_headers=served_headers,
         html=html,
         hidden=result.hidden + tuple(frames.hidden),
         revealed_on_scroll=result.revealed_on_scroll + tuple(frames.revealed),

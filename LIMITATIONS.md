@@ -40,6 +40,7 @@ A rendered scan still misses some things, or counts them as hidden when a reader
 - Through Bright Data, the HTML comes from Web Unlocker and the markdown from the Fetch API, two separate services that could receive different versions of a page. A difference between them can come from either service as well as from the markdown conversion.
 - "In markdown" means the text appears somewhere in the markdown. It may have come from visible text: many link titles repeat the link's visible text, so they'd match either way.
 - The local backend is turned away wherever a site blocks bots, and it skips pages robots.txt rules out unless you pass `--ignore-robots`.
+- HTTP headers are read on the local backend and in a rendered scan. Through Bright Data's Web Unlocker loupe gets the page without them, and the browser extension never sees them. Only headers whose name is addressed to AI, crawlers or robots, or whose value reads like an instruction, are reported.
 
 ## How far the measurements go
 

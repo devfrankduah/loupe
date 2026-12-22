@@ -1,7 +1,7 @@
 // The markup checks a rendered scan keeps from loupe's static scan
 // (src/loupe_scan/scan.py), run on the page as it stands: comments, alt,
-// title and aria-label text, meta tags, aria-hidden elements, noscript,
-// fallback content, SVG labels, templates, invisible characters and text a
+// title and aria-label text, meta tags, JSON-LD blocks, aria-hidden elements,
+// noscript, fallback content, SVG labels, templates, invisible characters and text a
 // ::before or ::after rule in a <style> block, or in a stylesheet the page
 // links from its own host, adds where no one sees it. Hidden attributes,
 // inline styles and stylesheets aren't checked here otherwise, since a
@@ -21,6 +21,7 @@
   const FALLBACK_CONTENT_TAGS = new Set(rules.fallbackContentTags);
   const SVG_LABEL_TAGS = new Set(rules.svgLabelTags);
   const PER_REQUEST_META_NAME = new RegExp(rules.perRequestMetaName, "iu");
+  const JSON_LD_ADDRESS = new RegExp(`^(?:${rules.jsonLd.address})$`, "u");
   const PHRASES = rules.phrases.map(([phrase, source]) => [phrase, new RegExp(source, "iu")]);
   const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
   // With scripts on, a browser keeps what's inside these as one run of text,
@@ -43,6 +44,35 @@
     return text.slice(start, end);
   }
   const normalize = (text) => strip(text.replace(SPACE_RUN, " "));
+
+  // The string values in a JSON-LD block, in order, as loupe_scan.scan.json_ld_strings gives them: none under a key
+  // starting with @, none that's only an address, and null for a block that isn't JSON or nests too deep.
+  // shortcut: JavaScript puts an object's whole-number keys first, so a block keyed "2" before "1" gives its strings
+  // in a different order from the package's; no real JSON-LD block uses such keys.
+  function jsonLdStrings(text) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    const strings = [];
+    const stack = [[data, 0]];
+    while (stack.length > 0) {
+      const [value, depth] = stack.pop();
+      if (depth > rules.jsonLd.maxDepth) return null;
+      if (typeof value === "string") {
+        const cleaned = normalize(value);
+        if (cleaned && !JSON_LD_ADDRESS.test(cleaned)) strings.push(cleaned);
+      } else if (Array.isArray(value)) {
+        for (let index = value.length - 1; index >= 0; index -= 1) stack.push([value[index], depth + 1]);
+      } else if (value !== null && typeof value === "object") {
+        const items = Object.entries(value).filter(([key]) => !key.startsWith("@"));
+        for (let index = items.length - 1; index >= 0; index -= 1) stack.push([items[index][1], depth + 1]);
+      }
+    }
+    return strings;
+  }
 
   // Text is compared with the phrases in the form loupe_scan.phrases.matching_form gives it: compatibility forms
   // such as full-width letters as the letters they stand for, Cyrillic and Greek look-alikes as the Latin letters
@@ -926,6 +956,12 @@
           add(kinds.LABEL_ATTRIBUTE, attribute, tag, text, element);
           invisibleFindings(text, element, `, in ${attribute}`, context.shadow);
         }
+      }
+      if (tag === "script" && attributeText(element, "type").split(";")[0].trim().toLowerCase() === rules.jsonLd.type) {
+        const strings = jsonLdStrings(element.textContent);
+        const [text, detail] = strings === null ? [normalize(element.textContent), "json-ld, unparsed"] : [strings.join(" "), "json-ld"];
+        if (text) add(kinds.JSON_LD, detail, tag, text, element);
+        return;
       }
       if (tag === "meta") {
         const key = META_KEY_ATTRIBUTES.map((name) => [name, attributeText(element, name)]).find(([, value]) => value);

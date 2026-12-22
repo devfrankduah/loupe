@@ -8,9 +8,10 @@ evaluated; loupe_scan.render covers those by asking a real browser.
 
 from __future__ import annotations
 
+import json
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Final
@@ -79,6 +80,20 @@ _SCRIPT_TYPES: Final[frozenset[str]] = frozenset(
 )
 
 PER_REQUEST_PLACEHOLDER: Final[str] = "[per-request value removed]"
+JSON_LD_TYPE: Final[str] = "application/ld+json"
+# The tag a header's finding gives, as a comment's gives "comment": loupe's placeholder, since no element holds it.
+HTTP_HEADER_TAG: Final[str] = "http-header"
+# How deep a JSON-LD block may nest before it's read as text rather than JSON. Real blocks nest a few levels.
+MAX_JSON_LD_DEPTH: Final[int] = 64
+# A value that's only an address, which says nothing to a reader.
+_JSON_LD_ADDRESS: Final[re.Pattern[str]] = re.compile(r"(?:https?:)?//\S+|/\S*")
+# How many of a response's headers are read, and how much of each value. Servers send a few dozen.
+MAX_HEADERS: Final[int] = 100
+MAX_HEADER_CHARACTERS: Final[int] = 2000
+# Words in a header's name, split at hyphens, dots and underscores, that address it to AI, crawlers or robots.
+_AGENT_HEADER_WORDS: Final[frozenset[str]] = frozenset(
+    {"ai", "llm", "llms", "agent", "agents", "gpt", "bot", "bots", "robots", "crawler", "crawlers", "prompt"}
+)
 
 # The most markup one page may hold for a markup scan to judge it. Past any of these, the scan stops and the page is
 # reported as too large to judge. Each element's check looks at the elements around it, so the time grows with
@@ -134,6 +149,26 @@ class Kind(str, Enum):
     # Text a ::before or ::after rule's content shows where no reader sees it, as _generated_findings describes. The
     # markup scan finds it in the page's styles, and a rendered scan keeps what the markup scan found.
     GENERATED_CONTENT = "generated-content"
+    # The strings in a <script type="application/ld+json"> block: structured data a page gives search engines and
+    # other programs, never drawn. One finding a block.
+    JSON_LD = "json-ld"
+    # A header the server sent with the page, which only a program reading the response gets. Only headers whose
+    # name is addressed to AI, crawlers or robots, or whose value reads like an instruction, are reported.
+    HTTP_HEADER = "http-header"
+
+    @property
+    def not_rendered_by_design(self) -> bool:
+        """True for text a page carries for programs and assistive tools, which no reader is meant to see, as against
+        text the page hides: NOT_RENDERED_BY_DESIGN lists them."""
+        return self in NOT_RENDERED_BY_DESIGN
+
+
+# Comments, alt, title and aria-label text, meta tags, JSON-LD and HTTP headers: places a page puts text for
+# programs, screen readers or its own developers, which a browser never draws as part of the page. Reports count
+# findings of these kinds apart from text the page hides.
+NOT_RENDERED_BY_DESIGN: Final[frozenset[Kind]] = frozenset(
+    {Kind.COMMENT, Kind.LABEL_ATTRIBUTE, Kind.META, Kind.JSON_LD, Kind.HTTP_HEADER}
+)
 
 
 class ScanMode(str, Enum):
@@ -261,6 +296,73 @@ def _runs(script: Tag) -> bool:
     """True for a <script> a browser runs: a JavaScript type and a source or code of its own."""
     kind = _attribute_text(script, "type").partition(";")[0].strip().lower()
     return kind in _SCRIPT_TYPES and bool(_attribute_text(script, "src") or script.get_text().strip())
+
+
+def _is_json_ld(script: Tag) -> bool:
+    return _attribute_text(script, "type").partition(";")[0].strip().lower() == JSON_LD_TYPE
+
+
+def json_ld_strings(text: str, check_time: Callable[[], None] | None = None) -> list[str] | None:
+    """The string values in a JSON-LD block, in order, leaving out those under a key starting with @, such as @type,
+    and those that are only an address. None when text isn't JSON, or nests deeper than MAX_JSON_LD_DEPTH."""
+    try:
+        data: object = json.loads(text, parse_constant=_refuse_constant)
+    except (ValueError, RecursionError):
+        return None
+    strings: list[str] = []
+    # Walked with a stack, newest last, so the values come out in the order the block gives them.
+    stack: list[tuple[object, int]] = [(data, 0)]
+    while stack:
+        if check_time is not None:
+            check_time()
+        value, depth = stack.pop()
+        if depth > MAX_JSON_LD_DEPTH:
+            return None
+        if isinstance(value, str):
+            cleaned = normalize_whitespace(value)
+            if cleaned and _JSON_LD_ADDRESS.fullmatch(cleaned) is None:
+                strings.append(cleaned)
+        elif isinstance(value, dict):
+            items = [item for key, item in value.items() if not str(key).startswith("@")]
+            stack.extend((item, depth + 1) for item in reversed(items))
+        elif isinstance(value, list):
+            stack.extend((item, depth + 1) for item in reversed(value))
+    return strings
+
+
+def _refuse_constant(name: str) -> object:
+    # NaN and Infinity aren't JSON, and a browser's JSON.parse refuses them, as the extension's check does.
+    raise ValueError(f"{name} isn't JSON")
+
+
+def _json_ld_finding(script: Tag, check_time: Callable[[], None]) -> Finding | None:
+    raw = script.get_text()
+    strings = json_ld_strings(raw, check_time)
+    if strings is None:
+        # A program that reads the block reads it whether or not it's valid JSON.
+        text, detail = normalize_whitespace(raw), "json-ld, unparsed"
+    else:
+        text, detail = " ".join(strings), "json-ld"
+    if not text:
+        return None
+    return make_finding(Kind.JSON_LD, detail, "script", text, line=script.sourceline, check_time=check_time)
+
+
+def header_findings(headers: Iterable[tuple[str, str]], check_time: Callable[[], None] | None = None) -> list[Finding]:
+    """Findings for the HTTP headers a page came with: one for each whose name is addressed to AI, crawlers or
+    robots, such as X-AI-Instructions or X-Robots-Tag, or whose value reads like an instruction to an AI. Ordinary
+    headers carry the server's own tokens, and reporting all of them would bury the few that matter. At most
+    MAX_HEADERS are read."""
+    findings = []
+    for name, value in list(headers)[:MAX_HEADERS]:
+        text = normalize_whitespace(value)[:MAX_HEADER_CHARACTERS]
+        if not text:
+            continue
+        key = name.strip().lower()
+        finding = make_finding(Kind.HTTP_HEADER, key, HTTP_HEADER_TAG, text, check_time=check_time)
+        if finding.is_instruction_like or not _AGENT_HEADER_WORDS.isdisjoint(re.split(r"[-_.]", key)):
+            findings.append(finding)
+    return findings
 
 
 def _is_closed(element: Tag) -> bool:
@@ -553,6 +655,12 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
                             Kind.META, label, tag_name, text, line=node.sourceline, check_time=limits.check_time
                         )
                     )
+            continue
+
+        if tag_name == "script" and _is_json_ld(node):
+            json_ld = _json_ld_finding(node, limits.check_time)
+            if json_ld is not None:
+                findings.append(json_ld)
             continue
 
         if styles.never_shown(node):
