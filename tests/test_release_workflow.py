@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import shutil
 import subprocess
@@ -128,6 +129,18 @@ def test_every_release_the_docs_name_is_the_packages_own_version() -> None:
     assert [pin for pin in pinned if pin[1] != __version__] == []
     citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
     assert re.findall(r"^version: (.+)$", citation, re.MULTILINE) == [__version__]
+
+
+def test_the_mcp_registry_entry_names_this_version_and_starts_a_command_the_package_has() -> None:
+    entry = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
+    assert entry["version"] == __version__ and len(entry["description"]) <= 100
+    (package,) = entry["packages"]
+    assert (package["registryType"], package["identifier"], package["version"]) == ("pypi", "loupe-scan", __version__)
+    # uvx runs the command named after the package, then the arguments: loupe-scan mcp.
+    assert package["runtimeHint"] == "uvx" and package["packageArguments"] == [{"type": "positional", "value": "mcp"}]
+    assert 'loupe-scan = "loupe_scan.cli:main"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    # The registry proves a PyPI package is the server's by finding its name in the package's README.
+    assert f"<!-- mcp-name: {entry['name']} -->" in (ROOT / "README.md").read_text(encoding="utf-8")
 
 
 def test_the_attach_job_signs_with_this_workflows_identity_and_attaches_the_files_itself() -> None:

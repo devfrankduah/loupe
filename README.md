@@ -2,6 +2,8 @@
 
 loupe finds the text a web page hides from people and still hands to AI agents: an instruction in an image's `alt` text, an HTML comment, a paragraph pushed 9999px off the page, a line coloured like its background. It says which of that text reads like an instruction to a model and whether it reaches the markdown an agent is given. It's for people building agents that read the web, and for people running the sites those agents read.
 
+<!-- mcp-name: io.github.devfrankduah/loupe -->
+
 [![Tests](https://github.com/devfrankduah/loupe/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/devfrankduah/loupe/actions/workflows/tests.yml)
 [![PyPI](https://img.shields.io/pypi/v/loupe-scan)](https://pypi.org/project/loupe-scan/)
 [![Python 3.10 or newer](https://img.shields.io/badge/python-3.10%2B-blue)](https://github.com/devfrankduah/loupe/blob/main/pyproject.toml)
