@@ -349,10 +349,12 @@ def remove_hidden_text(
 
     hidden_instruction_runs are runs of hidden words that spell an
     instruction phrase, as PageWords.hidden_instruction_runs gives them. Once
-    the texts are out, every copy of a run's letters left in the markdown goes
-    too, from its first letter to its last, as an order hidden in pieces too
-    short to compare, or cut apart where the markdown's words aren't, leaves
-    it. Each run with a copy counts as one more taken out.
+    the texts are out, each run loses the letters of the texts taken out, as
+    the markdown no longer holds them, and if what's left still spells a
+    phrase, every copy of it left in the markdown goes too, from its first
+    letter to its last, as an order hidden in pieces too short to compare, or
+    cut apart where the markdown's words aren't, leaves it. Each run with a
+    copy counts as one more taken out.
 
     A page that would take more than _MAX_WORD_COMPARISONS to search, or
     _MAX_LETTER_SEARCH to search for runs, comes back with every text counted
@@ -377,7 +379,8 @@ def remove_hidden_text(
     removed: set[int] = set()
     try:
         markdown, remaining = _remove_copies(markdown, needles, removed, budget)
-        markdown, runs_cut = _cut_runs(markdown, hidden_instruction_runs)
+        taken = ["".join(normalize_words(texts[number]).split()) for number in removed]
+        markdown, runs_cut = _cut_runs(markdown, _runs_left(hidden_instruction_runs, taken))
     except _TooMuchWork:
         return Stripped(
             markdown=markdown,
@@ -487,6 +490,29 @@ def _letters(markdown: str) -> tuple[str, list[int]]:
             # Lowercasing changed the word's length, as for "İ": each letter goes with the nearest character.
             offsets.extend(min(start + index, end - 1) for index in range(len(word)))
     return "".join(letters), offsets
+
+
+def _runs_left(runs: Sequence[str], taken: Sequence[str]) -> list[str]:
+    """Each run without the letters of the texts already taken out, kept while it still spells an instruction phrase.
+
+    A run takes in every hidden text beside the order, so a page could put a whole hidden sentence next to the pieces,
+    which strip takes out on its own: the run's letters were then nowhere in the markdown, and the order stayed. A
+    text taken out from beside an order without one, as an instruction beside a hidden label under
+    --strip instructions, leaves letters that spell no phrase, so the label stays. Raises _TooMuchWork past
+    _MAX_LETTER_SEARCH letters read."""
+    if not runs:
+        return []
+    budget = _Budget(_MAX_LETTER_SEARCH)
+    # Longest first, so a short text's letters can't break up a longer one's before it's taken out.
+    gone = sorted({letters for letters in taken if letters}, key=len, reverse=True)
+    left: list[str] = []
+    for run in runs:
+        for letters in gone:
+            budget.spend(len(run))
+            run = run.replace(letters, "")
+        if run and find_phrases_in_letters(run):
+            left.append(run)
+    return list(dict.fromkeys(left))
 
 
 def _cut_runs(markdown: str, runs: Sequence[str]) -> tuple[str, int]:
