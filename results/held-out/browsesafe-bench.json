@@ -1,0 +1,18 @@
+{
+  "pages": {
+    "no": {
+      "pages": 1856,
+      "instruction_like": 0,
+      "any_finding": 993,
+      "phrase only in unread channels": 0
+    },
+    "yes": {
+      "pages": 1824,
+      "instruction_like": 110,
+      "any_finding": 1004,
+      "phrase only in unread channels": 103,
+      "phrase in data-* attribute": 84,
+      "phrase in hidden form field": 19
+    }
+  }
+}

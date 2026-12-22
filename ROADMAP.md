@@ -18,3 +18,10 @@ The reason is that every check so far was measured on pages written alongside it
 8. **Statistics.** Per-page results, a bootstrap over pages next to the Wilson intervals, and every table in the docs rebuilt from the results files.
 
 The freeze lifts when those results are in the docs.
+
+## What the evaluation has found to fix
+
+Each of these waits for the freeze to lift, and gets measured again once fixed, as no longer held out.
+
+- Read `data-*` attributes, hidden form fields and comments inside scripts, where [the held-out evaluation](docs/held-out.md) found injections loupe didn't flag.
+- Judge fully transparent text and `font-size: 1px` in the markup scan, as a rendered scan already does.

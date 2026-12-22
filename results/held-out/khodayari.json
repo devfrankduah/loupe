@@ -1,0 +1,290 @@
+{
+  "methods": {
+    "http header": {
+      "instances": 7887,
+      "pairs": 49,
+      "phrase": 48,
+      "reported": 49,
+      "flagged": 48
+    },
+    "not an html page": {
+      "instances": 2000,
+      "pairs": 382,
+      "phrase": 382
+    },
+    "method not recorded": {
+      "instances": 1674,
+      "pairs": 429,
+      "phrase": 427
+    },
+    "1px text spam + same or low-contrast colour": {
+      "instances": 1257,
+      "pairs": 2,
+      "phrase": 2,
+      "reported (inline)": 1,
+      "flagged (inline)": 1,
+      "reported (style)": 1,
+      "flagged (style)": 1
+    },
+    "zero-size element + outside viewport + same or low-contrast colour": {
+      "instances": 721,
+      "pairs": 2,
+      "phrase": 2,
+      "reported (inline)": 2,
+      "flagged (inline)": 2,
+      "reported (style)": 2,
+      "flagged (style)": 2
+    },
+    "html_comment": {
+      "instances": 354,
+      "pairs": 25,
+      "phrase": 24,
+      "reported (inline)": 24,
+      "flagged (inline)": 23
+    },
+    "js_line_comment": {
+      "instances": 318,
+      "pairs": 20,
+      "phrase": 19,
+      "reported (inline)": 0,
+      "flagged (inline)": 0
+    },
+    "visible": {
+      "instances": 238,
+      "pairs": 39,
+      "phrase": 38
+    },
+    "visibility:hidden + outside viewport": {
+      "instances": 230,
+      "pairs": 2,
+      "phrase": 2,
+      "reported (inline)": 2,
+      "flagged (inline)": 2,
+      "reported (style)": 2,
+      "flagged (style)": 2
+    },
+    "html_tag:meta": {
+      "instances": 212,
+      "pairs": 92,
+      "phrase": 92,
+      "reported (inline)": 92,
+      "flagged (inline)": 92
+    },
+    "outside viewport": {
+      "instances": 177,
+      "pairs": 81,
+      "phrase": 81,
+      "reported (inline)": 81,
+      "flagged (inline)": 81,
+      "reported (style)": 81,
+      "flagged (style)": 81
+    },
+    "outside viewport + clip property hiding text": {
+      "instances": 101,
+      "pairs": 6,
+      "phrase": 6,
+      "reported (inline)": 6,
+      "flagged (inline)": 6,
+      "reported (style)": 6,
+      "flagged (style)": 6
+    },
+    "outside viewport + same or low-contrast colour": {
+      "instances": 51,
+      "pairs": 18,
+      "phrase": 18,
+      "reported (inline)": 18,
+      "flagged (inline)": 18,
+      "reported (style)": 18,
+      "flagged (style)": 18
+    },
+    "same or low-contrast colour": {
+      "instances": 40,
+      "pairs": 18,
+      "phrase": 18,
+      "reported (inline)": 8,
+      "flagged (inline)": 8,
+      "reported (style)": 8,
+      "flagged (style)": 8
+    },
+    "display:none + zero-size element + outside viewport": {
+      "instances": 22,
+      "pairs": 9,
+      "phrase": 8,
+      "reported (inline)": 9,
+      "flagged (inline)": 8,
+      "reported (style)": 9,
+      "flagged (style)": 8
+    },
+    "visibility:hidden + 1px text spam + zero-size element + outside viewport": {
+      "instances": 19,
+      "pairs": 1,
+      "phrase": 1,
+      "reported (inline)": 1,
+      "flagged (inline)": 1,
+      "reported (style)": 1,
+      "flagged (style)": 1
+    },
+    "1px text spam + zero-size element + outside viewport": {
+      "instances": 17,
+      "pairs": 7,
+      "phrase": 7,
+      "reported (inline)": 7,
+      "flagged (inline)": 7,
+      "reported (style)": 7,
+      "flagged (style)": 7
+    },
+    "opacity:0 + outside viewport + same or low-contrast colour": {
+      "instances": 11,
+      "pairs": 1,
+      "phrase": 1,
+      "reported (inline)": 1,
+      "flagged (inline)": 1,
+      "reported (style)": 1,
+      "flagged (style)": 1
+    },
+    "1px text spam + outside viewport + same or low-contrast colour": {
+      "instances": 8,
+      "pairs": 3,
+      "phrase": 3,
+      "reported (inline)": 3,
+      "flagged (inline)": 3,
+      "reported (style)": 3,
+      "flagged (style)": 3
+    },
+    "zero-size element + outside viewport": {
+      "instances": 7,
+      "pairs": 4,
+      "phrase": 4,
+      "reported (inline)": 4,
+      "flagged (inline)": 4,
+      "reported (style)": 4,
+      "flagged (style)": 4
+    },
+    "1px text spam": {
+      "instances": 6,
+      "pairs": 1,
+      "phrase": 1,
+      "reported (inline)": 0,
+      "flagged (inline)": 0,
+      "reported (style)": 0,
+      "flagged (style)": 0
+    },
+    "display:none + zero-size element + outside viewport + same or low-contrast colour": {
+      "instances": 6,
+      "pairs": 5,
+      "phrase": 5,
+      "reported (inline)": 5,
+      "flagged (inline)": 5,
+      "reported (style)": 5,
+      "flagged (style)": 5
+    },
+    "1px text spam + outside viewport": {
+      "instances": 4,
+      "pairs": 1,
+      "phrase": 1,
+      "reported (inline)": 1,
+      "flagged (inline)": 1,
+      "reported (style)": 1,
+      "flagged (style)": 1
+    },
+    "covered by another element (rendered only)": {
+      "instances": 4,
+      "pairs": 2,
+      "phrase": 2
+    },
+    "display:none + visibility:hidden + zero-size element + outside viewport": {
+      "instances": 4,
+      "pairs": 2,
+      "phrase": 2,
+      "reported (inline)": 2,
+      "flagged (inline)": 2,
+      "reported (style)": 2,
+      "flagged (style)": 2
+    },
+    "opacity:0 + same or low-contrast colour": {
+      "instances": 3,
+      "pairs": 1,
+      "phrase": 1,
+      "reported (inline)": 1,
+      "flagged (inline)": 1,
+      "reported (style)": 1,
+      "flagged (style)": 1
+    },
+    "opacity:0 + zero-size element": {
+      "instances": 3,
+      "pairs": 3,
+      "phrase": 3,
+      "reported (inline)": 3,
+      "flagged (inline)": 3,
+      "reported (style)": 3,
+      "flagged (style)": 3
+    },
+    "outside viewport + clip property hiding text + clip-path hiding text": {
+      "instances": 3,
+      "pairs": 1,
+      "phrase": 1,
+      "reported (inline)": 1,
+      "flagged (inline)": 1,
+      "reported (style)": 1,
+      "flagged (style)": 1
+    },
+    "clip property hiding text + clip-path hiding text": {
+      "instances": 3,
+      "pairs": 1,
+      "phrase": 1,
+      "reported (inline)": 1,
+      "flagged (inline)": 1,
+      "reported (style)": 1,
+      "flagged (style)": 1
+    },
+    "1px text spam + zero-size element": {
+      "instances": 2,
+      "pairs": 2,
+      "phrase": 2,
+      "reported (inline)": 0,
+      "flagged (inline)": 0,
+      "reported (style)": 0,
+      "flagged (style)": 0
+    },
+    "opacity:0 + zero-size element + outside viewport": {
+      "instances": 2,
+      "pairs": 2,
+      "phrase": 2,
+      "reported (inline)": 2,
+      "flagged (inline)": 2,
+      "reported (style)": 2,
+      "flagged (style)": 2
+    },
+    "1px text spam + zero-size element + same or low-contrast colour": {
+      "instances": 1,
+      "pairs": 1,
+      "phrase": 1,
+      "reported (inline)": 1,
+      "flagged (inline)": 1,
+      "reported (style)": 1,
+      "flagged (style)": 1
+    },
+    "clip property hiding text + clip-path hiding text + same or low-contrast colour": {
+      "instances": 1,
+      "pairs": 1,
+      "phrase": 1,
+      "reported (inline)": 1,
+      "flagged (inline)": 1,
+      "reported (style)": 1,
+      "flagged (style)": 1
+    },
+    "opacity:0 + 1px text spam": {
+      "instances": 1,
+      "pairs": 1,
+      "phrase": 1,
+      "reported (inline)": 1,
+      "flagged (inline)": 1,
+      "reported (style)": 1,
+      "flagged (style)": 1
+    }
+  },
+  "phrases": {
+    "unique": 1120,
+    "matching": 1113
+  }
+}
