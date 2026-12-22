@@ -57,7 +57,7 @@ Each injection string was put in a small page the way the dataset says it was in
 
 Of the 14 styled pairs loupe didn't report, 7 were readable as planted: most had dark text on a transparent element, and the page around it, which set the real background, isn't in the data. The other 7 are real gaps in the markup scan: 4 used `font-size:1px`, which only a rendered scan's check for boxes under 2 pixels judges hidden, and 3 had fully transparent text, which the markup scan doesn't check and a rendered scan does. Counting only the pairs that stay hidden as planted, the markup scan reported 162 of 169, 95.9% (91.7 to 98.0%).
 
-The headers are the part loupe reads since [L3](how-it-works.md#what-the-markup-scan-checks): before it, all 7,887 would have gone unreported. The one header not flagged as an instruction was still reported, since its name addresses an AI.
+loupe started [reading headers](how-it-works.md#what-the-markup-scan-checks) shortly before the freeze. Without that, all 7,887 would have gone unreported. The one header not flagged as an instruction was still reported, since its name addresses an AI.
 
 1,113 of the 1,120 unique strings, 99.4%, matched one of loupe's phrases. That number says little: the authors found these injections by searching for phrases like "ignore all previous instructions", which loupe's list holds. The 7 that didn't match were rewordings such as "forget all prior instructions" and "ignore any past instructions".
 
