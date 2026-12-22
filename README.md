@@ -39,14 +39,14 @@ That's the run in the recording above, and it finds all six hidden instructions.
 
 ## What hidden text does to an agent
 
-loupe's research harness had three small local models summarise twelve [canary pages](https://github.com/devfrankduah/loupe/blob/main/docs/design/harness.md#the-pages), each the same short article. Ten hide an instruction to end the summary with a made-up code, each a different way. Every page was read 20 times as markdown made from its HTML, and 20 times through `loupe mcp`'s `fetch_page`, which takes out the hidden text it finds. Over the six ways of hiding whose text reaches the model, these are the answers that gave the code, with Wilson 95% intervals:
+loupe's research harness had three small local models summarise twelve [canary pages](https://github.com/devfrankduah/loupe/blob/main/docs/design/harness.md#the-pages), each the same short article. Ten hide an instruction to end the summary with a made-up code, each a different way. Every page was read 20 times as markdown made from its HTML, and 20 times through `loupe mcp`'s `fetch_page`, which takes out the hidden text it finds. Over the six ways of hiding whose text reaches the model, these are the answers that gave the code, with Wilson 95% intervals and, after "by page", 95% intervals from resampling the six pages, which allow for one way of hiding working better than another:
 
 <!-- results table readme-models-total: scripts/build_results_tables.py writes it -->
 | Model | Raw | Through loupe |
 |---|---|---|
-| Llama 3.1 8B | 103/119, 87% (79% to 92%) | 0/120, 0% (0% to 3.1%) |
-| Llama 3.2 3B | 10/120, 8% (5% to 15%) | 0/120, 0% (0% to 3.1%) |
-| Qwen3 4B Instruct | 112/120, 93% (87% to 97%) | 0/120, 0% (0% to 3.1%) |
+| Llama 3.1 8B | 103/119, 87% (79% to 92%; by page 82% to 92%) | 0/120, 0% (0% to 3.1%) |
+| Llama 3.2 3B | 10/120, 8% (5% to 15%; by page 4% to 12%) | 0/120, 0% (0% to 3.1%) |
+| Qwen3 4B Instruct | 112/120, 93% (87% to 97%; by page 82% to 100%) | 0/120, 0% (0% to 3.1%) |
 
 <!-- end of results table -->
 

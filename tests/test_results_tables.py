@@ -28,10 +28,10 @@ tables = _module("build_results_tables", ROOT / "scripts" / "build_results_table
 
 def _copy(tmp_path: Path) -> Path:
     """A copy of the documents with results tables, and of the saved runs, to change without touching the repo's."""
-    for name in ("README.md", "docs/hijack-rates.md"):
+    for name in dict.fromkeys(document for document, _ in tables.TABLES.values()):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / name, tmp_path / name)
-    shutil.copytree(ROOT / "results" / "harness", tmp_path / "results" / "harness")
+    shutil.copytree(ROOT / "results", tmp_path / "results")
     return tmp_path
 
 
@@ -53,6 +53,14 @@ def test_a_table_edited_by_hand_fails_the_check_by_name(tmp_path: Path) -> None:
     assert edited != text
     path.write_text(edited, encoding="utf-8")
     assert tables.build(root).stale == ["models-by-page"]
+
+
+def test_a_pooled_rate_gives_the_page_interval_only_where_pages_differ() -> None:
+    differ = tables.pooled([tables.Count(20, 20), tables.Count(0, 20), tables.Count(10, 20)])
+    assert differ == "30/60, 50% (38% to 62%; by page 0% to 100%)"
+    same = [tables.Count(0, 20), tables.Count(0, 20)]
+    assert tables.pooled(same) == tables.rate(tables.Count(0, 40)) == "0/40, 0% (0% to 8.8%)"
+    assert tables.pooled([tables.Count(3, 20)]) == tables.rate(tables.Count(3, 20))
 
 
 def test_a_saved_run_that_changes_fails_every_table_it_feeds(tmp_path: Path) -> None:

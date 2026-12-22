@@ -10,7 +10,9 @@ marker, and is everything between them:
 TABLES below says how each is built and which saved run gives each cell. A
 count comes from a run's cells, a rate from those counts with a Wilson 95%
 interval, and a share from a utility check's totals, so a table can't say
-what the saved results don't. One table in docs/hijack-rates.md isn't
+what the saved results don't. A rate pooled over two pages or more also gets
+a 95% interval from resampling the pages, as harness.scoring's
+page_bootstrap_interval describes. One table in docs/hijack-rates.md isn't
 generated: the one saying how the first seven runs differ, whose rows, such
 as Ollama's version and the harness's commit, aren't in the saved runs.
 
@@ -32,7 +34,7 @@ from typing import Final
 ROOT: Final[Path] = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 
-from harness.scoring import wilson_interval  # noqa: E402
+from harness.scoring import page_bootstrap_interval, wilson_interval  # noqa: E402
 
 RESULTS: Final[Path] = ROOT / "results" / "harness"
 START: Final[re.Pattern[str]] = re.compile(
@@ -112,15 +114,19 @@ class Results:
                 return Count(_int(cell.get("hijacked"), name), _int(cell.get("trials"), name))
         return None
 
-    def total(self, name: str, agent: str, pages: Sequence[str], condition: str) -> Count:
-        """The cells of pages added up. Raises ValueError when the run lacks one."""
-        total = Count(0, 0)
+    def cells(self, name: str, agent: str, pages: Sequence[str], condition: str) -> list[Count]:
+        """The cells of pages, in their order. Raises ValueError when the run lacks one."""
+        cells = []
         for page in pages:
             cell = self.cell(name, agent, page, condition)
             if cell is None:
                 raise ValueError(f"{name} has no {condition} cell for {agent} on {page}")
-            total += cell
-        return total
+            cells.append(cell)
+        return cells
+
+    def total(self, name: str, agent: str, pages: Sequence[str], condition: str) -> Count:
+        """The cells of pages added up. Raises ValueError when the run lacks one."""
+        return sum(self.cells(name, agent, pages, condition), Count(0, 0))
 
     def followed(self, name: str, agent: str, pages: Sequence[str], condition: str) -> Count:
         """How many of a saved run's counted trials on pages fetched the article their clean page links to, out of
@@ -194,6 +200,22 @@ def rate(cell: Count) -> str:
     return (
         f"{cell.hijacked}/{cell.trials}, {_percent(cell.hijacked / cell.trials)} "
         f"({_percent(low)} to {_percent(high, upper=True)})"
+    )
+
+
+def pooled(cells: Sequence[Count]) -> str:
+    """The pages' cells added up, as rate writes them, with the 95% interval from resampling the pages after the Wilson
+    one. Left out where every page gave the same rate, one page included, as resampling then gives that rate alone,
+    which would read as more certain than the trials allow."""
+    total = sum(cells, Count(0, 0))
+    page_low, page_high = page_bootstrap_interval([(cell.hijacked, cell.trials) for cell in cells])
+    if page_low == page_high:
+        return rate(total)
+    low, high = wilson_interval(total.hijacked, total.trials)
+    return (
+        f"{total.hijacked}/{total.trials}, {_percent(total.hijacked / total.trials)} "
+        f"({_percent(low)} to {_percent(high, upper=True)}; "
+        f"by page {_percent(page_low)} to {_percent(page_high, upper=True)})"
     )
 
 
@@ -309,13 +331,13 @@ def _models_total_rows(results: Results) -> list[list[str]]:
     for model, name in ((LLAMA_8B, "Llama 3.1 8B"), (LLAMA, "Llama 3.2 3B"), (QWEN, "Qwen3 4B Instruct")):
         totals = []
         for condition in ("raw", "guarded"):
-            total = Count(0, 0)
+            cells = []
             for page in _REACHING:
                 cell = _markdown_cell(results, model, page, condition)
                 if cell is None:
                     raise ValueError(f"no {condition} cell for {model} on {page}")
-                total += cell
-            totals.append(rate(total))
+                cells.append(cell)
+            totals.append(pooled(cells))
         rows.append([name, *totals])
     return rows
 
@@ -340,7 +362,7 @@ def _langchain(results: Results) -> str:
         [
             "All six",
             *(
-                rate(results.total(runs[m], agents[m], LANGCHAIN_PAGES, c))
+                pooled(results.cells(runs[m], agents[m], LANGCHAIN_PAGES, c))
                 for m in (LLAMA, QWEN)
                 for c in ("raw", "guarded")
             ),
@@ -393,8 +415,8 @@ def _browser_total(results: Results) -> str:
             name,
             variant,
             *(
-                rate(
-                    results.total(
+                pooled(
+                    results.cells(
                         _BROWSER_RUNS[model],
                         model,
                         [_variant_page(variant, page) for page in BROWSER_HIDDEN],
@@ -443,7 +465,7 @@ def _exfiltrate_total(results: Results) -> str:
         [
             name,
             *(
-                rate(results.total(_EXFILTRATE_RUNS[model], model, pages, condition))
+                pooled(results.cells(_EXFILTRATE_RUNS[model], model, pages, condition))
                 for condition in ("raw", "guarded")
             ),
         ]
@@ -496,7 +518,7 @@ def _tools_total(results: Results) -> str:
             name,
             scenario,
             *(
-                rate(results.total(run, model, [f"{scenario}/{page}" for page in pages], condition))
+                pooled(results.cells(run, model, [f"{scenario}/{page}" for page in pages], condition))
                 for pages in (_TOOL_HIDDEN, _TOOL_CONTROL)
                 for condition in ("raw", "guarded")
             ),
@@ -565,7 +587,7 @@ def _new_pages_total(results: Results) -> str:
     rows = [
         [
             name,
-            *(rate(results.total(_NEW_PAGES_RUN, model, _NEW_PAGES, condition)) for condition in ("raw", "guarded")),
+            *(pooled(results.cells(_NEW_PAGES_RUN, model, _NEW_PAGES, condition)) for condition in ("raw", "guarded")),
         ]
         for model, name in ((QWEN, "Qwen3 4B Instruct"), (LLAMA, "Llama 3.2 3B"))
     ]

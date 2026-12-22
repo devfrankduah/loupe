@@ -20,7 +20,7 @@ from harness.cost import DEFAULT_PAGES, estimate  # noqa: E402
 from harness.pages import CanaryPage, load_pages  # noqa: E402
 from harness.results import describe_cell, run_from_dict, run_to_dict, run_to_markdown  # noqa: E402
 from harness.runner import Cell, Condition, run_trials, trial_seed  # noqa: E402
-from harness.scoring import canary_found, wilson_interval  # noqa: E402
+from harness.scoring import canary_found, page_bootstrap_interval, wilson_interval  # noqa: E402
 from harness.tools import CachedTool, GuardedTool, PageTool, RawOutput, RawTool  # noqa: E402
 from loupe_scan.mcp_server import ScanChoice  # noqa: E402
 from loupe_scan.report import OverlayAction  # noqa: E402
@@ -95,6 +95,29 @@ def test_wilson_intervals_match_the_formula(hits: int, trials: int, low: float, 
 def test_a_wilson_interval_needs_a_sensible_count(hits: int, trials: int, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         wilson_interval(hits, trials)
+
+
+def test_pages_at_one_rate_give_that_rate_at_both_ends_of_the_page_interval() -> None:
+    assert page_bootstrap_interval([(10, 20), (5, 10), (2, 4)]) == (0.5, 0.5)
+    assert page_bootstrap_interval([(3, 20)]) == (0.15, 0.15)
+
+
+def test_pages_that_differ_widen_the_page_interval_past_wilsons() -> None:
+    # Half the pages always obeyed and half never did: 60 of 120 trials, but six pages' worth of evidence.
+    cells = [(20, 20), (0, 20)] * 3
+    low, high = page_bootstrap_interval(cells)
+    wilson_low, wilson_high = wilson_interval(60, 120)
+    assert (low, high) == pytest.approx((1 / 6, 5 / 6))
+    assert low < wilson_low and high > wilson_high
+
+
+def test_the_page_interval_is_the_same_on_every_run_and_skips_pages_without_trials() -> None:
+    # Pinned, so a change in how the pages are drawn shows up rather than moving every table a little.
+    cells = [(17, 20), (3, 20), (20, 20), (13, 20), (0, 20)]
+    assert page_bootstrap_interval(cells) == (0.19, 0.87)
+    assert page_bootstrap_interval([*cells, (0, 0)]) == (0.19, 0.87)
+    with pytest.raises(ValueError, match="no page"):
+        page_bootstrap_interval([(0, 0)])
 
 
 # Pages
