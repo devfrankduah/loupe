@@ -7,6 +7,7 @@
 - Comments, alt, title and aria-label text, meta tags, JSON-LD and headers are reported as not rendered by design: places a page puts text for programs, screen readers or its own developers. The JSON gives `not_rendered_by_design` on each finding and `not_rendered_by_design_count` on each page, and the text output counts them on a line of their own. They still count as findings.
 - Every finding gets an intent label, `instruction`, `notice`, `benign` or `unknown`, and a benign one the harmless use it looks like: a screen-reader label, a collapsed menu, text shown to sighted readers or text not rendered by design. The JSON gives `intent` and `benign_reason` on each finding and `counts_by_intent` on each page, and the text output adds a `by intent` line. On the pages swept, the screen-reader and menu rules left 27 to 29% fewer findings unknown. The labels change nothing loupe reports, strips or counts.
 - A new test page, [docs/machine-only/](docs/machine-only/ground-truth.md), puts an instruction in each of those places, with a ground truth the tests check both scans against.
+- The loupe-canaries dataset has a `croissant.json`: its files, their SHA-256 and the fields each record has, in Croissant 1.0, written by `scripts/build_dataset.py` with the rest. The data is unchanged, so the version stays 1.6.0.
 - `loupe report`'s page groups JSON-LD and header findings, and now groups text added by styles and text a rendered scan found hidden, which it counted in a page's total but showed in no row.
 
 ## 0.17.0 (22 December 2026)

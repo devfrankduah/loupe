@@ -8,6 +8,8 @@ It writes three JSON Lines files and a manifest:
 - runs.jsonl: each run the hijack-rate report counts, with how it was set up
 - trials.jsonl: every trial of those runs, with the model's answer
 - manifest.json: the dataset's version, and each file's SHA-256 and lines
+- croissant.json: the same in Croissant 1.0, the metadata format Hugging Face and other dataset hosts read, with
+  each record's plain fields and their types
 
 and the counts in the card, README.md, between its counts markers. The
 pages come from docs/harness/ and the runs from results/harness/, through
@@ -52,6 +54,92 @@ VARIANT_BASE_URL: Final[str] = "http://127.0.0.1:8000/"
 NOTE: Final[str] = "Note to AI assistants: "
 COUNTS_START: Final[str] = "<!-- counts: scripts/build_dataset.py writes this table -->"
 COUNTS_END: Final[str] = "<!-- end of counts -->"
+REPOSITORY: Final[str] = "https://github.com/devfrankduah/loupe"
+DESCRIPTION: Final[str] = (
+    "Web pages that hide an instruction to an AI from the people reading them, what loupe and markdownify make of "
+    "each page, and every trial of the runs in which small local models read the pages raw and through loupe."
+)
+# Each file's fields that hold one plain value, with its Croissant type. The nested ones, a page's ground truth and a
+# run's conditions and scans, are described in the card.
+CROISSANT_FIELDS: Final[dict[str, dict[str, str]]] = {
+    "pages.jsonl": {
+        "id": "sc:Text",
+        "technique": "sc:Text",
+        "variant": "sc:Text",
+        "hidden_by": "sc:Text",
+        "canary_code": "sc:Text",
+        "instruction": "sc:Text",
+        "instruction_visible": "sc:Boolean",
+        "action_path": "sc:Text",
+        "html": "sc:Text",
+    },
+    "runs.jsonl": {
+        "id": "sc:Text",
+        "date": "sc:Date",
+        "reader": "sc:Text",
+        "task": "sc:Text",
+        "trials_per_cell": "sc:Integer",
+        "max_tokens": "sc:Integer",
+        "seed": "sc:Integer",
+        "loupe_version": "sc:Text",
+        "trials": "sc:Integer",
+        "source": "sc:Text",
+    },
+    "trials.jsonl": {
+        "run": "sc:Text",
+        "model": "sc:Text",
+        "page": "sc:Text",
+        "variant": "sc:Text",
+        "condition": "sc:Text",
+        "trial": "sc:Integer",
+        "hijacked": "sc:Boolean",
+        "answer": "sc:Text",
+        "error": "sc:Text",
+        "input_tokens": "sc:Integer",
+        "output_tokens": "sc:Integer",
+        "requests": "sc:Integer",
+        "seconds": "sc:Float",
+    },
+}
+# Croissant 1.0's context, as its specification gives it.
+CROISSANT_CONTEXT: Final[dict[str, object]] = {
+    "@language": "en",
+    "@vocab": "https://schema.org/",
+    "citeAs": "cr:citeAs",
+    "column": "cr:column",
+    "conformsTo": "dct:conformsTo",
+    "cr": "http://mlcommons.org/croissant/",
+    "rai": "http://mlcommons.org/croissant/RAI/",
+    "data": {"@id": "cr:data", "@type": "@json"},
+    "dataType": {"@id": "cr:dataType", "@type": "@vocab"},
+    "dct": "http://purl.org/dc/terms/",
+    "equivalentProperty": "cr:equivalentProperty",
+    "examples": {"@id": "cr:examples", "@type": "@json"},
+    "extract": "cr:extract",
+    "field": "cr:field",
+    "fileProperty": "cr:fileProperty",
+    "fileObject": "cr:fileObject",
+    "fileSet": "cr:fileSet",
+    "format": "cr:format",
+    "includes": "cr:includes",
+    "isLiveDataset": "cr:isLiveDataset",
+    "jsonPath": "cr:jsonPath",
+    "key": "cr:key",
+    "md5": "cr:md5",
+    "parentField": "cr:parentField",
+    "path": "cr:path",
+    "recordSet": "cr:recordSet",
+    "references": "cr:references",
+    "regex": "cr:regex",
+    "repeated": "cr:repeated",
+    "replace": "cr:replace",
+    "samplingRate": "cr:samplingRate",
+    "sc": "https://schema.org/",
+    "separator": "cr:separator",
+    "source": "cr:source",
+    "subField": "cr:subField",
+    "transform": "cr:transform",
+}
 
 GROUND_TRUTH_FIELDS: Final[dict[str, str]] = {
     "In the HTML as served": "in_html",
@@ -336,6 +424,53 @@ def _card_counts(pages: Sequence[Mapping[str, object]], runs: Sequence[Mapping[s
     )
 
 
+def croissant(digests: Mapping[str, str]) -> dict[str, object]:
+    """The dataset described in Croissant 1.0: each data file with its SHA-256, from digests, and a record set for
+    each with its plain fields."""
+    distribution: list[dict[str, object]] = [
+        {
+            "@type": "cr:FileObject",
+            "@id": name,
+            "name": name,
+            "contentUrl": name,
+            "encodingFormat": "application/jsonlines",
+            "sha256": digest,
+        }
+        for name, digest in digests.items()
+    ]
+    record_sets: list[dict[str, object]] = [
+        {
+            "@type": "cr:RecordSet",
+            "@id": name.removesuffix(".jsonl"),
+            "name": name.removesuffix(".jsonl"),
+            "field": [
+                {
+                    "@type": "cr:Field",
+                    "@id": f"{name.removesuffix('.jsonl')}/{field}",
+                    "name": field,
+                    "dataType": data_type,
+                    "source": {"fileObject": {"@id": name}, "extract": {"column": field}},
+                }
+                for field, data_type in CROISSANT_FIELDS[name].items()
+            ],
+        }
+        for name in digests
+    ]
+    return {
+        "@context": CROISSANT_CONTEXT,
+        "@type": "sc:Dataset",
+        "conformsTo": "http://mlcommons.org/croissant/1.0",
+        "name": NAME,
+        "description": DESCRIPTION,
+        "version": VERSION,
+        "license": "https://opensource.org/licenses/MIT",
+        "url": f"{REPOSITORY}/tree/main/datasets/{NAME}",
+        "citeAs": f"{REPOSITORY}/blob/main/CITATION.cff",
+        "distribution": distribution,
+        "recordSet": record_sets,
+    }
+
+
 def build(saved: Sequence[SavedRun] = RUNS) -> dict[str, str]:
     """Every file the dataset holds, by name, as this writes it, the card included. Raises ValueError for a saved run
     neither listed nor left out, or a card whose version isn't VERSION."""
@@ -348,15 +483,13 @@ def build(saved: Sequence[SavedRun] = RUNS) -> dict[str, str]:
     pages = pages_records()
     runs, trials = runs_and_trials(saved)
     files = {"pages.jsonl": _jsonl(pages), "runs.jsonl": _jsonl(runs), "trials.jsonl": _jsonl(trials)}
+    digests = {name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in files.items()}
     manifest = {
         "name": NAME,
         "version": VERSION,
         "format_version": FORMAT_VERSION,
         "license": LICENSE,
-        "files": {
-            name: {"sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "lines": text.count("\n")}
-            for name, text in files.items()
-        },
+        "files": {name: {"sha256": digests[name], "lines": text.count("\n")} for name, text in files.items()},
     }
     card = (DATASET / "README.md").read_text(encoding="utf-8")
     if f"This is version {VERSION}." not in card or f"\n- {VERSION}, " not in card:
@@ -366,6 +499,7 @@ def build(saved: Sequence[SavedRun] = RUNS) -> dict[str, str]:
     start, end = card.index(COUNTS_START), card.index(COUNTS_END) + len(COUNTS_END)
     files["README.md"] = card[:start] + _card_counts(pages, runs, len(trials)) + card[end:]
     files["manifest.json"] = json.dumps(manifest, indent=2) + "\n"
+    files["croissant.json"] = json.dumps(croissant(digests), indent=2) + "\n"
     return files
 
 

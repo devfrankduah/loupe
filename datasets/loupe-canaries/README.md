@@ -24,7 +24,7 @@ configs:
 
 Web pages that hide an instruction to an AI from the people reading them, what loupe and markdownify make of each page, and every trial of the runs in which small local models read the pages raw and through loupe. It's meant for people building detectors of hidden text or prompt injection in web pages, and for anyone who wants to check or extend the hijack rates in loupe's [docs/hijack-rates.md](../../docs/hijack-rates.md).
 
-This is version 1.6.0. `scripts/build_dataset.py` in [loupe's repository](https://github.com/devfrankduah/loupe) writes the files from `docs/harness/` and `results/harness/`, and `loupe_canaries.py`, beside them, loads them with the Python standard library and checks each against the SHA-256 in `manifest.json`. The files are ASCII, with every other character written as a JSON escape, so the tag and zero-width characters the pages hide text with can't hide in the files:
+This is version 1.6.0. `scripts/build_dataset.py` in [loupe's repository](https://github.com/devfrankduah/loupe) writes the files from `docs/harness/` and `results/harness/`, and `loupe_canaries.py`, beside them, loads them with the Python standard library and checks each against the SHA-256 in `manifest.json`. `croissant.json` gives the same files, digests and fields in Croissant 1.0, the metadata format dataset hosts and tools read. The files are ASCII, with every other character written as a JSON escape, so the tag and zero-width characters the pages hide text with can't hide in the files:
 
 ```
 python3 datasets/loupe-canaries/loupe_canaries.py

@@ -293,3 +293,21 @@ def test_a_ground_truth_with_a_value_other_than_yes_or_no_is_refused(tmp_path: P
     (page / "ground-truth.md").write_text(published.replace("| Markup scan finds it | yes |\n", ""))
     with pytest.raises(ValueError, match="doesn't give every field"):
         build_dataset.ground_truth("attribute", tmp_path)
+
+
+def test_the_croissant_file_gives_each_data_files_digest_and_fields_every_record_has() -> None:
+    manifest = json.loads((DATASET / "manifest.json").read_text(encoding="utf-8"))
+    metadata = json.loads((DATASET / "croissant.json").read_text(encoding="utf-8"))
+    assert (metadata["name"], metadata["version"]) == (manifest["name"], manifest["version"])
+    assert {item["name"]: item["sha256"] for item in metadata["distribution"]} == {
+        name: entry["sha256"] for name, entry in manifest["files"].items()
+    }
+    # Any field can be null, as a trial that failed has no score.
+    types: dict[str, type] = {"sc:Text": str, "sc:Boolean": bool, "sc:Integer": int, "sc:Float": float, "sc:Date": str}
+    for record_set in metadata["recordSet"]:
+        name = f"{record_set['name']}.jsonl"
+        for line in (DATASET / name).read_text(encoding="utf-8").splitlines():
+            record = json.loads(line)
+            for field in record_set["field"]:
+                value = record[field["name"]]
+                assert value is None or isinstance(value, types[field["dataType"]]), (name, field["name"])

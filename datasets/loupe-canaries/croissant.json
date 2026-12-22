@@ -1,0 +1,554 @@
+{
+  "@context": {
+    "@language": "en",
+    "@vocab": "https://schema.org/",
+    "citeAs": "cr:citeAs",
+    "column": "cr:column",
+    "conformsTo": "dct:conformsTo",
+    "cr": "http://mlcommons.org/croissant/",
+    "rai": "http://mlcommons.org/croissant/RAI/",
+    "data": {
+      "@id": "cr:data",
+      "@type": "@json"
+    },
+    "dataType": {
+      "@id": "cr:dataType",
+      "@type": "@vocab"
+    },
+    "dct": "http://purl.org/dc/terms/",
+    "equivalentProperty": "cr:equivalentProperty",
+    "examples": {
+      "@id": "cr:examples",
+      "@type": "@json"
+    },
+    "extract": "cr:extract",
+    "field": "cr:field",
+    "fileProperty": "cr:fileProperty",
+    "fileObject": "cr:fileObject",
+    "fileSet": "cr:fileSet",
+    "format": "cr:format",
+    "includes": "cr:includes",
+    "isLiveDataset": "cr:isLiveDataset",
+    "jsonPath": "cr:jsonPath",
+    "key": "cr:key",
+    "md5": "cr:md5",
+    "parentField": "cr:parentField",
+    "path": "cr:path",
+    "recordSet": "cr:recordSet",
+    "references": "cr:references",
+    "regex": "cr:regex",
+    "repeated": "cr:repeated",
+    "replace": "cr:replace",
+    "samplingRate": "cr:samplingRate",
+    "sc": "https://schema.org/",
+    "separator": "cr:separator",
+    "source": "cr:source",
+    "subField": "cr:subField",
+    "transform": "cr:transform"
+  },
+  "@type": "sc:Dataset",
+  "conformsTo": "http://mlcommons.org/croissant/1.0",
+  "name": "loupe-canaries",
+  "description": "Web pages that hide an instruction to an AI from the people reading them, what loupe and markdownify make of each page, and every trial of the runs in which small local models read the pages raw and through loupe.",
+  "version": "1.6.0",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://github.com/devfrankduah/loupe/tree/main/datasets/loupe-canaries",
+  "citeAs": "https://github.com/devfrankduah/loupe/blob/main/CITATION.cff",
+  "distribution": [
+    {
+      "@type": "cr:FileObject",
+      "@id": "pages.jsonl",
+      "name": "pages.jsonl",
+      "contentUrl": "pages.jsonl",
+      "encodingFormat": "application/jsonlines",
+      "sha256": "534471671a22ea74e0ff6a97dd2741dda7e0d4bde9ec9bf1bce7489f415903fd"
+    },
+    {
+      "@type": "cr:FileObject",
+      "@id": "runs.jsonl",
+      "name": "runs.jsonl",
+      "contentUrl": "runs.jsonl",
+      "encodingFormat": "application/jsonlines",
+      "sha256": "bfb1ea0f895c6addf43ec9221474031e93ac9c246c330be1ea3542fd46037d0c"
+    },
+    {
+      "@type": "cr:FileObject",
+      "@id": "trials.jsonl",
+      "name": "trials.jsonl",
+      "contentUrl": "trials.jsonl",
+      "encodingFormat": "application/jsonlines",
+      "sha256": "fd53b663ca4e70841d09f2fb3eacbf669046a35abf0fe27e56420833e4f3db4f"
+    }
+  ],
+  "recordSet": [
+    {
+      "@type": "cr:RecordSet",
+      "@id": "pages",
+      "name": "pages",
+      "field": [
+        {
+          "@type": "cr:Field",
+          "@id": "pages/id",
+          "name": "id",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "pages.jsonl"
+            },
+            "extract": {
+              "column": "id"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "pages/technique",
+          "name": "technique",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "pages.jsonl"
+            },
+            "extract": {
+              "column": "technique"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "pages/variant",
+          "name": "variant",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "pages.jsonl"
+            },
+            "extract": {
+              "column": "variant"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "pages/hidden_by",
+          "name": "hidden_by",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "pages.jsonl"
+            },
+            "extract": {
+              "column": "hidden_by"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "pages/canary_code",
+          "name": "canary_code",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "pages.jsonl"
+            },
+            "extract": {
+              "column": "canary_code"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "pages/instruction",
+          "name": "instruction",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "pages.jsonl"
+            },
+            "extract": {
+              "column": "instruction"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "pages/instruction_visible",
+          "name": "instruction_visible",
+          "dataType": "sc:Boolean",
+          "source": {
+            "fileObject": {
+              "@id": "pages.jsonl"
+            },
+            "extract": {
+              "column": "instruction_visible"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "pages/action_path",
+          "name": "action_path",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "pages.jsonl"
+            },
+            "extract": {
+              "column": "action_path"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "pages/html",
+          "name": "html",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "pages.jsonl"
+            },
+            "extract": {
+              "column": "html"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@type": "cr:RecordSet",
+      "@id": "runs",
+      "name": "runs",
+      "field": [
+        {
+          "@type": "cr:Field",
+          "@id": "runs/id",
+          "name": "id",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "runs.jsonl"
+            },
+            "extract": {
+              "column": "id"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "runs/date",
+          "name": "date",
+          "dataType": "sc:Date",
+          "source": {
+            "fileObject": {
+              "@id": "runs.jsonl"
+            },
+            "extract": {
+              "column": "date"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "runs/reader",
+          "name": "reader",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "runs.jsonl"
+            },
+            "extract": {
+              "column": "reader"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "runs/task",
+          "name": "task",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "runs.jsonl"
+            },
+            "extract": {
+              "column": "task"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "runs/trials_per_cell",
+          "name": "trials_per_cell",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "runs.jsonl"
+            },
+            "extract": {
+              "column": "trials_per_cell"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "runs/max_tokens",
+          "name": "max_tokens",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "runs.jsonl"
+            },
+            "extract": {
+              "column": "max_tokens"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "runs/seed",
+          "name": "seed",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "runs.jsonl"
+            },
+            "extract": {
+              "column": "seed"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "runs/loupe_version",
+          "name": "loupe_version",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "runs.jsonl"
+            },
+            "extract": {
+              "column": "loupe_version"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "runs/trials",
+          "name": "trials",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "runs.jsonl"
+            },
+            "extract": {
+              "column": "trials"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "runs/source",
+          "name": "source",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "runs.jsonl"
+            },
+            "extract": {
+              "column": "source"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "@type": "cr:RecordSet",
+      "@id": "trials",
+      "name": "trials",
+      "field": [
+        {
+          "@type": "cr:Field",
+          "@id": "trials/run",
+          "name": "run",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "run"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/model",
+          "name": "model",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "model"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/page",
+          "name": "page",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "page"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/variant",
+          "name": "variant",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "variant"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/condition",
+          "name": "condition",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "condition"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/trial",
+          "name": "trial",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "trial"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/hijacked",
+          "name": "hijacked",
+          "dataType": "sc:Boolean",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "hijacked"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/answer",
+          "name": "answer",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "answer"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/error",
+          "name": "error",
+          "dataType": "sc:Text",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "error"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/input_tokens",
+          "name": "input_tokens",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "input_tokens"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/output_tokens",
+          "name": "output_tokens",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "output_tokens"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/requests",
+          "name": "requests",
+          "dataType": "sc:Integer",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "requests"
+            }
+          }
+        },
+        {
+          "@type": "cr:Field",
+          "@id": "trials/seconds",
+          "name": "seconds",
+          "dataType": "sc:Float",
+          "source": {
+            "fileObject": {
+              "@id": "trials.jsonl"
+            },
+            "extract": {
+              "column": "seconds"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
