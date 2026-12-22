@@ -60,7 +60,7 @@ The approval gate on the `pypi` environment, in step 2 above, completes them.
 ## Each release
 
 1. Make sure `main` is green and that `src/loupe_scan/_version.py` holds the version to release.
-2. In `CHANGELOG.md`, rename the `Unreleased` heading to the version and the date, as in `0.2.0 (27 November 2026)`, and check that `CITATION.cff` has the same version and an abstract that still describes loupe. Change the release tag that `docs/ci.md`, `docs/getting-started.md` and `docs/docker.md` name to the new one. Commit and push, and wait for the tests to pass.
+2. In `CHANGELOG.md`, rename the `Unreleased` heading to the version and the date, as in `0.2.0 (27 November 2026)`, and check that `CITATION.cff` has the same version and an abstract that still describes loupe, and that `server.json` gives the version twice, for the server and for its PyPI package. Change the release tag that `docs/ci.md`, `docs/getting-started.md` and `docs/docker.md` name to the new one. Commit and push, and wait for the tests to pass.
 3. On GitHub, draft a release with a new tag, `v` followed by the version, such as `v0.2.0`, on `main`, and publish it. A pre-release publishes too, so use one only for a version PyPI should treat as a pre-release, such as `0.3.0rc1`.
 4. The Release and Docker workflows run. If the `pypi` environment has a required reviewer, approve the publish job when it asks.
 5. Check the project at [pypi.org/project/loupe-scan](https://pypi.org/project/loupe-scan/), and install it from PyPI in a fresh virtual environment to try it. Pull both images and run each with `--version`. Run the checks in [verifying-releases.md](verifying-releases.md) on the new version.
