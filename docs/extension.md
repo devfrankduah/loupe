@@ -14,7 +14,7 @@ On loupe's two test pages it finds what a rendered scan finds. That's 11 pieces 
 
 ## Install it
 
-The extension isn't in the Chrome Web Store. Build it from a clone of the repository and load it unpacked:
+The extension isn't in the Chrome Web Store yet, though [what a listing needs](chrome-web-store.md) is ready. Build it from a clone of the repository and load it unpacked:
 
 ```bash
 python3 scripts/build_extension.py
