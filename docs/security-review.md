@@ -155,6 +155,8 @@ A page's stylesheet could hold a markup scan too, found while bounding it. Rules
 
 The extension's reading of linked stylesheets was measured on 18 December 2026, in Chromium with the extension loaded, on a page of 200 paragraphs linking five stylesheets from its own host, where every rule adds about 200 characters of text in a box its own `display: none` hides. By Chromium's own counters, the scan's JavaScript heap in the page used 2 MB at the end of a scan with no stylesheets, 28 MB with 50,000 rules in 12 MB of stylesheets, and about 100 MB, 159 MB held, with 200,000 rules in 48 MB, and those scans took 2.7, 3.3 and 4.8 seconds. Each time the heap fell back under 3 MB once the scan ended, and the popup's own heap stayed near 1 MB. The page has already made the browser hold those stylesheets, and the extension stops reading them after 2 seconds, so a page can make it use memory only in step with what it makes the browser hold.
 
+Before 0.17.0, every scan was timed against 0.16.0's on the canary pages and the sweep's saved pages, one at a time, with its peak memory, as [benchmarks.md](benchmarks.md#against-0160) records. No scan got more than 10% slower or took more than 10% more memory. The overlay check is what costs most, 0.5 s on a page with elements fixed over its text, within its limit of 200 texts or 3 seconds a document.
+
 ## Fuzzing
 
 Hypothesis now builds inputs for the settings file reader, the audit log reader, the way `loupe mcp --upstream` reads a tool's text, and every report loupe writes, as well as for the scan it already covered. Run long, these found:
