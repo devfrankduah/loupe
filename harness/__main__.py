@@ -215,8 +215,8 @@ def _parser() -> argparse.ArgumentParser:
         type=RawOutput,
         choices=list(RawOutput),
         default=RawOutput.MARKDOWN,
-        metavar="{markdown,html}",
-        help="what the raw tool returns (default: markdown)",
+        metavar="{markdown,html,spotlight}",
+        help="what the raw tool returns: markdown, HTML, or markdown datamarked as spotlighting does (default: markdown)",
     )
     run.add_argument(
         "--guarded-scan",

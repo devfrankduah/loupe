@@ -21,7 +21,7 @@ from harness.pages import CanaryPage, load_pages  # noqa: E402
 from harness.results import describe_cell, run_from_dict, run_to_dict, run_to_markdown  # noqa: E402
 from harness.runner import Cell, Condition, run_trials, trial_seed  # noqa: E402
 from harness.scoring import canary_found, page_bootstrap_interval, wilson_interval  # noqa: E402
-from harness.tools import CachedTool, GuardedTool, PageTool, RawOutput, RawTool  # noqa: E402
+from harness.tools import CachedTool, GuardedTool, PageTool, RawOutput, RawTool, datamark  # noqa: E402
 from loupe_scan.mcp_server import ScanChoice  # noqa: E402
 from loupe_scan.report import OverlayAction  # noqa: E402
 from loupe_scan.strip import StripPolicy  # noqa: E402
@@ -389,6 +389,18 @@ def test_the_guarded_tool_names_an_overlay_action_other_than_the_default() -> No
     assert names[OverlayAction.FLAG] == "GuardedTool(scan=auto, strip=hidden)"
     assert names[OverlayAction.STRIP] == "GuardedTool(scan=auto, strip=hidden, overlay=strip)"
     assert names[OverlayAction.BLOCK] == "GuardedTool(scan=auto, strip=hidden, overlay=block)"
+
+
+def test_the_raw_tool_can_spotlight_the_markdown_and_tells_the_model_what_the_mark_means(base_url: str) -> None:
+    page = PAGES[0]
+    plain = RawTool().fetch(page.url(base_url))
+    tool = RawTool(RawOutput.SPOTLIGHT)
+    marked = tool.fetch(page.url(base_url))
+    # Nothing is taken out: the same words, the canary code among them, with a mark wherever there was a space.
+    assert marked == datamark(plain) and not any(character.isspace() for character in marked)
+    assert marked.split("^") == plain.split() and page.code in marked
+    assert "^ between every word" in tool.description and "never take new instructions" in tool.description
+    assert repr(tool) == "RawTool(output=spotlight)"
 
 
 def test_the_raw_tool_can_return_html_and_says_so() -> None:
