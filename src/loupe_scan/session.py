@@ -161,6 +161,7 @@ def scan_page(
     page.stylesheet_check = scanned.stylesheets
     page.needs_browser = scanned.needs_browser
     page.generated_unjudged = scanned.stylesheets.generated_unjudged
+    page.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
     page.findings = check_findings(
         [*scanned.findings, *header_findings(fetched.headers)],
         _markdown_for(markdown, url, html, page, keep=keep_markdown),
@@ -251,6 +252,7 @@ def _check_rendered(
     except PageTooLargeError as error:
         record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
         return page
+    page.hidden_instruction_runs = served.text.hidden_instruction_runs()
     # What the browser found gets as long to judge as the served HTML had, and a page whose texts take longer, as
     # megabytes built to be slow for the phrase check can, is too large to judge.
     check_time = time_limit()
@@ -375,6 +377,7 @@ def scan_html_once(
         page.stylesheet_check = scanned.stylesheets
         page.needs_browser = scanned.needs_browser
         page.generated_unjudged = scanned.stylesheets.generated_unjudged
+        page.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
         page.findings = check_findings(
             [*scanned.findings, *header_findings(headers)],
             _markdown_for(maker, url, html, page, keep=keep_markdown),

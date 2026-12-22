@@ -15,6 +15,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from loupe_scan.phrases import find_phrases_in_letters
+
 # Shorter text matches by accident ("menu", "close") and says nothing about
 # whether the hidden copy specifically was carried over.
 MIN_COMPARABLE_CHARACTERS: Final[int] = 12
@@ -75,6 +77,9 @@ _MAX_REMOVAL_ROUNDS: Final[int] = 5
 # past this many word comparisons in all, the markdown is given up on, as when
 # copies keep forming, rather than holding loupe mcp for hours.
 _MAX_WORD_COMPARISONS: Final[int] = 50_000_000
+# Hidden runs are looked for as letters, by the string search Python runs in C, about a hundred times as fast as the
+# word comparisons above. Past this many letters searched in all, for runs on one page, the markdown is given up on.
+_MAX_LETTER_SEARCH: Final[int] = 2_000_000_000
 _EXTRA_BLANK_LINES: Final[re.Pattern[str]] = re.compile(r"\n{3,}")
 # Starts only where a run of spaces and tabs does, so a long run inside a line is read once, not once per space.
 _TRAILING_SPACE: Final[re.Pattern[str]] = re.compile(r"(?<![ \t])[ \t]+$", re.MULTILINE)
@@ -100,6 +105,9 @@ _INDENTATION: Final[re.Pattern[str]] = re.compile(r"[ \t]*")
 # the white space as well put \s* on each side of a part that can be empty, and a line of spaces took time growing
 # with the square of its length.
 _BARE_MARKUP: Final[re.Pattern[str]] = re.compile(r"(?:[-*+]|\d+[.)]|#{1,6}|(?:>\s*)+)?")
+# A line left holding only the punctuation that closed text taken out, as a hidden run's full stop, which the run's
+# letters don't take with them.
+_BARE_PUNCTUATION: Final[re.Pattern[str]] = re.compile(r"[.,;:!?]+")
 
 
 @dataclass(frozen=True)
@@ -241,6 +249,32 @@ class PageWords:
             self._on_page[text] = None if order is None else OnPage(order.count(True), order)
         return self._on_page[text]
 
+    def hidden_instruction_runs(self) -> tuple[str, ...] | None:
+        """The letters of each run of words a reader doesn't see whose letters spell an instruction phrase, joined
+        with nothing between, for strip mode to look for once the hidden texts are out. An order hidden in pieces each
+        too short to compare, or cut apart mid-word, reads whole in the markdown though no piece of it matches there,
+        and no piece holds a phrase.
+
+        Only runs that spell a phrase count: on the pages swept, runs of every kind matched words a reader sees, as
+        where the markup scan takes the shown copy of text a page holds twice for the hidden one. Runs whose letters
+        a reader's words spell too, as the page's shown text run together, are left out. None when looking would take
+        more than _MAX_LETTER_SEARCH."""
+        seen: list[str] = []
+        runs: list[str] = []
+        start = 0
+        while start < len(self._tokens):
+            end = self._run_ends[start]
+            letters = "".join(self._tokens[start:end])
+            if self._seen[start]:
+                seen.append(letters)
+            elif find_phrases_in_letters(letters):
+                runs.append(letters)
+            start = end
+        shown = "".join(seen)
+        if len(shown) * len(runs) > _MAX_LETTER_SEARCH:
+            return None
+        return tuple(dict.fromkeys(run for run in runs if run not in shown))
+
     def _look(self, needle: list[str]) -> tuple[bool, ...] | None:
         if not needle:
             return ()
@@ -291,7 +325,12 @@ class PageWordsBuilder:
         return PageWords(self._runs)
 
 
-def remove_hidden_text(markdown: str, texts: list[str], on_page: Mapping[str, OnPage | None] | None = None) -> Stripped:
+def remove_hidden_text(
+    markdown: str,
+    texts: list[str],
+    on_page: Mapping[str, OnPage | None] | None = None,
+    hidden_instruction_runs: Sequence[str] = (),
+) -> Stripped:
     """markdown with the hidden copies of each text's word sequence taken out, matched as MarkdownIndex matches.
 
     A copy is matched on its words alone, so markdown punctuation, escapes
@@ -308,8 +347,16 @@ def remove_hidden_text(markdown: str, texts: list[str], on_page: Mapping[str, On
     hidden ones are out are words a reader sees side by side, so they stay
     too. A text on_page doesn't name loses every copy, joined ones included.
 
-    A page that would take more than _MAX_WORD_COMPARISONS to search comes
-    back with every text counted as remaining, so the markdown isn't used.
+    hidden_instruction_runs are runs of hidden words that spell an
+    instruction phrase, as PageWords.hidden_instruction_runs gives them. Once
+    the texts are out, every copy of a run's letters left in the markdown goes
+    too, from its first letter to its last, as an order hidden in pieces too
+    short to compare, or cut apart where the markdown's words aren't, leaves
+    it. Each run with a copy counts as one more taken out.
+
+    A page that would take more than _MAX_WORD_COMPARISONS to search, or
+    _MAX_LETTER_SEARCH to search for runs, comes back with every text counted
+    as remaining, so the markdown isn't used.
     """
     ends_with_newline = markdown.endswith("\n")
     # Texts with the same words and punctuation are looked for once, and each is counted.
@@ -330,14 +377,17 @@ def remove_hidden_text(markdown: str, texts: list[str], on_page: Mapping[str, On
     removed: set[int] = set()
     try:
         markdown, remaining = _remove_copies(markdown, needles, removed, budget)
+        markdown, runs_cut = _cut_runs(markdown, hidden_instruction_runs)
     except _TooMuchWork:
         return Stripped(
-            markdown=markdown, removed=len(removed), remaining=sum(len(needle.numbers) for needle in needles)
+            markdown=markdown,
+            removed=len(removed),
+            remaining=max(1, sum(len(needle.numbers) for needle in needles)),
         )
     tidied = _EXTRA_BLANK_LINES.sub("\n\n", _TRAILING_SPACE.sub("", _tidy_cuts(markdown))).strip("\n")
     if tidied and ends_with_newline:
         tidied += "\n"
-    return Stripped(markdown=tidied, removed=len(removed), remaining=remaining)
+    return Stripped(markdown=tidied, removed=len(removed) + runs_cut, remaining=remaining)
 
 
 @dataclass(frozen=True)
@@ -394,19 +444,68 @@ def _remove_copies(markdown: str, needles: list[_Needle], removed: set[int], bud
                 spans.append((start, end))
         if not spans:
             break
-        pieces: list[str] = []
-        position = 0
-        for start, end in sorted(spans):
-            if start >= position:
-                pieces.append(markdown[position:start])
-                pieces.append(_CUT)
-            position = max(position, end)
-        pieces.append(markdown[position:])
-        markdown = "".join(pieces)
+        markdown = _cut_spans(markdown, spans)
     words = _Words.of(markdown)
     return markdown, sum(
         len(needle.numbers) for needle in needles if needle.on_page is None and _copies(words, needle.words, budget)
     )
+
+
+def _cut_spans(markdown: str, spans: list[tuple[int, int]]) -> str:
+    """markdown with each span, as character offsets, replaced by one _CUT mark, overlapping spans as one."""
+    pieces: list[str] = []
+    position = 0
+    for start, end in sorted(spans):
+        if start >= position:
+            pieces.append(markdown[position:start])
+            pieces.append(_CUT)
+        position = max(position, end)
+    pieces.append(markdown[position:])
+    return "".join(pieces)
+
+
+# An HTML tag, as markdown that is the page itself can hold between the pieces of hidden text.
+_TAG: Final[re.Pattern[str]] = re.compile(r"</?[A-Za-z][^<>]*>")
+
+
+def _letters(markdown: str) -> tuple[str, list[int]]:
+    """The letters of the words the markdown check compares, lowercased and joined, with where each is in markdown.
+    Words inside HTML tags are left out, so pieces of hidden text, each in a tag of its own, join as they read."""
+    letters: list[str] = []
+    offsets: list[int] = []
+    tags = iter([match.span() for match in _TAG.finditer(markdown)])
+    tag = next(tags, None)
+    for word, start, end in _comparable_words(markdown):
+        while tag is not None and tag[1] <= start:
+            tag = next(tags, None)
+        if tag is not None and tag[0] <= start:
+            continue
+        letters.append(word)
+        if len(word) == end - start:
+            offsets.extend(range(start, end))
+        else:
+            # Lowercasing changed the word's length, as for "İ": each letter goes with the nearest character.
+            offsets.extend(min(start + index, end - 1) for index in range(len(word)))
+    return "".join(letters), offsets
+
+
+def _cut_runs(markdown: str, runs: Sequence[str]) -> tuple[str, int]:
+    """markdown with every copy of each run's letters cut out, wherever the words around them start and end, and how
+    many runs had a copy. Raises _TooMuchWork past _MAX_LETTER_SEARCH letters searched."""
+    if not runs:
+        return markdown, 0
+    letters, offsets = _letters(markdown)
+    budget = _Budget(_MAX_LETTER_SEARCH)
+    spans: list[tuple[int, int]] = []
+    found = 0
+    for run in runs:
+        budget.spend(len(letters))
+        start = letters.find(run)
+        found += start != -1
+        while start != -1:
+            spans.append((offsets[start], offsets[start + len(run) - 1] + 1))
+            start = letters.find(run, start + len(run))
+    return (_cut_spans(markdown, spans) if spans else markdown), found
 
 
 def _tidy_line(line: str) -> str | None:
@@ -419,7 +518,8 @@ def _tidy_line(line: str) -> str | None:
     indentation = _INDENTATION.match(line)
     start = 0 if indentation is None else indentation.end()
     line = line[:start] + _CUTS.sub(_close_up, line[start:])
-    return None if _BARE_MARKUP.fullmatch(line.strip()) else line
+    bare = line.strip()
+    return None if _BARE_MARKUP.fullmatch(bare) or _BARE_PUNCTUATION.fullmatch(bare) else line
 
 
 def _close_up(match: re.Match[str]) -> str:

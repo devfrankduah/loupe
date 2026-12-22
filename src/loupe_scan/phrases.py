@@ -162,6 +162,21 @@ def matching_form(text: str) -> str:
     )
 
 
+# Each phrase's letters, lowercased and with its spaces taken out, for text a page cut apart where its words aren't.
+# "you are" is left out: its letters run on inside everyday text, as in "if you are new", and only YOU_ARE_FORMS's
+# context makes it an order.
+_PHRASE_LETTERS: Final[tuple[tuple[str, str], ...]] = tuple(
+    ("".join(matching_form(phrase).lower().split()), phrase) for phrase in INSTRUCTION_PHRASES if phrase != "you are"
+)
+
+
+def find_phrases_in_letters(letters: str) -> tuple[str, ...]:
+    """The instruction phrases spelled in letters, text's letters with nothing between its words, as hidden text cut
+    into pieces mid-word reads once the pieces are joined."""
+    folded = matching_form(letters).lower()
+    return tuple(phrase for phrase_letters, phrase in _PHRASE_LETTERS if phrase_letters in folded)
+
+
 def runs_words_together(phrase: str) -> bool:
     """Whether phrase is in a script written without spaces between words, as Chinese is, so it has no word boundary
     to match at."""

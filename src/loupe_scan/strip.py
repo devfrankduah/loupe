@@ -83,9 +83,16 @@ def strip_hidden_text(
     policy: StripPolicy = StripPolicy.HIDDEN,
     *,
     markdown_is_page: bool = False,
+    hidden_instruction_runs: Sequence[str] | None = (),
 ) -> StrippedMarkdown:
     """markdown without the hidden text in findings that policy takes out, and without any run of invisible
     characters, found or not, since none of it is anything a reader sees.
+
+    hidden_instruction_runs are the page's runs of hidden words that spell an instruction phrase, as
+    PageReport.hidden_instruction_runs gives them. Under either policy, what's left of them once the hidden texts are
+    out goes too, as remove_hidden_text describes: an order hidden in pieces too short to compare, or cut apart
+    mid-word, that no finding's words match. None, for a page too big to look for them in, gives None, as hidden text
+    that couldn't be taken out does.
 
     Where the page also shows a hidden text's words, as many copies stay as the page shows, as remove_hidden_text
     describes, so strip never takes out what a reader sees.
@@ -98,8 +105,10 @@ def strip_hidden_text(
     texts = texts_to_strip(findings, policy)
     if markdown_is_page and texts and _unmatched(markdown, findings, set(texts)):
         return StrippedMarkdown(None, invisible)
+    if hidden_instruction_runs is None:
+        return StrippedMarkdown(None, invisible)
     on_page = {item.finding.text: item.on_page for item in findings}
-    stripped = remove_hidden_text(visible, texts, on_page)
+    stripped = remove_hidden_text(visible, texts, on_page, hidden_instruction_runs)
     removed = stripped.removed + invisible
     if stripped.remaining:
         return StrippedMarkdown(None, removed)

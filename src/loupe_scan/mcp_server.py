@@ -567,7 +567,13 @@ def page_text_and_outcome(
         body = None
         outcome = Outcome.WITHHELD
     else:
-        stripped = strip_hidden_text(markdown, report.findings, settings.strip, markdown_is_page=markdown_is_page)
+        stripped = strip_hidden_text(
+            markdown,
+            report.findings,
+            settings.strip,
+            markdown_is_page=markdown_is_page,
+            hidden_instruction_runs=report.hidden_instruction_runs,
+        )
         uncovered = StrippedMarkdown(stripped.markdown, 0)
         if stripped.markdown is not None and settings.overlay_action is OverlayAction.STRIP and overlaid:
             uncovered = strip_overlaid_text(stripped.markdown, overlaid, uncovered_copies(report))

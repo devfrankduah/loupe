@@ -489,6 +489,7 @@ def scan_content(content: str, *, html: bool, label: str, url: str | None) -> Pa
         return report
     report.needs_browser = scanned.needs_browser
     report.generated_unjudged = scanned.stylesheets.generated_unjudged
+    report.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
     in_addresses = [
         make_finding(Kind.INVISIBLE_UNICODE, f"{run.what}, in an address", "a", run.text)
         for address in read.addresses

@@ -130,7 +130,9 @@ class ScanResult:
         markdown = self._report.markdown
         if markdown is None:
             return None
-        stripped = strip_hidden_text(markdown, self._report.findings).markdown
+        stripped = strip_hidden_text(
+            markdown, self._report.findings, hidden_instruction_runs=self._report.hidden_instruction_runs
+        ).markdown
         return None if stripped is None else self._redact(stripped)
 
     def to_dict(self, *, quote_characters: int = DEFAULT_QUOTE_CHARACTERS) -> dict[str, object]:

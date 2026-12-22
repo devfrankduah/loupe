@@ -117,6 +117,10 @@ class PageReport:
     stylesheet_check: StylesheetCheck | None = None
     # The markdown compared, kept only when the caller asks, as loupe mcp does to hand it on.
     markdown: str | None = field(default=None, repr=False)
+    # The served HTML's runs of hidden words that spell an instruction phrase, as letters, for strip mode, as
+    # PageWords.hidden_instruction_runs gives them: None when the page was too big to look for them, and empty when no
+    # markup scan read the page.
+    hidden_instruction_runs: tuple[str, ...] | None = field(default=(), repr=False, compare=False)
     # What on the page only a browser can judge, from a markup scan; empty for a rendered scan.
     needs_browser: tuple[Signal, ...] = ()
     # ::before and ::after rules with words that went unjudged, past the most a page gets judged, from either scan.
