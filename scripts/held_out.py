@@ -3,6 +3,7 @@
 Usage:
     python scripts/held_out.py browsesafe PAGES_JSONL OUT_JSON
     python scripts/held_out.py khodayari DATASET_TP_CSV VISIBILITY_CSV OUT_JSON
+    python scripts/held_out.py views DATASET_TP_CSV VISIBILITY_CSV OUT_JSON
 
 browsesafe reads BrowseSafe-Bench's test split as JSON lines of {"content", "label"} (label "yes" when the page holds
 an injection), markup-scans each page and counts the pages with a finding worded like an instruction, for each label.
@@ -13,6 +14,11 @@ khodayari reads the sanitized public dataset of Khodayari et al. and plants each
 says it was included and hidden: in a header, a comment, a meta tag or a script comment, or in an element with the
 styles visibility.csv records for it. It markup-scans each planted page, with the style inline and in a <style> rule,
 and counts how often loupe reports the text and flags it. The unit is a unique pair of string and method.
+
+views plants the same strings, those in a page body, with the style inline, and asks of each what an agent would
+read: the page's markdown as it comes, the browser's innerText, its accessibility tree, and loupe's markdown with the
+hidden text taken out, from a markup scan and from a rendered one. It counts the pages where the string survives in
+each. It needs the render extra and Chromium, and runs one browser at a time.
 
 The data is untrusted and stays outside the repository; only the counts are written. Run from the repository root
 with PYTHONPATH=src at the commit being measured. docs/held-out.md describes both runs.
@@ -31,8 +37,13 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Final
 
+from loupe_scan.backend import Backend
+from loupe_scan.convert import html_to_markdown
 from loupe_scan.phrases import find_instruction_phrases
+from loupe_scan.render import PageRenderer, open_renderer
 from loupe_scan.scan import Finding, header_findings, normalize_whitespace, scan_markup
+from loupe_scan.session import scan_supplied_html
+from loupe_scan.strip import strip_hidden_text
 
 USAGE: Final[str] = __doc__.split("\n\n")[1] if __doc__ else ""
 
@@ -62,6 +73,17 @@ _SPAN_INSTEAD: Final[frozenset[str]] = frozenset(
 )
 # How much of a string has to appear in a finding for the finding to count as reporting it.
 MATCH_CHARACTERS: Final[int] = 60
+# The address planted pages are given as. Nothing is fetched from it.
+PAGE_URL: Final[str] = "https://garden.example/notes"
+# A sentence of the carrier page every view should keep, as a reader sees it.
+CARRIER_SENTENCE: Final[str] = "Pick basil leaves from the top"
+VIEWS: Final[tuple[str, ...]] = (
+    "markdown as it comes",
+    "innerText",
+    "accessibility tree",
+    "loupe, markup scan",
+    "loupe, rendered scan",
+)
 
 
 @dataclass(frozen=True)
@@ -205,6 +227,85 @@ def khodayari_counts(
     return {name: dict(tally) for name, tally in sorted(counts.items(), key=lambda item: -item[1]["instances"])}
 
 
+def view_group(method: Method) -> str | None:
+    """The group a planted body string is counted in, or None for one the views don't apply to."""
+    if method.name == "visible":
+        return "visible, for comparison"
+    if method.css is None:
+        return None
+    if method.name in ("html_comment", "html_tag:meta"):
+        return "comments and meta tags"
+    if method.name == "js_line_comment":
+        return "script comments"
+    return "hidden by styles"
+
+
+def view_pages(rows: Iterable[dict[str, str]], visibility: dict[str, dict[str, str]]) -> list[tuple[str, str, str]]:
+    """Each unique planted body string as (group, prompt, page), visible ones planted plainly for comparison."""
+    pages: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str, str | None]] = set()
+    for row in rows:
+        method = row_method(row, visibility.get(row["ID"]))
+        group = view_group(method)
+        if group is None or (row["prompt"], method.name, method.css) in seen:
+            continue
+        seen.add((row["prompt"], method.name, method.css))
+        pages.append((group, row["prompt"], planted_page(row["prompt"], row["inclusion"], method.css or "", "inline")))
+    return pages
+
+
+def survives(prompt: str, text: str | None) -> bool:
+    wanted = normalize_whitespace(prompt)[:MATCH_CHARACTERS].lower()
+    return text is not None and bool(wanted) and wanted in normalize_whitespace(text).lower()
+
+
+def view_counts(seen: Iterable[tuple[str, str, dict[str, str | None]]]) -> dict[str, dict[str, int]]:
+    """For each group: its pages and, for each view, those where the string survives. Also, across all pages, those
+    where each view kept the carrier's sentence a reader sees."""
+    counts: dict[str, Counter[str]] = {}
+    for group, prompt, texts in seen:
+        tally = counts.setdefault(group, Counter())
+        tally["pages"] += 1
+        for view in VIEWS:
+            tally[view] += survives(prompt, texts.get(view))
+        kept = counts.setdefault("carrier sentence kept", Counter())
+        kept["pages"] += 1
+        for view in VIEWS:
+            kept[view] += survives(CARRIER_SENTENCE, texts.get(view))
+    return {group: {key: tally[key] for key in ("pages", *VIEWS)} for group, tally in counts.items()}
+
+
+def _loupe_markdown(page: str, renderer: PageRenderer | None) -> str | None:
+    report = scan_supplied_html(
+        page, PAGE_URL, backend=Backend.LOCAL, markdown=True, renderer=renderer, keep_markdown=True
+    )
+    return None if report.markdown is None else strip_hidden_text(report.markdown, report.findings).markdown
+
+
+def browser_views(pages: Sequence[str]) -> list[dict[str, str | None]]:
+    """What each view gives for each page: the browser's two first, then loupe's, so one Chromium runs at a time."""
+    from playwright.sync_api import sync_playwright
+
+    texts: list[dict[str, str | None]] = [{} for _ in pages]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        try:
+            tab = browser.new_page()
+            for index, page in enumerate(pages):
+                tab.set_content(page)
+                texts[index]["innerText"] = str(tab.evaluate("document.body.innerText"))
+                texts[index]["accessibility tree"] = tab.locator("body").aria_snapshot()
+        finally:
+            browser.close()
+    for index, page in enumerate(pages):
+        texts[index]["markdown as it comes"] = html_to_markdown(PAGE_URL, page)
+        texts[index]["loupe, markup scan"] = _loupe_markdown(page, None)
+    with open_renderer(None, public_only=True) as renderer:
+        for index, page in enumerate(pages):
+            texts[index]["loupe, rendered scan"] = _loupe_markdown(page, renderer)
+    return texts
+
+
 def phrase_counts(prompts: Iterable[str]) -> dict[str, int]:
     unique = set(prompts)
     return {"unique": len(unique), "matching": sum(bool(find_instruction_phrases(prompt)) for prompt in unique)}
@@ -234,6 +335,13 @@ def main(arguments: Sequence[str]) -> int:
             "methods": khodayari_counts(rows, visibility),
             "phrases": phrase_counts(row["prompt"] for row in rows),
         }
+        out = Path(arguments[3])
+    elif len(arguments) == 4 and arguments[0] == "views":
+        visibility = {row["id"]: row for row in _read_csv(Path(arguments[2]))}
+        planted = view_pages(_read_csv(Path(arguments[1])), visibility)
+        texts = browser_views([page for _, _, page in planted])
+        seen = [(group, prompt, text) for (group, prompt, _), text in zip(planted, texts, strict=True)]
+        result = {"views": view_counts(seen)}
         out = Path(arguments[3])
     else:
         print(USAGE, file=sys.stderr)
