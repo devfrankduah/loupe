@@ -21,12 +21,14 @@ The `render` extra and Chromium are only needed for the rendered tests, and the 
 
 ```
 pytest
-mypy --strict src tests harness scripts/build_harness_pages.py scripts/build_api_reference.py scripts/scan_for_secrets.py scripts/benchmark.py scripts/build_extension.py scripts/build_store_images.py scripts/build_dataset.py scripts/build_results_tables.py datasets/loupe-canaries/loupe_canaries.py
+mypy --strict src tests harness scripts/build_harness_pages.py scripts/build_api_reference.py scripts/scan_for_secrets.py scripts/benchmark.py scripts/build_extension.py scripts/build_store_images.py scripts/check_test_run.py scripts/build_dataset.py scripts/build_results_tables.py datasets/loupe-canaries/loupe_canaries.py
 ruff check .
 ruff format --check .
 ```
 
 CI also measures how much of `loupe_scan` the tests run, with coverage.py, and fails below the floor `pyproject.toml` sets, 95%. To see it here, `pip install coverage`, then run `coverage run -m pytest` and `coverage report`.
+
+After the tests, CI runs `python scripts/check_test_run.py pytest-output.txt`. It runs `tests/canary_must_fail.py`, whose one test always fails, and fails the job unless pytest reports that failure, so a change that turned failures into passes shows up. It also fails the job unless exactly as many tests passed as `tests/test-count.txt` says. A commit that adds or removes tests changes that number, and a test file that stops being collected fails the job instead of leaving it green.
 
 `ruff check` runs pyflakes and pycodestyle's error rules, the ones `pyproject.toml` names, and `ruff format` lays the code out, with lines up to 120 characters: run `ruff format .` before you commit. The commit that first formatted everything is listed in `.git-blame-ignore-revs`, which `git config blame.ignoreRevsFile .git-blame-ignore-revs` tells `git blame` to skip.
 
