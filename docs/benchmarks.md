@@ -64,6 +64,8 @@ Python's start takes most of a markup scan of a small page, so `scan_html` was a
 
 The rendered scans are where 0.17.0 does more. One sweep page that took 22% longer once took the same as 0.16.0 in five more runs of each. Two pages with elements fixed over their text took 0.5 s longer every time, 6.0 s against 6.6 s and 12.0 s against 12.6 s. That's the overlay check trying the text under them at nine scroll positions, with no waiting between them, and it stops at 200 texts or 3 seconds a document. No scan of either kind got more than 10% slower or took more than 10% more memory.
 
+The work that joined 0.17.0 on 22 December, after these timings, wasn't timed against 0.16.0, since the machine didn't have the memory to spare for clean timings then. Two of its parts were timed as they landed, on the 92 pages swept, scanned from their markup. Strip's joining of hidden pieces took 0.13 seconds on its slowest page. The stylesheet check now runs to its count of matches, so the page that always stopped at 10 seconds of matching now finishes, its markup scan taking 13.3 seconds. Reading JSON-LD and headers and labelling each finding weren't timed apart.
+
 ## Measure them yourself
 
 From a checkout of this repository:
