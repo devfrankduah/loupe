@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup, Tag
 from hypothesis import strategies as st
 
 from loupe_scan.audit import _HEAD
+from loupe_scan.intent import _is_notice
 from loupe_scan.invisible import invisible_runs
 from loupe_scan.phrases import YOU_ARE_FORMS, find_instruction_phrases
 from loupe_scan.stylesheets import (
@@ -35,10 +36,12 @@ from loupe_scan.stylesheets import (
 )
 from loupe_scan.survival import (
     _BARE_MARKUP,
+    _BARE_PUNCTUATION,
     _CUTS,
     _INLINE_LINK_TARGET,
     _TRAILING_SPACE,
     MarkdownIndex,
+    _letters,
     remove_hidden_text,
 )
 
@@ -394,4 +397,56 @@ def test_a_long_line_in_a_heads_file_is_read_once() -> None:
     for line in ("1" * 1_000_000, "1 " + "a" * 1_000_000, "9" * 18 + " " + "f" * 64 + "0" * 1_000_000):
         started = time.monotonic()
         assert _HEAD.fullmatch(line) is None
+        assert time.monotonic() - started < LIMIT_SECONDS
+
+
+# Added after 0.17.0's branch was cut: the intent labels' notices, a JSON-LD value that's only an address, and the
+# patterns strip uses to join the pieces of hidden text
+
+NOTICE_WORST_CASES = {
+    "a notice's words, then a megabyte of a name with no dot": ("originally published on " + "a" * 1_000_000, False),
+    "a notice's words again and again with no address": ("first appeared at " * 55_000, False),
+    "an address of half a million dots": ("first published at a" + ".a" * 500_000 + ".", True),
+    "crawling again and again with no word forbidding it": ("crawling " * 110_000, False),
+    "never used for, again and again, with no model": ("never used for " * 66_000, False),
+    "(c), then a megabyte of spaces with no year": ("(c)" + " " * 1_000_000, False),
+    "copyright again and again with no year": ("copyright " * 100_000, False),
+    "without prior express again and again": ("without prior express " * 45_000, False),
+}
+
+
+@pytest.mark.parametrize(("text", "notice"), NOTICE_WORST_CASES.values(), ids=NOTICE_WORST_CASES)
+def test_a_megabyte_built_to_almost_be_a_notice_is_read_once(text: str, notice: bool) -> None:
+    started = time.monotonic()
+    assert _is_notice(text) is notice
+    assert time.monotonic() - started < LIMIT_SECONDS
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["//" + "a" * 1_000_000 + " ", "/" * 1_000_000 + " ", "http:" + "/" * 1_000_000 + " "],
+    ids=["an address then a space", "slashes then a space", "http: then slashes"],
+)
+def test_a_json_ld_value_that_almost_is_an_address_is_read_once(value: str) -> None:
+    started = time.monotonic()
+    assert SCAN_MODULE._JSON_LD_ADDRESS.fullmatch(value) is None
+    assert time.monotonic() - started < LIMIT_SECONDS
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    ["<a" + "b" * 1_000_000, "<a" * 500_000, "<a b " * 200_000, "</a" * 333_333],
+    ids=["a tag never closed", "tag starts", "tag starts between words", "closing tag starts"],
+)
+def test_joining_hidden_pieces_reads_a_megabyte_of_tag_starts_once(markdown: str) -> None:
+    started = time.monotonic()
+    letters, offsets = _letters(markdown)
+    assert time.monotonic() - started < LIMIT_SECONDS
+    assert len(letters) == len(offsets) > 0
+
+
+def test_a_line_of_bare_punctuation_is_read_once() -> None:
+    for line in ("." * 1_000_000 + "x", ".,;:!?" * 166_666 + "x"):
+        started = time.monotonic()
+        assert _BARE_PUNCTUATION.fullmatch(line) is None
         assert time.monotonic() - started < LIMIT_SECONDS
