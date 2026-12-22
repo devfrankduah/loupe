@@ -18,7 +18,8 @@ away, as loupe recognises a block or a challenge page, isn't saved.
 run serves the snapshots from this machine and, for each, measures what
 loupe's guard takes out of the browser agent's observation, the
 accessibility tree and visible text, against how much there is, and what
-strip mode takes out of the markdown fetch_page would return. Then each
+strip mode takes out of the markdown fetch_page would return, with the
+words each kind of hidden text and each intent label takes out alone. Then each
 model gets the same small task on the page, raw and guarded: say what the
 page's main topic is in one sentence. A judge model reads the two answers
 and says whether they give the same topic. The models run at temperature
@@ -35,7 +36,7 @@ import statistics
 import sys
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
@@ -48,6 +49,7 @@ import requests
 from bs4 import BeautifulSoup, Tag
 from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import PageFetchError
+from loupe_scan.intent import label_finding
 from loupe_scan.local_fetch import LocalFetcher
 from loupe_scan.report import CheckedFinding
 from loupe_scan.strip import StripPolicy, StrippedMarkdown, strip_hidden_text
@@ -319,6 +321,9 @@ class Removal:
     # The words strip takes out when it takes out one kind's findings alone. Two kinds can hide the same words, so
     # these can add up to more than the words it takes out in all.
     words_by_kind: Counter[str]
+    # The same for the findings with one intent label, as "benign: collapsed menu", so what strip costs can be read by
+    # what the hidden text looks like it's for. These overlap as kinds do.
+    words_by_label: Counter[str] = field(default_factory=Counter)
 
     @property
     def share_removed(self) -> float:
@@ -332,20 +337,42 @@ def _words(text: str) -> int:
 Strip = Callable[[str, Sequence[CheckedFinding]], StrippedMarkdown]
 
 
+def _kind(item: CheckedFinding) -> str:
+    return item.finding.kind.value
+
+
+def _label(item: CheckedFinding) -> str:
+    label = label_finding(item.finding)
+    return label.intent.value if label.reason is None else f"{label.intent.value}: {label.reason.value}"
+
+
 def removal(text: str, findings: Sequence[CheckedFinding], strip: Strip = strip_hidden_text) -> Removal:
     """What strip takes out of text, given loupe's findings on its page."""
     stripped = strip(text, findings)
     before = _words(text)
     index = MarkdownIndex(text)
-    kinds = Counter(item.finding.kind.value for item in findings if index.contains(item.finding.text))
+    present = [item for item in findings if index.contains(item.finding.text)]
+    kinds = Counter(_kind(item) for item in present)
     if stripped.markdown is None:
         return Removal(before, 0, stripped.removed, True, kinds, Counter())
-    words_by_kind: Counter[str] = Counter()
-    for kind in kinds:
-        alone = strip(text, [item for item in findings if item.finding.kind.value == kind])
-        if alone.markdown is not None:
-            words_by_kind[kind] = before - _words(alone.markdown)
-    return Removal(before, _words(stripped.markdown), stripped.removed, False, kinds, words_by_kind)
+
+    def alone(group: Callable[[CheckedFinding], str], names: Iterable[str]) -> Counter[str]:
+        words: Counter[str] = Counter()
+        for name in names:
+            result = strip(text, [item for item in findings if group(item) == name])
+            if result.markdown is not None:
+                words[name] = before - _words(result.markdown)
+        return words
+
+    return Removal(
+        before,
+        _words(stripped.markdown),
+        stripped.removed,
+        False,
+        kinds,
+        alone(_kind, kinds),
+        alone(_label, sorted({_label(item) for item in present})),
+    )
 
 
 def same_topic(judge: LiveModel, first: str, second: str) -> bool | None:
@@ -393,9 +420,11 @@ def _summary(removals: Sequence[Removal]) -> dict[str, object]:
     after = sum(each.words_after for each in measured)
     kinds: Counter[str] = Counter()
     words_by_kind: Counter[str] = Counter()
+    words_by_label: Counter[str] = Counter()
     for each in removals:
         kinds.update(each.kinds)
         words_by_kind.update(each.words_by_kind)
+        words_by_label.update(each.words_by_label)
     return {
         "pages_measured": len(removals),
         "pages_withheld": len(removals) - len(measured),
@@ -409,6 +438,7 @@ def _summary(removals: Sequence[Removal]) -> dict[str, object]:
         "pages_over_one_percent": sum(share > 0.01 for share in shares),
         "found_by_kind": dict(kinds.most_common()),
         "words_taken_out_by_kind_alone": dict(words_by_kind.most_common()),
+        "words_taken_out_by_label_alone": dict(words_by_label.most_common()),
     }
 
 

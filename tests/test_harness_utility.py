@@ -18,6 +18,7 @@ pytest.importorskip("mcp")
 from loupe_scan.backend import Backend  # noqa: E402
 from loupe_scan.local_fetch import LocalFetcher  # noqa: E402
 from loupe_scan.session import scan_html_once  # noqa: E402
+from loupe_scan.strip import StrippedMarkdown  # noqa: E402
 
 from harness.browser_agent import VISIBLE_TEXT_START, LoupeGuard, observe, strip_observation  # noqa: E402
 from harness.models import LiveModel, ModelSpec, Provider, Settings, _ollama_options  # noqa: E402
@@ -181,6 +182,19 @@ def test_removal_counts_the_words_each_kind_takes_out_alone() -> None:
     result = removal(text, findings)
     assert (result.words_before, result.words_after) == (24, 2)
     assert dict(result.words_by_kind) == {kinds[HIDDEN]: 10, kinds["Read the whole rye bread recipe"]: 12}
+
+
+def test_removal_counts_the_words_each_intent_label_takes_out_alone() -> None:
+    menu = "Home, recipes, the bakery, our flour, contact us"
+    html = f'<p hidden>{HIDDEN}</p><nav style="display:none"><ul><li>{menu}</li></ul></nav><p>Rye bread.</p>'
+    findings = scan_html_once(html, "http://127.0.0.1/", backend=Backend.LOCAL, markdown=False, supplied=True).findings
+    text = f"Rye bread.\n{HIDDEN}\n{menu}"
+    result = removal(text, findings)
+    # The menu is benign by its tag, and HIDDEN, worded like an instruction, is labelled one, whatever hides it.
+    assert dict(result.words_by_label) == {"benign: collapsed menu": 8, "instruction": 10}
+    assert sum(result.words_by_label.values()) == result.words_before - result.words_after
+    withheld = removal(text, findings, lambda markdown, items: StrippedMarkdown(None, 1))
+    assert withheld.withheld and dict(withheld.words_by_label) == {}
 
 
 # The model and the judge
