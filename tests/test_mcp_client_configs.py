@@ -85,6 +85,7 @@ def test_the_docs_show_the_configurations_this_file_reads() -> None:
         "docs/getting-started.md",
         "docs/getting-started.md",
         "docs/getting-started.md",
+        "docs/getting-started.md",
         "docs/integrations/mcp-clients.md",
         "docs/mcp.md",
     ]
