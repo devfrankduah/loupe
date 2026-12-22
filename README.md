@@ -248,34 +248,16 @@ loupe gets two versions of each page: the raw HTML, and a markdown version like 
 
 With `--render`, loupe loads the page in Chromium at 1280 by 800 and scrolls it from top to bottom, checking whether each element's text is ever visible. Elements a scroll animation hides get centred on screen and checked again. Text in shadow roots and frames is checked too, and visible text is hit-tested for anything solid painted over it. The checks run in an isolated JavaScript world, so the page's own scripts can't fake the answer. [docs/how-it-works.md](https://github.com/devfrankduah/loupe/blob/main/docs/how-it-works.md) has the rest, and [docs/json.md](https://github.com/devfrankduah/loupe/blob/main/docs/json.md) describes the JSON.
 
-## Limitations
+## What loupe doesn't stop
 
-- Phrase matching is a heuristic, and it produces false positives. On four public pages measured on 25 November, all five instruction-like findings were link titles inviting the reader to do something, such as create an account. A real injection worded to avoid the list won't be flagged.
-- The markup-only scan can't tell real hiding from presentation. All five inline-style findings on the animated test page are `opacity:0`, the starting state of a scroll-reveal animation. JavaScript fades that content in, so people do see it, but nothing in the HTML says so. `--render` is there to separate the two.
-- The markup-only scan applies stylesheets only in part. It reads the page's `<style>` blocks and up to five stylesheets linked from the page's own host, for the simple ways CSS hides text: `display:none`, `visibility:hidden`, `opacity:0`, `font-size:0`, pushed 1000px or more off the page, or clipped to nothing. A rule inside a condition it can't settle, such as a media query about anything but the screen's width, height or orientation, `@supports` or `@layer`, never counts as hiding, and stylesheets on other hosts, `@import` and anything a script does go unread. HTML given to loupe with `--html-file` or `scan_html` gets its `<style>` blocks checked but no linked stylesheet fetched. A shadow root declared in the HTML is checked with its own styles, without `:host`, `::slotted` or slots, and the colours its host passes down aren't followed. `var()` is read only for custom properties set once, on `:root` or `html`. `--render` checks all of it in a browser, and `loupe mcp`'s auto mode renders any page that holds something the markup can't judge.
-- `loupe mcp`'s auto mode decides from what the markup scan finds whether a page needs a browser, from a list in [docs/mcp.md](https://github.com/devfrankduah/loupe/blob/main/docs/mcp.md#how-the-tools-pick-a-scan). A page that hides text in a way neither the markup scan nor that list covers is read from its markup alone, and the text gets through. `line-height: 0` with `overflow: hidden` and no size set was one until clipping counted on its own. Without Chromium, auto reads every page from its markup, and its header says what that left unchecked.
+- Instructions printed where people can see them. loupe takes out text a reader can't see and leaves the rest of the page alone: through loupe, Qwen3 4B still obeyed a printed instruction in 17 of 20 answers.
+- Text under a cookie wall or a dialog, unless you ask. It's listed and left in, since a reader sees it by closing the banner, and `--overlay-action strip` takes out any of it worded like an instruction.
+- An instruction worded to miss the phrase list. Hidden text comes out whatever it says, but only text worded like an instruction fails a scan by default or comes out from under an overlay.
+- Hiding its checks miss, such as a web font that draws different letters from the characters a model reads.
+- A copy of the page loupe didn't fetch, a PDF or anything else that isn't HTML, and text drawn in an image.
+- What the model does with what it reads, such as fetching an address the page tells it to.
 
-<details>
-<summary>More limits, including what a rendered scan misses</summary>
-
-- The markdown comparison is exact word-sequence matching. If the markdown converter splits or reorders a hidden string, it counts as not present.
-- Markdown made on your machine is an approximation. Agent tools each use a converter of their own, and they keep or drop different things: markdownify keeps link titles, for one, and some converters don't.
-- Through Bright Data, the HTML comes from Web Unlocker and the markdown from the Fetch API, two separate services that could receive different versions of a page. A difference between them can come from either service as well as from the markdown conversion.
-- "In markdown" means the text appears somewhere in the markdown. It may have come from visible text: many link titles repeat the link's visible text, so they'd match either way.
-- The local backend is turned away wherever a site blocks bots, and it skips pages robots.txt rules out unless you pass `--ignore-robots`.
-
-A rendered scan still misses some things, or counts them as hidden when a reader would see them:
-
-- Text coloured like a solid background is caught, and so is text under anything solid that scrolls with the page. A rendered scan judges text on or under an image, a picture or a gradient of several colours from screenshots of it, with and without its letters, for up to 24 elements a page; past that, in a frame, or without rendering, it counts as visible, and the notes count what loupe couldn't judge.
-- Text under a fixed or sticky element, a dialog or a popover counts as visible, since the page scrolls under those. Text one covers wherever the page scrolls is listed as under an overlay and left in the markdown: a cookie banner covers real text on most pages, which a reader sees by closing it, so taking it out would cut real text from pages that hide nothing. It doesn't count for `--fail-on` or `--mode block` unless `--overlay-action` says so, an overlay that's a picture rather than a solid colour isn't counted, and a frame whose box sits under an overlay in its parent isn't checked for it.
-- Text that appears only after a click, a hover or keyboard focus, such as menus, tabs, dialogs and skip links, counts as hidden, and so does a closed `<details>`.
-- Only one screen size is checked. Text a page shows only at other sizes, such as a phone-only line, counts as hidden.
-- Frames past 20 a page or 30 seconds aren't checked, and neither are frames that don't load or that loupe refused; the notes count them. Text in a frame is judged against the frame's own viewport, so a frame partly clipped in its parent counts as showing all of it. A closed shadow root a script attaches after the first check is checked only at the end.
-- Scrolling stops after 60 screens, and centring after 200 elements or 60 seconds a page. A note says so when a limit cuts the check short.
-- Animation libraries that hide with `visibility:hidden` as well as opacity (GSAP's autoAlpha, for one) aren't centred, so text they reveal only at one scroll position counts as hidden.
-- The trace checks each flagged element every 250 milliseconds and whenever nodes are added. Text a page shows for less than that by changing a style alone can be missed.
-
-</details>
+[LIMITATIONS.md](https://github.com/devfrankduah/loupe/blob/main/LIMITATIONS.md) has every limit, with what each scan misses and how far the measurements go.
 
 ## Tests
 
