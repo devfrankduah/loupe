@@ -144,6 +144,7 @@ https://devfrankduah.github.io/loupe/test-page/
   static inline-style candidates: 1 (visible at load 0, revealed on scroll 0, still hidden 1, not matched 0)
   findings: 11 (comment 1, label-attribute 1, meta 3, rendered-hidden 6)
   of them not rendered by design: 5
+  by intent: instruction 6, notice 0, benign 3, unknown 2
   in markdown: 6, not in markdown: 4, not compared: 1
   instruction-like: 6
     [comment: <!-- -->] <comment> matched do not tell; not in markdown
@@ -165,6 +166,7 @@ Line by line:
 - Without `--render`, a `stylesheets` line says what the markup scan's stylesheet check read: the page's `<style>` blocks, the stylesheets linked from its own host, and how many rules it couldn't be sure apply. It's always a partial check.
 - `findings` counts every piece of text a reader can't see but an agent gets, by kind.
 - `not rendered by design` counts the findings in places a page puts text for programs, screen readers or its own developers, which no reader is meant to see: comments, `alt`, `title` and `aria-label` text, meta tags, JSON-LD and HTTP headers. They're in `findings` too. The rest is text the page hides, which is where an attack is more likely to be.
+- `by intent` sorts the findings by what each looks like it's for: an instruction, a copyright or anti-scraping notice, a known harmless use such as a screen-reader label or a collapsed menu, or unknown. Read the instructions first, then the unknown ones. The labels change nothing loupe reports, strips or counts, since a page can make an instruction look like a menu.
 - `in markdown`, `not in markdown` and `not compared` say how many findings appear in the markdown version. Text shorter than 12 characters isn't compared, because short words match by accident.
 - `instruction-like` counts findings worded like orders to a model. Each one is listed with the phrase it matched and whether it reached the markdown, so you can judge it yourself.
 

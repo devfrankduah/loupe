@@ -42,6 +42,12 @@ A rendered scan still misses some things, or counts them as hidden when a reader
 - The local backend is turned away wherever a site blocks bots, and it skips pages robots.txt rules out unless you pass `--ignore-robots`.
 - HTTP headers are read on the local backend and in a rendered scan. Through Bright Data's Web Unlocker loupe gets the page without them, and the browser extension never sees them. Only headers whose name is addressed to AI, crawlers or robots, or whose value reads like an instruction, are reported.
 
+## What the intent labels can't tell
+
+- A finding's intent label is a guess from its kind, its reasons, its element and its length. A page can dress an instruction as a screen-reader label or a collapsed menu: if it has no phrase loupe looks for, it's labelled benign. That's why the labels change nothing loupe reports, strips or counts for `--fail-on`.
+- Menus built from plain `<div>` elements aren't recognised, since nothing in the finding tells one from any other hidden `<div>`. On the pages swept they made up most of the hidden text left `unknown`.
+- On those pages, the screen-reader label was the right reason for 33 of 40 findings checked by hand, and the collapsed-menu label for 36 of 40. The rest were harmless too: font-loading probes, carousel text, hidden author lists.
+
 ## How far the measurements go
 
 - The canary pages and test pages are loupe's own, written alongside its checks. A scan that finds everything on them shows the checks work on the ways of hiding they were built for, and says nothing about ways no page here uses. Measuring loupe on attack sets it was never tuned on is the next piece of work, as [ROADMAP.md](ROADMAP.md) says.

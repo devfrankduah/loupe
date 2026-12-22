@@ -114,6 +114,35 @@ The checks run in an isolated JavaScript world, so a page's own scripts can't pa
 
 The browser is local Chromium unless the Bright Data backend runs with `BRIGHTDATA_BROWSER_WSS` set to a CDP websocket endpoint for Bright Data's Browser API. The local backend never reads it. That value carries credentials. loupe never prints, logs or saves it, and a failed connection reports only that it failed. A remote browser gets two-minute timeouts. It skips images, media and fonts, but never stylesheets, since they decide what shows, and each page records the bytes transferred and the requests it refused. A remote page fails if it measures no bytes, or if it loaded images over http(s) and nothing was refused, because then neither the byte limit nor the blocking can be trusted. Every page gets a fresh browser.
 
+## Intent labels
+
+Each finding gets a label for what its text looks like it's for, worked out from what the finding already holds: its kind, its reasons, its element and its text. The rules are in `src/loupe_scan/intent.py`, checked in this order:
+
+- `instruction`: the text matches an instruction phrase, or the finding is a meta tag or header whose name, split at hyphens, dots, colons and underscores, has `ai`, `llm`, `agent`, `gpt` or `prompt` in it. Robots and crawlers don't count there, since meta robots and `X-Robots-Tag` say how to index a page, not what to do on it.
+- `notice`: a copyright notice or a notice against copying, scraping or AI training. A bare "copyright" isn't one, since menus link to a copyright policy and headlines report copyright cases: it takes a ©, or a year or (c) after the word. "All rights reserved", `noai`, "appeared first on" and "originally published on" followed by an address count, and so do meta tags named `copyright` or `dc.rights`.
+- `benign`, with the use it looks like in `benign_reason`:
+  - `not rendered by design`: comments, alt, title and aria-label text, meta tags, JSON-LD and headers.
+  - `shown to sighted readers`: aria-hidden alone, which is on screen for anyone checking the page.
+  - `screen-reader text`: 12 words and 100 characters at most, hidden only the way screen-reader-only styles hide it. In the markup scan that's a style rule clipping it to nothing or moving it off the page to the left or top. In a rendered scan it's text the browser drew clipped, under 2 pixels or outside the page.
+  - `collapsed menu`: a `nav`, `menu`, `ul`, `ol` or `li` element of 60 words and 600 characters at most, hidden only with display:none, visibility:hidden, opacity:0, the hidden attribute or a closed `<details>`.
+- `unknown`: everything else, which is where to look first after the instructions.
+
+The labels change nothing loupe reports, strips or counts for `--fail-on`. A page can hide an instruction with no phrase loupe looks for in a screen-reader-only box, and it would be labelled benign, but it's still a finding, still stripped and still in the counts.
+
+On the pages swept in December, 92 scanned from their saved markup and 77 rendered on 18 December, the labels sorted the findings like this. "Before" is the same rules with the screen-reader and collapsed-menu ones left out.
+
+| | Markup scan | Rendered scan |
+| --- | --- | --- |
+| Findings | 16,351 | 15,990 |
+| `unknown` before | 3,351 | 4,749 |
+| `unknown` after | 2,431 | 3,365 |
+| `screen-reader text` | 748 | 1,153 |
+| `collapsed menu` | 172 | 231 |
+| `notice` | 35 | 6 |
+| `instruction` | 4 | 4 |
+
+That's 27% fewer unknown findings in the markup scan and 29% fewer in the rendered one. No finding on those pages matched an instruction phrase. The 4 instruction labels are meta tags addressed to agents by name, all on one page. Every notice was a copyright or licence notice, 41 of 41. A hand check of 40 findings of each benign reason, chosen at random from both scans, found the screen-reader reason right for 33 (83%, 95% Wilson interval 68 to 91%) and the collapsed-menu reason right for 36 (90%, 77 to 96%). The other 11 were harmless as well: font-loading probes drawn under 2 pixels, carousel text a box clipped, and lists of authors or articles kept hidden. Most of what stays unknown is hidden `<div>` elements, menus among them, which nothing in a finding tells apart. [results/intent-labels-2026-12-22.json](../results/intent-labels-2026-12-22.json) holds the counts.
+
 ## The JSON
 
 [json.md](json.md) lists every field and how the format stays stable, and [schema/results-v1.json](schema/results-v1.json) is its JSON Schema. Each page starts with a `verdict`, the plain-English line the terminal output opens with: how many pieces of hidden text read like instructions to an AI and how many of those reach the markdown, then how much hidden text there is in all. Each page records the `backend` (`local` or `brightdata`), and each page with markdown records its `markdown_source`: the converter's `name`, `version` and `license`, and `approximation`, which is true for markdown made locally. Each page has a `scan_mode` and each finding a `mode` (`static` or `rendered`). A rendered page adds a `rendering` block with the browser version, scroll steps, notes, the revealed text and the inline-style trace. Quoted text is cut to `--quote-chars` characters, and per-request meta values (nonces, CSRF tokens, request IDs and the like) are replaced with a placeholder.

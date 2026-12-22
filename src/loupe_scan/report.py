@@ -12,6 +12,7 @@ from typing import Final
 from loupe_scan._version import __version__
 from loupe_scan.backend import Backend
 from loupe_scan.convert import MarkdownSource
+from loupe_scan.intent import Intent, label_finding
 from loupe_scan.invisible import invisible_runs
 from loupe_scan.phrases import find_instruction_phrases
 from loupe_scan.render import BrowserSource, Landing, RenderedPage, RenderedText, StaticComparison, Where
@@ -137,6 +138,11 @@ class PageReport:
         """Findings in places a page puts text for programs and assistive tools, as Kind.not_rendered_by_design
         says, which are counted with the rest and also apart from them."""
         return [item for item in self.findings if item.finding.kind.not_rendered_by_design]
+
+    def count_by_intent(self) -> dict[str, int]:
+        """Findings for each Intent, every intent listed, in the order Intent gives them."""
+        counts = Counter(label_finding(item.finding).intent for item in self.findings)
+        return {intent.value: counts[intent] for intent in Intent}
 
     @property
     def overlaid(self) -> Overlaid:
@@ -324,6 +330,7 @@ def page_to_dict(page: PageReport, quote_limit: int = DEFAULT_QUOTE_CHARACTERS) 
         "markdown_error": page.markdown_error,
         "counts_by_kind": page.count_by_kind(),
         "not_rendered_by_design_count": len(page.not_rendered_by_design),
+        "counts_by_intent": page.count_by_intent(),
         "instruction_like_count": len(page.instruction_like),
         "ignored_findings": page.ignored_findings,
         "known_findings": page.known_findings,
@@ -335,6 +342,7 @@ def page_to_dict(page: PageReport, quote_limit: int = DEFAULT_QUOTE_CHARACTERS) 
                 "mode": item.finding.mode.value,
                 "kind": item.finding.kind.value,
                 "not_rendered_by_design": item.finding.kind.not_rendered_by_design,
+                **_label_to_dict(item.finding),
                 "detail": item.finding.detail,
                 "tag": item.finding.tag,
                 "text": quote(item.finding.text, quote_limit),
@@ -345,6 +353,11 @@ def page_to_dict(page: PageReport, quote_limit: int = DEFAULT_QUOTE_CHARACTERS) 
             for item in page.findings
         ],
     }
+
+
+def _label_to_dict(finding: Finding) -> dict[str, str | None]:
+    label = label_finding(finding)
+    return {"intent": label.intent.value, "benign_reason": None if label.reason is None else label.reason.value}
 
 
 def _rendering_lines(rendered: RenderedPage, browser: BrowserSource | None) -> list[str]:
@@ -568,6 +581,9 @@ def _text_lines(page: PageReport, quote_limit: int) -> list[str]:
     by_design = len(page.not_rendered_by_design)
     if by_design:
         lines.append(f"  of them not rendered by design: {by_design}")
+    if page.findings:
+        intents = ", ".join(f"{intent} {count}" for intent, count in page.count_by_intent().items())
+        lines.append(f"  by intent: {intents}")
     if page.known_findings:
         lines.append(f"  already in the baseline: {page.known_findings}")
     if page.ignored_findings:

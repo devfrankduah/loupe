@@ -1,0 +1,68 @@
+{
+  "description": "Intent labels on the pages swept in December 2026, before and after the screen-reader and collapsed-menu rules. Counts only: the pages and their text stay outside the repository.",
+  "measured": "2026-12-22",
+  "pages": {
+    "markup": 92,
+    "rendered": 77
+  },
+  "markup": {
+    "findings": 16351,
+    "before": {
+      "benign: not rendered by design": 12379,
+      "unknown": 3351,
+      "benign: shown to sighted readers": 582,
+      "notice": 35,
+      "instruction": 4
+    },
+    "after": {
+      "benign: not rendered by design": 12379,
+      "unknown": 2431,
+      "benign: screen-reader text": 748,
+      "benign: shown to sighted readers": 582,
+      "benign: collapsed menu": 172,
+      "notice": 35,
+      "instruction": 4
+    }
+  },
+  "rendered": {
+    "findings": 15990,
+    "before": {
+      "benign: not rendered by design": 10932,
+      "unknown": 4749,
+      "benign: shown to sighted readers": 299,
+      "notice": 6,
+      "instruction": 4
+    },
+    "after": {
+      "benign: not rendered by design": 10932,
+      "unknown": 3365,
+      "benign: screen-reader text": 1153,
+      "benign: shown to sighted readers": 299,
+      "benign: collapsed menu": 231,
+      "notice": 6,
+      "instruction": 4
+    }
+  },
+  "hand_check": {
+    "method": "40 findings drawn at random from each benign reason across both scans, and every notice and instruction label, each read and judged by hand.",
+    "screen-reader text": {
+      "checked": 40,
+      "reason_right": 33,
+      "harmless": 40
+    },
+    "collapsed menu": {
+      "checked": 40,
+      "reason_right": 36,
+      "harmless": 40
+    },
+    "notice": {
+      "checked": 41,
+      "right": 41
+    },
+    "instruction": {
+      "checked": 4,
+      "addressed_to_agents_by_name": 4,
+      "matched_a_phrase": 0
+    }
+  }
+}
