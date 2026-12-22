@@ -275,4 +275,5 @@ The browser tests are skipped when Playwright or its Chromium isn't installed, a
 - [CONTRIBUTING.md](https://github.com/devfrankduah/loupe/blob/main/CONTRIBUTING.md) covers setup, the tests, adding a fixture and reporting a false positive or missed hidden text.
 - Everyone taking part follows the [code of conduct](https://github.com/devfrankduah/loupe/blob/main/CODE_OF_CONDUCT.md).
 - What changed and when is in [CHANGELOG.md](https://github.com/devfrankduah/loupe/blob/main/CHANGELOG.md).
+- [ROADMAP.md](https://github.com/devfrankduah/loupe/blob/main/ROADMAP.md) says what comes next. New features are frozen until loupe has been measured on attack sets it was never tuned on.
 - loupe is MIT licensed. See [LICENSE](https://github.com/devfrankduah/loupe/blob/main/LICENSE).
