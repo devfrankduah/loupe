@@ -115,7 +115,7 @@ from loupe_scan.session import (
 )
 from loupe_scan.signals import Signal, describe
 from loupe_scan.strip import StripPolicy, StrippedMarkdown, left_in, strip_hidden_text, strip_overlaid_text
-from loupe_scan.stylesheets import unjudged_generated_rules
+from loupe_scan.stylesheets import TIMED_OUT_MATCHING, unjudged_generated_rules
 from loupe_scan.survival import normalize_words
 from loupe_scan.urls import DomainPolicy, domain_name, redact_url, redact_urls, url_problem
 
@@ -522,6 +522,8 @@ def page_text_and_outcome(
     unjudged = report.generated_unjudged
     if unjudged:
         lines.append(f"unjudged: {unjudged_generated_rules(unjudged)}")
+    if report.matching_timed_out:
+        lines.append(f"styles: the stylesheet check {TIMED_OUT_MATCHING}")
     reached = sum(item.in_markdown is True for item in report.findings)
     body: str | None = markdown
     if settings.mode is Mode.BLOCK and report.instruction_like:
@@ -874,6 +876,7 @@ def audit_record(
         # Left in the markdown, so the model got them: the verdict and the counts above leave them out.
         "overlaid_instruction_like": overlaid_left_in,
         "generated_unjudged": 0 if report is None or not scanned else report.generated_unjudged,
+        "matching_timed_out": report is not None and scanned and report.matching_timed_out,
         "stripped": stripped,
         "error": error,
     }

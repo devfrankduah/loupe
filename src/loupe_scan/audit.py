@@ -108,6 +108,7 @@ EXPORT_FIELDS: Final[tuple[str, ...]] = (
     "error",
     "overlaid_instruction_like",
     "generated_unjudged",
+    "matching_timed_out",
 )
 # A spreadsheet reads a cell starting with one of these as a formula, so an exported cell that does gets a ' first.
 _FORMULA_STARTS: Final[tuple[str, ...]] = ("=", "+", "-", "@", "\t", "\r")
@@ -986,6 +987,7 @@ def export_row(record: Mapping[str, object]) -> dict[str, str | int | bool | Non
         "error": _text(record, "error"),
         "overlaid_instruction_like": _whole(record.get("overlaid_instruction_like")),
         "generated_unjudged": _whole(record.get("generated_unjudged")),
+        "matching_timed_out": record.get("matching_timed_out") is True,
     }
 
 

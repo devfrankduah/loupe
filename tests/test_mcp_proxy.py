@@ -596,6 +596,16 @@ def test_the_audit_record_counts_the_rules_left_unjudged_in_each_block() -> None
     blocks = [read_text(UNJUDGED_MARKDOWN, URL, ServerSettings())[1] for _ in range(2)]
     record = mcp_proxy.audit_record("fetch", URL, ServerSettings(), blocks)
     assert (record["outcome"], record["generated_unjudged"], record["overlaid_instruction_like"]) == ("withheld", 2, 0)
+    assert record["matching_timed_out"] is False
+
+
+def test_the_audit_record_says_when_a_blocks_stylesheet_check_ran_out_of_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("loupe_scan.stylesheets.MAX_MATCHING_SECONDS", 0.0)
+    _, timed_out = read_text("<style>p { color: #222 }</style>\n\n<p>Bread rises.</p>\n", URL, ServerSettings())
+    assert timed_out.report is not None and timed_out.report.matching_timed_out
+    _, plain = read_text("Bread rises.\n", URL, ServerSettings())
+    assert mcp_proxy.audit_record("fetch", URL, ServerSettings(), [plain, timed_out])["matching_timed_out"] is True
+    assert mcp_proxy.audit_record("fetch", URL, ServerSettings(), [plain])["matching_timed_out"] is False
 
 
 def test_markdown_whose_rules_were_all_judged_has_them_taken_out() -> None:

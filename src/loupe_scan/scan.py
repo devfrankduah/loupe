@@ -733,7 +733,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
 
     check = styles.check
     if styles.budget.spent:
-        check = replace(check, matching_stopped=True)
+        check = replace(check, matching_stopped=True, matching_timed_out=styles.budget.timed_out)
         signals.add(Signal.STYLES)
     if check.shadow_roots:
         signals.add(Signal.SHADOW_ROOTS)

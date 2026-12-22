@@ -246,6 +246,7 @@ def test_a_markup_only_fetch_applies_the_pages_same_host_stylesheet() -> None:
         "uncertain_rules": 0,
         "shadow_roots": 0,
         "matching_stopped": False,
+        "matching_timed_out": False,
         "generated_unjudged": 0,
     }
     assert [finding["kind"] for finding in report["findings"]] == ["stylesheet"]
@@ -524,6 +525,8 @@ def test_stylesheets_that_would_take_minutes_to_match_cant_tie_the_server_up(mon
     assert "styles loupe can't judge without a browser" in header
     assert "Fresh bread every morning." in body
     assert report is not None and report["stylesheet_check"]["matching_stopped"] is True
+    assert report["stylesheet_check"]["matching_timed_out"] is True
+    assert "styles: the stylesheet check ran out of time matching selectors" in header
 
 
 def test_a_page_over_the_size_limit_is_refused() -> None:
@@ -1458,6 +1461,7 @@ def test_the_audit_log_counts_instructions_left_under_an_overlay_and_rules_left_
         rendered=rendered,
         markdown="Hi.\n",
         generated_unjudged=3,
+        matching_timed_out=True,
     )
     scanner = _scanner()
     record = mcp_server.audit_record(
@@ -1469,9 +1473,14 @@ def test_the_audit_log_counts_instructions_left_under_an_overlay_and_rules_left_
         1,
         3,
     )
+    assert record["matching_timed_out"] is True
     unscanned = mcp_server.FetchedPage(report, "it timed out")
     failed = mcp_server.audit_record("fetch_page", report.url, scanner, unscanned, "failed", "it timed out")
-    assert (failed["overlaid_instruction_like"], failed["generated_unjudged"]) == (0, 0)
+    assert (failed["overlaid_instruction_like"], failed["generated_unjudged"], failed["matching_timed_out"]) == (
+        0,
+        0,
+        False,
+    )
 
 
 def test_fetch_page_says_nothing_of_text_under_an_overlay_not_worded_as_an_instruction() -> None:

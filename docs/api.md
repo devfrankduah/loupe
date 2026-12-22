@@ -111,6 +111,7 @@ What the stylesheet check read of one page. It's always partial: see the module 
 - `uncertain_rules: int`: Rules bearing on hiding that it couldn't be sure apply.
 - `shadow_roots: int`: Shadow roots declared in the HTML, each checked with its own styles. style_blocks and the linked counts include theirs.
 - `matching_stopped: bool`: True when matching selectors used up the page's MatchBudget, so the rules it didn't try counted as rules that might apply.
+- `matching_timed_out: bool`: True when it was MAX_MATCHING_SECONDS that stopped the matching, before the count did, so the result depends on how fast the machine ran and can differ from run to run.
 - `generated_unjudged: int`: ::before and ::after rules whose content has words, past the most a page gets judged, which went unjudged.
 - `to_dict() -> dict[str, int | bool]`: The counts by field name, as the JSON's stylesheet_check gives them.
 - `description() -> str`: The counts as the terminal summary words them.

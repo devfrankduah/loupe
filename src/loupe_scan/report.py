@@ -125,6 +125,9 @@ class PageReport:
     needs_browser: tuple[Signal, ...] = ()
     # ::before and ::after rules with words that went unjudged, past the most a page gets judged, from either scan.
     generated_unjudged: int = 0
+    # True when the stylesheet check of the served HTML ran out of time matching selectors, from either scan, so the
+    # result can differ from run to run: StylesheetCheck.matching_timed_out.
+    matching_timed_out: bool = False
     # Findings the settings file's ignore rules took out of findings.
     ignored_findings: int = 0
     # Findings a --baseline file already held, taken out of findings so only new ones count.

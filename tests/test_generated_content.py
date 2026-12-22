@@ -11,6 +11,7 @@ from loupe_scan.render import open_renderer
 from loupe_scan.report import page_to_dict, render_text
 from loupe_scan.scan import Kind, scan_markup
 from loupe_scan.session import ScanSession, ScanSettings, scan_html_once
+from loupe_scan.stylesheets import TIMED_OUT_MATCHING
 
 from .results_schema import check_results
 from .route_site import Route, html_route, serve_routes
@@ -245,7 +246,7 @@ def test_a_page_with_as_many_rules_as_are_judged_has_none_unjudged() -> None:
     assert REQUEST in [finding.text for finding in scanned.findings if finding.kind is Kind.GENERATED_CONTENT]
 
 
-def test_a_rendered_scan_notes_the_rules_that_went_unjudged() -> None:
+def _skip_without_chromium() -> None:
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import sync_playwright
@@ -255,6 +256,10 @@ def test_a_rendered_scan_notes_the_rules_that_went_unjudged() -> None:
             playwright.chromium.launch(headless=True).close()
         except PlaywrightError as error:
             pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
+
+
+def test_a_rendered_scan_notes_the_rules_that_went_unjudged() -> None:
+    _skip_without_chromium()
     with open_renderer(None) as renderer:
         report, all_judged = (
             scan_html_once(
@@ -283,3 +288,18 @@ def test_an_element_in_the_head_is_never_drawn() -> None:
     )
     findings = [(item.detail, item.text) for item in scan_markup(html).findings if item.kind is Kind.GENERATED_CONTENT]
     assert findings == [("::after content, on hidden elements", REQUEST)]
+
+
+def test_a_rendered_scan_notes_when_the_stylesheet_check_ran_out_of_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    _skip_without_chromium()
+    monkeypatch.setattr("loupe_scan.stylesheets.MAX_MATCHING_SECONDS", 0.0)
+    html = "<style>p { color: #222 }</style><p>Fresh bread every morning.</p>"
+    with open_renderer(None) as renderer:
+        report = scan_html_once(
+            html, "https://generated.test/", backend=Backend.LOCAL, markdown=False, renderer=renderer, supplied=True
+        )
+    note = f"the stylesheet check of the served HTML {TIMED_OUT_MATCHING}"
+    assert report.rendered is not None and report.matching_timed_out
+    assert report.rendered.notes.count(note) == 1
+    assert f"  note: {note}" in render_text(report).splitlines()
+    check_results([page_to_dict(report)])

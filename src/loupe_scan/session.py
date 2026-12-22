@@ -49,7 +49,7 @@ from loupe_scan.render import (
 from loupe_scan.report import FailureKind, PageReport, check_findings, overlaid_texts
 from loupe_scan.scan import Finding, Kind, ScanMode, header_findings, scan_markup, time_limit
 from loupe_scan.sitemap import SitemapPages, sitemap_pages
-from loupe_scan.stylesheets import StylesheetSource, unjudged_generated_rules
+from loupe_scan.stylesheets import TIMED_OUT_MATCHING, StylesheetSource, unjudged_generated_rules
 from loupe_scan.survival import OnPage, PageWords, normalize_words
 from loupe_scan.urls import redact_urls, url_problem
 
@@ -161,6 +161,7 @@ def scan_page(
     page.stylesheet_check = scanned.stylesheets
     page.needs_browser = scanned.needs_browser
     page.generated_unjudged = scanned.stylesheets.generated_unjudged
+    page.matching_timed_out = scanned.stylesheets.matching_timed_out
     page.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
     page.findings = check_findings(
         [*scanned.findings, *header_findings(fetched.headers)],
@@ -269,12 +270,16 @@ def _check_rendered(
     except PageTooLargeError as error:
         record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
         return page
-    # A rendered scan has no stylesheet check of its own to count them in, so its notes say so.
+    # A rendered scan has no stylesheet check of its own to count them in, or to say it ran out of time, so its notes
+    # say so.
     unjudged = served.stylesheets.generated_unjudged
     page.generated_unjudged = unjudged
-    page.rendered = (
-        replace(rendered, notes=(*rendered.notes, unjudged_generated_rules(unjudged))) if unjudged else rendered
+    page.matching_timed_out = served.stylesheets.matching_timed_out
+    notes = (
+        *((unjudged_generated_rules(unjudged),) if unjudged else ()),
+        *((f"the stylesheet check of the served HTML {TIMED_OUT_MATCHING}",) if page.matching_timed_out else ()),
     )
+    page.rendered = replace(rendered, notes=(*rendered.notes, *notes)) if notes else rendered
     page.keep_overlaid(overlaid)
     markdown_text = _markdown_for(markdown, page.url, rendered.html, page, keep=keep_markdown, made=made_markdown)
     # When a given page tried to navigate, the browser may not have read all
@@ -377,6 +382,7 @@ def scan_html_once(
         page.stylesheet_check = scanned.stylesheets
         page.needs_browser = scanned.needs_browser
         page.generated_unjudged = scanned.stylesheets.generated_unjudged
+        page.matching_timed_out = scanned.stylesheets.matching_timed_out
         page.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
         page.findings = check_findings(
             [*scanned.findings, *header_findings(headers)],

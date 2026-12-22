@@ -583,17 +583,75 @@ def test_the_check_finds_every_piece_of_hidden_text_on_the_budgeted_page_when_th
     assert Signal.STYLES not in scanned.needs_browser
 
 
-@pytest.mark.parametrize(("limit", "value"), [("MAX_SELECTOR_MATCHES", 4), ("MAX_MATCHING_SECONDS", 0.0)])
+@pytest.mark.parametrize(
+    ("limit", "value", "timed_out", "said"),
+    [
+        ("MAX_SELECTOR_MATCHES", 4, False, "stopped matching selectors at its limit"),
+        ("MAX_MATCHING_SECONDS", 0.0, True, "ran out of time matching selectors"),
+    ],
+)
 def test_rules_left_untried_when_the_budget_runs_out_count_as_rules_that_might_apply(
-    monkeypatch: pytest.MonkeyPatch, limit: str, value: float
+    monkeypatch: pytest.MonkeyPatch, limit: str, value: float, timed_out: bool, said: str
 ) -> None:
     monkeypatch.setattr(f"loupe_scan.stylesheets.{limit}", value)
     scanned = scan_markup(BUDGETED_PAGE)
     # A style attribute still hides its text when no rule that could match the element would undo it.
     assert [finding.text for finding in scanned.findings] == ["Hidden by its own style."]
     assert scanned.stylesheets.matching_stopped
+    assert scanned.stylesheets.matching_timed_out is timed_out
     assert Signal.STYLES in scanned.needs_browser
-    assert "stopped matching selectors at its limit" in scanned.stylesheets.description()
+    assert said in scanned.stylesheets.description()
+
+
+class _LoadedClock:
+    """A clock that moves on by step seconds each time it's read, as if the machine were so busy that every
+    selector match took that long."""
+
+    def __init__(self, step: float) -> None:
+        self._now = 0.0
+        self._step = step
+
+    def monotonic(self) -> float:
+        self._now += self._step
+        return self._now
+
+
+@pytest.mark.parametrize("matches", [4, 1_000_000])
+def test_the_check_gives_the_same_result_however_busy_the_machine_is(
+    monkeypatch: pytest.MonkeyPatch, matches: int
+) -> None:
+    # Up to 3 seconds a match, with the count stopping it after four or the page needing ten or so, stays under the
+    # 20 second backstop, so the count alone decides where matching stops, and the result is the same as at full
+    # speed.
+    monkeypatch.setattr("loupe_scan.stylesheets.MAX_SELECTOR_MATCHES", matches)
+    results = []
+    for step in (0.0, 0.5, 1.5):
+        monkeypatch.setattr("loupe_scan.stylesheets.time", _LoadedClock(step))
+        scanned = scan_markup(BUDGETED_PAGE)
+        results.append(([finding.text for finding in scanned.findings], scanned.stylesheets, scanned.needs_browser))
+    assert results[0] == results[1] == results[2]
+    assert not results[0][1].matching_timed_out
+    assert results[0][1].matching_stopped is (matches == 4)
+
+
+def test_a_count_used_up_just_as_the_time_runs_out_isnt_called_a_time_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    # At 5 seconds a match, the fifth try comes at the 20 second backstop with the count of four already spent: the
+    # count stopped it, so the result doesn't depend on the machine and the check mustn't say it does.
+    monkeypatch.setattr("loupe_scan.stylesheets.MAX_SELECTOR_MATCHES", 4)
+    monkeypatch.setattr("loupe_scan.stylesheets.time", _LoadedClock(5.0))
+    scanned = scan_markup(BUDGETED_PAGE)
+    assert scanned.stylesheets.matching_stopped and not scanned.stylesheets.matching_timed_out
+
+
+def test_only_the_backstop_makes_the_result_depend_on_the_machine_and_the_check_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("loupe_scan.stylesheets.time", _LoadedClock(25.0))
+    scanned = scan_markup(BUDGETED_PAGE)
+    assert scanned.stylesheets.matching_stopped and scanned.stylesheets.matching_timed_out
+    assert scanned.stylesheets.to_dict()["matching_timed_out"] is True
+    assert "can differ from run to run" in scanned.stylesheets.description()
+    assert [finding.text for finding in scanned.findings] == ["Hidden by its own style."]
 
 
 def test_a_page_and_its_shadow_roots_share_one_budget(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -892,6 +950,7 @@ def test_a_local_scan_reads_the_pages_same_host_stylesheet_and_says_the_check_is
         "uncertain_rules": 0,
         "shadow_roots": 0,
         "matching_stopped": False,
+        "matching_timed_out": False,
         "generated_unjudged": 0,
     }
     check_results([document])

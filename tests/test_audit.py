@@ -395,6 +395,7 @@ def test_fetch_page_logs_what_it_found_and_where_it_took_text_out_never_the_text
         "counts_by_kind": {"comment": 1, "hidden-attribute": 1, "inline-style": 1},
         "overlaid_instruction_like": 0,
         "generated_unjudged": 0,
+        "matching_timed_out": False,
         "stripped": [
             {
                 "kind": "hidden-attribute",
@@ -771,6 +772,7 @@ def _export_log(tmp_path: Path) -> Path:
             error=None,
             overlaid_instruction_like=2,
             generated_unjudged=7,
+            matching_timed_out=True,
         ),
         "not json\n",
         _record(time="2026-12-08T12:30:00.000Z", url="=1+1", outcome="failed", error="-oops", hidden="three"),
@@ -816,6 +818,7 @@ def test_loupe_log_export_writes_one_csv_row_a_record_with_formulas_defused(
             "error": "",
             "overlaid_instruction_like": "2",
             "generated_unjudged": "7",
+            "matching_timed_out": "true",
         },
         {
             "time": "2026-12-08T12:30:00.000Z",
@@ -836,6 +839,7 @@ def test_loupe_log_export_writes_one_csv_row_a_record_with_formulas_defused(
             # A log from before loupe recorded them reads them as none.
             "overlaid_instruction_like": "0",
             "generated_unjudged": "0",
+            "matching_timed_out": "false",
         },
     ]
     assert printed.err == "loupe log: Skipped 1 line that isn't an audit record this version of loupe writes.\n"

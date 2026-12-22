@@ -258,6 +258,9 @@ class StylesheetCheck:
     # True when matching selectors used up the page's MatchBudget, so the rules it didn't try counted as rules that
     # might apply.
     matching_stopped: bool = False
+    # True when it was MAX_MATCHING_SECONDS that stopped the matching, before the count did, so the result depends on
+    # how fast the machine ran and can differ from run to run.
+    matching_timed_out: bool = False
     # ::before and ::after rules whose content has words, past the most a page gets judged, which went unjudged.
     generated_unjudged: int = 0
 
@@ -270,6 +273,7 @@ class StylesheetCheck:
             "uncertain_rules": self.uncertain_rules,
             "shadow_roots": self.shadow_roots,
             "matching_stopped": self.matching_stopped,
+            "matching_timed_out": self.matching_timed_out,
             "generated_unjudged": self.generated_unjudged,
         }
 
@@ -285,7 +289,9 @@ class StylesheetCheck:
                 f"; {_count(self.shadow_roots, 'shadow root')} checked with its own styles, "
                 "partially (no :host, ::slotted or slots)"
             )
-        if self.matching_stopped:
+        if self.matching_timed_out:
+            text += f"; it {TIMED_OUT_MATCHING}"
+        elif self.matching_stopped:
             text += (
                 "; it stopped matching selectors at its limit for a page, and took the rest as rules that might apply"
             )
@@ -1921,12 +1927,20 @@ class CustomProperties:
 
 NO_CUSTOM_PROPERTIES: Final[CustomProperties] = CustomProperties({}, frozenset())
 
-# The selector matches one page gets, its own and its shadow roots' together, and the time they may take from the
-# first, so no page's stylesheets can tie a scan up. One match can walk all of an element's ancestors or its whole
-# subtree, so the time limit is needed besides the count. Of 77 public pages tried on 3 December, the median needed
-# 12,000 matches and the most 640,000, in 6 s.
+# The selector matches one page gets, its own and its shadow roots' together. The count is the limit, so a page gets
+# the same result however busy the machine is: of the 92 public pages swept in December, the median needed 20,000
+# matches and the most 975,000. One match can walk all of an element's ancestors or its whole subtree, though, and
+# what a match costs can't be told from its selector, so the time from the first match is a backstop for pages whose
+# matches are slow, and the check says when it was the time that stopped it, since that result depends on the
+# machine. The page that needed the most took 13 s on a busy laptop, and 20 s leaves room under MAX_SCAN_SECONDS for
+# the rest of the scan.
 MAX_SELECTOR_MATCHES: Final[int] = 1_000_000
-MAX_MATCHING_SECONDS: Final[float] = 10.0
+MAX_MATCHING_SECONDS: Final[float] = 20.0
+# What a report says, after its subject, when MAX_MATCHING_SECONDS stopped the matching before the count did.
+TIMED_OUT_MATCHING: Final[str] = (
+    "ran out of time matching selectors, so the rules left counted as rules that might apply, and this result can "
+    "differ from run to run"
+)
 
 
 class MatchBudget:
@@ -1937,16 +1951,22 @@ class MatchBudget:
         self._left = MAX_SELECTOR_MATCHES
         self._deadline: float | None = None
         self.spent = False
+        # True when the time ran out before the count did.
+        self.timed_out = False
 
     def take(self) -> bool:
-        """Count one match, or return False when there are none left, from then on."""
+        """Count one match, or return False when there are none left, from then on. The count is checked first, so
+        a page that uses it up stops at the same match on any machine."""
         if self.spent:
+            return False
+        if self._left <= 0:
+            self.spent = True
             return False
         now = time.monotonic()
         if self._deadline is None:
             self._deadline = now + MAX_MATCHING_SECONDS
-        if self._left <= 0 or now >= self._deadline:
-            self.spent = True
+        if now >= self._deadline:
+            self.spent = self.timed_out = True
             return False
         self._left -= 1
         return True
