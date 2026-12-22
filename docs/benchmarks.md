@@ -47,6 +47,23 @@ News sites and shops took the longest and turned loupe away the most. They had t
 
 loupe has changed since 0.3.0, so these show roughly what a rendered scan of real pages costs, and later versions' own times will differ.
 
+## Against 0.16.0
+
+Before 0.17.0, the branch that became it was timed against 0.16.0 on 21 December 2026, with Python 3.13.9 and Chromium 159 on the same Apple M5 with 16 GB of memory, running macOS 27.3, while other programs used it too. Each scan ran on its own, the two versions taking turns at going first, and each version's times are medians. The pages were the 28 canary pages, served from this machine, and the 76 pages of the sweep above that have a saved copy, each scanned as the page at its own URL with `--html-file`. A rendered scan of a saved copy still loads the page's stylesheets, scripts and pictures from its site.
+
+Run as `loupe --format json`, one process a scan, from start to exit:
+
+| Pages | Scan | Runs of each | 0.16.0, all pages | 0.17.0, all pages | Slowest page | Peak memory |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 28 canary pages | markup | 3 | 6.6 s | 6.6 s | 2% slower | the same, 3% more at most |
+| 28 canary pages | rendered | 3 | 50.9 s | 51.3 s | 7% slower | the same, Chromium included |
+| 76 sweep pages | markup | 3 | 108.7 s | 109.1 s | 3% slower | the same, 7% more at most |
+| 76 sweep pages | rendered | 1 | 1,189 s | 1,193 s | 9% slower | 1% more, 8% at most, Chromium included |
+
+Python's start takes most of a markup scan of a small page, so `scan_html` was also timed in one process, the two versions side by side and given each page in turn. It took about 2 ms on each canary page in both, and 106.5 s for all the sweep pages in 0.16.0 against 103.0 s in 0.17.0. The four sweep pages that came out 10 to 17% slower once took within 5% of 0.16.0's time in three more rounds of nine runs each, and the memory Python traced at its peak was the same.
+
+The rendered scans are where 0.17.0 does more. One sweep page that took 22% longer once took the same as 0.16.0 in five more runs of each. Two pages with elements fixed over their text took 0.5 s longer every time, 6.0 s against 6.6 s and 12.0 s against 12.6 s. That's the overlay check trying the text under them at nine scroll positions, with no waiting between them, and it stops at 200 texts or 3 seconds a document. No scan of either kind got more than 10% slower or took more than 10% more memory.
+
 ## Measure them yourself
 
 From a checkout of this repository:
