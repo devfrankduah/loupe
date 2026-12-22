@@ -988,8 +988,11 @@ def test_the_extensions_markup_checks_find_what_a_rendered_scan_keeps_from_the_m
         ".map((f) => [f.kind, f.detail, f.tag, f.text, f.instruction_phrases])"
     )
     assert len(expected) > 20
+    # Every kind the markup holds. HTTP headers aren't in it, and the extension never sees them.
     assert {kind for kind, *_ in expected} >= {
-        kind.value for kind in Kind if kind not in SUPERSEDED_BY_RENDERING and kind is not Kind.RENDERED_HIDDEN
+        kind.value
+        for kind in Kind
+        if kind not in SUPERSEDED_BY_RENDERING and kind not in (Kind.RENDERED_HIDDEN, Kind.HTTP_HEADER)
     }
     # Each way a ::before or ::after rule's text goes unseen, and none where a rival rule could show it, the rule
     # might not apply, or it has no letters.
