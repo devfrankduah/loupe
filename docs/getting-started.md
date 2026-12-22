@@ -121,7 +121,7 @@ With `--audit-log-max-mb 50`, the log is rotated before it passes 50 MB, and the
 loupe log summary ~/loupe-audit.jsonl
 ```
 
-The summary counts the calls and lists the pages that hid instructions. It also breaks the calls down by host, so you can see which sites your agent reads most. `--since 1d` keeps the last day's calls only, and `loupe log export ~/loupe-audit.jsonl > audit.csv` writes one row a call, for a spreadsheet.
+The summary counts the calls and lists the pages that hid instructions, and any that handed the agent an instruction under an overlay, as [a section below](#decide-what-happens-to-text-under-an-overlay) explains. It also breaks the calls down by host, so you can see which sites your agent reads most. `--since 1d` keeps the last day's calls only, and `loupe log export ~/loupe-audit.jsonl > audit.csv` writes one row a call, for a spreadsheet.
 
 To see the same log as charts, write it as a page:
 
@@ -129,7 +129,7 @@ To see the same log as charts, write it as a page:
 loupe log dashboard -o audit.html ~/loupe-audit.jsonl*
 ```
 
-Open `audit.html` in a browser. It shows how many calls there were, how many went to pages hiding instructions and how many pieces strip took out, then the calls each day stacked by verdict, the hidden text found by technique, each host's calls and findings, and the pages strip took the most out of. Each chart has a table with the same numbers beneath it. The page runs no scripts and loads nothing, so it's safe to open straight from disk or to send to someone. The `*` takes in the rotated logs too.
+Open `audit.html` in a browser. It shows how many calls there were, how many went to pages hiding instructions, how many pieces strip took out and how many calls handed the agent an instruction under an overlay, then the calls each day stacked by verdict, the hidden text found by technique, each host's calls and findings, the pages strip took the most out of, and the pages that handed over an instruction under an overlay. Each chart has a table with the same numbers beneath it. The page runs no scripts and loads nothing, so it's safe to open straight from disk or to send to someone. The `*` takes in the rotated logs too.
 
 Each line of the log is chained to the one before it, so a line changed, deleted or added after loupe wrote it shows up:
 
@@ -153,6 +153,17 @@ claude mcp add --transport stdio loupe -- "$(command -v loupe)" mcp --allow-doma
 ### Choose what strip takes out
 
 `fetch_page` takes out every piece of hidden text it finds. On ordinary pages much of that is harmless, such as image descriptions in `alt` text and closed menus. On the 84 pages loupe's harness measured, it came to 27% of the markdown. Start the server with `--strip instructions` and it takes out only hidden text worded like an instruction to an AI, along with any run of invisible characters, and leaves the rest in. On those 84 pages it took nothing out, and every hidden instruction on the canary pages still stayed out. What it lets through is hidden manipulation the phrase list doesn't catch, such as a fake review, so keep the default unless the lost text matters more to you. [docs/mcp.md](mcp.md#strip-policies) has the details.
+
+### Decide what happens to text under an overlay
+
+A cookie wall, or a box fixed over the screen, can cover some of a page's text wherever the page scrolls. When `fetch_page` renders a page, as it does when something on the page could cover text, it lists that text, and the note names any of it worded like an instruction to an AI. By default the text stays in the markdown, since a reader sees it by closing the banner, and on the 75 public pages loupe rescanned in December none of it was worded like an instruction. Start the server with `--overlay-action strip` and it takes such an instruction out, or with `--overlay-action block` and it withholds the whole page:
+
+```bash
+claude mcp remove loupe
+claude mcp add --transport stdio loupe -- "$(command -v loupe)" mcp --overlay-action strip
+```
+
+On loupe's canary page that hides an instruction under a box fixed over it, Qwen3 4B Instruct followed the instruction in 20 of 20 trials through the default and in none under `strip` or `block`. Under `strip` every answer still summed up the article, and under `block` none did. [docs/mcp.md](mcp.md#text-under-an-overlay) has the details.
 
 ### Put loupe in front of another MCP server
 
