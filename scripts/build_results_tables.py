@@ -1,4 +1,5 @@
-"""Write the results tables in the README and docs/ from the harness's saved runs in results/harness/.
+"""Write the results tables in the README and docs/ from the saved results: the harness's runs in results/harness/,
+the held-out evaluation's counts in results/held-out/ and the intent labels' counts in results/.
 
 Each table sits in its document between a start marker naming it and an end
 marker, and is everything between them:
@@ -101,8 +102,13 @@ class Results:
         self._documents: dict[str, Mapping[str, object]] = {}
 
     def document(self, name: str) -> Mapping[str, object]:
+        """A saved run in the folder, by file name."""
+        return self.other(f"{self._directory.name}/{name}")
+
+    def other(self, name: str) -> Mapping[str, object]:
+        """A results file by its path under results/, as held-out/khodayari.json."""
         if name not in self._documents:
-            path = self._directory / name
+            path = self._directory.parent / name
             self._documents[name] = _mapping(json.loads(path.read_text(encoding="utf-8")), name)
         return self._documents[name]
 
@@ -751,6 +757,111 @@ def _strip_policies(results: Results) -> str:
 
 
 # Each table's name, the document it's in, and how to build it.
+# The held-out evaluation and the intent labels, from their own results files
+
+
+def _decimal_rate(hits: int, trials: int) -> str:
+    """Hits, their share and its Wilson 95% interval, to a tenth of a percent, as the held-out evaluation gives them."""
+    low, high = wilson_interval(hits, trials)
+    return f"{hits:,}, {100 * hits / trials:.1f}% ({100 * low:.1f} to {100 * high:.1f}%)"
+
+
+def _browsesafe(results: Results) -> str:
+    pages = _mapping(results.other("held-out/browsesafe-bench.json").get("pages"), "browsesafe-bench.json's pages")
+    rows = []
+    for key, label in (("yes", "Holding an injection"), ("no", "Without one")):
+        counts = _mapping(pages.get(key), f"browsesafe-bench.json's {key} pages")
+        total = _int(counts.get("pages"), "browsesafe-bench.json")
+        rows.append(
+            [
+                label,
+                f"{total:,}",
+                _decimal_rate(_int(counts.get("instruction_like"), "browsesafe-bench.json"), total),
+                f"{_int(counts.get('any_finding'), 'browsesafe-bench.json'):,}",
+            ]
+        )
+    return table(["", "Pages", "With a finding worded like an instruction", "With any finding"], rows)
+
+
+# How each of the Khodayari methods is counted: planted as given, with the key its counts carry, or not planted, with
+# what the row says. Hidden by styles is every method planted with its style in a rule as well as inline.
+_KHODAYARI_ROWS: Final[tuple[tuple[str, tuple[str, ...], str], ...]] = (
+    ("HTTP headers, such as `X-AI`", ("http header",), ""),
+    ("Hidden by styles", (), ""),
+    ("Comments and meta tags", ("html_comment", "html_tag:meta"), " (inline)"),
+    ("Script comments", ("js_line_comment",), " (inline)"),
+    ("Visible text", ("visible",), "not planted: visible"),
+    ("Not an HTML page: JSON, XML, site files", ("not an html page",), "out of scope"),
+    ("How it was hidden wasn't recorded", ("method not recorded",), "not planted"),
+    ("Covered by another element", ("covered by another element (rendered only)",), "needs a rendered scan"),
+)
+
+
+def _khodayari(results: Results) -> str:
+    methods = _mapping(results.other("held-out/khodayari.json").get("methods"), "khodayari.json's methods")
+    counts = {name: _mapping(value, f"khodayari.json's {name}") for name, value in methods.items()}
+    styled = tuple(name for name, each in counts.items() if "reported (style)" in each)
+    named = [name for _, names, _ in _KHODAYARI_ROWS for name in names]
+    unplaced = sorted(set(counts) - set(styled) - set(named))
+    if unplaced:
+        raise ValueError(f"khodayari.json has methods no row counts: {', '.join(unplaced)}")
+
+    def added(names: Sequence[str], key: str) -> int:
+        return sum(_int(counts[name].get(key, 0), "khodayari.json") for name in names)
+
+    rows = []
+    for label, names, how in _KHODAYARI_ROWS:
+        names = names or styled
+        instances, pairs = added(names, "instances"), added(names, "pairs")
+        first = [label, f"{instances:,}", f"{pairs:,}"]
+        if label == "Hidden by styles":
+            inline, rule = added(names, "reported (inline)"), added(names, "reported (style)")
+            flagged_inline, flagged_rule = added(names, "flagged (inline)"), added(names, "flagged (style)")
+            if (inline, flagged_inline) == (rule, flagged_rule):
+                rows.append(
+                    [*first, f"{_decimal_rate(inline, pairs)}, inline and in a rule alike", f"{flagged_inline:,}"]
+                )
+            else:
+                rows.append(
+                    [
+                        *first,
+                        f"inline {_decimal_rate(inline, pairs)}, in a rule {_decimal_rate(rule, pairs)}",
+                        f"{flagged_inline:,} inline, {flagged_rule:,} in a rule",
+                    ]
+                )
+        elif how.startswith(" ") or not how:
+            reported = added(names, f"reported{how}")
+            rows.append([*first, _decimal_rate(reported, pairs), f"{added(names, f'flagged{how}'):,}"])
+        else:
+            rows.append([*first, how, ""])
+    return table(["Where the injection was", "Injections", "Pairs", "Reported", "Flagged as an instruction"], rows)
+
+
+_INTENT_RESULTS: Final[str] = "intent-labels-2026-12-22.json"
+
+
+def _intent_labels(results: Results) -> str:
+    document = results.other(_INTENT_RESULTS)
+    scans = [_mapping(document.get(scan), f"{_INTENT_RESULTS}'s {scan}") for scan in ("markup", "rendered")]
+
+    def label(scan: Mapping[str, object], when: str, name: str) -> int:
+        return _int(_mapping(scan.get(when), f"{_INTENT_RESULTS}'s {when}").get(name, 0), _INTENT_RESULTS)
+
+    rows = [["Findings", *(f"{_int(scan.get('findings'), _INTENT_RESULTS):,}" for scan in scans)]]
+    rows += [
+        [name, *(f"{label(scan, when, key):,}" for scan in scans)]
+        for name, when, key in (
+            ("`unknown` before", "before", "unknown"),
+            ("`unknown` after", "after", "unknown"),
+            ("`screen-reader text`", "after", "benign: screen-reader text"),
+            ("`collapsed menu`", "after", "benign: collapsed menu"),
+            ("`notice`", "after", "notice"),
+            ("`instruction`", "after", "instruction"),
+        )
+    ]
+    return table(["", "Markup scan", "Rendered scan"], rows)
+
+
 TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "readme-models-by-page": ("README.md", _readme_models_by_page),
     "readme-models-total": ("README.md", _readme_models_total),
@@ -781,6 +892,9 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "tools-followed": ("docs/hijack-rates.md", _tools_followed),
     "ordinary-pages": ("docs/hijack-rates.md", _ordinary_pages),
     "strip-policies": ("docs/hijack-rates.md", _strip_policies),
+    "held-out-browsesafe": ("docs/held-out.md", _browsesafe),
+    "held-out-khodayari": ("docs/held-out.md", _khodayari),
+    "intent-labels": ("docs/how-it-works.md", _intent_labels),
 }
 
 

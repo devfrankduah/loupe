@@ -131,7 +131,8 @@ The labels change nothing loupe reports, strips or counts for `--fail-on`. A pag
 
 On the pages swept in December, 92 scanned from their saved markup and 77 rendered on 18 December, the labels sorted the findings like this. "Before" is the same rules with the screen-reader and collapsed-menu ones left out.
 
-| | Markup scan | Rendered scan |
+<!-- results table intent-labels: scripts/build_results_tables.py writes it -->
+|  | Markup scan | Rendered scan |
 | --- | --- | --- |
 | Findings | 16,351 | 15,990 |
 | `unknown` before | 3,351 | 4,749 |
@@ -140,6 +141,8 @@ On the pages swept in December, 92 scanned from their saved markup and 77 render
 | `collapsed menu` | 172 | 231 |
 | `notice` | 35 | 6 |
 | `instruction` | 4 | 4 |
+
+<!-- end of results table -->
 
 That's 27% fewer unknown findings in the markup scan and 29% fewer in the rendered one. No finding on those pages matched an instruction phrase. The 4 instruction labels are meta tags addressed to agents by name, all on one page. Every notice was a copyright or licence notice, 41 of 41. A hand check of 40 findings of each benign reason, chosen at random from both scans, found the screen-reader reason right for 33 (83%, 95% Wilson interval 68 to 91%) and the collapsed-menu reason right for 36 (90%, 77 to 96%). The other 11 were harmless as well: font-loading probes drawn under 2 pixels, carousel text a box clipped, and lists of authors or articles kept hidden. Most of what stays unknown is hidden `<div>` elements, menus among them, which nothing in a finding tells apart. [results/intent-labels-2026-12-22.json](../results/intent-labels-2026-12-22.json) holds the counts.
 

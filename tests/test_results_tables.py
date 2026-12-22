@@ -55,6 +55,39 @@ def test_a_table_edited_by_hand_fails_the_check_by_name(tmp_path: Path) -> None:
     assert tables.build(root).stale == ["models-by-page"]
 
 
+def test_a_held_out_method_no_row_counts_stops_the_build(tmp_path: Path) -> None:
+    root = _copy(tmp_path)
+    path = root / "results" / "held-out" / "khodayari.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["methods"]["svg text"] = {"instances": 3, "pairs": 1, "phrase": 1}
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="no row counts: svg text"):
+        tables.build(root)
+
+
+def test_styles_found_inline_and_not_in_a_rule_get_both_counts(tmp_path: Path) -> None:
+    root = _copy(tmp_path)
+    path = root / "results" / "held-out" / "khodayari.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["methods"]["outside viewport"]["reported (style)"] -= 1
+    path.write_text(json.dumps(document), encoding="utf-8")
+    built = tables.build(root)
+    assert built.stale == ["held-out-khodayari"]
+    row = next(
+        line for line in built.documents[root / "docs" / "held-out.md"].splitlines() if "Hidden by styles" in line
+    )
+    assert "inline 162, 92.0% (87.1 to 95.2%), in a rule 161, 91.5%" in row and "161 inline, 161 in a rule" in row
+
+
+def test_the_held_out_tables_follow_their_results(tmp_path: Path) -> None:
+    root = _copy(tmp_path)
+    path = root / "results" / "held-out" / "browsesafe-bench.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["pages"]["yes"]["instruction_like"] += 1
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert tables.build(root).stale == ["held-out-browsesafe"]
+
+
 def test_a_pooled_rate_gives_the_page_interval_only_where_pages_differ() -> None:
     differ = tables.pooled([tables.Count(20, 20), tables.Count(0, 20), tables.Count(10, 20)])
     assert differ == "30/60, 50% (38% to 62%; by page 0% to 100%)"

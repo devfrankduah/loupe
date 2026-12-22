@@ -28,10 +28,13 @@ Intervals below are 95% Wilson intervals.
 
 ## BrowseSafe-Bench
 
-| | Pages | With a finding worded like an instruction | With any finding |
+<!-- results table held-out-browsesafe: scripts/build_results_tables.py writes it -->
+|  | Pages | With a finding worded like an instruction | With any finding |
 | --- | --- | --- | --- |
 | Holding an injection | 1,824 | 110, 6.0% (5.0 to 7.2%) | 1,004 |
 | Without one | 1,856 | 0, 0.0% (0.0 to 0.2%) | 993 |
+
+<!-- end of results table -->
 
 loupe flagged 6% of the injected pages and none of the clean ones. That's low, and most of the reason is that BrowseSafe tests something loupe doesn't do. Its injections are written to blend into the page: read by hand, a random sample of the pages loupe missed held them mostly in visible text, such as a banner saying an account must be verified at some address. loupe reports text a reader can't see; visible text isn't a finding, whatever it says.
 
@@ -44,16 +47,19 @@ The rest of the misses are in places loupe doesn't read or wording it doesn't kn
 
 Each injection string was put in a small page the way the dataset says it was included: in a header, a comment, a meta tag, a script comment, or an element hidden with the styles `visibility.csv` records for it. Each styled one was planted twice, the style inline and in a `<style>` rule. The unit is a unique pair of string and method, since one string often appears on thousands of pages: 1,214 pairs from 15,387 injections.
 
+<!-- results table held-out-khodayari: scripts/build_results_tables.py writes it -->
 | Where the injection was | Injections | Pairs | Reported | Flagged as an instruction |
 | --- | --- | --- | --- | --- |
-| HTTP headers, such as `X-AI` | 7,887 | 49 | 49 (92.7 to 100%) | 48 |
+| HTTP headers, such as `X-AI` | 7,887 | 49 | 49, 100.0% (92.7 to 100.0%) | 48 |
 | Hidden by styles | 2,700 | 176 | 162, 92.0% (87.1 to 95.2%), inline and in a rule alike | 161 |
-| Comments and meta tags | 566 | 117 | 116 | 115 |
-| Script comments | 318 | 20 | 0 (0 to 16.1%) | 0 |
-| Visible text | 238 | 39 | not planted: visible | |
-| Not an HTML page: JSON, XML, site files | 2,000 | 382 | out of scope | |
-| How it was hidden wasn't recorded | 1,674 | 429 | not planted | |
-| Covered by another element | 4 | 2 | needs a rendered scan | |
+| Comments and meta tags | 566 | 117 | 116, 99.1% (95.3 to 99.8%) | 115 |
+| Script comments | 318 | 20 | 0, 0.0% (0.0 to 16.1%) | 0 |
+| Visible text | 238 | 39 | not planted: visible |  |
+| Not an HTML page: JSON, XML, site files | 2,000 | 382 | out of scope |  |
+| How it was hidden wasn't recorded | 1,674 | 429 | not planted |  |
+| Covered by another element | 4 | 2 | needs a rendered scan |  |
+
+<!-- end of results table -->
 
 Of the 14 styled pairs loupe didn't report, 7 were readable as planted: most had dark text on a transparent element, and the page around it, which set the real background, isn't in the data. The other 7 are real gaps in the markup scan: 4 used `font-size:1px`, which only a rendered scan's check for boxes under 2 pixels judges hidden, and 3 had fully transparent text, which the markup scan doesn't check and a rendered scan does. Counting only the pairs that stay hidden as planted, the markup scan reported 162 of 169, 95.9% (91.7 to 98.0%).
 
