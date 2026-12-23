@@ -307,8 +307,16 @@ def test_a_value_of_many_attrs_with_no_end_looks_for_one_once() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ['attr(a, "' * 100_000, "attr(a, (" * 100_000, "attr(a, attr(a, " * 100_000, 'attr(missing, "x" ' * 100_000],
-    ids=["unclosed strings", "brackets", "nested", "fallbacks read"],
+    [
+        'attr(a, "' * 100_000,
+        "attr(a, (" * 100_000,
+        "attr(a, attr(a, " * 100_000,
+        'attr(missing, "x" ' * 100_000,
+        'url("' * 200_000,
+        "url(" * 250_000,
+        "url(a) attr(a, url(" * 50_000,
+    ],
+    ids=["unclosed strings", "brackets", "nested", "fallbacks read", "url strings", "url brackets", "url in attr"],
 )
 def test_fallbacks_with_no_end_are_read_once(value: str) -> None:
     # Looking for the ) after each of these fallbacks would read the rest of the value each time, 1 MB or more.

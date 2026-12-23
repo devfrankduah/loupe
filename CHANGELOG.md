@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- An image's address in a `::before` or `::after` rule's `content`, as in `url("mark.png")`, is no longer reported as hidden text, in the markup scan and in the extension. The address is a string, so it was read as words the page shows. The words after a `/` that describe the image for screen readers still are.
 - `python -m harness.questions` checks whether a guarded browser agent still answers questions about ordinary pages. `write` has a model write three questions about each snapshot `harness.utility capture` saved, keeping only those whose short answer the agent's visible text holds word for word, and `run` asks each of them raw and guarded, for a judge model to say whether each reply gives the answer, and reports the questions each condition got right, naming no page. The questions stay on your machine, since they quote the pages.
 
 ## 0.17.0 (22 December 2026)

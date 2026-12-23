@@ -1341,9 +1341,12 @@ def _styled_box(selector: str) -> tuple[str, str] | None:
     return element, f"::{match.group(2).lower()}"
 
 
-# Where a string in a content value starts, or an attr() naming an attribute whose value it shows. Other parts, such as
-# counters, quotes and images, add no text of the page's own.
-_CONTENT_PART_START: Final[re.Pattern[str]] = re.compile(r"[\"']|\battr\(\s*([-\w]+)", re.IGNORECASE)
+# Where a string in a content value starts, an attr() naming an attribute whose value it shows, or a function that
+# takes an image's address, which may be a string but is never shown. Other parts, such as counters and quotes, add no
+# text of the page's own.
+_CONTENT_PART_START: Final[re.Pattern[str]] = re.compile(
+    r"[\"']|\battr\(\s*([-\w]+)|\b(?:url|src|image|image-set)\(", re.IGNORECASE
+)
 _ESCAPED_NEWLINE: Final[re.Pattern[str]] = re.compile(r"\\(?:\r\n|[\n\r\f])")
 # What ends an attr()'s name and any type after it: a comma, which starts its fallback, or the ) that closes it.
 _ATTR_NAME_END: Final[re.Pattern[str]] = re.compile(r"[,)]")
@@ -1371,7 +1374,8 @@ def _function_end(value: str, position: int) -> int | None:
 
 def content_text(value: str, element: Tag | None) -> str:
     """The text a content value shows on element, with its strings' escapes read and each attr() replaced by the value
-    of element's attribute, and by its fallback, if it gives one, when there's no element or no such attribute."""
+    of element's attribute, and by its fallback, if it gives one, when there's no element or no such attribute. An
+    image's address isn't text, though the words an image gives after a / for screen readers are."""
     parts: list[str] = []
     position = 0
     # A pattern that looked for an attr()'s ) after each attr( read the rest of the value again for each shorter name,
@@ -1380,6 +1384,11 @@ def content_text(value: str, element: Tag | None) -> str:
     closes = True
     while (found := _CONTENT_PART_START.search(value, position)) is not None:
         start, attribute = found.start(), found.group(1)
+        if attribute is None and value[start] not in "\"'":
+            image_end = _function_end(value, found.end()) if closes else None
+            closes = image_end is not None
+            position = found.end() if image_end is None else image_end + 1
+            continue
         if attribute is None:
             end, closed = _string_end(value, start)
             if closed:

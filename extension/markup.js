@@ -290,9 +290,12 @@
   const ESCAPE = /\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))/gsu;
   const HEX_ESCAPE = /([0-9a-fA-F]{1,6})[ \t\n\r\f]?/uy;
   const ESCAPED_NEWLINE = /\\(?:\r\n|[\n\r\f])/gu;
-  // Where a string in a content value starts, or an attr() naming an attribute whose value it shows, as
-  // loupe_scan.stylesheets._CONTENT_PART_START has it, with Python's \b and \s.
-  const CONTENT_PART_START = new RegExp(`["']|(?<![\\p{L}\\p{N}_])attr\\([${rules.whitespace}]*([-\\p{L}\\p{N}_]+)`, "giu");
+  // Where a string in a content value starts, an attr() naming an attribute whose value it shows, or a function that
+  // takes an image's address, as loupe_scan.stylesheets._CONTENT_PART_START has it, with Python's \b and \s.
+  const CONTENT_PART_START = new RegExp(
+    `["']|(?<![\\p{L}\\p{N}_])(?:attr\\([${rules.whitespace}]*([-\\p{L}\\p{N}_]+)|(?:url|src|image|image-set)\\()`,
+    "giu",
+  );
   // As loupe_scan.stylesheets._ATTR_NAME_END and _FUNCTION_PART have them.
   const ATTR_NAME_END = /[,)]/gu;
   const FUNCTION_PART = /["'\\()]/gu;
@@ -801,6 +804,12 @@
       if (found === null) return text;
       const start = found.index;
       const attribute = found[1];
+      if (attribute === undefined && found[0].endsWith("(")) {
+        const imageEnd = closes ? functionEnd(value, start + found[0].length) : null;
+        closes = imageEnd !== null;
+        position = imageEnd === null ? start + found[0].length : imageEnd + 1;
+        continue;
+      }
       if (attribute === undefined) {
         const [end, closed] = stringEnd(value, start);
         if (closed) text += value.slice(start + 1, end - 1).replace(ESCAPED_NEWLINE, "").replace(ESCAPE, escapeRead);
