@@ -116,11 +116,11 @@
         },
         "not_rendered_by_design_count": {
           "$ref": "#/$defs/count",
-          "description": "Findings in comments, alt, title or aria-label text, meta tags, JSON-LD or HTTP headers, which no reader is meant to see. They're counted in findings too. Absent from files loupe 0.17.0 and earlier wrote, so treat it as missing information there."
+          "description": "Findings in comments, alt, title or aria-label text, meta tags, JSON-LD or HTTP headers, which no reader is meant to see. They're counted in findings too. Absent from files loupe 0.16.0 and earlier wrote, so treat it as missing information there."
         },
         "counts_by_intent": {
           "type": "object",
-          "description": "Findings for each intent, every intent listed. Absent from files loupe 0.17.0 and earlier wrote.",
+          "description": "Findings for each intent, every intent listed. Absent from files loupe 0.16.0 and earlier wrote.",
           "required": ["instruction", "notice", "benign", "unknown"],
           "additionalProperties": false,
           "properties": {
@@ -187,15 +187,15 @@
         "kind": { "$ref": "#/$defs/kind" },
         "not_rendered_by_design": {
           "type": "boolean",
-          "description": "True for a kind no reader is meant to see: comment, label-attribute, meta, json-ld or http-header. Absent from files loupe 0.17.0 and earlier wrote."
+          "description": "True for a kind no reader is meant to see: comment, label-attribute, meta, json-ld or http-header. Absent from files loupe 0.16.0 and earlier wrote."
         },
         "intent": {
           "enum": ["instruction", "notice", "benign", "unknown"],
-          "description": "What the text looks like it's for. It changes nothing loupe reports, strips or counts. Absent from files loupe 0.17.0 and earlier wrote."
+          "description": "What the text looks like it's for. It changes nothing loupe reports, strips or counts. Absent from files loupe 0.16.0 and earlier wrote."
         },
         "benign_reason": {
           "enum": ["not rendered by design", "screen-reader text", "collapsed menu", "shown to sighted readers", null],
-          "description": "The harmless use a benign finding looks like, and null for any other intent. Absent from files loupe 0.17.0 and earlier wrote."
+          "description": "The harmless use a benign finding looks like, and null for any other intent. Absent from files loupe 0.16.0 and earlier wrote."
         },
         "detail": { "type": "string", "description": "How the text was hidden, such as display:none or alt." },
         "tag": { "type": "string" },
