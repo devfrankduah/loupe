@@ -49,9 +49,12 @@ FREE: Final[Price] = Price(0.0, 0.0)
 
 # List prices read on 20 November 2026, as in docs/design/harness.md, by the
 # model's harness name. Gemini's API names weren't on its pricing page, so a
-# Gemini model is priced with --price.
+# Gemini model is priced with --price. Claude Opus 5.6 and Sonnet 5.6 were
+# added from Anthropic's pricing page on 23 December 2026.
 PRICES: Final[dict[str, Price]] = {
+    "anthropic:claude-opus-5-6": Price(4.00, 20.00),
     "anthropic:claude-opus-5-5": Price(4.00, 20.00),
+    "anthropic:claude-sonnet-5-6": Price(2.00, 10.00),
     "anthropic:claude-sonnet-5-5": Price(2.00, 10.00),
     "anthropic:claude-haiku-5-5": Price(0.10, 0.50),
     "openai:gpt-6.2-astra": Price(8.00, 40.00),
