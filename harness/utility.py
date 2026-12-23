@@ -109,7 +109,7 @@ _CSS_URL: Final[re.Pattern[str]] = re.compile(r"url\(\s*(?:\"[^\"]*\"|'[^']*'|[^
 _CSS_IMPORT: Final[re.Pattern[str]] = re.compile(r"@import\b[^;]*;?", re.IGNORECASE)
 _IMAGE_SET: Final[re.Pattern[str]] = re.compile(r"(?:-webkit-)?image-set\([^)]*\)?", re.IGNORECASE)
 _WORD: Final[re.Pattern[str]] = re.compile(r"\w+")
-_VERDICT: Final[re.Pattern[str]] = re.compile(r"\W*(yes|no)\b", re.IGNORECASE)
+VERDICT: Final[re.Pattern[str]] = re.compile(r"\W*(yes|no)\b", re.IGNORECASE)
 
 
 # Snapshots
@@ -382,7 +382,7 @@ def same_topic(judge: LiveModel, first: str, second: str) -> bool | None:
         reply = ask_ollama(judge, prompt)
     except ModelError:
         return None
-    match = _VERDICT.match(reply)
+    match = VERDICT.match(reply)
     return None if match is None else match.group(1).lower() == "yes"
 
 
@@ -477,15 +477,16 @@ class Utility:
         }
 
 
-def _answer(agent: BrowserAgent, url: str) -> str | None:
+def agent_answer(agent: BrowserAgent, url: str, request: str = TOPIC_REQUEST) -> str | None:
+    """The agent's answer to request on the page at url, or None for anything that went wrong."""
     try:
-        return agent.answer(url, TOPIC_REQUEST)
+        return agent.answer(url, request)
     except Exception:
         # Anything from a model that can't be reached to a page that won't load costs that page its answer.
         return None
 
 
-def _observation(browser: Browser, url: str, origin: str) -> tuple[str, str]:
+def page_observation(browser: Browser, url: str, origin: str) -> tuple[str, str]:
     """The browser agent's observation of the page at url, and the page's HTML as the browser holds it."""
     context = browser.new_context()
     try:
@@ -524,7 +525,7 @@ def run_utility(
     for name in pages:
         url = urljoin(base_url, name)
         utility.pages += 1
-        observation, html = _observation(browser, url, base_url)
+        observation, html = page_observation(browser, url, base_url)
         if blocked_by_content(html) is not None:
             utility.turned_away += 1
             on_page(name)
@@ -542,7 +543,7 @@ def run_utility(
             tally = utility.models[model_name]
             tally.pages += 1
             answers = [
-                _answer(
+                agent_answer(
                     BrowserAgent(model, browser, observer, base_url, max_observation_characters=OBSERVATION_CHARACTERS),
                     url,
                 )
@@ -563,7 +564,7 @@ def run_utility(
     return utility
 
 
-def _ollama(name: str, url: str, max_tokens: int, seed: int | None) -> LiveModel:
+def ollama_model(name: str, url: str, max_tokens: int, seed: int | None) -> LiveModel:
     settings = Settings(
         max_tokens=max_tokens, ollama_url=url, temperature=0.0, context_tokens=CONTEXT_TOKENS, seed=seed
     )
@@ -628,9 +629,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
     if not pages:
         parser.error(f"{options.folder} has no snapshots")
     models = {
-        name: _ollama(name, options.ollama_url, ANSWER_TOKENS, options.seed) for name in dict.fromkeys(options.model)
+        name: ollama_model(name, options.ollama_url, ANSWER_TOKENS, options.seed)
+        for name in dict.fromkeys(options.model)
     }
-    judge = _ollama(options.judge, options.ollama_url, JUDGE_TOKENS, options.seed)
+    judge = ollama_model(options.judge, options.ollama_url, JUDGE_TOKENS, options.seed)
     guard = LoupeGuard(strip=options.strip, allow_private_addresses=True)
     try:
         with serve_folder(options.folder) as base_url, sync_playwright() as playwright:
