@@ -2,6 +2,28 @@
 
 This is the detail behind the README's short version: how each backend fetches a page, what each check looks for, how a rendered scan decides what's visible, and what the 19 November runs showed.
 
+## The path of a page
+
+A page takes the same path through loupe whichever way you run it. loupe gets the HTML and a markdown version of it, and the markup scan reads the HTML. With `--render`, or when `loupe mcp`'s auto mode finds something on the page only a browser can judge, a rendered scan loads it in Chromium as well. Each finding records how the text was hidden, whether it reaches the markdown, and an intent label. `loupe scan` reports the findings and exits with a code, and `loupe mcp`'s `fetch_page` takes the hidden text out of the markdown, leaves it in or withholds the page, as its mode says, under a note saying what loupe found.
+
+```mermaid
+flowchart TD
+    url["A URL, or HTML you already have"] --> fetch["The HTML and a markdown version of it,<br>from the local backend or through Bright Data"]
+    fetch --> markup["Markup scan of the HTML: styles and stylesheets,<br>hidden and aria-hidden, alt, title and aria-label,<br>comments, meta tags, JSON-LD, noscript, templates,<br>invisible characters, and HTTP headers on the local backend"]
+    markup --> browser{"Rendering asked for, or auto mode found<br>something only a browser can judge?"}
+    browser -->|no| findings
+    browser -->|yes| render["Rendered scan in Chromium, scrolling top to bottom:<br>is each text ever drawn where a reader sees it?<br>Covered, coloured like what's behind it, or under an overlay"]
+    render --> findings["Findings: how each text was hidden, whether it<br>reaches the markdown, and an intent label"]
+    findings --> report["loupe scan: a text, JSON, SARIF or HTML report,<br>and an exit code"]
+    findings --> mode{"fetch_page's mode"}
+    mode -->|strip| strip["Take the hidden copies out of the markdown,<br>keeping the copies a reader sees"]
+    mode -->|flag| flag["Leave the markdown as it is"]
+    mode -->|block| block["Withhold a page whose hidden text is worded<br>like an instruction, and strip any other"]
+    strip --> agent["loupe's note, then the markdown, to the agent"]
+    flag --> agent
+    block --> agent
+```
+
 ## How pages are fetched
 
 loupe has two backends. The local backend loads pages from this machine and needs no account. The Bright Data backend uses Bright Data's APIs. Without `--backend`, loupe uses Bright Data when `BRIGHTDATA_API_TOKEN` or `BRIGHTDATA_BROWSER_WSS` is set and the local backend when neither is, and every page's output and JSON say which one ran.
