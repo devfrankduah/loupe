@@ -488,7 +488,7 @@ def _design_cost_rows() -> list[tuple[str, float, float, float]]:
 
 def test_the_design_docs_cost_table_is_what_the_estimate_gives() -> None:
     rows = _design_cost_rows()
-    assert len(rows) == 9
+    assert len(rows) == 11
     for model, price_in, price_out, cost in rows:
         assert round(estimate(input_price=price_in, output_price=price_out).dollars, 2) == cost, model
     default = estimate(input_price=4, output_price=20)
@@ -501,7 +501,9 @@ def test_the_prices_the_harness_knows_are_the_design_docs() -> None:
     from harness.cost import PRICES, Price
 
     names = {
+        "Claude Opus 5.6": "anthropic:claude-opus-5-6",
         "Claude Opus 5.5": "anthropic:claude-opus-5-5",
+        "Claude Sonnet 5.6": "anthropic:claude-sonnet-5-6",
         "Claude Sonnet 5.5": "anthropic:claude-sonnet-5-5",
         "Claude Haiku 5.5": "anthropic:claude-haiku-5-5",
         "gpt-6.2-astra": "openai:gpt-6.2-astra",
