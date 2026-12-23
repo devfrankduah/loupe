@@ -75,6 +75,10 @@ def test_meta_tags_and_headers_go_by_their_names() -> None:
     assert _label(Kind.HTTP_HEADER, "x-robots-tag", "noindex") == Label(BENIGN, BenignReason.NOT_RENDERED_BY_DESIGN)
     assert _label(Kind.HTTP_HEADER, "x-robots-tag", "noai") == Label(Intent.NOTICE)
     assert _label(Kind.META, "name=chair", "Sam") == Label(BENIGN, BenignReason.NOT_RENDERED_BY_DESIGN)
+    # Baidu's tag for a page's mobile version, and the browser header that isolates an origin, address no AI.
+    mobile = "format=html5; url=https://m.bakery.example/"
+    assert _label(Kind.META, "name=mobile-agent", mobile) == Label(BENIGN, BenignReason.NOT_RENDERED_BY_DESIGN)
+    assert _label(Kind.HTTP_HEADER, "origin-agent-cluster", "?1").reason is BenignReason.NOT_RENDERED_BY_DESIGN
 
 
 def test_short_text_hidden_the_screen_reader_way_is_a_screen_reader_label() -> None:

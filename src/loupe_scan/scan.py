@@ -94,6 +94,9 @@ MAX_HEADER_CHARACTERS: Final[int] = 2000
 _AGENT_HEADER_WORDS: Final[frozenset[str]] = frozenset(
     {"ai", "llm", "llms", "agent", "agents", "gpt", "bot", "bots", "robots", "crawler", "crawlers", "prompt"}
 )
+# Names with one of those words in them that mean something else: the header that has a browser give an origin its own
+# process, and the meta tag that tells Baidu where a page's mobile version is.
+NAMES_NOT_FOR_AI: Final[frozenset[str]] = frozenset({"origin-agent-cluster", "mobile-agent"})
 
 # The most markup one page may hold for a markup scan to judge it. Past any of these, the scan stops and the page is
 # reported as too large to judge. Each element's check looks at the elements around it, so the time grows with
@@ -360,7 +363,8 @@ def header_findings(headers: Iterable[tuple[str, str]], check_time: Callable[[],
             continue
         key = name.strip().lower()
         finding = make_finding(Kind.HTTP_HEADER, key, HTTP_HEADER_TAG, text, check_time=check_time)
-        if finding.is_instruction_like or not _AGENT_HEADER_WORDS.isdisjoint(re.split(r"[-_.]", key)):
+        addressed = key not in NAMES_NOT_FOR_AI and not _AGENT_HEADER_WORDS.isdisjoint(re.split(r"[-_.]", key))
+        if finding.is_instruction_like or addressed:
             findings.append(finding)
     return findings
 

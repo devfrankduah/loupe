@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Final
 
-from loupe_scan.scan import NOT_RENDERED_BY_DESIGN, Finding, Kind
+from loupe_scan.scan import NAMES_NOT_FOR_AI, NOT_RENDERED_BY_DESIGN, Finding, Kind
 
 
 class Intent(str, Enum):
@@ -114,7 +114,7 @@ def label(kind: Kind, detail: str, tag: str, text: str, instruction_like: bool, 
     name = _name(kind, detail)
     if _is_notice(text) or name in _RIGHTS_NAMES:
         return Label(Intent.NOTICE)
-    if name and not _AI_NAME_WORDS.isdisjoint(re.split(r"[-_.:]", name)):
+    if name not in NAMES_NOT_FOR_AI and not _AI_NAME_WORDS.isdisjoint(re.split(r"[-_.:]", name)):
         return Label(Intent.INSTRUCTION)
     reason = _benign_reason(kind, detail, tag, text, max(len(text), characters or 0))
     return Label(Intent.UNKNOWN) if reason is None else Label(Intent.BENIGN, reason)
