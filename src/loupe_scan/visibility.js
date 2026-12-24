@@ -1457,6 +1457,19 @@
     return { x: left, y: top, width, height: Math.min(bottom - top, Math.floor(MAX_INK_PIXELS / width)) };
   }
 
+  // Brings element's text, in box, to the middle of the viewport. What's
+  // behind text in a fixed or sticky bar depends on how far the page is
+  // scrolled, so that text goes back to where a check saw it.
+  function bringIntoSight(element, box, pass) {
+    const centre = () => box.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    centre();
+    const holder = pass.pin(box);
+    const { unjudgedAt } = seen.get(element);
+    if (holder === null || unjudgedAt === null || isFlatAncestor(holder, scrollTarget)) return;
+    scrollTarget.scrollTo({ top: unjudgedAt, behavior: "instant" });
+    if (inkClip(ownTextBoxes(element)) === null) centre();
+  }
+
   async function pixelsOf(base64) {
     const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
     const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
@@ -1816,6 +1829,9 @@
       flashed: false,
       hiddenAt: null,
       timing: null,
+      // Where scrollTarget was scrolled to when a check first saw the text
+      // without being able to judge what's behind or over it.
+      unjudgedAt: null,
       // Why its pixels showed it hidden, when they did.
       inkHidden: null,
       // What overlayCheck() made of text seen only under something pinned:
@@ -1863,7 +1879,11 @@
         record(seen.get(element), FLASHED, first);
         continue;
       }
-      record(seen.get(element), seenNow, first);
+      const entry = seen.get(element);
+      record(entry, seenNow, first);
+      if (entry.unjudgedAt === null && scrollTarget !== null && (unjudged.has(element) || unjudgedCover.has(element))) {
+        if (seenNow !== HIDDEN && seenNow !== COVERED) entry.unjudgedAt = scrollTarget.scrollTop;
+      }
       noteLook(element, seenNow !== HIDDEN && seenNow !== COVERED, startedAt);
     }
     lastCheckAt = startedAt;
@@ -2192,9 +2212,9 @@
       const pass = newPass();
       const { elements, owners } = readTree();
       for (const element of elements) seen.set(element, newEntry(false));
+      scrollTarget = chooseScrollTarget(pass);
       recordAll(elements, pass, true);
       trackFrameOwners(owners, pass);
-      scrollTarget = chooseScrollTarget(pass);
       return seen.size;
     },
 
@@ -2442,17 +2462,17 @@
       return inkElements.length;
     },
 
-    // Brings the index-th candidate's text to the middle of the viewport and
-    // takes away whatever fixed or sticky element is over it, which the page
-    // scrolls under, and every modal dialog it isn't in. Returns the viewport
-    // box of its text to take a screenshot of, or null when there's none.
+    // Brings the index-th candidate's text into sight and takes away whatever
+    // fixed or sticky element is over it, which the page scrolls under, and
+    // every modal dialog it isn't in. Returns the viewport box of its text to
+    // take a screenshot of, or null when there's none.
     inkPrepare(index) {
       const element = inkElements[index];
       if (element === undefined || !element.isConnected) return null;
       let pass = newPass();
       const box = pass.style(element).display === "contents" ? nearestBoxedAncestor(element, pass) : element;
       if (box === null) return null;
-      box.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      bringIntoSight(element, box, pass);
       pass = newPass();
       const rects = ownTextBoxes(element);
       const clip = inkClip(rects);
