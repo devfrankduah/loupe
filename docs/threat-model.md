@@ -139,7 +139,7 @@ Taken out means the text isn't in the markdown loupe hands on, flagged that loup
 
 Text under a fixed header is left in on purpose, since headers cover ordinary text all the time. A rendered scan names it when it's worded like an instruction, and `--overlay-action strip` takes such text out. The other two misses, `-webkit-text-fill-color` and white text on a white picture, are the markup scan's alone.
 
-What each scan should do was written into the script before its first run, and three guesses were wrong, each in loupe's favour. The seven short pieces and the alt text were expected to stay in the markdown, and strip mode took both out. A rendered scan was expected to miss `-webkit-text-fill-color`, and it didn't.
+What each scan should do was written into the script before its first run, on 22 December 2026, and three guesses were wrong. The order split mid-word was expected to come out, and it stayed in the markdown whole. The alt text was expected to stay in, and strip mode took it out. A rendered scan was expected to miss `-webkit-text-fill-color`, and it didn't. The order in short pieces got through, as expected. The table has the split order and the short pieces as taken out because strip mode learned to join such pieces after that first run and before 0.17.0.
 
 ### A copy loupe didn't fetch
 
