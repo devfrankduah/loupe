@@ -1,4 +1,5 @@
-"""The rendered scan makes every element hit-testable while it checks for covers, and puts the page back after.
+"""The rendered scan makes every element hit-testable while it checks for covers, and moves the page's animations to
+other moments while it checks how long they show text, and puts the page back after both.
 
 It runs on tests/fixtures/covered.html, whose covers let the pointer pass through in each way a page can set it, and on
 tests/fixtures/generated-covers.html, where a painted box may be over its own element's text.
@@ -104,5 +105,39 @@ def test_checking_an_elements_own_boxes_leaves_the_page_as_it_was(open_page: Pag
         assert page.evaluate(PAGE_STATE) == before
         world.call("finish")
         assert page.evaluate(PAGE_STATE) == before
+    finally:
+        page.close()
+
+
+ANIMATIONS = """() => document.getAnimations().map((animation) =>
+  [animation.animationName, animation.playState, animation.startTime])"""
+RECORD_ANIMATION_EVENTS = """() => {
+  window.animationEvents = [];
+  for (const name of ["animationstart", "animationend", "animationcancel", "animationiteration"]) {
+    addEventListener(name, (event) => window.animationEvents.push([name, event.animationName]), true);
+  }
+}"""
+
+
+def test_looking_at_other_moments_leaves_the_pages_animations_running_as_they_were(open_page: Page) -> None:
+    from loupe_scan.render import _IsolatedWorld, _scanner_source
+
+    browser = open_page.context.browser
+    assert browser is not None
+    page = browser.new_page()
+    try:
+        page.goto(open_page.url.replace("covered.html", "fades.html"))
+        # Until the animations that end have ended, leaving the ones that repeat.
+        page.wait_for_timeout(1500)
+        world = _IsolatedWorld(page.context.new_cdp_session(page))
+        world.evaluate(_scanner_source())
+        before = page.evaluate(ANIMATIONS)
+        assert len(before) > 150
+        page.evaluate(RECORD_ANIMATION_EVENTS)
+        world.call("recordLoad")
+        assert page.evaluate(ANIMATIONS) == before
+        page.wait_for_timeout(200)
+        # Repeats that came round on their own in that time are the only events the page hears of.
+        assert {name for name, _ in page.evaluate("() => window.animationEvents")} <= {"animationiteration"}
     finally:
         page.close()

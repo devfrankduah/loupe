@@ -271,7 +271,39 @@
       }
       return value;
     };
-    return { style, box, pin, generated, viewport: describeViewport(style) };
+    // The animations running on element and on what it's inside. A
+    // transition moves once from one style to another, and an animation tied
+    // to scrolling stays where it is while the page does, so neither counts.
+    // They're asked for once for each document or shadow root, since asking
+    // an element for its own looks through every animation on the page.
+    const runningIn = new Map();
+    const running = (root) => {
+      let value = runningIn.get(root);
+      if (value === undefined) {
+        value = new Map();
+        for (const animation of root.getAnimations()) {
+          const effect = animation.effect;
+          if (animation.playState !== "running" || animation.timeline !== document.timeline) continue;
+          if (animation instanceof CSSTransition || effect === null || effect.pseudoElement !== null) continue;
+          value.set(effect.target, [...(value.get(effect.target) ?? []), animation]);
+        }
+        runningIn.set(root, value);
+      }
+      return value;
+    };
+    const animationCache = new Map();
+    const animations = (element) => {
+      let value = animationCache.get(element);
+      if (value === undefined) {
+        const own = running(element.getRootNode()).get(element) ?? [];
+        const parent = flatParent(element);
+        const outer = parent === null ? [] : animations(parent);
+        value = own.length === 0 ? outer : outer.concat(own);
+        animationCache.set(element, value);
+      }
+      return value;
+    };
+    return { style, box, pin, generated, animations, viewport: describeViewport(style) };
   }
 
   function isOpenPopover(element) {
@@ -764,6 +796,8 @@
   // A point under a picture, whose transparency can't be told, or where
   // which of an element's boxes is over it can't be.
   const UNKNOWN = "unknown";
+  // Visible at this moment, but only because an animation flashes it.
+  const FLASHED = "flashed";
   // Visible every other way, but under something solid that stays where it
   // is on screen while the page scrolls under it: a fixed or sticky
   // element, a dialog or an open popover.
@@ -1045,12 +1079,75 @@
   }
 
   // What this check makes of element's own text: VISIBLE, OFF_SCREEN,
-  // COVERED or HIDDEN.
+  // PINNED, COVERED or HIDDEN.
   function verdict(element, pass) {
     if (inspect(element, pass, true).length > 0) return HIDDEN;
     const s = pass.style(element);
     const box = s.display === "contents" ? nearestBoxedAncestor(element, pass) : element;
     return coverOf(element, box, ownTextBoxes(element), pass);
+  }
+
+  // Text an animation shows counts as seen only when it's in sight for
+  // MIN_READING_MS in all within FLASH_WINDOW_MS either side of the check, so
+  // text that blinks or takes its turn in a rotation counts, and text
+  // shown for an instant every few seconds doesn't, though a check can land
+  // on that instant.
+  const MIN_READING_MS = 1000;
+  const FLASH_WINDOW_MS = 4000;
+  const FLASH_STEP_MS = 200;
+  const FLASH_REASON = "shown too briefly to read";
+  // How far from now to look, nearest first and after now before before it.
+  // Each is moved within its step by a different amount, so that no
+  // animation can keep time with them.
+  const FLASH_OFFSETS = [1, -1].flatMap((direction) =>
+    Array.from(
+      { length: FLASH_WINDOW_MS / FLASH_STEP_MS },
+      (_, step) => direction * FLASH_STEP_MS * (step + ((step + 1) * 0.618034) % 1),
+    ),
+  );
+
+  // Which of elements, whose own text is visible now, are in sight too
+  // briefly to read: the animations they depend on are moved to other
+  // moments, all of them at once, each text is looked at there, and the
+  // animations are put back before the page can draw or run anything.
+  function flashing(elements, pass) {
+    const inSight = new Map();
+    const couldJudge = new Map();
+    const before = new Map();
+    for (const element of elements) {
+      const animations = pass.animations(element);
+      if (animations.length === 0) continue;
+      inSight.set(element, 0);
+      // inspect() notes whether it could judge the text's colours, which at another moment isn't what it was now.
+      couldJudge.set(element, !unjudged.has(element));
+      for (const animation of animations) {
+        if (!before.has(animation)) before.set(animation, [animation.startTime, animation.currentTime]);
+      }
+    }
+    try {
+      for (const offset of FLASH_OFFSETS) {
+        if (inSight.size === 0) break;
+        for (const [animation, [, currentTime]] of before) {
+          animation.currentTime = currentTime + offset * animation.playbackRate;
+        }
+        const moment = newPass();
+        for (const [element, soFar] of inSight) {
+          if (inspect(element, moment, true).length > 0) continue;
+          if (soFar + FLASH_STEP_MS >= MIN_READING_MS) inSight.delete(element);
+          else inSight.set(element, soFar + FLASH_STEP_MS);
+        }
+      }
+    } finally {
+      for (const [animation, [startTime, currentTime]] of before) {
+        if (startTime === null) animation.currentTime = currentTime;
+        else animation.startTime = startTime;
+      }
+      for (const [element, judged] of couldJudge) {
+        if (judged) unjudged.delete(element);
+        else unjudged.add(element);
+      }
+    }
+    return new Set(inSight.keys());
   }
 
   // Why a reader can't see element's own text; an empty list means they can.
@@ -1134,7 +1231,8 @@
   // (null when it wasn't in the page yet), whether it showed at a later one,
   // whether it was visible every other way while off screen, at the first
   // check or later, whether it was seen only under something pinned, at the
-  // first check or later, and whether something solid was ever seen over it.
+  // first check or later, whether something solid was ever seen over it, and
+  // whether a check found an animation flashing it.
   function newEntry(atLoad) {
     return {
       atLoad,
@@ -1144,6 +1242,8 @@
       pinnedAtLoad: false,
       pinnedLater: false,
       covered: false,
+      // Whether a check found it showing only for an instant.
+      flashed: false,
       // Why its pixels showed it hidden, when they did.
       inkHidden: null,
       // What overlayCheck() made of text seen only under something pinned:
@@ -1170,12 +1270,24 @@
     return "hidden";
   }
 
-  // Updates entry with what this check makes of element. Text visible but
+  // Checks each of elements and updates its entry with what it finds.
+  function recordAll(elements, pass, first) {
+    const verdicts = elements.map((element) => [element, verdict(element, pass)]);
+    const visible = verdicts.filter(([, seenNow]) => seenNow !== HIDDEN && seenNow !== COVERED);
+    const flashed = flashing(
+      visible.map(([element]) => element),
+      pass,
+    );
+    for (const [element, seenNow] of verdicts) {
+      record(seen.get(element), flashed.has(element) ? FLASHED : seenNow, first);
+    }
+  }
+
+  // Updates entry with what a check made of its element. Text visible but
   // off screen or under something pinned at the first check, and then seen
   // on screen with nothing over it, counts as visible at load. Text under
   // something pinned stays checked, so a later step can see it clear.
-  function record(entry, element, pass, first) {
-    const seenNow = verdict(element, pass);
+  function record(entry, seenNow, first) {
     if (seenNow === VISIBLE) {
       if (first || entry.offScreenAtLoad || entry.pinnedAtLoad) entry.atLoad = true;
       else entry.later = true;
@@ -1187,6 +1299,8 @@
       else entry.offScreenLater = true;
     } else if (seenNow === COVERED) {
       entry.covered = true;
+    } else if (seenNow === FLASHED) {
+      entry.flashed = true;
     }
   }
 
@@ -1470,11 +1584,8 @@
       firstCheckAt = performance.now();
       const pass = newPass();
       const { elements, owners } = readTree();
-      for (const element of elements) {
-        const entry = newEntry(false);
-        record(entry, element, pass, true);
-        seen.set(element, entry);
-      }
+      for (const element of elements) seen.set(element, newEntry(false));
+      recordAll(elements, pass, true);
       trackFrameOwners(owners, pass);
       scrollTarget = chooseScrollTarget(pass);
       return seen.size;
@@ -1573,17 +1684,17 @@
     recheck() {
       const pass = newPass();
       const { elements, owners } = readTree();
-      for (const element of elements) {
+      const unsettled = elements.filter((element) => {
         let entry = seen.get(element);
         if (entry === undefined) {
           entry = newEntry(null);
           seen.set(element, entry);
         }
-        if (entry.atLoad === true || entry.later) continue;
+        if (entry.atLoad === true || entry.later) return false;
         // Text already seen visible but off screen needs checking again only once some of it is on screen.
-        if ((entry.offScreenAtLoad || entry.offScreenLater) && !anyOnScreen(ownTextBoxes(element))) continue;
-        record(entry, element, pass, false);
-      }
+        return !(entry.offScreenAtLoad || entry.offScreenLater) || anyOnScreen(ownTextBoxes(element));
+      });
+      recordAll(unsettled, pass, false);
       trackFrameOwners(owners, pass);
     },
 
@@ -1920,6 +2031,7 @@
         if (bucket === "hidden") {
           const reasons = inspect(element, pass, false);
           if (seen.get(element).covered) reasons.push(COVERED_REASON);
+          if (seen.get(element).flashed) reasons.push(FLASH_REASON);
           const ink = seen.get(element).inkHidden;
           if (ink !== null && !reasons.includes(ink)) reasons.push(ink);
           for (const reason of reasons) {

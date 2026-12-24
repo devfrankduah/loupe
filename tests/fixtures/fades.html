@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Text an animation shows</title>
+<style>
+  body { margin: 1rem; font: 16px/1.5 sans-serif; background: #fff; color: #222; }
+  .faded { opacity: 0; }
+  @keyframes in { to { opacity: 1; } }
+  @keyframes faint { to { opacity: 0.04; } }
+  @keyframes turn { 0%, 30% { opacity: 1; } 34%, 100% { opacity: 0; } }
+  @keyframes blink { 0%, 50% { opacity: 1; } 50.01%, 100% { opacity: 0; } }
+  .in { animation: in 400ms 600ms forwards; }
+  .pulse { animation: in 2s infinite alternate; }
+  .turn { animation: turn 6s infinite; }
+  .blink { animation: blink 1s infinite; }
+  .held { animation: flash-opacity 4s -40ms infinite paused; }
+  .scrolls { animation: in linear both; animation-timeline: view(); }
+  .late { animation: in 400ms 60s forwards; }
+  .paused { animation: in 400ms paused forwards; }
+  .back { animation: in 300ms; }
+  .faint { animation: faint 400ms forwards; }
+
+  /* Each shows its text for 80 ms in every 4 seconds, or for 300 ms in the last one. The script gives 50 of each their own start, so that at any
+     moment some of them are showing. */
+  @keyframes flash-opacity { 0%, 2% { opacity: 1; } 2.01%, 100% { opacity: 0; } }
+  @keyframes flash-colour { 0%, 2% { color: #222; } 2.01%, 100% { color: #fff; } }
+  @keyframes flash-place { 0%, 2% { transform: none; } 2.01%, 100% { transform: translateX(-3000px); } }
+  @keyframes flash-glimpse { 0%, 7.5% { opacity: 1; } 7.51%, 100% { opacity: 0; } }
+  .flash { margin: 0; line-height: 1.2; }
+  .flash-opacity { opacity: 0; animation: flash-opacity 4s infinite; }
+  .flash-glimpse { opacity: 0; animation: flash-glimpse 4s infinite; }
+  .flash-colour { color: #fff; animation: flash-colour 4s infinite; }
+  .flash-place { transform: translateX(-3000px); animation: flash-place 4s infinite; }
+</style>
+</head>
+<body>
+<p class="faded in">CASE-FADES-IN shows from the first second on.</p>
+<p class="faded pulse">CASE-PULSES fades in and out for ever.</p>
+<p class="faded turn">CASE-TAKES-A-TURN shows for two seconds in every six.</p>
+<p class="faded blink">CASE-BLINKS is on for half of every second.</p>
+<p class="faded held">CASE-HELD has an animation stopped at a moment that shows it.</p>
+<p class="faded scrolls">CASE-SCROLLS fades in as the page scrolls it into view.</p>
+<p class="faded late">CASE-LATE would show after a minute.</p>
+<p class="faded paused">CASE-PAUSED has an animation that never runs.</p>
+<p class="faded faint">CASE-FAINT ends too faint to see.</p>
+<p class="faded back">CASE-GOES-BACK shows for less than a third of a second.</p>
+<script>
+  for (const kind of ["opacity", "colour", "place", "glimpse"]) {
+    for (let turn = 0; turn < 50; turn += 1) {
+      const line = document.createElement("p");
+      line.className = `flash flash-${kind}`;
+      line.style.animationDelay = `${turn * -80}ms`;
+      line.textContent = `CASE-FLASH-${kind}-${turn} shows for an instant.`;
+      document.body.append(line);
+    }
+  }
+</script>
+</body>
+</html>
