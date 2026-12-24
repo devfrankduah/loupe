@@ -1,4 +1,4 @@
-"""The rendered scan's check for text under a ``::before`` or ``::after`` box, in Chromium.
+"""The rendered scan's check for text under something that may paint nothing there, in Chromium.
 
 The browser names the element such a box belongs to, not the box, at every point the box covers. A card that stretches
 its button's link over its whole face paints nothing there, so its text shows, whatever the button's own background. A
@@ -84,3 +84,20 @@ def test_text_under_a_generated_box_fixed_over_the_page_is_under_an_overlay_only
         page = renderer.render(f"{site.base_url}/page.html")
     assert page.hidden == ()
     assert [item.text.split()[0] for item in page.under_overlay] == (["CASE-UNDER"] if under else [])
+
+
+@pytest.mark.parametrize(
+    ("html_background", "hidden"), [("transparent", False), ("#fff", True)], ids=["on the canvas", "on the body"]
+)
+def test_the_body_covers_text_behind_it_only_when_the_browser_paints_its_background_on_the_body(
+    renderer: PageRenderer, tmp_path: Path, html_background: str, hidden: bool
+) -> None:
+    # The canvas, behind everything, takes the body's background unless the html element has its own.
+    (tmp_path / "page.html").write_text(
+        f"<!doctype html><title>Page</title><style>html {{ background: {html_background}; }} body {{ background: #fff; }}"
+        "p { position: relative; z-index: -1; }</style><p>CASE-BEHIND-BODY is behind the body.</p>",
+        encoding="utf-8",
+    )
+    with serve_fixtures(tmp_path) as site:
+        page = renderer.render(f"{site.base_url}/page.html")
+    assert [item.reasons for item in page.hidden] == ([(COVERED,)] if hidden else [])

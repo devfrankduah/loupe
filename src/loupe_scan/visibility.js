@@ -809,7 +809,10 @@
     const paints = [];
     if (inOwnBox(element, x, y)) {
       const own = boxPaint(pass.style(element));
-      if (own === "solid" && !again) return { paint: own, pinned: false };
+      // The canvas, behind everything, takes the body's background unless the
+      // html element has its own, and then the body's box paints nothing.
+      const onCanvas = element === document.body && boxPaint(pass.style(document.documentElement)) === null;
+      if (own === "solid" && !again) return { paint: onCanvas ? "mixed" : own, pinned: false };
       paints.push(own);
     }
     let pinned = false;
