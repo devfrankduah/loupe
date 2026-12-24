@@ -3,7 +3,7 @@
 ## Unreleased
 
 - `python -m harness.shown_text` measures how much of the text people see strip takes out of ordinary pages. On 84 of them it was 0.9% of the words (0.3 to 1.9%), against 3.7% of their `innerText`, which keeps text no one sees. [docs/hijack-rates.md](docs/hijack-rates.md#on-ordinary-pages) says why 0.9% is a floor.
-- `LIMITATIONS.md` lists a false alarm that run found: a rendered scan takes a card's text for covered when a button with a solid background stretches its clickable area over the card.
+- A rendered scan and the extension no longer take a card's text for covered when a button with a solid background stretches its clickable area over the card, as Bootstrap's and sphinx-design's stretched links do. The browser names the button at every point on the card, and loupe judged it by the button's own background, though what's stretched is an `::after` box that paints nothing. It happened to six texts on 3 of those 84 pages, 171 words in all. Those boxes are now judged by what they paint themselves. So text under a `::before` or `::after` box that does paint over it is now caught, whatever its element's own background, even when the pointer passes through the box or the box belongs to the text's own element.
 
 ## 0.17.1 (23 December 2026)
 

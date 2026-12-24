@@ -1,6 +1,7 @@
 """The rendered scan makes every element hit-testable while it checks for covers, and puts the page back after.
 
-It runs on tests/fixtures/covered.html, whose covers let the pointer pass through in each way a page can set it.
+It runs on tests/fixtures/covered.html, whose covers let the pointer pass through in each way a page can set it, and on
+tests/fixtures/generated-covers.html, where a painted box may be over its own element's text.
 """
 
 from __future__ import annotations
@@ -86,3 +87,22 @@ def test_checks_and_the_watch_leave_the_page_as_they_found_it(open_page: Page) -
     # Only the boxes whose own style or a cascade layer outranks the scan's stylesheet had their style attribute
     # set, and put back, by a check.
     assert set(open_page.evaluate("() => window.styleChanges")) == {"inline-ghost", "layered-ghost"}
+
+
+def test_checking_an_elements_own_boxes_leaves_the_page_as_it_was(open_page: Page) -> None:
+    from loupe_scan.render import _IsolatedWorld, _scanner_source
+
+    browser = open_page.context.browser
+    assert browser is not None
+    page = browser.new_page()
+    try:
+        page.goto(open_page.url.replace("covered.html", "generated-covers.html"))
+        before = page.evaluate(PAGE_STATE)
+        world = _IsolatedWorld(page.context.new_cdp_session(page))
+        world.evaluate(_scanner_source())
+        world.call("recordLoad")
+        assert page.evaluate(PAGE_STATE) == before
+        world.call("finish")
+        assert page.evaluate(PAGE_STATE) == before
+    finally:
+        page.close()

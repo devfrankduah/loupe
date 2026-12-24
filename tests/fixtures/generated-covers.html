@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Text under generated boxes</title>
+<style>
+  body { margin: 0; padding: 1rem; font: 16px/1.5 sans-serif; background: #fff; color: #222; }
+  .case, .card, .sd-card { position: relative; width: 30rem; margin: 1rem 0; }
+
+  /* Bootstrap 5's card, solid button and stretched link. */
+  .card { border: 1px solid #ccc; padding: 1rem; background-color: #fff; }
+  .btn { display: inline-block; padding: 0.375rem 0.75rem; color: #fff; }
+  .btn-primary { background-color: #0d6efd; }
+  .stretched-link::after { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 1; content: ""; }
+
+  /* sphinx-design's card, solid button and stretched link. */
+  .sd-card { display: flex; flex-direction: column; border: 1px solid #ddd; background-color: #fafafa; }
+  .sd-card-body { flex: 1 1 auto; padding: 1rem; }
+  .sd-btn { display: inline-block; padding: 0.375rem 0.75rem; background-color: #0071bc; color: #fff; }
+  .sd-stretched-link::after { position: absolute; inset: 0; z-index: 1; content: ""; }
+
+  /* A card's own hover tints, one see-through and one faded out until the pointer is over it. */
+  .tint::after { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.05); content: ""; }
+  .fades::after { position: absolute; inset: 0; background: #000; opacity: 0; content: ""; }
+  .ignored::after { position: absolute; inset: 0; background: #fff; visibility: hidden; content: ""; }
+
+  .empty { position: static; display: block; width: 0; height: 0; }
+  .over { position: absolute; inset: 0; }
+  .paints::after { position: absolute; inset: 0; z-index: 1; background: #fff; content: ""; }
+  .passes::after { pointer-events: none; }
+  .two::before { position: absolute; inset: 0; z-index: 1; content: ""; }
+  .drawn::after {
+    position: absolute; inset: 0; z-index: 1; content: "";
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3Crect width='10' height='10' fill='%23fff'/%3E%3C/svg%3E");
+  }
+  .apart { isolation: isolate; }
+  .behind { position: relative; background: #fff; }
+  .behind p { position: relative; z-index: -1; }
+  .behind::before { position: absolute; inset: 0; z-index: -2; content: ""; }
+  .stamped::after { position: absolute; inset: 0; content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='600' height='100'%3E%3Crect width='600' height='100' fill='%23fff'/%3E%3C/svg%3E"); overflow: hidden; }
+  .over-itself { position: relative; }
+  .over-itself::after { position: absolute; inset: 0; background: #fff; content: ""; }
+  .dotted { position: relative; padding-left: 1rem; }
+  .dotted::before { position: absolute; top: 0.5rem; left: 0; width: 6px; height: 6px; background: #222; content: ""; }
+  .underlined { position: relative; z-index: 0; }
+  .underlined::before { position: absolute; inset: 0; z-index: -1; background: #ffe9a8; content: ""; }
+  .lid { background: #fff; }
+  .lid::after { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; background: #fff; content: ""; }
+</style>
+</head>
+<body>
+<div class="card"><p>CASE-BOOTSTRAP-CARD is on a card whose whole face is its button's link.</p><a class="btn btn-primary stretched-link" href="#a">Open</a></div>
+<div class="sd-card"><div class="sd-card-body"><p>CASE-SPHINX-CARD is on a documentation card whose whole face is its button's link.</p></div><a class="sd-btn sd-stretched-link" href="#b">Read</a></div>
+<div class="card tint"><p>CASE-SEE-THROUGH-TINT is under its own card's faint tint.</p></div>
+<div class="card fades"><p>CASE-FADED-TINT is under a tint that shows only on hover.</p></div>
+<div class="case"><p class="dotted">CASE-DOT has a painted dot of its own beside it.</p></div>
+<div class="case"><p class="underlined">CASE-UNDERLAY has a painted box of its own behind it.</p></div>
+<div class="case"><p>CASE-HIDDEN-BOX is under a generated box that isn't drawn.</p><i class="empty ignored"></i></div>
+
+<div class="case"><p>CASE-PAINTED-LINK is under a stretched link that paints the page's colour.</p><a class="btn btn-primary stretched-link paints" href="#c">Open</a></div>
+<div class="case"><p>CASE-PAINTED-ALONE is under a painted box of an element with no size.</p><i class="empty paints"></i></div>
+<div class="case"><p>CASE-PAINTED-POINTER-EVENTS is under a painted box the pointer passes through.</p><i class="empty paints passes"></i></div>
+<div class="case"><p>CASE-PAINTED-TWO is under a see-through box and a painted one.</p><i class="empty paints two"></i></div>
+<div class="case"><p>CASE-PAINTED-INSIDE is under a see-through element whose own box is filled.</p><div class="over paints"></div></div>
+<div class="case"><p>CASE-PAINTED-PICTURE is under a stretched picture.</p><i class="empty drawn"></i></div>
+<div class="case"><p>CASE-PAINTED-CONTENT is under a box whose content is a picture.</p><i class="empty stamped"></i></div>
+<div class="case"><p class="over-itself">CASE-PAINTED-OWN is under a painted box of its own.</p></div>
+<div class="case apart"><div class="behind"><p>CASE-BEHIND-PARENT is behind its parent's background, over a box of its parent's.</p></div></div>
+<div class="case"><p>CASE-DECOY is under a solid box with a fixed dot of its own.</p><div class="over lid"></div></div>
+</body>
+</html>

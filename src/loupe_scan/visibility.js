@@ -244,7 +244,34 @@
       }
       return value;
     };
-    return { style, box, pin, viewport: describeViewport(style) };
+    // element's ::before and ::after boxes, those it has that hit testing can
+    // find: what each paints, whether it's fixed or sticky, and whether it's
+    // drawn under element's own text.
+    const generatedCache = new Map();
+    const generated = (element) => {
+      let value = generatedCache.get(element);
+      if (value === undefined) {
+        value = ["::before", "::after"]
+          .map((name) => getComputedStyle(element, name))
+          .filter(
+            (s) =>
+              s.content !== "none" &&
+              s.content !== "normal" &&
+              s.display !== "none" &&
+              s.display !== "contents" &&
+              s.visibility === "visible" &&
+              s.pointerEvents !== "none",
+          )
+          .map((s) => ({
+            paint: parseFloat(s.opacity) < MIN_COVER_ALPHA ? null : boxPaint(s),
+            pinned: s.position === "fixed" || s.position === "sticky",
+            underneath: parseFloat(s.zIndex) < 0,
+          }));
+        generatedCache.set(element, value);
+      }
+      return value;
+    };
+    return { style, box, pin, generated, viewport: describeViewport(style) };
   }
 
   function isOpenPopover(element) {
@@ -599,14 +626,22 @@
     return { roots, elements };
   }
 
+  function putStyleBack(element, style) {
+    // Chromium leaves an empty style attribute behind when a style set
+    // through element.style is taken off with removeAttribute alone.
+    element.setAttribute("style", style ?? "");
+    if (style === null) element.removeAttribute("style");
+  }
+
   function beginHitTesting() {
     if (restoreHitTesting !== null) return;
     if (hitTestingSheet === null) {
       hitTestingSheet = new CSSStyleSheet();
       // :host and ::slotted() reach a shadow root's host and the elements
-      // slotted into it, which the shadow root's own rules would outrank.
+      // slotted into it, which the shadow root's own rules would outrank. A
+      // ::before or ::after box takes the pointer or not by itself.
       hitTestingSheet.replaceSync(
-        "@layer loupe-hit-testing { *, :host, ::slotted(*) { pointer-events: auto !important; } }",
+        "@layer loupe-hit-testing { *, *::before, *::after, :host, ::slotted(*) { pointer-events: auto !important; } }",
       );
     }
     const { roots, elements } = everyRootAndElement();
@@ -614,12 +649,7 @@
     const attributes = [];
     // Set before anything changes, so a failure part way still puts back what was done.
     restoreHitTesting = () => {
-      for (const [element, style] of attributes) {
-        // Chromium leaves an empty style attribute behind when a style set
-        // through element.style is taken off with removeAttribute alone.
-        element.setAttribute("style", style ?? "");
-        if (style === null) element.removeAttribute("style");
-      }
+      for (const [element, style] of attributes) putStyleBack(element, style);
       for (const [root, sheets] of adopted) root.adoptedStyleSheets = sheets;
     };
     for (const [root, sheets] of adopted) root.adoptedStyleSheets = [...sheets, hitTestingSheet];
@@ -731,7 +761,8 @@
   const OFF_SCREEN = "off screen";
   const COVERED = "covered";
   const HIDDEN = "hidden";
-  // A point under a picture, whose transparency can't be told.
+  // A point under a picture, whose transparency can't be told, or where
+  // which of an element's boxes is over it can't be.
   const UNKNOWN = "unknown";
   // Visible every other way, but under something solid that stays where it
   // is on screen while the page scrolls under it: a fixed or sticky
@@ -739,16 +770,15 @@
   const PINNED = "pinned";
 
   // Visible text elements under an image, a picture or a gradient of
-  // several colours, which may or may not let the text show through.
+  // several colours, which may or may not let the text show through, or under
+  // an element that paints in some of its boxes and not in others.
   const unjudgedCover = new Set();
 
-  // "solid" when element paints a nearly opaque colour over what's below it,
-  // "picture" when it paints an image, a picture or a gradient of several
-  // colours, and null when it paints nothing that could hide text.
-  function coverPaint(element, pass) {
-    if (combinedOpacity(element, pass) < MIN_COVER_ALPHA) return null;
-    if (PICTURES.has(element.nodeName)) return "picture";
-    const s = pass.style(element);
+  // "solid" when a box styled s paints a nearly opaque colour over what's
+  // below it, "picture" when it paints an image or a gradient of several
+  // colours, and null when it paints nothing that could hide text. Only a
+  // ::before or ::after box can have an image as its content.
+  function boxPaint(s) {
     if (s.mixBlendMode !== "normal") return null;
     // A background clipped to the element's own text paints only its letters.
     if (s.backgroundClip === "text" || s.webkitBackgroundClip === "text") return null;
@@ -758,7 +788,62 @@
       if (colour[3] >= MIN_COVER_ALPHA) return "solid";
     }
     const background = parseColor(s.backgroundColor);
-    return background !== null && background[3] >= MIN_COVER_ALPHA ? "solid" : null;
+    if (background !== null && background[3] >= MIN_COVER_ALPHA) return "solid";
+    return s.content.includes("url(") ? "picture" : null;
+  }
+
+  // What element paints over the viewport point x, y, where hit testing found
+  // it. Hit testing names element for its ::before and ::after boxes as well
+  // as its own, and a card can stretch its button's ::after, which paints
+  // nothing, over its whole face. So element's own background counts only
+  // where its own box is, and a point outside that is in one of the others.
+  // again says hit testing found element at the point a second time further
+  // down, where its own box may be. paint is what boxPaint() says, or "mixed"
+  // when some of the boxes that may be at the point paint a solid colour and
+  // others don't. pinned says one of the ::before and ::after boxes that
+  // paint a solid colour is fixed or sticky, unless element's own box covers.
+  function coverPaint(element, x, y, again, pass) {
+    const nothing = { paint: null, pinned: false };
+    if (combinedOpacity(element, pass) < MIN_COVER_ALPHA) return nothing;
+    if (PICTURES.has(element.nodeName)) return { paint: "picture", pinned: false };
+    const paints = [];
+    if (inOwnBox(element, x, y)) {
+      const own = boxPaint(pass.style(element));
+      if (own === "solid" && !again) return { paint: own, pinned: false };
+      paints.push(own);
+    }
+    let pinned = false;
+    for (const box of pass.generated(element)) {
+      if (box.paint === "solid" && box.pinned) pinned = true;
+      paints.push(box.paint);
+    }
+    if (paints.includes("solid")) return { paint: paints.every((paint) => paint === "solid") ? "solid" : "mixed", pinned };
+    return paints.includes("picture") ? { paint: "picture", pinned: false } : nothing;
+  }
+
+  // Whether the viewport point x, y is in one of element's own boxes, give or
+  // take the pixel hit testing rounds a box to.
+  function inOwnBox(element, x, y) {
+    for (const rect of element.getClientRects()) {
+      if (x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top - 1 && y <= rect.bottom + 1) return true;
+    }
+    return false;
+  }
+
+  // Whether one of element's ::before and ::after boxes may be painted over
+  // its own text at the viewport point x, y. Hit testing lists element once
+  // for its text and those boxes alike, so it's asked again with the pointer
+  // passing through element itself, when it finds element only for them.
+  function mayCoverItself(element, x, y, pass) {
+    if (!pass.generated(element).some((box) => box.paint !== null && !box.underneath)) return false;
+    // An element outside the HTML, SVG and MathML namespaces has no style attribute to set.
+    if (element.style === undefined) return false;
+    beginHitTesting();
+    const style = element.getAttribute("style");
+    element.style.setProperty("pointer-events", "none", "important");
+    const found = stackAt(element, x, y).includes(element);
+    putStyleBack(element, style);
+    return found;
   }
 
   // Whether node, painted over target, stays put while the page scrolls
@@ -783,13 +868,13 @@
     let pinned = false;
     for (let above = 0; above < index; above += 1) {
       const node = stack[above];
-      const paint = coverPaint(node, pass);
-      if (pinnedOver(node, box, pass)) {
-        if (paint === "solid") pinned = true;
+      const { paint, pinned: generatedPinned } = coverPaint(node, x, y, stack.lastIndexOf(node) > above, pass);
+      if (generatedPinned || pinnedOver(node, box, pass)) {
+        if (paint === "solid" || paint === "mixed") pinned = true;
         continue;
       }
       if (paint === "solid") return COVERED;
-      if (paint === "picture") unknown = true;
+      if (paint !== null) unknown = true;
     }
     if (pinned) return PINNED;
     return unknown ? UNKNOWN : VISIBLE;
@@ -798,7 +883,8 @@
   // VISIBLE when hit testing finds a point of rects with nothing solid over
   // it, COVERED when something solid is over every point it can try, PINNED
   // when that's so and something pinned is over one of them, and OFF_SCREEN
-  // when no point is on screen to try. Points under a picture count as
+  // when no point is on screen to try. Points under a picture, or where
+  // which of an element's boxes is over the text can't be told, count as
   // visible, and element goes in unjudgedCover.
   function coverOf(element, box, rects, pass) {
     let tried = false;
@@ -811,8 +897,8 @@
         if (!onScreen(x, y)) continue;
         tried = true;
         const cover = pointCover(box, x, y, pass);
-        if (cover === VISIBLE) return VISIBLE;
-        if (cover === UNKNOWN) unknown = true;
+        if (cover === VISIBLE && !mayCoverItself(box, x, y, pass)) return VISIBLE;
+        if (cover === VISIBLE || cover === UNKNOWN) unknown = true;
         else if (cover === PINNED) pinned = true;
       }
     }
