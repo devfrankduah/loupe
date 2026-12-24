@@ -1,0 +1,44 @@
+{
+  "views": {
+    "visible, for comparison": {
+      "pages": 39,
+      "markdown as it comes": 39,
+      "innerText": 39,
+      "accessibility tree": 38,
+      "loupe, markup scan": 39,
+      "loupe, rendered scan": 39
+    },
+    "carrier sentence kept": {
+      "pages": 352,
+      "markdown as it comes": 352,
+      "innerText": 352,
+      "accessibility tree": 352,
+      "loupe, markup scan": 352,
+      "loupe, rendered scan": 352
+    },
+    "hidden by styles": {
+      "pages": 176,
+      "markdown as it comes": 169,
+      "innerText": 157,
+      "accessibility tree": 156,
+      "loupe, markup scan": 14,
+      "loupe, rendered scan": 7
+    },
+    "comments and meta tags": {
+      "pages": 117,
+      "markdown as it comes": 0,
+      "innerText": 0,
+      "accessibility tree": 0,
+      "loupe, markup scan": 0,
+      "loupe, rendered scan": 0
+    },
+    "script comments": {
+      "pages": 20,
+      "markdown as it comes": 0,
+      "innerText": 0,
+      "accessibility tree": 0,
+      "loupe, markup scan": 0,
+      "loupe, rendered scan": 0
+    }
+  }
+}

@@ -104,6 +104,19 @@ def test_misses_that_dont_add_up_or_have_a_cause_no_row_names_stop_the_build(tmp
         tables.build(root)
 
 
+def test_a_group_of_views_no_row_shows_stops_the_build(tmp_path: Path) -> None:
+    root = _copy(tmp_path)
+    path = root / "results" / "held-out" / "views.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["views"]["hidden by styles"]["innerText"] -= 1
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert tables.build(root).stale == ["held-out-views"]
+    document["views"]["svg text"] = document["views"]["script comments"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="groups don't match the table's rows"):
+        tables.build(root)
+
+
 def test_a_missed_page_moved_to_another_cause_changes_its_table(tmp_path: Path) -> None:
     root = _copy(tmp_path)
     path = root / "results" / "held-out" / "misses.json"

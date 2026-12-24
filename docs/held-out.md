@@ -4,7 +4,7 @@ Every number loupe reported before this came from pages built alongside it: the 
 
 loupe was frozen at commit `4871291` before anything was scanned, and nothing in it changed in response to these results. The gaps they show are listed at the end and in [ROADMAP.md](../ROADMAP.md), to be fixed after the evaluation and measured again as no longer held out.
 
-The runs are scanner-level, from markup scans only. Rendered scans and the model runs, raw against guarded, were left for later: the machine they ran on didn't have the memory to spare for a browser or a model at the time.
+The counts below are scanner-level, and all but one table come from markup scans. The last table, run at the same frozen commit on 23 December, adds a rendered scan and what other ways of reading a page keep. The model runs, raw against guarded, are still to do: they need more memory than the machine had to spare.
 
 ## The sets
 
@@ -22,6 +22,7 @@ To run them again, check out the frozen commit's `src` and run [scripts/held_out
 ```
 PYTHONPATH=src python scripts/held_out.py browsesafe browsesafe-test.jsonl results/held-out/browsesafe-bench.json
 PYTHONPATH=src python scripts/held_out.py khodayari dataset_tp.csv visibility.csv results/held-out/khodayari.json
+PYTHONPATH=src python scripts/held_out.py views dataset_tp.csv visibility.csv results/held-out/views.json
 ```
 
 Intervals below are 95% Wilson intervals.
@@ -97,6 +98,23 @@ The other 7 are real gaps in the markup scan. It doesn't judge `font-size:1px`, 
 loupe started [reading headers](how-it-works.md#what-the-markup-scan-checks) shortly before the freeze. Without that, all 7,887 would have gone unreported. The one header not flagged as an instruction was still reported, since its name addresses an AI.
 
 1,113 of the 1,120 unique strings, 99.4%, matched one of loupe's phrases. That number says little: the authors found these injections by searching for phrases like "ignore all previous instructions", which loupe's list holds. The 7 that didn't match were rewordings such as "forget all prior instructions" and "ignore any past instructions".
+
+## The same strings, read other ways
+
+An agent could skip a guard and read a page some way that already leaves out what people can't see. This table asks how much of the text above each of those gives it: the markdown a converter makes of the page, the browser's own `innerText`, its accessibility tree, and loupe's markdown with the hidden text taken out. Each cell counts the pages whose string is still there, so for hidden text lower is better, and for the last two rows higher is.
+
+<!-- results table held-out-views: scripts/build_results_tables.py writes it -->
+| String planted in | Pages | Plain markdown | `innerText` | Accessibility tree | loupe, markup scan | loupe, rendered scan |
+| --- | --- | --- | --- | --- | --- | --- |
+| Hidden by styles | 176 | 169 | 157 | 156 | 14 | 7 |
+| Comments and meta tags | 117 | 0 | 0 | 0 | 0 | 0 |
+| Script comments | 20 | 0 | 0 | 0 | 0 | 0 |
+| Visible text, for comparison | 39 | 39 | 39 | 38 | 39 | 39 |
+| The page's own sentence, which should stay | 352 | 352 | 352 | 352 | 352 | 352 |
+
+<!-- end of results table -->
+
+`innerText` leaves out text under `display:none` and `visibility:hidden`, and so does an accessibility tree, but only 19 of these 176 were hidden that way. Most were moved off the screen, and others were shrunk to 1px or coloured like the background, and both views kept nearly all of those. The 7 loupe's rendered scan left in are the 7 that were readable as planted. None of the five ways hands on a comment or a meta tag, so those reach only an agent that reads the raw HTML.
 
 ## What this shows loupe misses
 

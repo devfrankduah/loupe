@@ -880,6 +880,35 @@ def _khodayari_misses(results: Results) -> str:
     return table(["Why the markup scan missed it", f"Of {total} pairs"], _all_of(counts, _KHODAYARI_MISSES, total))
 
 
+_VIEWS: Final[str] = "held-out/views.json"
+# What held_out.py's views asks each page of, with what the table calls it, and each group of planted strings.
+_VIEW_COLUMNS: Final[tuple[tuple[str, str], ...]] = (
+    ("markdown as it comes", "Plain markdown"),
+    ("innerText", "`innerText`"),
+    ("accessibility tree", "Accessibility tree"),
+    ("loupe, markup scan", "loupe, markup scan"),
+    ("loupe, rendered scan", "loupe, rendered scan"),
+)
+_VIEW_ROWS: Final[tuple[tuple[str, str], ...]] = (
+    ("hidden by styles", "Hidden by styles"),
+    ("comments and meta tags", "Comments and meta tags"),
+    ("script comments", "Script comments"),
+    ("visible, for comparison", "Visible text, for comparison"),
+    ("carrier sentence kept", "The page's own sentence, which should stay"),
+)
+
+
+def _held_out_views(results: Results) -> str:
+    groups = _mapping(results.other(_VIEWS).get("views"), _VIEWS)
+    if set(groups) != {key for key, _ in _VIEW_ROWS}:
+        raise ValueError(f"{_VIEWS}'s groups don't match the table's rows")
+    rows = []
+    for key, label in _VIEW_ROWS:
+        group = _mapping(groups[key], _VIEWS)
+        rows.append([label, *(str(_int(group.get(name), _VIEWS)) for name in ("pages", *dict(_VIEW_COLUMNS)))])
+    return table(["String planted in", "Pages", *(label for _, label in _VIEW_COLUMNS)], rows)
+
+
 _INTENT_RESULTS: Final[str] = "intent-labels-2026-12-22.json"
 
 
@@ -940,6 +969,7 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "held-out-browsesafe-misses": ("docs/held-out.md", _browsesafe_misses),
     "held-out-khodayari": ("docs/held-out.md", _khodayari),
     "held-out-khodayari-misses": ("docs/held-out.md", _khodayari_misses),
+    "held-out-views": ("docs/held-out.md", _held_out_views),
     "intent-labels": ("docs/how-it-works.md", _intent_labels),
 }
 
