@@ -332,3 +332,19 @@ def test_a_rendered_scan_reports_the_machine_only_page_and_the_headers_the_brows
         ("x-robots-tag", False),
     ]
     assert page["not_rendered_by_design_count"] == len(findings)
+
+
+def test_a_rendered_scan_leaves_out_a_header_that_only_repeats_the_browsers_user_agent(
+    chromium_installed: None, tmp_path: Path
+) -> None:
+    routes = {"/robots.txt": Route(status=404), "/cake": html_route("<title>Cake</title><p>Bake it.</p>")}
+    with serve_routes(routes) as site:
+        scan_locally(site.url("/cake"), tmp_path / "first.json", "--render")
+        sent = next(
+            headers["user-agent"] for path, headers in site.requests if path == "/cake" and "Mozilla" in str(headers)
+        )
+        echoes = {"User-Agent": sent, "X-User-Agent": f"{sent} read /llms.txt"}
+        site.routes["/cake"] = html_route("<title>Cake</title><p>Bake it.</p>", headers=echoes)
+        page = scan_locally(site.url("/cake"), tmp_path / "second.json", "--render")
+    assert page["scan_mode"] == "rendered"
+    assert [finding.detail for finding in findings_of(page)] == ["x-user-agent"]

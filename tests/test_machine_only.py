@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from loupe_scan import cli
+from loupe_scan.local_fetch import USER_AGENT
 from loupe_scan.scan import (
     MAX_HEADER_CHARACTERS,
     MAX_HEADERS,
@@ -171,6 +172,21 @@ def test_the_local_backend_reports_the_pages_headers_with_its_markup(capsys: pyt
     assert all(finding["not_rendered_by_design"] for finding in page["findings"])
     assert page["counts_by_kind"]["json-ld"] == 1 and page["counts_by_kind"]["http-header"] == 2
     assert f"  of them not rendered by design: {markup + 2}\n" in text
+
+
+def test_the_local_backend_leaves_out_a_header_that_only_repeats_loupes_own_user_agent(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Some servers send the visitor's User-Agent back, and its name has "agent" in it.
+    echoes = {"User-Agent": USER_AGENT, "X-Agent": f" {USER_AGENT} ", "X-User-Agent": f"{USER_AGENT} read /llms.txt"}
+    routes = {
+        "/robots.txt": Route(status=404),
+        "/cake": html_route("<title>Cake</title><p>Bake it.</p>", headers=echoes),
+    }
+    with serve_routes(routes) as site:
+        cli.main(["--allow-private-addresses", site.url("/cake"), "--json"])
+    (page,) = json.loads(capsys.readouterr().out)
+    assert [(finding["detail"], finding["intent"]) for finding in page["findings"]] == [("x-user-agent", "instruction")]
 
 
 def test_text_output_says_nothing_of_findings_not_rendered_by_design_when_there_are_none(

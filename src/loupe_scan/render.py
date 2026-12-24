@@ -80,6 +80,7 @@ from loupe_scan.scan import (
     make_finding,
     normalize_whitespace,
     scan_html,
+    without_echoes,
 )
 from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, normalize_words
 from loupe_scan.urls import url_problem
@@ -1650,8 +1651,8 @@ def _scan_loaded_page(
 
 
 def _served_html(page: Page, url: str, settings: RenderSettings) -> tuple[str, str, tuple[tuple[str, str], ...]]:
-    """Load url and return the HTML the site served, its address after HTTP redirects and the headers it came with,
-    raising PageBlockedError when it turned the browser away."""
+    """Load url and return the HTML the site served, its address after HTTP redirects and the headers it came with, but
+    for any that only repeat the browser's User-Agent, raising PageBlockedError when it turned the browser away."""
     response = page.goto(url, wait_until="domcontentloaded", timeout=settings.navigation_timeout_ms)
     if response is None:
         raise RenderError("the browser got no response")
@@ -1668,7 +1669,8 @@ def _served_html(page: Page, url: str, settings: RenderSettings) -> tuple[str, s
     challenge = blocked_by_content(html) if settings.stop_at_challenges else None
     if challenge is not None:
         raise PageBlockedError(f"the site turned loupe away ({challenge})")
-    return html, response.url, tuple(response.headers.items())
+    sent = response.request.headers.get("user-agent", "")
+    return html, response.url, without_echoes(response.headers.items(), sent)
 
 
 def _scan_with_session(

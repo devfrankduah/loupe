@@ -369,6 +369,12 @@ def header_findings(headers: Iterable[tuple[str, str]], check_time: Callable[[],
     return findings
 
 
+def without_echoes(headers: Iterable[tuple[str, str]], user_agent: str) -> tuple[tuple[str, str], ...]:
+    """headers without those whose whole value is user_agent, the User-Agent the page was asked for with. Some servers
+    send it back, under a name with "agent" in it, and it says nothing the server wrote."""
+    return tuple((name, value) for name, value in headers if normalize_whitespace(value) != user_agent)
+
+
 def _is_closed(element: Tag) -> bool:
     """True for content a browser shows only once a click or a script opens it."""
     if element.name in ("details", "dialog") and not element.has_attr("open"):

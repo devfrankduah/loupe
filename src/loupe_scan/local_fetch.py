@@ -72,6 +72,7 @@ from urllib3.response import BaseHTTPResponse
 from loupe_scan._version import __version__
 from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import BlockedError, PageFetchError
+from loupe_scan.scan import without_echoes
 from loupe_scan.urls import DomainPolicy
 
 REPOSITORY_URL: Final[str] = "https://github.com/devfrankduah/loupe"
@@ -478,7 +479,8 @@ class FetchedHtml:
     html: str
     # Where the HTML came from, after any redirects.
     final_url: str
-    # The headers the page came with, names and values as the server sent them.
+    # The headers the page came with, names and values as the server sent them, but for any that only repeat loupe's
+    # own User-Agent.
     headers: tuple[tuple[str, str], ...] = ()
 
 
@@ -617,7 +619,7 @@ class LocalFetcher:
                 location = response.headers.get("location") if response.is_redirect else None
                 if location is None:
                     html = self._read_page(url, response, deadline)
-                    return FetchedHtml(html, current, tuple(response.headers.items()))
+                    return FetchedHtml(html, current, without_echoes(response.headers.items(), USER_AGENT))
             finally:
                 response.close()
             current = _redirect_target(url, current, location)
