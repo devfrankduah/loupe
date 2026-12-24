@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The verdict says "1 of them reaches the markdown", not "1 of them reach".
 - [docs/threat-model.md](docs/threat-model.md#hiding-loupes-checks-miss) gives the results of eleven pages built to get past loupe, from `scripts/adaptive.py`. A rendered scan took out or flagged eight of the eleven instructions. It missed small grey text a reader can see, text a script added after 12 seconds and text shown only to browsers that don't say they're automated.
 - [docs/held-out.md](docs/held-out.md) compares loupe with other ways to read the held-out strings, at the same frozen commit. Of 176 injections hidden by styles, a page's plain markdown kept 169, its `innerText` 157 and its accessibility tree 156, against 14 in loupe's markdown after a markup scan and 7 after a rendered one, all 7 readable as planted. Every way kept the page's own sentence on all 352 pages.
 - A plain Python script can call `scan(url, render=True)`, or anything else that renders, without `if __name__ == "__main__":` around it, as [docs/python.md](docs/python.md) shows. Python has a process it starts import the script that started it, so the process loupe renders in ran the script again, and the scan stopped with a multiprocessing traceback. That process no longer touches the script.

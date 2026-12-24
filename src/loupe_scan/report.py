@@ -425,15 +425,16 @@ def _instruction_sentence(page: PageReport) -> str:
     # Without markdown nothing is compared, and text too short to compare can't be counted either way.
     if compared == 0:
         return f"{sentence}."
+    reach = "reaches" if reached == 1 else "reach"
     if compared < len(flagged):
-        return f"{sentence}, and {reached:,} of the {compared:,} long enough to check reach {target}."
+        return f"{sentence}, and {reached:,} of the {compared:,} long enough to check {reach} {target}."
     if len(flagged) == 1:
         return f"{sentence}, and it reaches {target}." if reached else f"{sentence}, but it doesn't reach {target}."
     if reached == len(flagged):
         return f"{sentence}, and all {reached:,} reach {target}."
     if reached == 0:
         return f"{sentence}, and none of them reach {target}."
-    return f"{sentence}, and {reached:,} of them reach {target}."
+    return f"{sentence}, and {reached:,} of them {reach} {target}."
 
 
 def verdict(page: PageReport) -> str:

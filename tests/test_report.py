@@ -286,6 +286,12 @@ PLAIN = "A note about the recipe."  # 24 characters
             "would read. 1 piece of hidden text in all, 45 characters, 0 of them in the markdown.",
         ),
         (
+            [_checked(ORDER, True), _checked(ORDER, False)],
+            True,
+            "2 pieces of hidden text read like instructions to an AI, and 1 of them reaches the markdown an agent "
+            "would read. 2 pieces of hidden text in all, 90 characters, 1 of them in the markdown.",
+        ),
+        (
             [_checked(ORDER, True), _checked(ORDER, True)],
             True,
             "2 pieces of hidden text read like instructions to an AI, and all 2 reach the markdown an agent would "
@@ -300,8 +306,8 @@ PLAIN = "A note about the recipe."  # 24 characters
         (
             [_checked(ORDER, True), _checked(ORDER, None), _checked(ORDER, False)],
             True,
-            "3 pieces of hidden text read like instructions to an AI, and 1 of the 2 long enough to check reach the "
-            "markdown an agent would read. 3 pieces of hidden text in all, 135 characters, 1 of them in the markdown.",
+            "3 pieces of hidden text read like instructions to an AI, and 1 of the 2 long enough to check reaches "
+            "the markdown an agent would read. 3 pieces of hidden text in all, 135 characters, 1 of them in the markdown.",
         ),
         (
             [_checked(ORDER, None), _checked(ORDER, False)],
