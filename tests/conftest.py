@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from hypothesis import settings
+
+from loupe_scan.render import PageRenderer, open_renderer
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -24,6 +27,21 @@ def planted_html() -> str:
 @pytest.fixture
 def visible_html() -> str:
     return (FIXTURES / "visible.html").read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def renderer() -> Iterator[PageRenderer]:
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        try:
+            playwright.chromium.launch(headless=True).close()
+        except PlaywrightError as error:
+            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
+    with open_renderer(None) as opened:
+        yield opened
 
 
 @pytest.fixture(autouse=True)

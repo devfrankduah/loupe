@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Text in a fixed element inside a box with `container-type`, or inside an inline box, is no longer called clipped. loupe took those to hold fixed elements in place, which Chromium's current version doesn't do. It now knows the others that do, such as a box with `transform-style: preserve-3d`, and calls text they cut off clipped.
+
 ## 0.17.3 (25 December 2026)
 
 0.17.3 is a security fix for `loupe mcp` run with `--allow-domain` or `--deny-domain`. An address written in an unusual way could get past both options, above all with `--upstream`, so an agent could be led to a site its operator had ruled out. What loupe finds on a page is the same as in 0.17.2. Upgrading: if you use either option, upgrade now. A call that names an address outside your domains in any of its arguments is now refused. So is a URL whose host doesn't read the same way to every client, on the command line and in the Python API too.

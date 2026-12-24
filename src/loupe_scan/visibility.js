@@ -316,17 +316,19 @@
   }
 
   function createsFixedContainingBlock(s) {
+    if (s.display === "inline") return false;
     return (
       s.transform !== "none" ||
       s.translate !== "none" ||
       s.rotate !== "none" ||
       s.scale !== "none" ||
       s.perspective !== "none" ||
+      s.transformStyle === "preserve-3d" ||
       s.filter !== "none" ||
-      (s.backdropFilter !== undefined && s.backdropFilter !== "" && s.backdropFilter !== "none") ||
+      s.backdropFilter !== "none" ||
+      s.contentVisibility === "auto" ||
       /\b(paint|layout|strict|content)\b/.test(s.contain) ||
-      /\b(transform|translate|rotate|scale|perspective|filter)\b/.test(s.willChange) ||
-      (s.containerType !== undefined && s.containerType !== "" && s.containerType !== "normal")
+      /\b(transform|translate|rotate|scale|perspective|filter|contain)\b/.test(s.willChange)
     );
   }
 
