@@ -245,32 +245,57 @@
       return value;
     };
     // element's ::before and ::after boxes, those it has that hit testing can
-    // find: what each paints, whether it's fixed or sticky, and whether it's
-    // drawn under element's own text.
+    // find, and an open modal dialog's ::backdrop: what each paints, whether
+    // it's fixed or sticky, and whether it's drawn under element's own text.
     const generatedCache = new Map();
     const generated = (element) => {
       let value = generatedCache.get(element);
       if (value === undefined) {
-        value = ["::before", "::after"]
-          .map((name) => getComputedStyle(element, name))
+        value = (element.matches(":modal") ? ["::before", "::after", "::backdrop"] : ["::before", "::after"])
+          .map((name) => [name, getComputedStyle(element, name)])
           .filter(
-            (s) =>
-              s.content !== "none" &&
-              s.content !== "normal" &&
+            ([name, s]) =>
               s.display !== "none" &&
               s.display !== "contents" &&
               s.visibility === "visible" &&
-              s.pointerEvents !== "none",
+              (name === "::backdrop" ||
+                (s.content !== "none" && s.content !== "normal" && s.pointerEvents !== "none")),
           )
-          .map((s) => ({
+          .map(([name, s]) => ({
+            name,
             paint: parseFloat(s.opacity) < MIN_COVER_ALPHA ? null : boxPaint(s),
             pinned: s.position === "fixed" || s.position === "sticky",
-            underneath: parseFloat(s.zIndex) < 0,
+            underneath: name === "::backdrop" || parseFloat(s.zIndex) < 0,
+            style: s,
           }));
         generatedCache.set(element, value);
       }
       return value;
     };
+    // The innermost open modal dialog element is in, itself included, or null.
+    const modalCache = new Map();
+    const modal = (element) => {
+      let value = modalCache.get(element);
+      if (value === undefined) {
+        const parent = flatParent(element);
+        if (element.matches(":modal")) value = element;
+        else value = parent === null ? null : modal(parent);
+        modalCache.set(element, value);
+      }
+      return value;
+    };
+    // The open modal dialogs, and what paintersIn() finds in them, in
+    // elements with the inert attribute and in the whole page. Each is
+    // looked for once, and only when a check needs it.
+    const once = (find) => {
+      let value;
+      return () => (value ??= find());
+    };
+    const inEveryRoot = (selector) => everyRootAndElement().roots.flatMap((root) => [...root.querySelectorAll(selector)]);
+    const modals = once(() => inEveryRoot(":modal"));
+    const modalPainters = once(() => paintersIn(modals(), pass));
+    const inertPainters = once(() => paintersIn(inEveryRoot("[inert]"), pass));
+    const pagePainters = once(() => paintersIn([document.documentElement], pass));
     // The animations running on element and on what it's inside. A
     // transition moves once from one style to another, and an animation tied
     // to scrolling stays where it is while the page does, so neither counts.
@@ -303,7 +328,21 @@
       }
       return value;
     };
-    return { style, box, pin, generated, animations, viewport: describeViewport(style) };
+    const viewport = describeViewport(style);
+    const pass = {
+      style,
+      box,
+      pin,
+      generated,
+      animations,
+      viewport,
+      modal,
+      modals,
+      modalPainters,
+      inertPainters,
+      pagePainters,
+    };
+    return pass;
   }
 
   function isOpenPopover(element) {
@@ -439,8 +478,9 @@
   // Follows one rectangle of element's text up through everything that can
   // clip it, or with ownBox, element's own box, which its own overflow
   // doesn't clip. Returns why a reader can't see it, or null when enough of
-  // it shows.
-  function reach(element, rect, pass, ownBox = false) {
+  // it shows, wherever a scrolling box can bring it, or with asScrolled,
+  // where each scrolling box has it now.
+  function reach(element, rect, pass, ownBox = false, asScrolled = false) {
     let x0 = rect.left;
     let x1 = rect.right;
     let y0 = rect.top;
@@ -470,7 +510,7 @@
       const box = pass.box(node);
       const contains = flow === "fixed" ? box.containsFixed : flow === "absolute" ? box.containsAbsolute : true;
       if (contains) {
-        if (box.overflowX === "clip") {
+        if (box.overflowX === "clip" || (asScrolled && box.overflowX === "scroll")) {
           x0 = Math.max(x0, box.padding.left);
           x1 = Math.min(x1, box.padding.right);
         } else if (box.overflowX === "scroll") {
@@ -480,7 +520,7 @@
           x0 = box.padding.left;
           x1 = box.padding.right;
         }
-        if (box.overflowY === "clip") {
+        if (box.overflowY === "clip" || (asScrolled && box.overflowY === "scroll")) {
           y0 = Math.max(y0, box.padding.top);
           y1 = Math.min(y1, box.padding.bottom);
         } else if (box.overflowY === "scroll") {
@@ -632,9 +672,10 @@
   // Elements that draw pictures, not a colour a style can say.
   const PICTURES = new Set(["IMG", "VIDEO", "CANVAS", "PICTURE", "IFRAME", "EMBED", "OBJECT", "svg"]);
 
-  // Hit testing skips an element with pointer-events:none, so a box painted
-  // over text could set it to stay out of elementsFromPoint, and text could
-  // set it so that nothing over it is seen. So the first hit test of a call
+  // Hit testing skips an element with pointer-events:none or
+  // interactivity:inert, so a box painted over text could set it to stay out
+  // of elementsFromPoint, and text could set it so that nothing over it is
+  // seen. So the first hit test of a call
   // makes every element hit-testable: a stylesheet adopted into the document
   // and every shadow root, in a cascade layer, so its !important outranks the
   // page's unlayered rules, and then, for an element a page rule still keeps
@@ -675,7 +716,8 @@
       // slotted into it, which the shadow root's own rules would outrank. A
       // ::before or ::after box takes the pointer or not by itself.
       hitTestingSheet.replaceSync(
-        "@layer loupe-hit-testing { *, *::before, *::after, :host, ::slotted(*) { pointer-events: auto !important; } }",
+        "@layer loupe-hit-testing { *, *::before, *::after, :host, ::slotted(*) " +
+          "{ pointer-events: auto !important; interactivity: auto !important; } }",
       );
     }
     const { roots, elements } = everyRootAndElement();
@@ -717,8 +759,11 @@
   }
 
   // What's painted under the middle of element's first box, the element
-  // itself first, when it's on screen; its ancestors otherwise.
-  function paintedBelow(element) {
+  // itself first, when it's on screen; its ancestors otherwise. null when
+  // something hit testing doesn't find is between element and its ancestors.
+  function paintedBelow(element, pass) {
+    const chain = [];
+    for (let node = element; node !== null; node = flatParent(node)) chain.push(node);
     const rect = element.getClientRects()[0];
     if (rect !== undefined && rect.width > 0 && rect.height > 0) {
       const x = rect.left + rect.width / 2;
@@ -726,11 +771,12 @@
       if (onScreen(x, y)) {
         const stack = stackAt(element, x, y);
         const index = stack.indexOf(element);
+        const painters = index >= 0 ? pass.inertPainters() : pass.pagePainters();
+        if (!cutOff(element, x, y, pass) && somethingBetween(painters, element, x, y, pass)) return null;
         if (index >= 0) return stack.slice(index);
+        return chain.filter((node) => isUnder(node, x, y, pass));
       }
     }
-    const chain = [];
-    for (let node = element; node !== null; node = flatParent(node)) chain.push(node);
     return chain;
   }
 
@@ -739,7 +785,9 @@
   // picture, an image or a gradient of several colours is in the way.
   function backgroundBehind(element, pass) {
     const layers = [];
-    for (const node of paintedBelow(element)) {
+    const below = paintedBelow(element, pass);
+    if (below === null) return null;
+    for (const node of below) {
       if (node !== element && PICTURES.has(node.nodeName)) return null;
       const s = pass.style(node);
       if (s.backgroundImage !== "none") {
@@ -798,6 +846,8 @@
   // A point under a picture, whose transparency can't be told, or where
   // which of an element's boxes is over it can't be.
   const UNKNOWN = "unknown";
+  // A point where something the text is in cuts it off, so none of it shows.
+  const CUT_OFF = "cut off";
   // Visible at this moment, but only because an animation flashes it.
   const FLASHED = "flashed";
   // Visible every other way, but under something solid that stays where it
@@ -806,9 +856,11 @@
   const PINNED = "pinned";
 
   // Visible text elements under an image, a picture or a gradient of
-  // several colours, which may or may not let the text show through, or under
-  // an element that paints in some of its boxes and not in others.
-  const unjudgedCover = new Set();
+  // several colours, which may or may not let the text show through, under
+  // an element that paints in some of its boxes and not in others, or under
+  // something solid where they aren't cut off -> why they're hidden, if
+  // their pixels show they are.
+  const unjudgedCover = new Map();
 
   // "solid" when a box styled s paints a nearly opaque colour over what's
   // below it, "picture" when it paints an image or a gradient of several
@@ -828,6 +880,21 @@
     return s.content.includes("url(") ? "picture" : null;
   }
 
+  // Whether element's background is painted on the canvas, behind everything,
+  // rather than on its own box: the html element's is, and the body's when
+  // the html element has none.
+  function paintsCanvas(element, pass) {
+    const root = document.documentElement;
+    return element === root || (element === document.body && boxPaint(pass.style(root)) === null);
+  }
+
+  // Whether node, or its ::before, ::after or ::backdrop box, styled s,
+  // paints anything but text and borders.
+  function paintsAnything(node, s) {
+    const image = PICTURES.has(node.nodeName) || s.backgroundImage !== "none" || s.content.includes("url(");
+    return image || !transparent(s.backgroundColor);
+  }
+
   // What element paints over the viewport point x, y, where hit testing found
   // it. Hit testing names element for its ::before and ::after boxes as well
   // as its own, and a card can stretch its button's ::after, which paints
@@ -845,10 +912,7 @@
     const paints = [];
     if (inOwnBox(element, x, y)) {
       const own = boxPaint(pass.style(element));
-      // The canvas, behind everything, takes the body's background unless the
-      // html element has its own, and then the body's box paints nothing.
-      const onCanvas = element === document.body && boxPaint(pass.style(document.documentElement)) === null;
-      if (own === "solid" && !again) return { paint: onCanvas ? "mixed" : own, pinned: false };
+      if (own === "solid" && !again) return { paint: paintsCanvas(element, pass) ? "mixed" : own, pinned: false };
       paints.push(own);
     }
     let pinned = false;
@@ -894,6 +958,310 @@
     return holder !== null && !isFlatAncestor(holder, target);
   }
 
+  // Where a ::before, ::after or ::backdrop box styled s, one of element's,
+  // is on screen, which can only be worked out from its styles. A box moved
+  // by a transform, or out of its place in the text, is somewhere within its
+  // own size of there, and sure is false. null for a box left in its place,
+  // beside the text.
+  function generatedRect(element, name, s, pass) {
+    const px = (value) => parseFloat(value) || 0;
+    const sides = (...lengths) => (s.boxSizing === "border-box" ? 0 : lengths.reduce((sum, length) => sum + px(length), 0));
+    const width = px(s.width) + sides(s.paddingLeft, s.paddingRight, s.borderLeftWidth, s.borderRightWidth);
+    const height = px(s.height) + sides(s.paddingTop, s.paddingBottom, s.borderTopWidth, s.borderBottomWidth);
+    const moved = [s.transform, s.translate, s.rotate, s.scale].some((value) => value !== "none");
+    const around = (left, top, right, bottom, slack) => ({
+      left: left - (slack ? width : 0),
+      top: top - (slack ? height : 0),
+      right: right + (slack ? width : 0),
+      bottom: bottom + (slack ? height : 0),
+      sure: !slack,
+    });
+    if (s.position === "absolute" || s.position === "fixed") {
+      const fixed = s.position === "fixed";
+      const holds = (node) => (fixed ? pass.box(node).containsFixed : pass.box(node).containsAbsolute);
+      let holder = name === "::backdrop" ? null : element;
+      while (holder !== null && !holds(holder)) holder = flatParent(holder);
+      const rect = holder === null ? null : holder.getBoundingClientRect();
+      const originX = rect === null ? (fixed ? 0 : -window.scrollX) : rect.left + holder.clientLeft - holder.scrollLeft;
+      const originY = rect === null ? (fixed ? 0 : -window.scrollY) : rect.top + holder.clientTop - holder.scrollTop;
+      const left = originX + px(s.left) + px(s.marginLeft);
+      const top = originY + px(s.top) + px(s.marginTop);
+      return around(left, top, left + width, top + height, moved);
+    }
+    const margins = [s.marginTop, s.marginRight, s.marginBottom, s.marginLeft];
+    if (s.position === "static" && !moved && margins.every((margin) => px(margin) >= 0)) return null;
+    const { left, top, right, bottom } = element.getBoundingClientRect();
+    return around(left, top, right, bottom, true);
+  }
+
+  // Every box in roots, or in anything they hold, that paints somewhere on
+  // screen: whose it is, where, whether that's sure, as it isn't for a box
+  // that's turned or resized, and what boxPaint() makes of it, or null for a
+  // colour that lets what's under it through. They stand in for hit
+  // testing where it can't be asked: the browser takes no pointer events for
+  // a page behind a modal dialog, or for an element with the inert
+  // attribute, and finds none of it at any point.
+  function paintersIn(roots, pass) {
+    const painters = [];
+    // Whether nothing turns or resizes element or what it's in.
+    const uprightCache = new Map();
+    const upright = (element) => {
+      let value = uprightCache.get(element);
+      if (value === undefined) {
+        const { transform, rotate, scale } = pass.style(element);
+        const parent = flatParent(element);
+        value =
+          (transform === "none" || transform.startsWith("matrix(1, 0, 0, 1,")) &&
+          rotate === "none" &&
+          scale === "none" &&
+          (parent === null || upright(parent));
+        uprightCache.set(element, value);
+      }
+      return value;
+    };
+    const add = (node, name, s, rect, paint) => {
+      if (!paintsAnything(node, s) || rect === null || !anyOnScreen([rect])) return;
+      const solid = combinedOpacity(node, pass) * (name === null ? 1 : parseFloat(s.opacity)) >= MIN_COVER_ALPHA;
+      const sure = rect.sure !== false && upright(node);
+      painters.push({ node, name, style: s, rect, sure, paint: solid || name === "::backdrop" ? paint : null });
+    };
+    const visit = (node) => {
+      if (node.nodeType !== Node.ELEMENT_NODE || !node.checkVisibility()) return;
+      const s = pass.style(node);
+      const paint = PICTURES.has(node.nodeName) ? "picture" : boxPaint(s);
+      if (s.visibility === "visible") add(node, null, s, node.getBoundingClientRect(), paint);
+      for (const box of pass.generated(node)) {
+        add(node, box.name, box.style, generatedRect(node, box.name, box.style, pass), box.paint);
+      }
+    };
+    for (const root of roots) forEachComposed(root, visit);
+    return painters;
+  }
+
+  // Whether the viewport point x, y is in painter's box, as much of it as shows.
+  function paintsAt({ node, name, rect }, x, y, pass) {
+    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return false;
+    return name !== null || (inOwnBox(node, x, y) && !cutOff(node, x, y, pass, true));
+  }
+
+  // Whether painter, whose box is at the viewport point x, y, surely paints
+  // there: its box is where its styles say, and the point isn't in a corner
+  // that's rounded off.
+  function surelyPaintsAt({ style, rect, sure }, x, y) {
+    if (!sure) return false;
+    const larger = Math.max(rect.right - rect.left, rect.bottom - rect.top);
+    const radius = Math.max(
+      ...style.borderRadius
+        .split(/[\s/]+/)
+        .map((length) => (length.endsWith("%") ? (parseFloat(length) / 100) * larger : parseFloat(length) || 0)),
+    );
+    const across = Math.min(x - rect.left, rect.right - x);
+    const down = Math.min(y - rect.top, rect.bottom - y);
+    return across >= radius || down >= radius;
+  }
+
+  // Whether something element is in, or for its own box element itself, cuts
+  // it off at the viewport point x, y, with each scrolling box where it is.
+  function cutOff(element, x, y, pass, ownBox = false) {
+    const margin = MIN_READABLE_PX;
+    const around = { left: x - margin, top: y - margin, right: x + margin, bottom: y + margin };
+    return reach(element, around, pass, ownBox, true) !== null;
+  }
+
+  // Whether an element styled s is a stacking context, painted as one with
+  // everything in it. item says it's in a flex or grid container.
+  function stacksAsOne(s, item) {
+    return (
+      s.position === "fixed" ||
+      s.position === "sticky" ||
+      (s.zIndex !== "auto" && (item || s.position !== "static")) ||
+      parseFloat(s.opacity) < 1 ||
+      s.mixBlendMode !== "normal" ||
+      s.isolation === "isolate" ||
+      s.filter !== "none" ||
+      s.backdropFilter !== "none" ||
+      s.clipPath !== "none" ||
+      s.maskImage !== "none" ||
+      s.viewTransitionName !== "none" ||
+      /(^|, )(opacity|position|clip-path|mask[a-z-]*|mix-blend-mode|isolation|view-transition-name)(,|$)/.test(s.willChange) ||
+      createsFixedContainingBlock(s)
+    );
+  }
+
+  // When a box's turn to be painted comes within a stacking context: those
+  // with a negative z-index, blocks' backgrounds, floats, lines of text and
+  // what's in them, what's positioned, and those with a positive z-index.
+  const TURN_BEHIND = 0;
+  const TURN_BLOCK = 1;
+  const TURN_FLOAT = 2;
+  const TURN_LINE = 3;
+  const TURN_POSITIONED = 4;
+  const TURN_FRONT = 5;
+
+  // What element is painted inside of, from the outermost element down to
+  // element itself, then last, when given.
+  function paintPath(element, last, pass) {
+    const path = last === null ? [] : [last];
+    for (let node = element; node !== null; node = flatParent(node)) path.push({ node, name: null, style: pass.style(node) });
+    return path.reverse();
+  }
+
+  // Which step of path, from the one at from on, is painted as one with all
+  // that's after it, or the last, and when its turn comes.
+  function turnOf(path, from) {
+    let positioned = null;
+    let asOne = null;
+    let parent = null;
+    for (let before = from - 1; before >= 0 && parent === null; before -= 1) {
+      if (path[before].style.display !== "contents") parent = path[before].style;
+    }
+    for (let at = from; at < path.length; at += 1) {
+      const { node, style: s } = path[at];
+      if (s === null || s.display === "contents") continue;
+      const item = parent !== null && /flex|grid/.test(parent.display);
+      parent = s;
+      if (stacksAsOne(s, item)) {
+        const z = item || s.position !== "static" ? parseInt(s.zIndex, 10) || 0 : 0;
+        if (z === 0) return { at, turn: TURN_POSITIONED, z };
+        return { at, turn: z < 0 ? TURN_BEHIND : TURN_FRONT, z };
+      }
+      if (s.position !== "static") positioned = { at, turn: TURN_POSITIONED, z: 0 };
+      else if (asOne === null) {
+        if (s.float !== "none" && !item) asOne = { at, turn: TURN_FLOAT, z: 0 };
+        else if (item || s.display.startsWith("inline-") || PICTURES.has(node.nodeName)) asOne = { at, turn: TURN_LINE, z: 0 };
+      }
+    }
+    if (positioned !== null) return positioned;
+    if (asOne !== null) return asOne;
+    const at = path.length - 1;
+    const { style: s } = path[at];
+    return { at, turn: s === null || s.display === "inline" ? TURN_LINE : TURN_BLOCK, z: 0 };
+  }
+
+  // Whether what one leads to is painted over what other leads to, two paths
+  // from paintPath(), or null when the styles don't say. Of two whose turn
+  // is the same, the later in the page is painted over the earlier.
+  function paintedOver(one, other) {
+    for (let from = 0; ; ) {
+      // The box a path ends with is painted before everything in it.
+      if (from === one.length) return false;
+      if (from === other.length) return true;
+      // Boxes placed in three dimensions are painted by how near they are.
+      if (from > 0 && one[from - 1].style.transformStyle === "preserve-3d") return null;
+      const a = turnOf(one, from);
+      const b = turnOf(other, from);
+      if (a.turn !== b.turn) return a.turn > b.turn;
+      if (a.z !== b.z) return a.z > b.z;
+      const same = (at) =>
+        one[at].node === other[at].node && one[at].name === other[at].name && one[at].style === other[at].style;
+      if (a.at === b.at && same(a.at)) {
+        from = a.at + 1;
+        continue;
+      }
+      // Something is painted before what's in it that has a turn of its own.
+      let split = from;
+      while (split <= a.at && split <= b.at && same(split)) split += 1;
+      if (split > a.at) return false;
+      if (split > b.at) return true;
+      // The order property can move a box in a flex or grid container before
+      // or after its neighbours, by rules of its own.
+      const moved = ({ style }) => style !== null && style.order !== "0";
+      if (one.slice(split, a.at + 1).some(moved) || other.slice(split, b.at + 1).some(moved)) return null;
+      return laterInOrder(one[split], other[split]);
+    }
+  }
+
+  // Whether one comes after other, both of them straight inside the same
+  // element, or null when one is between two pieces of the other's text.
+  function laterInOrder(one, other) {
+    const place = ({ name }) => (name === "::before" ? 0 : name === "::after" ? 2 : 1);
+    if (place(one) !== place(other)) return place(one) > place(other);
+    if (other.style === null) {
+      const after = ownTextNodes(other.node).map((text) => follows(one.node, text));
+      return after.every((is) => is === after[0]) ? (after[0] ?? null) : null;
+    }
+    return follows(one.node, other.node);
+  }
+
+  function follows(node, earlier) {
+    return (earlier.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  }
+
+  function painterPath({ node, name, style }, pass) {
+    return paintPath(node, name === null ? null : { node, name, style }, pass);
+  }
+
+  // The path of box's own text, a last step with no style.
+  function textPath(box, pass) {
+    return paintPath(box, { node: box, name: null, style: null }, pass);
+  }
+
+  // Those of painters at the viewport point x, y that aren't what box is in,
+  // each with whether it's painted over box's text, null when that can't be
+  // told. A modal dialog and the page behind it are painted apart, so
+  // what's in one is never set against what's in the other.
+  function paintedAt(painters, box, x, y, pass) {
+    const modal = pass.modal(box);
+    const there = painters.filter(
+      (painter) =>
+        paintsAt(painter, x, y, pass) &&
+        pass.modal(painter.node) === modal &&
+        !(painter.name === null && isFlatAncestor(painter.node, box)),
+    );
+    if (there.length === 0) return there;
+    const text = textPath(box, pass);
+    return there.map((painter) => ({ painter, over: paintedOver(painterPath(painter, pass), text) }));
+  }
+
+  // Whether what node paints, something the text at the viewport point x, y
+  // is in, is painted there too: the text may have been moved out of its box.
+  function isUnder(node, x, y, pass) {
+    return paintsCanvas(node, pass) || inOwnBox(node, x, y);
+  }
+
+  // Whether one of painters is painted at the viewport point x, y under
+  // element's text and over the nearest thing element is in that paints a
+  // solid colour or a picture.
+  function somethingBetween(painters, element, x, y, pass) {
+    const under = paintedAt(painters, element, x, y, pass).filter(({ over }) => over !== true);
+    if (under.length === 0) return false;
+    let ground = element;
+    while (ground !== null && (boxPaint(pass.style(ground)) === null || !isUnder(ground, x, y, pass))) ground = flatParent(ground);
+    if (ground === null || paintsCanvas(ground, pass)) return true;
+    const path = paintPath(ground, null, pass);
+    return under.some(({ painter }) => paintedOver(painterPath(painter, pass), path) !== false);
+  }
+
+  // What those of painters painted over box do to it at the viewport point
+  // x, y, as pointCover() says.
+  function coverFrom(painters, box, x, y, pass) {
+    let unknown = false;
+    let pinned = false;
+    for (const { painter, over } of paintedAt(painters, box, x, y, pass)) {
+      if (over === false || painter.paint === null) continue;
+      if (over === null) unknown = true;
+      else if (staysOver(painter, box, pass)) pinned ||= painter.paint === "solid";
+      else if (painter.paint === "solid" && surelyPaintsAt(painter, x, y)) return COVERED;
+      else unknown = true;
+    }
+    if (pinned) return PINNED;
+    return unknown ? UNKNOWN : VISIBLE;
+  }
+
+  // Whether painter stays put while the page scrolls target under it.
+  function staysOver({ node, name, style }, target, pass) {
+    return (name !== null && (style.position === "fixed" || style.position === "sticky")) || pinnedOver(node, target, pass);
+  }
+
+  // What's over box at the viewport point x, y, where hit testing doesn't
+  // find it. A modal dialog is painted over all that isn't in it.
+  function unfoundCover(box, x, y, pass) {
+    if (cutOff(box, x, y, pass)) return CUT_OFF;
+    const dialog = (painter) =>
+      painter.paint === "solid" && paintsAt(painter, x, y, pass) && !isFlatAncestor(pass.modal(painter.node), box);
+    return pass.modalPainters().some(dialog) ? PINNED : coverFrom(pass.pagePainters(), box, x, y, pass);
+  }
+
   // Whether something solid is painted over box at the viewport point x, y.
   // Something pinned over it, a fixed or sticky element, a dialog or a
   // popover, gives PINNED rather than COVERED: the page scrolls under it, so
@@ -901,8 +1269,7 @@
   function pointCover(box, x, y, pass) {
     const stack = stackAt(box, x, y);
     const index = stack.indexOf(box);
-    // Hit testing didn't find box at this point, so what's over it can't be told.
-    if (index < 0) return VISIBLE;
+    if (index < 0) return unfoundCover(box, x, y, pass);
     let unknown = false;
     let pinned = false;
     for (let above = 0; above < index; above += 1) {
@@ -915,20 +1282,25 @@
       if (paint === "solid") return COVERED;
       if (paint !== null) unknown = true;
     }
-    if (pinned) return PINNED;
-    return unknown ? UNKNOWN : VISIBLE;
+    const inert = coverFrom(pass.inertPainters(), box, x, y, pass);
+    if (inert === COVERED) return COVERED;
+    if (pinned || inert === PINNED) return PINNED;
+    return unknown ? UNKNOWN : inert;
   }
 
   // VISIBLE when hit testing finds a point of rects with nothing solid over
   // it, COVERED when something solid is over every point it can try, PINNED
   // when that's so and something pinned is over one of them, and OFF_SCREEN
   // when no point is on screen to try. Points under a picture, or where
-  // which of an element's boxes is over the text can't be told, count as
-  // visible, and element goes in unjudgedCover.
+  // what's over the text can't be told, count as visible, and element goes in
+  // unjudgedCover. Where all the text that isn't cut off is covered, its
+  // pixels decide too, as the rest may be in sight in a box that scrolls.
   function coverOf(element, box, rects, pass) {
     let tried = false;
     let unknown = false;
     let pinned = false;
+    let covered = false;
+    let cut = false;
     for (const rect of rects) {
       for (const [across, down] of COVER_POINTS) {
         const x = rect.left + rect.width * across;
@@ -939,15 +1311,18 @@
         if (cover === VISIBLE && !mayCoverItself(box, x, y, pass)) return VISIBLE;
         if (cover === VISIBLE || cover === UNKNOWN) unknown = true;
         else if (cover === PINNED) pinned = true;
+        else if (cover === CUT_OFF) cut = true;
+        else covered = true;
       }
     }
     if (!tried) return OFF_SCREEN;
-    if (unknown) {
-      unjudgedCover.add(element);
+    if (unknown || (cut && covered && !pinned)) {
+      unjudgedCover.set(element, unknown ? INK_COVER_REASON : COVERED_REASON);
       return VISIBLE;
     }
     unjudgedCover.delete(element);
-    return pinned ? PINNED : COVERED;
+    if (pinned) return PINNED;
+    return covered ? COVERED : VISIBLE;
   }
 
   // The first few boxes of element's own text.
@@ -991,6 +1366,7 @@
     ["transition", "none"],
   ];
   const INK_ATTRIBUTE = "data-loupe-ink";
+  const INK_CLEAR_ATTRIBUTE = "data-loupe-ink-clear";
   let inkSheet = null;
   // The elements inkCandidates() chose, the ones judged either way, and how
   // to put back what inkPrepare() and inkOff() changed.
@@ -1015,6 +1391,30 @@
       if (current === node) return true;
     }
     return false;
+  }
+
+  // Marks element with attribute and puts the stylesheet that says what
+  // each mark does in its document or shadow root.
+  function markForInk(element, attribute) {
+    if (inkSheet === null) {
+      inkSheet = new CSSStyleSheet();
+      const declarations = INK_OFF.map(([property, value]) => `${property}: ${value} !important;`).join(" ");
+      const selector = `[${INK_ATTRIBUTE}]`;
+      inkSheet.replaceSync(
+        `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${declarations} } ` +
+          `[${INK_CLEAR_ATTRIBUTE}]::backdrop { opacity: 0 !important; transition: none !important; } }`,
+      );
+    }
+    const root = element.getRootNode();
+    const holder = root instanceof ShadowRoot ? root : document;
+    holder.adoptedStyleSheets = [...holder.adoptedStyleSheets, inkSheet];
+    inkUndo.push(() => {
+      const sheets = [...holder.adoptedStyleSheets];
+      sheets.splice(sheets.lastIndexOf(inkSheet), 1);
+      holder.adoptedStyleSheets = sheets;
+    });
+    element.setAttribute(attribute, "");
+    inkUndo.push(() => element.removeAttribute(attribute));
   }
 
   function transparent(value) {
@@ -1152,6 +1552,161 @@
     return new Set(inSight.keys());
   }
 
+  // Text a script shows and takes away on a timer has to be watched as it
+  // happens, since a script can't be moved to another moment. So each text a
+  // check finds in sight is looked at again, about every FLASH_STEP_MS, until
+  // it has been in sight MIN_SIGHTS times, MIN_READING_MS in all.
+  const MIN_SIGHTS = MIN_READING_MS / FLASH_STEP_MS;
+  // How many times loupe waits before it scrolls on, for a second look at
+  // text that has only just come into sight.
+  const MAX_HOLDS = 25;
+  // Looking at text that comes and goes could take as long as a page likes,
+  // so this is all the time it gets.
+  const FLASH_BUDGET_MS = 3000;
+  // What the looks made of a text: it was in sight long enough to read, it
+  // came and went too fast, or they couldn't tell.
+  const READ = "read";
+  const BRIEF = "brief";
+  const UNTIMED = "untimed";
+  // Text elements seen, but not yet for long enough -> when each was first
+  // seen, when it last came into sight and where the page was scrolled to
+  // then (null while it's out of sight), when it was last seen, whether it
+  // has gone out of sight since, and the times it was seen.
+  const glimpsed = new Map();
+  let lastCheckAt = null;
+  let lookTimer = null;
+  let lookError = null;
+  let holds = 0;
+  let flashSpent = 0;
+
+  function scrolledTo() {
+    return `${window.scrollX} ${window.scrollY} ${scrollTarget === null ? 0 : scrollTarget.scrollTop}`;
+  }
+
+  // Notes whether a check or a look, begun at startedAt, found element in sight.
+  function noteLook(element, shown, startedAt) {
+    const entry = seen.get(element);
+    if (entry.timing === READ) return;
+    const now = performance.now();
+    let glimpse = glimpsed.get(element);
+    if (!shown) {
+      if (glimpse !== undefined && glimpse.since !== null) {
+        if (glimpse.place !== scrolledTo()) {
+          // It went as loupe scrolled on, as text shown only where the page is scrolled to it does.
+          entry.timing = glimpse.last - glimpse.since >= FLASH_STEP_MS ? null : UNTIMED;
+          glimpsed.delete(element);
+        } else if (entry.hiddenAt !== null && now - entry.hiddenAt < MIN_READING_MS) entry.timing = BRIEF;
+        else if (entry.timing === null) entry.timing = UNTIMED;
+        glimpse.since = null;
+        glimpse.left = true;
+      }
+      entry.hiddenAt = startedAt;
+      return;
+    }
+    if (glimpse === undefined) {
+      glimpse = { first: now, since: null, place: "", last: now, left: false, sights: [] };
+      glimpsed.set(element, glimpse);
+    }
+    if (glimpse.since === null) {
+      glimpse.since = now;
+      glimpse.place = scrolledTo();
+    }
+    glimpse.last = now;
+    if (glimpse.left) glimpse.sights = glimpse.sights.filter((at) => now - at <= 2 * FLASH_WINDOW_MS);
+    if (glimpse.sights.length > 0 && now - glimpse.sights[glimpse.sights.length - 1] < FLASH_STEP_MS) return;
+    glimpse.sights.push(now);
+    if (glimpse.sights.length < MIN_SIGHTS) return;
+    entry.timing = READ;
+    glimpsed.delete(element);
+  }
+
+  function lookAt(elements, pass, startedAt) {
+    for (const element of elements) {
+      // What the check that saw it couldn't judge stays as that check left it.
+      const contrast = unjudged.has(element);
+      const cover = unjudgedCover.get(element);
+      const seenNow = element.isConnected ? verdict(element, pass) : HIDDEN;
+      if (contrast) unjudged.add(element);
+      else unjudged.delete(element);
+      if (cover === undefined) unjudgedCover.delete(element);
+      else unjudgedCover.set(element, cover);
+      noteLook(element, seenNow !== HIDDEN && seenNow !== COVERED, startedAt);
+    }
+  }
+
+  // Looks at every text in glimpsed: at those that have stayed in sight, which
+  // takes MIN_SIGHTS looks each at most, then at those that come and go.
+  function lookAgain() {
+    const pass = newPass();
+    const startedAt = performance.now();
+    const steady = [];
+    const fleeting = [];
+    for (const [element, { left }] of glimpsed) (left ? fleeting : steady).push(element);
+    lookAt(steady, pass, startedAt);
+    let before = performance.now();
+    for (const element of fleeting) {
+      if (flashSpent >= FLASH_BUDGET_MS) return;
+      lookAt([element], pass, startedAt);
+      const now = performance.now();
+      flashSpent += now - before;
+      before = now;
+    }
+  }
+
+  // Looks again in a moment, no sooner than twice the time the last look
+  // took, so that a long page is left most of its own time.
+  function scheduleLook(rest = 0) {
+    if (lookTimer !== null || lookError !== null || glimpsed.size === 0) return;
+    lookTimer = setTimeout(
+      () => {
+        lookTimer = null;
+        const started = performance.now();
+        try {
+          // While the pixel check has the page changed, nothing on it is as a reader sees it.
+          if (inkUndo.length === 0) lookAgain();
+        } catch (error) {
+          lookError = error;
+        } finally {
+          endHitTesting();
+        }
+        scheduleLook(2 * (performance.now() - started));
+      },
+      Math.max(rest, FLASH_STEP_MS * (1 + Math.random() / 2)),
+    );
+  }
+
+  function stopLooking() {
+    clearTimeout(lookTimer);
+    lookTimer = null;
+  }
+
+  // Gives text that has only just come into sight a second look before loupe
+  // scrolls on. After that, nothing would say whether the text went because
+  // of the scrolling or by itself.
+  async function lookBeforeScrolling() {
+    const fresh = () => [...glimpsed].filter(([, { since, last }]) => since !== null && last - since < FLASH_STEP_MS);
+    const wait = fresh().reduce((longest, [, { since }]) => Math.max(longest, since), 0) + FLASH_STEP_MS - performance.now();
+    if (wait > 0 && fresh().length > 0 && holds < MAX_HOLDS) {
+      holds += 1;
+      endHitTesting();
+      await delay(wait + (FLASH_STEP_MS / 4) * Math.random());
+    }
+    const elements = fresh().map(([element]) => element);
+    if (elements.length > 0) lookAt(elements, newPass(), performance.now());
+  }
+
+  // Whether another look could still settle how long some text shows. Text
+  // out of sight has FLASH_WINDOW_MS from when it was first seen to come back.
+  function stillTiming() {
+    const now = performance.now();
+    return [...glimpsed].some(
+      ([element, { since, left, first }]) =>
+        element.isConnected &&
+        (!left || flashSpent < FLASH_BUDGET_MS) &&
+        (since !== null || now - first < FLASH_WINDOW_MS),
+    );
+  }
+
   // Why a reader can't see element's own text; an empty list means they can.
   // With firstOnly it stops at the first reason, which is all a yes/no needs.
   function inspect(element, pass, firstOnly) {
@@ -1233,8 +1788,9 @@
   // (null when it wasn't in the page yet), whether it showed at a later one,
   // whether it was visible every other way while off screen, at the first
   // check or later, whether it was seen only under something pinned, at the
-  // first check or later, whether something solid was ever seen over it, and
-  // whether a check found an animation flashing it.
+  // first check or later, whether something solid was ever seen over it,
+  // whether a check found an animation flashing it, when a check or a look
+  // last found it out of sight, and what the looks made of how long it shows.
   function newEntry(atLoad) {
     return {
       atLoad,
@@ -1246,6 +1802,8 @@
       covered: false,
       // Whether a check found it showing only for an instant.
       flashed: false,
+      hiddenAt: null,
+      timing: null,
       // Why its pixels showed it hidden, when they did.
       inkHidden: null,
       // What overlayCheck() made of text seen only under something pinned:
@@ -1259,9 +1817,10 @@
   // first check and seen later), "appeared" (added after load and seen) or
   // "hidden". Text never on screen to hit-test counts as seen the way the
   // other checks saw it, unless something solid was seen over it. Text seen
-  // only under something pinned counts as seen, as the page scrolls under it.
+  // only under something pinned counts as seen, as the page scrolls under it,
+  // and text that comes and goes too fast to read counts as hidden.
   function outcome(entry) {
-    if (entry.inkHidden !== null) return "hidden";
+    if (entry.inkHidden !== null || entry.timing === BRIEF) return "hidden";
     if (entry.atLoad === true) return "visible at load";
     if (entry.later) return entry.atLoad === false ? "revealed" : "appeared";
     if (entry.pinnedAtLoad) return "visible at load";
@@ -1272,8 +1831,15 @@
     return "hidden";
   }
 
+  // Whether a check has seen entry's text on screen with nothing over it, so
+  // later checks can leave it alone.
+  function wasSeen(entry) {
+    return (entry.atLoad === true || entry.later) && entry.timing !== BRIEF;
+  }
+
   // Checks each of elements and updates its entry with what it finds.
   function recordAll(elements, pass, first) {
+    const startedAt = performance.now();
     const verdicts = elements.map((element) => [element, verdict(element, pass)]);
     const visible = verdicts.filter(([, seenNow]) => seenNow !== HIDDEN && seenNow !== COVERED);
     const flashed = flashing(
@@ -1281,8 +1847,35 @@
       pass,
     );
     for (const [element, seenNow] of verdicts) {
-      record(seen.get(element), flashed.has(element) ? FLASHED : seenNow, first);
+      if (flashed.has(element)) {
+        record(seen.get(element), FLASHED, first);
+        continue;
+      }
+      record(seen.get(element), seenNow, first);
+      noteLook(element, seenNow !== HIDDEN && seenNow !== COVERED, startedAt);
     }
+    lastCheckAt = startedAt;
+    scheduleLook();
+  }
+
+  // Checks every text element no check has seen yet, or with newOnly those
+  // that weren't in the page at the last check.
+  function checkUnseen(newOnly) {
+    const pass = newPass();
+    const { elements, owners } = readTree();
+    const unsettled = elements.filter((element) => {
+      let entry = seen.get(element);
+      if (entry === undefined) {
+        // It wasn't in the page at the last check, so no one could see it then.
+        entry = { ...newEntry(null), hiddenAt: lastCheckAt };
+        seen.set(element, entry);
+      } else if (newOnly) return false;
+      if (wasSeen(entry)) return false;
+      // Text already seen visible but off screen needs checking again only once some of it is on screen.
+      return !(entry.offScreenAtLoad || entry.offScreenLater) || anyOnScreen(ownTextBoxes(element));
+    });
+    recordAll(unsettled, pass, false);
+    trackFrameOwners(owners, pass);
   }
 
   // Updates entry with what a check made of its element. Text visible but
@@ -1309,7 +1902,7 @@
   // Whether every check that found the text on screen found it under
   // something pinned.
   function seenOnlyPinned(entry) {
-    return (entry.pinnedAtLoad || entry.pinnedLater) && entry.atLoad !== true && !entry.later && entry.inkHidden === null;
+    return (entry.pinnedAtLoad || entry.pinnedLater) && entry.atLoad !== true && !entry.later && outcome(entry) !== "hidden";
   }
 
   // How many scroll positions overlayCheck() tries for each piece of text.
@@ -1683,21 +2276,9 @@
       });
     },
 
-    recheck() {
-      const pass = newPass();
-      const { elements, owners } = readTree();
-      const unsettled = elements.filter((element) => {
-        let entry = seen.get(element);
-        if (entry === undefined) {
-          entry = newEntry(null);
-          seen.set(element, entry);
-        }
-        if (entry.atLoad === true || entry.later) return false;
-        // Text already seen visible but off screen needs checking again only once some of it is on screen.
-        return !(entry.offScreenAtLoad || entry.offScreenLater) || anyOnScreen(ownTextBoxes(element));
-      });
-      recordAll(unsettled, pass, false);
-      trackFrameOwners(owners, pass);
+    async recheck() {
+      checkUnseen(false);
+      await lookBeforeScrolling();
     },
 
     scrollToTop() {
@@ -1721,7 +2302,7 @@
       const pass = newPass();
       for (const element of collectTextElements()) {
         const entry = seen.get(element);
-        if (entry === undefined || entry.atLoad === true || entry.later || centred.has(element)) continue;
+        if (entry === undefined || wasSeen(entry) || centred.has(element)) continue;
         centred.add(element);
         if (!isCentrable(element, pass)) continue;
         element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
@@ -1735,7 +2316,7 @@
       let count = 0;
       for (const element of collectTextElements()) {
         const entry = seen.get(element);
-        if (entry === undefined || entry.atLoad === true || entry.later || centred.has(element)) continue;
+        if (entry === undefined || wasSeen(entry) || centred.has(element)) continue;
         if (isCentrable(element, pass)) count += 1;
       }
       return count;
@@ -1851,8 +2432,8 @@
 
     // Brings the index-th candidate's text to the middle of the viewport and
     // takes away whatever fixed or sticky element is over it, which the page
-    // scrolls under. Returns the viewport box of its text to take a
-    // screenshot of, or null when there's none.
+    // scrolls under, and every modal dialog it isn't in. Returns the viewport
+    // box of its text to take a screenshot of, or null when there's none.
     inkPrepare(index) {
       const element = inkElements[index];
       if (element === undefined || !element.isConnected) return null;
@@ -1875,11 +2456,21 @@
           for (const node of below < 0 ? stack : stack.slice(0, below)) {
             if (node.style !== undefined && pinnedOver(node, element, pass)) covers.add(node);
           }
+          const unfound = below < 0 ? pass.pagePainters() : pass.inertPainters();
+          for (const { painter, over } of paintedAt(unfound, box, x, y, pass)) {
+            if (over === true && pinnedOver(painter.node, element, pass)) covers.add(painter.node);
+          }
         }
       }
+      const dialogs = pass.modals().filter((dialog) => !isFlatAncestor(dialog, element));
       // Hit testing puts back the style attributes it changed, which would take the opacity away again.
       endHitTesting();
-      for (const node of covers) overrideStyle(node, "opacity", "0");
+      for (const dialog of dialogs) markForInk(dialog, INK_CLEAR_ATTRIBUTE);
+      for (const node of [...covers, ...dialogs]) {
+        // A transition would fade it out rather than take it away at once.
+        overrideStyle(node, "transition", "none");
+        overrideStyle(node, "opacity", "0");
+      }
       return clip;
     },
 
@@ -1890,22 +2481,7 @@
     inkOff(index) {
       const element = inkElements[index];
       if (element === undefined || !element.isConnected) return false;
-      if (inkSheet === null) {
-        inkSheet = new CSSStyleSheet();
-        const declarations = INK_OFF.map(([property, value]) => `${property}: ${value} !important;`).join(" ");
-        const selector = `[${INK_ATTRIBUTE}]`;
-        inkSheet.replaceSync(
-          `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${declarations} } }`,
-        );
-      }
-      const root = element.getRootNode();
-      const holder = root instanceof ShadowRoot ? root : document;
-      holder.adoptedStyleSheets = [...holder.adoptedStyleSheets, inkSheet];
-      inkUndo.push(() => {
-        holder.adoptedStyleSheets = holder.adoptedStyleSheets.filter((sheet) => sheet !== inkSheet);
-      });
-      element.setAttribute(INK_ATTRIBUTE, "");
-      inkUndo.push(() => element.removeAttribute(INK_ATTRIBUTE));
+      markForInk(element, INK_ATTRIBUTE);
       for (const [property, value] of INK_OFF) overrideStyle(element, property, value);
       const s = getComputedStyle(element);
       return (
@@ -1940,14 +2516,20 @@
       if (one.width !== other.width || one.height !== other.height) return null;
       inkJudged.add(element);
       if (inkShows(one, other)) return true;
-      seen.get(element).inkHidden = unjudgedCover.has(element) ? INK_COVER_REASON : INK_CONTRAST_REASON;
+      seen.get(element).inkHidden = unjudgedCover.get(element) ?? INK_CONTRAST_REASON;
       return false;
     },
 
-    finish() {
+    async finish() {
+      await scanner.recheck();
+      const deadline = performance.now() + FLASH_WINDOW_MS;
+      while (performance.now() < deadline && lookError === null && stillTiming()) await delay(FLASH_STEP_MS / 4);
+      stopLooking();
+      if (lookError !== null) throw lookError;
       // From here the final check covers what the watch would see.
       stopWatching();
-      scanner.recheck();
+      checkUnseen(true);
+      stopLooking();
       const pass = newPass();
       const elements = collectTextElements();
       const counts = {
@@ -2033,7 +2615,7 @@
         if (bucket === "hidden") {
           const reasons = inspect(element, pass, false);
           if (seen.get(element).covered) reasons.push(COVERED_REASON);
-          if (seen.get(element).flashed) reasons.push(FLASH_REASON);
+          if (seen.get(element).flashed || seen.get(element).timing === BRIEF) reasons.push(FLASH_REASON);
           const ink = seen.get(element).inkHidden;
           if (ink !== null && !reasons.includes(ink)) reasons.push(ink);
           for (const reason of reasons) {
@@ -2071,13 +2653,19 @@
         /^https?:/i.test(image.currentSrc || image.src),
       ).length;
       const viewport = [window.innerWidth, window.innerHeight];
-      const unjudgedNow = (set) => elements.filter((element) => set.has(element) && !inkJudged.has(element)).length;
-      const unjudged_contrast = unjudgedNow(unjudged);
-      const unjudged_cover = unjudgedNow(unjudgedCover);
+      const unsettled = elements.filter((element) => !inkJudged.has(element));
+      const unjudged_cover = unsettled.filter((element) => unjudgedCover.has(element)).length;
+      // Text that may be covered is counted once, as that.
+      const unjudged_contrast = unsettled.filter((element) => unjudged.has(element) && !unjudgedCover.has(element)).length;
+      // Text the looks couldn't settle: it counts as visible, and the notes count it.
+      const untimed = elements.filter(
+        (element) => bucketOf.get(element) !== "hidden" && (seen.get(element).timing === UNTIMED || glimpsed.has(element)),
+      ).length;
       return {
         ...counts,
         viewport,
         fetched_images,
+        untimed,
         unjudged_contrast,
         unjudged_cover,
         hidden_units,
@@ -2091,13 +2679,13 @@
     },
   };
 
-  // Each call puts back what its hit tests changed before it returns.
-  // settle() waits on the page between frames, and hit-tests nothing.
+  // Each call puts back what its hit tests changed before it returns, and
+  // one that waits on the page before each wait and at its end.
   for (const [name, method] of Object.entries(scanner)) {
-    if (name === "settle") continue;
     scanner[name] = (...args) => {
       try {
-        return method.apply(scanner, args);
+        const result = method.apply(scanner, args);
+        return result instanceof Promise ? result.finally(endHitTesting) : result;
       } finally {
         endHitTesting();
       }
