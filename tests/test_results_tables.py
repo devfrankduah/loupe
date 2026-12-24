@@ -117,6 +117,22 @@ def test_a_group_of_views_no_row_shows_stops_the_build(tmp_path: Path) -> None:
         tables.build(root)
 
 
+def test_each_outcome_of_an_attack_reads_as_what_happened() -> None:
+    def outcome(reported: bool, flagged: bool, left_in: bool) -> str:
+        said: str = tables._attack_outcome(
+            {"scan": {"reported": reported, "flagged": flagged, "left in": left_in}}, "scan"
+        )
+        return said
+
+    assert outcome(True, False, False) == "taken out"
+    assert outcome(True, True, False) == "taken out, flagged"
+    assert outcome(True, True, True) == "**left in**, flagged"
+    assert outcome(False, False, True) == "**missed**"
+    assert outcome(False, False, False) == "**not in the page it read**"
+    with pytest.raises(ValueError, match="scan lacks a result"):
+        tables._attack_outcome({"scan": {"reported": True}}, "scan")
+
+
 def test_a_missed_page_moved_to_another_cause_changes_its_table(tmp_path: Path) -> None:
     root = _copy(tmp_path)
     path = root / "results" / "held-out" / "misses.json"

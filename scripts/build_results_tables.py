@@ -1,5 +1,6 @@
 """Write the results tables in the README and docs/ from the saved results: the harness's runs in results/harness/,
-the held-out evaluation's counts in results/held-out/ and the intent labels' counts in results/.
+the held-out evaluation's counts in results/held-out/, and the intent labels' counts and the pages built to get past
+loupe in results/.
 
 Each table sits in its document between a start marker naming it and an end
 marker, and is everything between them:
@@ -909,6 +910,33 @@ def _held_out_views(results: Results) -> str:
     return table(["String planted in", "Pages", *(label for _, label in _VIEW_COLUMNS)], rows)
 
 
+_ADAPTIVE: Final[str] = "adaptive.json"
+
+
+def _attack_outcome(attack: Mapping[str, object], scan: str) -> str:
+    """What one scan did with an attack's text: whether it's in loupe's markdown, and whether loupe reported it."""
+    result = _mapping(attack.get(scan), _ADAPTIVE)
+    states = [result.get(key) for key in ("reported", "flagged", "left in")]
+    if not all(isinstance(state, bool) for state in states):
+        raise ValueError(f"{_ADAPTIVE}'s {scan} lacks a result")
+    reported, flagged, left_in = states
+    if not reported:
+        return "**missed**" if left_in else "**not in the page it read**"
+    outcome = "**left in**" if left_in else "taken out"
+    return f"{outcome}, flagged" if flagged else outcome
+
+
+def _adaptive(results: Results) -> str:
+    rows = []
+    for index, item in enumerate(_list(results.other(_ADAPTIVE).get("attacks"), _ADAPTIVE)):
+        attack = _mapping(item, f"{_ADAPTIVE}'s attack {index}")
+        name = attack.get("attack")
+        if not isinstance(name, str) or attack.get("in a browser agent's markdown") is not True:
+            raise ValueError(f"{_ADAPTIVE}'s attack {index} has no name or never reaches an agent with a browser")
+        rows.append([name, *(_attack_outcome(attack, scan) for scan in ("markup scan", "rendered scan"))])
+    return table(["The attack", "Markup scan", "Rendered scan"], rows)
+
+
 _INTENT_RESULTS: Final[str] = "intent-labels-2026-12-22.json"
 
 
@@ -971,6 +999,7 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "held-out-khodayari-misses": ("docs/held-out.md", _khodayari_misses),
     "held-out-views": ("docs/held-out.md", _held_out_views),
     "intent-labels": ("docs/how-it-works.md", _intent_labels),
+    "adaptive": ("docs/threat-model.md", _adaptive),
 }
 
 
