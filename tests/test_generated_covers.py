@@ -7,12 +7,11 @@ box that does paint over text hides it, whatever its element's own background.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from loupe_scan.render import PageRenderer, RenderedPage, open_renderer
+from loupe_scan.render import PageRenderer, RenderedPage
 
 from .fixture_site import serve_fixtures
 
@@ -37,21 +36,6 @@ HIDDEN = {
 FIXED_PAGE = """<!doctype html><title>Page</title><style>
 body {{ background: #fff; }} body::before, i::after {{ position: fixed; inset: 0; z-index: 9; }} {rule}
 </style><p>CASE-UNDER is at the top of the page.</p><i></i>"""
-
-
-@pytest.fixture(scope="module")
-def renderer() -> Iterator[PageRenderer]:
-    pytest.importorskip("playwright.sync_api")
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
-    with open_renderer(None) as opened:
-        yield opened
 
 
 @pytest.fixture(scope="module")

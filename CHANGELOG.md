@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Text in a fixed element inside a box with `container-type`, or inside an inline box, is no longer called clipped. loupe took those to hold fixed elements in place, which Chromium's current version doesn't do. It now knows the others that do, such as a box with `transform-style: preserve-3d`, and calls text they cut off clipped.
+
 ## 0.17.2 (24 December 2026)
 
 0.17.2 fixes three false alarms and stops two ways of getting text past a rendered scan and the extension. A card's text no longer counts as covered when a button stretches its clickable area over the card, and neither does text placed behind the body. A header that only repeats the User-Agent loupe sent is no longer reported. Text under a `::before` or `::after` box that paints over it is now caught, and so is text an animation shows only for an instant. Upgrading: a page with a card, text or a header like those has fewer findings than in 0.17.1, and one that hides text in either of those two ways has more.
