@@ -24,4 +24,4 @@ The freeze lifts when those results are in the docs.
 Each of these waits for the freeze to lift, and gets measured again once fixed, as no longer held out.
 
 - Read `data-*` attributes, hidden form fields and comments inside scripts, where [the held-out evaluation](docs/held-out.md) found injections loupe didn't flag.
-- Judge fully transparent text and `font-size: 1px` in the markup scan, as a rendered scan already does.
+- Judge fully transparent text, `font-size: 1px` and boxes with no width or height in the markup scan, as a rendered scan already does.

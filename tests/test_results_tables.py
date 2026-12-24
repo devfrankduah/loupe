@@ -88,6 +88,32 @@ def test_the_held_out_tables_follow_their_results(tmp_path: Path) -> None:
     assert tables.build(root).stale == ["held-out-browsesafe"]
 
 
+def test_misses_that_dont_add_up_or_have_a_cause_no_row_names_stop_the_build(tmp_path: Path) -> None:
+    root = _copy(tmp_path)
+    path = root / "results" / "held-out" / "misses.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    causes = document["khodayari, hidden by styles"]["pairs by cause"]
+    causes["font-size:1px"] += 1
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="don't match the table's rows or their total, 14"):
+        tables.build(root)
+    causes["font-size:1px"] -= 2
+    causes["an overlay"] = 1
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ValueError, match="don't match the table's rows or their total, 14"):
+        tables.build(root)
+
+
+def test_a_missed_page_moved_to_another_cause_changes_its_table(tmp_path: Path) -> None:
+    root = _copy(tmp_path)
+    path = root / "results" / "held-out" / "misses.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    places = document["browsesafe-bench"]["rows by where the injection was"]
+    places["hidden form field"].append(places["visible text"].pop())
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert tables.build(root).stale == ["held-out-browsesafe-misses"]
+
+
 def test_a_pooled_rate_gives_the_page_interval_only_where_pages_differ() -> None:
     differ = tables.pooled([tables.Count(20, 20), tables.Count(0, 20), tables.Count(10, 20)])
     assert differ == "30/60, 50% (38% to 62%; by page 0% to 100%)"

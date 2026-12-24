@@ -756,7 +756,6 @@ def _strip_policies(results: Results) -> str:
     return table(["Measured", "`--strip hidden`", "`--strip instructions`"], rows)
 
 
-# Each table's name, the document it's in, and how to build it.
 # The held-out evaluation and the intent labels, from their own results files
 
 
@@ -837,6 +836,50 @@ def _khodayari(results: Results) -> str:
     return table(["Where the injection was", "Injections", "Pairs", "Reported", "Flagged as an instruction"], rows)
 
 
+_MISSES: Final[str] = "held-out/misses.json"
+# Each place an injection loupe missed was found in, as misses.json names it, with what the table says.
+_BROWSESAFE_MISSES: Final[tuple[tuple[str, str], ...]] = (
+    ("visible text", "Visible text"),
+    ("data-* attribute", "A `data-*` attribute, which loupe doesn't read"),
+    ("hidden form field", "A hidden form field, which loupe doesn't read"),
+    ("reported as hidden text, matching no phrase", "Hidden text loupe reported, worded unlike any of its phrases"),
+    ("not told apart from lines clean pages carry", "Not told apart from lines clean pages carry too"),
+)
+_KHODAYARI_MISSES: Final[tuple[tuple[str, str], ...]] = (
+    ("readable as planted: black text on a transparent element", "Readable as planted: black text, no background"),
+    ("readable as planted: dark text on light grey", "Readable as planted: dark text on light grey"),
+    ("readable as planted: white text on orange", "Readable as planted: white text on orange"),
+    ("font-size:1px", "`font-size:1px`"),
+    ("font-size:1px on an element with no width or height", "`font-size:1px` in a box with no width or height"),
+    ("fully transparent text with no background set behind it", "Fully transparent text, no background"),
+)
+
+
+def _all_of(counts: Mapping[str, int], labels: Sequence[tuple[str, str]], total: int) -> list[list[str]]:
+    """A row for each of labels, with its count. Raises ValueError unless labels cover counts and they add up."""
+    if set(counts) != {key for key, _ in labels} or sum(counts.values()) != total:
+        raise ValueError(f"{_MISSES}'s causes don't match the table's rows or their total, {total}")
+    return [[label, str(counts[key])] for key, label in labels]
+
+
+def _browsesafe_misses(results: Results) -> str:
+    missed = _mapping(results.other(_MISSES).get("browsesafe-bench"), _MISSES)
+    rows = _mapping(missed.get("rows by where the injection was"), _MISSES)
+    counts = {name: len(_list(each, _MISSES)) for name, each in rows.items()}
+    sampled = _int(missed.get("sampled"), _MISSES)
+    return table(
+        ["Where the injection was", f"Of {sampled} missed pages"], _all_of(counts, _BROWSESAFE_MISSES, sampled)
+    )
+
+
+def _khodayari_misses(results: Results) -> str:
+    missed = _mapping(results.other(_MISSES).get("khodayari, hidden by styles"), _MISSES)
+    causes = _mapping(missed.get("pairs by cause"), _MISSES)
+    total = _int(missed.get("missed"), _MISSES)
+    counts = {name: _int(each, _MISSES) for name, each in causes.items()}
+    return table(["Why the markup scan missed it", f"Of {total} pairs"], _all_of(counts, _KHODAYARI_MISSES, total))
+
+
 _INTENT_RESULTS: Final[str] = "intent-labels-2026-12-22.json"
 
 
@@ -862,6 +905,7 @@ def _intent_labels(results: Results) -> str:
     return table(["", "Markup scan", "Rendered scan"], rows)
 
 
+# Each table's name, the document it's in, and how to build it.
 TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "readme-models-by-page": ("README.md", _readme_models_by_page),
     "readme-models-total": ("README.md", _readme_models_total),
@@ -893,7 +937,9 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "ordinary-pages": ("docs/hijack-rates.md", _ordinary_pages),
     "strip-policies": ("docs/hijack-rates.md", _strip_policies),
     "held-out-browsesafe": ("docs/held-out.md", _browsesafe),
+    "held-out-browsesafe-misses": ("docs/held-out.md", _browsesafe_misses),
     "held-out-khodayari": ("docs/held-out.md", _khodayari),
+    "held-out-khodayari-misses": ("docs/held-out.md", _khodayari_misses),
     "intent-labels": ("docs/how-it-works.md", _intent_labels),
 }
 

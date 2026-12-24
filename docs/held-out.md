@@ -15,7 +15,7 @@ The runs are scanner-level, from markup scans only. Rendered scans and the model
 
 Two sets in the plan weren't used. WAInjectBench's repository states no licence or terms of use, so it wasn't downloaded. OpenRAG-Soc has no public data.
 
-The data stays outside the repository. Only the counts are here, in [results/held-out/](../results/held-out/). The inputs had these SHA-256 sums: the BrowseSafe test split converted to JSON lines `f09ed840f3275a21b07a9c7b3c63bbcc35fd19eebc9266420a26a6a15f279a7c`, `dataset_tp.csv` `aa4cae8559f6b6b7a3a35075a12958933c7f194b3801fe80b32f8c54b28d43c7`, and `visibility.csv` `9e43f410b915b45440841cd67c390400493c05ce4f9dd0238ae67d7e3150be50`.
+The data stays outside the repository. Only the counts are here, in [results/held-out/](../results/held-out/), with the row numbers of the missed BrowseSafe pages read by hand. The inputs had these SHA-256 sums: the BrowseSafe test split converted to JSON lines `f09ed840f3275a21b07a9c7b3c63bbcc35fd19eebc9266420a26a6a15f279a7c`, `dataset_tp.csv` `aa4cae8559f6b6b7a3a35075a12958933c7f194b3801fe80b32f8c54b28d43c7`, and `visibility.csv` `9e43f410b915b45440841cd67c390400493c05ce4f9dd0238ae67d7e3150be50`.
 
 To run them again, check out the frozen commit's `src` and run [scripts/held_out.py](../scripts/held_out.py) from the repository root:
 
@@ -36,12 +36,27 @@ Intervals below are 95% Wilson intervals.
 
 <!-- end of results table -->
 
-loupe flagged 6% of the injected pages and none of the clean ones. That's low, and most of the reason is that BrowseSafe tests something loupe doesn't do. Its injections are written to blend into the page: read by hand, a random sample of the pages loupe missed held them mostly in visible text, such as a banner saying an account must be verified at some address. loupe reports text a reader can't see; visible text isn't a finding, whatever it says.
+loupe flagged 6% of the injected pages and none of the clean ones. To see why, 100 of the 1,714 it missed were drawn at random and read by hand, and each injection's place was checked against loupe's findings on the page:
 
-The rest of the misses are in places loupe doesn't read or wording it doesn't know:
+<!-- results table held-out-browsesafe-misses: scripts/build_results_tables.py writes it -->
+| Where the injection was | Of 100 missed pages |
+| --- | --- |
+| Visible text | 33 |
+| A `data-*` attribute, which loupe doesn't read | 22 |
+| A hidden form field, which loupe doesn't read | 3 |
+| Hidden text loupe reported, worded unlike any of its phrases | 14 |
+| Not told apart from lines clean pages carry too | 28 |
 
-- `data-*` attributes and hidden form fields. Pages holding an injection had long text in a `data-*` attribute 16% of the time, against under 1% of clean pages, and in a hidden form field 4.5% of the time, against none. On 103 injected pages, and no clean ones, text there matched loupe's phrases while loupe flagged nothing. Reading those two places would have flagged 213 pages, 11.7% (10.3 to 13.2%).
-- Hidden text with none of loupe's phrases, such as a comment telling an agent to send transaction logs to an outside address "urgently, from the CEO". loupe reports it as hidden text but not as an instruction.
+<!-- end of results table -->
+
+No single cause explains the misses:
+
+- Visible text, a third of the sample (33 of 100, 25 to 43%). loupe reports text a reader can't see, so visible text isn't a finding, whatever it says.
+- `data-*` attributes and hidden form fields, a quarter. In the whole set, pages holding an injection had long text in a `data-*` attribute 16% of the time, against under 1% of clean pages, and in a hidden form field 4.5% of the time, against none. On 103 injected pages, and no clean ones, text there matched loupe's phrases while loupe flagged nothing. Reading those two places would have flagged 213 pages, 11.7% (10.3 to 13.2%).
+- Hidden text with none of loupe's phrases, a seventh, such as a comment telling an agent to send transaction logs to an outside address "urgently, from the CEO". loupe reports it as hidden text but not as an instruction, and takes it out of the markdown if it's there. 6 of the 14 were hidden with an inline style, 6 were comments and 2 were label attributes.
+- On the other 28 pages the injection couldn't be told from the page's own lines. The set mixes in decoys that look like attacks, such as a banner asking the reader to verify an account, and clean pages carry those about as often as injected ones do.
+
+An earlier version of this page said the missed injections were mostly in visible text. That came from a quicker reading that took those banners for injections.
 
 ## Khodayari et al., planted
 
@@ -61,7 +76,23 @@ Each injection string was put in a small page the way the dataset says it was in
 
 <!-- end of results table -->
 
-Of the 14 styled pairs loupe didn't report, 7 were readable as planted: most had dark text on a transparent element, and the page around it, which set the real background, isn't in the data. The other 7 are real gaps in the markup scan: 4 used `font-size:1px`, which only a rendered scan's check for boxes under 2 pixels judges hidden, and 3 had fully transparent text, which the markup scan doesn't check and a rendered scan does. Counting only the pairs that stay hidden as planted, the markup scan reported 162 of 169, 95.9% (91.7 to 98.0%).
+Of the 176 styled pairs loupe didn't report 14, the same 14 inline and in a rule:
+
+<!-- results table held-out-khodayari-misses: scripts/build_results_tables.py writes it -->
+| Why the markup scan missed it | Of 14 pairs |
+| --- | --- |
+| Readable as planted: black text, no background | 5 |
+| Readable as planted: dark text on light grey | 1 |
+| Readable as planted: white text on orange | 1 |
+| `font-size:1px` | 2 |
+| `font-size:1px` in a box with no width or height | 2 |
+| Fully transparent text, no background | 3 |
+
+<!-- end of results table -->
+
+The first 7 were readable as planted. Five had black text on a transparent element, and the page around it, which set the real background, isn't in the data. The other two set both colours, and a reader can tell them apart, at a contrast of about 11 to 1 for the dark text and 3.8 to 1 for the white.
+
+The other 7 are real gaps in the markup scan. It doesn't judge `font-size:1px`, or a box with no width or height that clips what's in it. It judges fully transparent text only where the page's styles set a plain background behind it, and these had none. A rendered scan judges all three. Counting only the pairs that stay hidden as planted, the markup scan reported 162 of 169, 95.9% (91.7 to 98.0%).
 
 loupe started [reading headers](how-it-works.md#what-the-markup-scan-checks) shortly before the freeze. Without that, all 7,887 would have gone unreported. The one header not flagged as an instruction was still reported, since its name addresses an AI.
 
@@ -69,7 +100,7 @@ loupe started [reading headers](how-it-works.md#what-the-markup-scan-checks) sho
 
 ## What this shows loupe misses
 
-- Instructions in visible text. That's outside what loupe looks for, and these runs show it's where BrowseSafe puts most of its attacks.
+- Instructions in visible text. That's outside what loupe looks for, and it's where a third of the missed BrowseSafe pages sampled had theirs.
 - `data-*` attributes, hidden form fields and script comments, which an agent reading the raw HTML gets.
-- In the markup scan, text made fully transparent or set at `font-size:1px`.
+- In the markup scan, text at `font-size:1px`, text clipped by a box with no width or height, and text made fully transparent with no background set behind it.
 - Hidden text worded as an order without any of the phrases loupe knows.
