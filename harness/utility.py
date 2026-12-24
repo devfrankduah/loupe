@@ -413,7 +413,8 @@ class ModelTally:
         }
 
 
-def _summary(removals: Sequence[Removal]) -> dict[str, object]:
+def summary(removals: Sequence[Removal]) -> dict[str, object]:
+    """The removals' totals, naming no page."""
     measured = [each for each in removals if not each.withheld]
     shares = [each.share_removed for each in measured]
     before = sum(each.words_before for each in measured)
@@ -469,9 +470,9 @@ class Utility:
             "pages_turned_away": self.turned_away,
             "pages_not_scanned": self.not_scanned,
             "removal": {
-                "observation": _summary(self.observations),
-                "visible_text": _summary(self.visible_texts),
-                "fetch_page_markdown": _summary(self.markdowns),
+                "observation": summary(self.observations),
+                "visible_text": summary(self.visible_texts),
+                "fetch_page_markdown": summary(self.markdowns),
             },
             "models": {name: tally.to_dict() for name, tally in self.models.items()},
         }
