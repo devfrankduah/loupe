@@ -52,6 +52,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -2274,6 +2275,29 @@ def process_tree_memory(root: int) -> int | None:
     return total
 
 
+_STARTING_A_PROCESS: Final[threading.Lock] = threading.Lock()
+
+
+@contextmanager
+def _without_the_callers_script() -> Iterator[None]:
+    """Keep a process started inside this from running the script this process runs.
+
+    multiprocessing has a spawned process import the script that started it. A script that calls scan(url,
+    render=True) with no `if __name__ == "__main__":` around it would do so again there, which multiprocessing
+    refuses, and anything the script did before that call would be done twice. The renderer's process needs nothing
+    from the script. multiprocessing finds it from these two names alone.
+    """
+    script: dict[str, object] = vars(sys.modules["__main__"])
+    with _STARTING_A_PROCESS:
+        kept: dict[str, object] = {name: script.pop(name) for name in ("__spec__", "__file__") if name in script}
+        script["__spec__"] = None
+        try:
+            yield
+        finally:
+            del script["__spec__"]
+            script.update(kept)
+
+
 class IsolatedRenderer:
     """Renders pages one at a time, each in a browser of its own, as Renderer does, in a process of its own.
 
@@ -2318,7 +2342,8 @@ class IsolatedRenderer:
         context = multiprocessing.get_context("spawn")
         connection, child = context.Pipe()
         process = context.Process(target=_serve_renders, args=(child, self._options), daemon=True)
-        process.start()
+        with _without_the_callers_script():
+            process.start()
         child.close()
         self._process, self._connection = process, connection
         kind, value = self._receive(connection, _START_SECONDS, "start")
@@ -2441,7 +2466,7 @@ def open_renderer(
     than deadline_seconds, or when its processes hold more than
     memory_limit_mb together where loupe can read that, as
     process_tree_memory says. admit must be a function a new process can
-    import.
+    import, so not one of the script being run.
     """
     if public_only and endpoint is not None:
         raise RenderSetupError("only local Chromium can be kept to public addresses")

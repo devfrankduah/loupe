@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import multiprocessing
 import re
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -44,6 +47,36 @@ def test_a_page_that_keeps_the_browser_busy_is_stopped_at_the_deadline(chromium:
         assert time.monotonic() - started < 30
         page = renderer.render_html("http://bakery.test/page", TEXT)
     assert [re.findall(r"CASE-[A-Z]+", item.text) for item in page.hidden] == [["CASE-HIDDEN"]]
+
+
+@pytest.mark.parametrize("module", [False, True], ids=["python script.py", "python -m script"])
+def test_a_script_that_renders_with_no_main_guard_runs_once(tmp_path: Path, module: bool) -> None:
+    # multiprocessing has each process it spawns import the script that started it. A plain script calling
+    # scan(url, render=True), as docs/python.md shows, then failed as the renderer's process ran the call again.
+    (tmp_path / "script.py").write_text(
+        "from loupe_scan import SetupError, scan_html\n"
+        'print("the script ran")\n'
+        "try:\n"
+        f'    result = scan_html("{TEXT}", "http://bakery.test/page", render=True)\n'
+        "    print([item.text for item in result.hidden_text])\n"
+        "except SetupError as error:\n"
+        "    print(error)\n"
+        "print(__file__, __spec__ and __spec__.name)\n",
+        encoding="utf-8",
+    )
+    ran = subprocess.run(
+        [sys.executable, *(["-m", "script"] if module else [str(tmp_path / "script.py")])],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert ran.returncode == 0 and "Traceback" not in ran.stderr, ran.stderr
+    first, answer, names = ran.stdout.splitlines()
+    assert first == "the script ran"
+    # Where Chromium isn't installed, the renderer's process still starts and says so.
+    assert answer == "['CASE-HIDDEN note']" or "playwright install" in answer
+    assert names == f"{tmp_path / 'script.py'} {'script' if module else None}"
 
 
 class TwoPartError(Exception):
