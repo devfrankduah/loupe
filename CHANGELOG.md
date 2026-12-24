@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `python -m harness.shown_text` measures how much of the text people see strip takes out of ordinary pages. On 84 of them it was 0.9% of the words (0.3 to 1.9%), against 3.7% of their `innerText`, which keeps text no one sees. [docs/hijack-rates.md](docs/hijack-rates.md#on-ordinary-pages) says why 0.9% is a floor.
 - `LIMITATIONS.md` lists a false alarm that run found: a rendered scan takes a card's text for covered when a button with a solid background stretches its clickable area over the card.
 
 ## 0.17.1 (23 December 2026)

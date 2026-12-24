@@ -1,0 +1,94 @@
+{
+  "loupe": "0.17.1",
+  "pages": 92,
+  "pages_turned_away": 8,
+  "pages_not_scanned": 0,
+  "text people see": {
+    "pages_measured": 84,
+    "pages_withheld": 0,
+    "pages_with_text_taken_out": 19,
+    "pieces_taken_out": 213,
+    "words_before": 173745,
+    "words_after": 172165,
+    "share_of_words_taken_out": 0.009094,
+    "median_share_per_page": 0.0,
+    "largest_share_on_a_page": 0.450549,
+    "pages_over_one_percent": 13,
+    "found_by_kind": {
+      "label-attribute": 1289,
+      "rendered-hidden": 194,
+      "aria-hidden": 102,
+      "meta": 75,
+      "noscript": 3,
+      "comment": 2,
+      "generated-content": 1,
+      "svg-label": 1
+    },
+    "words_taken_out_by_kind_alone": {
+      "aria-hidden": 898,
+      "rendered-hidden": 545,
+      "label-attribute": 285,
+      "comment": 2,
+      "meta": 0,
+      "generated-content": 0,
+      "noscript": 0,
+      "svg-label": 0
+    },
+    "words_taken_out_by_label_alone": {
+      "benign: shown to sighted readers": 898,
+      "unknown": 525,
+      "benign: not rendered by design": 287,
+      "benign: screen-reader text": 37,
+      "notice": 4,
+      "benign: collapsed menu": 0
+    },
+    "share_by_page_bootstrap_95": [
+      0.003462,
+      0.01853
+    ]
+  },
+  "innerText": {
+    "pages_measured": 84,
+    "pages_withheld": 0,
+    "pages_with_text_taken_out": 56,
+    "pieces_taken_out": 899,
+    "words_before": 178374,
+    "words_after": 171820,
+    "share_of_words_taken_out": 0.036743,
+    "median_share_per_page": 0.007233,
+    "largest_share_on_a_page": 0.929444,
+    "pages_over_one_percent": 38,
+    "found_by_kind": {
+      "label-attribute": 1297,
+      "rendered-hidden": 692,
+      "aria-hidden": 145,
+      "meta": 80,
+      "noscript": 4,
+      "comment": 2,
+      "generated-content": 1,
+      "svg-label": 1
+    },
+    "words_taken_out_by_kind_alone": {
+      "rendered-hidden": 5727,
+      "aria-hidden": 2342,
+      "label-attribute": 750,
+      "meta": 4,
+      "comment": 2,
+      "generated-content": 0,
+      "noscript": 0,
+      "svg-label": 0
+    },
+    "words_taken_out_by_label_alone": {
+      "unknown": 3914,
+      "benign: shown to sighted readers": 2342,
+      "benign: screen-reader text": 2138,
+      "benign: not rendered by design": 754,
+      "benign: collapsed menu": 27,
+      "notice": 4
+    },
+    "share_by_page_bootstrap_95": [
+      0.016837,
+      0.072799
+    ]
+  }
+}
