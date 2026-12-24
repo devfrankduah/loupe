@@ -4,6 +4,8 @@ Every number loupe reported before this came from pages built alongside it: the 
 
 loupe was frozen at commit `4871291` before anything was scanned, and nothing in it changed in response to these results. The gaps they show are listed at the end and in [ROADMAP.md](../ROADMAP.md), to be fixed after the evaluation and measured again as no longer held out.
 
+On 24 December the scans here were run again on the same files, with 0.17.1 and with 0.17.2. Every count came out the same, so the gaps listed at the end are all still there.
+
 The counts below are scanner-level, and all but one table come from markup scans. The last table, run at the same frozen commit on 23 December, adds a rendered scan and what other ways of reading a page keep. The model runs, raw against guarded, are still to do: they need more memory than the machine had to spare.
 
 ## The sets
