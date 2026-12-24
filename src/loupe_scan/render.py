@@ -1767,8 +1767,8 @@ def _scan_with_session(
     unjudged = result.unjudged_contrast + frames.unjudged_contrast
     if unjudged:
         notes.append(
-            f"{_plural(unjudged, 'text element')} {'sits' if unjudged == 1 else 'sit'} on an image or a "
-            "gradient of several colours, so whether the text stands out from it wasn't judged"
+            f"{_plural(unjudged, 'text element')} {'sits' if unjudged == 1 else 'sit'} on an image, a gradient of "
+            "several colours or a box beside what it's in, so whether the text stands out from it wasn't judged"
         )
     overlay_unchecked = checked.overlay_unchecked + frames.overlay_unchecked
     if overlay_unchecked:
@@ -1778,11 +1778,12 @@ def _scan_with_session(
             f"{settings.max_overlay_checks} or {_seconds(settings.overlay_budget_ms)} for trying other scroll "
             f"positions, so whether an overlay always covers {them} wasn't judged"
         )
-    under_pictures = result.unjudged_cover + frames.unjudged_cover
-    if under_pictures:
+    cover_unjudged = result.unjudged_cover + frames.unjudged_cover
+    if cover_unjudged:
         notes.append(
-            f"{_plural(under_pictures, 'text element')} {'is' if under_pictures == 1 else 'are'} under an image, a "
-            "picture or a gradient of several colours, so whether the text shows through wasn't judged"
+            f"{_plural(cover_unjudged, 'text element')} {'is' if cover_unjudged == 1 else 'are'} under an image, a "
+            "picture, a gradient of several colours or a box loupe couldn't place, so whether the text shows "
+            "through wasn't judged"
         )
     page_text = _page_text(world.call("pageText", PAGE_TEXT_LIMIT))
     if page_text is None:

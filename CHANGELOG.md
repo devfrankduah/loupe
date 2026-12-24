@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Text in a fixed element inside a box with `container-type`, or inside an inline box, is no longer called clipped. loupe took those to hold fixed elements in place, which Chromium's current version doesn't do. It now knows the others that do, such as a box with `transform-style: preserve-3d`, and calls text they cut off clipped.
+- A rendered scan and the extension list text under a dialog opened with `showModal()` as under an overlay, as they do for any other dialog, and `--overlay-action` acts on it the same way. The browser makes the rest of the page inert while such a dialog is open, and loupe's hit testing found none of it, so a page could cover an instruction with one and nothing said so. An open modal dialog of any size also turned off the check for covered text on the whole page behind it, and `inert` did so for the element it's on. loupe now works out from the styles what's painted over text hit testing can't find. Text beside a small dialog, or under a clear backdrop, still counts as visible.
 
 ## 0.17.2 (24 December 2026)
 
