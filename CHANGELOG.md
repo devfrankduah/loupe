@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `LIMITATIONS.md` lists a false alarm that run found: a rendered scan takes a card's text for covered when a button with a solid background stretches its clickable area over the card.
+
 ## 0.17.1 (23 December 2026)
 
 0.17.1 fixes a crash and two false alarms. A plain Python script that calls `scan(url, render=True)` no longer stops with a multiprocessing traceback. The `Origin-Agent-Cluster` header and the `mobile-agent` meta tag no longer count as addressed to an AI, and an image's address in a `::before` or `::after` rule's `content` is no longer reported as hidden text. It also corrects [docs/held-out.md](docs/held-out.md), which said most of the attacks loupe missed were in visible text: of 100 read by hand, 33 were. Upgrading: a page with that header, or with an image's address in a rule's `content`, has fewer findings than in 0.17.0, and the `mobile-agent` tag gets a different intent label.
