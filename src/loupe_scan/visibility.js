@@ -773,7 +773,8 @@
         const index = stack.indexOf(element);
         const painters = index >= 0 ? pass.inertPainters() : pass.pagePainters();
         if (!cutOff(element, x, y, pass) && somethingBetween(painters, element, x, y, pass)) return null;
-        if (index >= 0) return stack.slice(index);
+        const between = (node) => paintsAnything(node, pass.style(node)) && underText(node, element, pass);
+        if (index >= 0) return [...stack.slice(0, index).filter(between), ...stack.slice(index)];
         return chain.filter((node) => isUnder(node, x, y, pass));
       }
     }
@@ -1196,6 +1197,16 @@
     return paintPath(box, { node: box, name: null, style: null }, pass);
   }
 
+  // Whether all node paints is painted under box's own text, though hit
+  // testing lists node first: it lists box where its background is painted,
+  // and a box with a negative z-index, say, comes between that and the text.
+  function underText(node, box, pass) {
+    const text = textPath(box, pass);
+    const own = { node, name: null, style: null };
+    const boxes = pass.generated(node).map(({ name, style }) => ({ node, name, style }));
+    return [own, ...boxes].every((painter) => paintedOver(painterPath(painter, pass), text) === false);
+  }
+
   // Those of painters at the viewport point x, y that aren't what box is in,
   // each with whether it's painted over box's text, null when that can't be
   // told. A modal dialog and the page behind it are painted apart, so
@@ -1275,12 +1286,13 @@
     for (let above = 0; above < index; above += 1) {
       const node = stack[above];
       const { paint, pinned: generatedPinned } = coverPaint(node, x, y, stack.lastIndexOf(node) > above, pass);
+      if (paint === null || underText(node, box, pass)) continue;
       if (generatedPinned || pinnedOver(node, box, pass)) {
         if (paint === "solid" || paint === "mixed") pinned = true;
         continue;
       }
       if (paint === "solid") return COVERED;
-      if (paint !== null) unknown = true;
+      unknown = true;
     }
     const inert = coverFrom(pass.inertPainters(), box, x, y, pass);
     if (inert === COVERED) return COVERED;
