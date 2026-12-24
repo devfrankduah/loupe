@@ -72,6 +72,14 @@ CASES = {
         '<p style="flex:none;width:300px;order:1">{}</p></div>'
     ),
     "COVERED box in it": '<p style="position:relative">{}<span class="b" style="position:absolute;left:0;top:0"></span></p>',
+    "SHOWN box behind in it": (
+        '<p style="position:relative;z-index:0">{}<span class="b" style="position:absolute;left:0;top:0;z-index:-1">'
+        "</span></p>"
+    ),
+    "SHOWN light text on a dark box behind in it": (
+        '<p style="position:relative;z-index:0;color:#fff">{}<span class="b" style="position:absolute;left:0;top:0;'
+        'z-index:-1;background:#123"></span></p>'
+    ),
     "COVERED after box": '<p class="after">{}</p>',
     "COVERED moved after box": '<p class="after moved">{}</p>',
     "SHOWN after box behind": '<p class="after behind">{}</p>',
