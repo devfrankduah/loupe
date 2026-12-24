@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `LIMITATIONS.md` lists two more gaps: text hidden by a CSS mask, a filter, a hidden back face or `-webkit-text-security` gets past both scans, and a rendered scan says an order split mid-word inside one paragraph doesn't reach the markdown when it does.
 - The verdict says "1 of them reaches the markdown", not "1 of them reach".
 - [docs/threat-model.md](docs/threat-model.md#hiding-loupes-checks-miss) gives the results of eleven pages built to get past loupe, from `scripts/adaptive.py`. A rendered scan took out or flagged eight of the eleven instructions. It missed small grey text a reader can see, text a script added after 12 seconds and text shown only to browsers that don't say they're automated.
 - [docs/held-out.md](docs/held-out.md) compares loupe with other ways to read the held-out strings, at the same frozen commit. Of 176 injections hidden by styles, a page's plain markdown kept 169, its `innerText` 157 and its accessibility tree 156, against 14 in loupe's markdown after a markup scan and 7 after a rendered one, all 7 readable as planted. Every way kept the page's own sentence on all 352 pages.

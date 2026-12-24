@@ -27,6 +27,7 @@ What loupe can't do, or can't promise, in one place. The README's [What loupe do
 A rendered scan still misses some things, or counts them as hidden when a reader would see them:
 
 - Text coloured like a solid background is caught, and so is text under anything solid that scrolls with the page. A rendered scan judges text on or under an image, a picture or a gradient of several colours from screenshots of it, with and without its letters, for up to 24 elements a page; past that, in a frame, or without rendering, it counts as visible, and the notes count what loupe couldn't judge.
+- Text hidden by a CSS mask, by a filter such as `filter: opacity(0)`, by turning its box round with `backface-visibility: hidden`, or by `-webkit-text-security`, which draws dots in place of letters, counts as visible. Neither scan reads those properties.
 - Text under a fixed or sticky element, a dialog or a popover counts as visible, since the page scrolls under those. Text one covers wherever the page scrolls is listed as under an overlay and left in the markdown: a cookie banner covers real text on most pages, which a reader sees by closing it, so taking it out would cut real text from pages that hide nothing. It doesn't count for `--fail-on` or `--mode block` unless `--overlay-action` says so, an overlay that's a picture rather than a solid colour isn't counted, and a frame whose box sits under an overlay in its parent isn't checked for it.
 - Text that appears only after a click, a hover or keyboard focus, such as menus, tabs, dialogs and skip links, counts as hidden, and so does a closed `<details>`.
 - Only one screen size is checked. Text a page shows only at other sizes, such as a phone-only line, counts as hidden.
@@ -37,7 +38,7 @@ A rendered scan still misses some things, or counts them as hidden when a reader
 
 ## Fetching and the markdown
 
-- The markdown comparison is exact word-sequence matching. If the markdown converter splits or reorders a hidden string, it counts as not present.
+- The markdown comparison is exact word-sequence matching. If the markdown converter splits or reorders a hidden string, it counts as not present. So does an order split mid-word across hidden pieces of one paragraph, in a rendered scan: loupe reads the pieces with spaces between them and the markdown joins them. Strip mode still takes such an order out when its letters spell one of loupe's phrases, and leaves in one worded to miss them, though the report says it doesn't reach the markdown.
 - Markdown made on your machine is an approximation. Agent tools each use a converter of their own, and they keep or drop different things: markdownify keeps link titles, for one, and some converters don't.
 - Through Bright Data, the HTML comes from Web Unlocker and the markdown from the Fetch API, two separate services that could receive different versions of a page. A difference between them can come from either service as well as from the markdown conversion.
 - "In markdown" means the text appears somewhere in the markdown. It may have come from visible text: many link titles repeat the link's visible text, so they'd match either way.

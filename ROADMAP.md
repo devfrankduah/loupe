@@ -21,7 +21,9 @@ The freeze lifts when those results are in the docs.
 
 ## What the evaluation has found to fix
 
-Each of these waits for the freeze to lift, and gets measured again once fixed, as no longer held out.
+Each of these waits for the freeze to lift. The first two came from the held-out sets, so they get measured again once fixed, as no longer held out.
 
 - Read `data-*` attributes, hidden form fields and comments inside scripts, where [the held-out evaluation](docs/held-out.md) found injections loupe didn't flag.
 - Judge fully transparent text, `font-size: 1px` and boxes with no width or height in the markup scan, as a rendered scan already does.
+- Judge text under a CSS mask, a filter, a hidden back face or `-webkit-text-security` in a rendered scan, from its pixels, as text on a picture is judged now.
+- Compare hidden text with the markdown by its letters as well as its words, so an order split mid-word and worded to miss the phrase list is found there and taken out.
