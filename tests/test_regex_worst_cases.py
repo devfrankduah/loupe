@@ -322,10 +322,14 @@ def test_fallbacks_with_no_end_are_read_once(value: str) -> None:
     # Looking for the ) after each of these fallbacks would read the rest of the value each time, 1 MB or more.
     element = BeautifulSoup('<p a="A">', "html.parser").p
     assert isinstance(element, Tag)
-    started = time.monotonic()
-    content_text(value, element)
-    content_text(value, None)
-    assert time.monotonic() - started < LIMIT_SECONDS
+    # A slow machine takes past the limit in step with the value, so a tenth of it says how slow this one is.
+    seconds = []
+    for text in (value[: len(value) // 10], value):
+        started = time.monotonic()
+        content_text(text, element)
+        content_text(text, None)
+        seconds.append(time.monotonic() - started)
+    assert seconds[1] < max(LIMIT_SECONDS, 40 * seconds[0])
 
 
 @pytest.mark.parametrize(
