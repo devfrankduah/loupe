@@ -116,4 +116,4 @@ python scripts/scan_for_secrets.py /tmp/outgoing.diff
 
 ## Pull requests
 
-Keep each pull request to one change, and fill in the checklist in the template. Files in `results/` come from real runs: add new ones as new dated files, run with `--quote-chars 80`, and don't edit existing ones by hand or commit the fetched pages themselves.
+Keep each pull request to one change, and fill in the checklist in the template. A change to what loupe does comes with a test that fails without it, in the same pull request. Files in `results/` come from real runs: add new ones as new dated files, run with `--quote-chars 80`, and don't edit existing ones by hand or commit the fetched pages themselves.
