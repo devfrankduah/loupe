@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
+import time
 from pathlib import Path
 from types import ModuleType
 
 import pytest
 
 ROOT = Path(__file__).parent.parent
+BASELINE = ROOT / "results" / "speed-baseline.json"
 
 
 @pytest.fixture(scope="module")
@@ -65,3 +68,55 @@ def test_an_empty_list_is_an_error(benchmark: ModuleType, tmp_path: Path) -> Non
 )
 def test_the_90th_percentile_is_nearest_rank(benchmark: ModuleType, values: list[float], expected: float) -> None:
     assert benchmark.nearest_rank(values, 90) == expected
+
+
+# The baseline
+
+
+def test_the_baselines_pages_need_a_browser_as_often_as_the_committed_numbers_say(benchmark: ModuleType) -> None:
+    # How often auto opens the browser decides what a scan costs, and it's the one number here no machine changes.
+    committed = json.loads(BASELINE.read_text(encoding="utf-8"))["pages"]
+    with benchmark.baseline_pages() as urls:
+        scanner = benchmark._scanner(benchmark.ScanChoice.MARKUP, allow_private=True)
+        started = time.perf_counter()
+        needs = {name: bool(scanner.scan(url, render=False).report.needs_browser) for name, url in urls.items()}
+        took = time.perf_counter() - started
+    assert needs == {name: page["browser"] for name, page in committed.items()}
+    # Every page's markup in a time only a scan gone quadratic on a large one would pass, on a slow machine too.
+    assert took < 60
+
+
+def test_a_baseline_adds_up_its_pages(benchmark: ModuleType) -> None:
+    pages = [benchmark.Measured(seconds, 100 + n, n > 2) for n, seconds in enumerate([0.1, 0.2, 0.3, 2.0, 4.0])]
+    assert benchmark.summary(pages) == {
+        "pages": 5,
+        "opened_a_browser": 2,
+        "all": {"seconds": {"p50": 0.3, "p95": 4.0, "worst": 4.0}, "peak_mb": {"p50": 102, "p95": 104, "worst": 104}},
+        "markup_only": {
+            "seconds": {"p50": 0.2, "p95": 0.3, "worst": 0.3},
+            "peak_mb": {"p50": 101, "p95": 102, "worst": 102},
+        },
+        "in_a_browser": {
+            "seconds": {"p50": 2.0, "p95": 4.0, "worst": 4.0},
+            "peak_mb": {"p50": 103, "p95": 104, "worst": 104},
+        },
+    }
+
+
+def test_saved_pages_are_added_up_and_never_named(
+    benchmark: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = tmp_path / "saved"
+    saved.mkdir()
+    (saved / "a-private-page.html").write_text("<p>Bread.</p>", encoding="utf-8")
+    monkeypatch.setattr(benchmark, "large_pages", dict)
+    monkeypatch.setattr(benchmark, "TEST_PAGES", ())
+    monkeypatch.setattr(benchmark, "DOCS", tmp_path)
+    (tmp_path / "harness" / "control").mkdir(parents=True)
+    (tmp_path / "harness" / "control" / "index.html").write_text("<p>Cake.</p>", encoding="utf-8")
+    output = tmp_path / "baseline.json"
+    assert benchmark.main(["--baseline", str(output), "--repeats", "1", "--saved-pages", str(saved)]) == 0
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["pages"]["control"]["browser"] is False
+    assert result["saved_pages"]["pages"] == 1
+    assert "a-private-page" not in output.read_text(encoding="utf-8")
