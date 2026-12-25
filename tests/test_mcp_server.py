@@ -548,15 +548,16 @@ def test_stylesheets_that_would_take_minutes_to_match_cant_tie_the_server_up(mon
     routes = {"/robots.txt": Route(status=404), "/bakery": html_route(page)}
     with serve_routes(routes) as site:
         started = time.monotonic()
-        header, body = _fetched(_scanner(scan=ScanChoice.MARKUP), site.url("/bakery"))
+        text = _text(_call(_scanner(scan=ScanChoice.MARKUP), "fetch_page", {"url": site.url("/bakery")}))
         elapsed = time.monotonic() - started
         report = _call(_scanner(scan=ScanChoice.MARKUP), "scan_page", {"url": site.url("/bakery")}).structured_content
     assert elapsed < 10, elapsed
-    assert "styles loupe can't judge without a browser" in header
-    assert "Fresh bread every morning." in body
+    assert "styles loupe can't judge without a browser" in text
+    # The rules it had no time for could hide anything, so strip mode, the default, hands over none of the page.
+    assert "Fresh bread every morning." not in text and "markdown: withheld, because loupe stopped matching" in text
     assert report is not None and report["stylesheet_check"]["matching_stopped"] is True
     assert report["stylesheet_check"]["matching_timed_out"] is True
-    assert "styles: the stylesheet check ran out of time matching selectors" in header
+    assert "styles: the stylesheet check ran out of time matching selectors" in text
 
 
 def test_a_page_over_the_size_limit_is_refused() -> None:

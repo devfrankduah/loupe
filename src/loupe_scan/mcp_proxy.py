@@ -490,6 +490,7 @@ def scan_content(content: str, *, html: bool, label: str, url: str | None) -> Pa
     report.needs_browser = scanned.needs_browser
     report.generated_unjudged = scanned.stylesheets.generated_unjudged
     report.matching_timed_out = scanned.stylesheets.matching_timed_out
+    report.matching_stopped = scanned.stylesheets.matching_stopped
     report.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
     in_addresses = [
         make_finding(Kind.INVISIBLE_UNICODE, f"{run.what}, in an address", "a", run.text)

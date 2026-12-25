@@ -292,9 +292,7 @@ class StylesheetCheck:
         if self.matching_timed_out:
             text += f"; it {TIMED_OUT_MATCHING}"
         elif self.matching_stopped:
-            text += (
-                "; it stopped matching selectors at its limit for a page, and took the rest as rules that might apply"
-            )
+            text += f"; it {STOPPED_MATCHING}"
         if self.generated_unjudged:
             text += f"; {unjudged_generated_rules(self.generated_unjudged)}"
         return text
@@ -1949,6 +1947,12 @@ MAX_MATCHING_SECONDS: Final[float] = 20.0
 TIMED_OUT_MATCHING: Final[str] = (
     "ran out of time matching selectors, so the rules left counted as rules that might apply, and this result can "
     "differ from run to run"
+)
+
+
+# What it says when the count stopped it.
+STOPPED_MATCHING: Final[str] = (
+    "stopped matching selectors at its limit for a page, and took the rest as rules that might apply"
 )
 
 

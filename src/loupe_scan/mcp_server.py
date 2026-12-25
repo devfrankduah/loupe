@@ -115,7 +115,7 @@ from loupe_scan.session import (
 )
 from loupe_scan.signals import Signal, describe
 from loupe_scan.strip import StripPolicy, StrippedMarkdown, left_in, strip_hidden_text, strip_overlaid_text
-from loupe_scan.stylesheets import TIMED_OUT_MATCHING, unjudged_generated_rules
+from loupe_scan.stylesheets import STOPPED_MATCHING, TIMED_OUT_MATCHING, unjudged_generated_rules
 from loupe_scan.survival import normalize_words
 from loupe_scan.urls import DomainPolicy, domain_name, redact_url, redact_urls, url_problem
 
@@ -526,6 +526,8 @@ def page_text_and_outcome(
         lines.append(f"unjudged: {unjudged_flashes(report.flashes_unjudged)}")
     if report.matching_timed_out:
         lines.append(f"styles: the stylesheet check {TIMED_OUT_MATCHING}")
+    elif report.styles_unjudged:
+        lines.append(f"styles: the stylesheet check {STOPPED_MATCHING}")
     reached = sum(item.in_markdown is True for item in report.findings)
     body: str | None = markdown
     if settings.mode is Mode.BLOCK and report.instruction_like:
@@ -560,6 +562,14 @@ def page_text_and_outcome(
         lines.append(
             "markdown: withheld, because loupe didn't judge whether some text that comes and goes shows long enough "
             "to read, and it could hide text worded like instructions to an AI"
+        )
+        body = None
+        outcome = Outcome.WITHHELD
+    elif settings.mode is not Mode.FLAG and report.styles_unjudged:
+        # A page can use the limit up on rules that match nothing, ahead of the one that hides its instruction.
+        lines.append(
+            "markdown: withheld, because loupe stopped matching the page's style rules at its limit, and the rest "
+            "could hide text it didn't find"
         )
         body = None
         outcome = Outcome.WITHHELD
