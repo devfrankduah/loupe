@@ -84,7 +84,7 @@
     const overlay = scanner.overlayCheck(settings.maxOverlayChecks, settings.overlayBudgetMs);
     await scanner.settle(settings.settleTimeoutMs);
     scanner.adoptShadowRoots(...closedShadowRoots());
-    const result = scanner.finish();
+    const result = await scanner.finish();
     return { result, roots: scanner.hiddenRoots(), steps, overlayUnchecked: overlay.unchecked };
   }
 

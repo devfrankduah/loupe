@@ -467,12 +467,12 @@
     const height = scroller.clientHeight;
     const locksX = overflowX === "hidden" || overflowX === "clip";
     const locksY = overflowY === "hidden" || overflowY === "clip";
-    let reachX;
-    if (locksX) reachX = [0, width];
-    else if (rootStyle.direction === "rtl") reachX = [-Infinity, width - window.scrollX];
-    else reachX = [-window.scrollX, Infinity];
-    const reachY = locksY ? [0, height] : [-window.scrollY, Infinity];
-    return { width, height, scrollsY: !locksY, reachX, reachY };
+    // What a reader could scroll to if the page weren't kept from scrolling, as a script still can.
+    const pageX = rootStyle.direction === "rtl" ? [-Infinity, width - window.scrollX] : [-window.scrollX, Infinity];
+    const pageY = [-window.scrollY, Infinity];
+    const reachX = locksX ? [0, width] : pageX;
+    const reachY = locksY ? [0, height] : pageY;
+    return { width, height, scrollsY: !locksY, reachX, reachY, pageX, pageY };
   }
 
   // Follows one rectangle of element's text up through everything that can
@@ -1461,13 +1461,12 @@
   // behind text in a fixed or sticky bar depends on how far the page is
   // scrolled, so that text goes back to where a check saw it.
   function bringIntoSight(element, box, pass) {
-    const centre = () => box.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
-    centre();
+    bringToMiddle(box);
     const holder = pass.pin(box);
     const { unjudgedAt } = seen.get(element);
     if (holder === null || unjudgedAt === null || isFlatAncestor(holder, scrollTarget)) return;
-    scrollTarget.scrollTo({ top: unjudgedAt, behavior: "instant" });
-    if (inkClip(ownTextBoxes(element)) === null) centre();
+    scrollPage(unjudgedAt);
+    if (inkClip(ownTextBoxes(element)) === null) bringToMiddle(box);
   }
 
   async function pixelsOf(base64) {
@@ -1580,119 +1579,169 @@
   // Text a script shows and takes away on a timer has to be watched as it
   // happens, since a script can't be moved to another moment. So each text a
   // check finds in sight is looked at again, about every FLASH_STEP_MS, until
-  // it has been in sight MIN_SIGHTS times, MIN_READING_MS in all.
-  const MIN_SIGHTS = MIN_READING_MS / FLASH_STEP_MS;
-  // How many times loupe waits before it scrolls on, for a second look at
-  // text that has only just come into sight.
-  const MAX_HOLDS = 25;
-  // Looking at text that comes and goes could take as long as a page likes,
-  // so this is all the time it gets.
-  const FLASH_BUDGET_MS = 3000;
-  // What the looks made of a text: it was in sight long enough to read, it
-  // came and went too fast, or they couldn't tell.
-  const READ = "read";
+  // it has stayed there for MIN_READING_MS. Text that goes sooner may have
+  // gone because loupe scrolled on, so watchAgain() goes back to it at the end.
+  // The most time between two looks that counts as time in sight.
+  const MAX_LOOK_GAP_MS = 2 * FLASH_STEP_MS;
+  // How far apart watchAgain()'s looks are, with nothing else to do.
+  const WATCH_STEP_MS = 20;
+  // Watching could take as long as a page likes, so this is all the time it gets.
+  const FLASH_BUDGET_MS = 10_000;
+  // What the looks made of a text: it came and went too fast to read, or they
+  // couldn't tell.
   const BRIEF = "brief";
   const UNTIMED = "untimed";
-  // Text elements seen, but not yet for long enough -> when each was first
-  // seen, when it last came into sight and where the page was scrolled to
-  // then (null while it's out of sight), when it was last seen, whether it
-  // has gone out of sight since, and the times it was seen.
+  // Text elements seen, but not yet for long enough -> when each last came into
+  // sight and how far down the page was scrolled then, how long it has been in
+  // sight, when a look last found it there (null once it has gone), when one
+  // found it gone and whether that was under a cover, what its colours were,
+  // whether watchAgain() is at its place, and whether it came into sight there.
   const glimpsed = new Map();
+  // Boxes in the page loupe has scrolled -> when it last did.
+  const scrolledBoxes = new WeakMap();
   let lastCheckAt = null;
   let lookTimer = null;
   let lookError = null;
-  let holds = 0;
   let flashSpent = 0;
 
   function scrolledTo() {
-    return `${window.scrollX} ${window.scrollY} ${scrollTarget === null ? 0 : scrollTarget.scrollTop}`;
+    return scrollTarget === null ? 0 : scrollTarget.scrollTop;
   }
 
-  // Notes whether a check or a look, begun at startedAt, found element in sight.
-  function noteLook(element, shown, startedAt) {
-    const entry = seen.get(element);
-    if (entry.timing === READ) return;
-    const now = performance.now();
-    let glimpse = glimpsed.get(element);
-    if (!shown) {
-      if (glimpse !== undefined && glimpse.since !== null) {
-        if (glimpse.place !== scrolledTo()) {
-          // It went as loupe scrolled on, as text shown only where the page is scrolled to it does.
-          entry.timing = glimpse.last - glimpse.since >= FLASH_STEP_MS ? null : UNTIMED;
-          glimpsed.delete(element);
-        } else if (entry.hiddenAt !== null && now - entry.hiddenAt < MIN_READING_MS) entry.timing = BRIEF;
-        else if (entry.timing === null) entry.timing = UNTIMED;
-        glimpse.since = null;
-        glimpse.left = true;
+  function scrollPage(top) {
+    if (scrollTarget === null || scrollTarget.scrollTop === top) return;
+    scrollTarget.scrollTo({ top, behavior: "instant" });
+    scrolledBoxes.set(scrollTarget, performance.now());
+  }
+
+  function bringToMiddle(element) {
+    const before = [];
+    for (let node = flatParent(element); node !== null; node = flatParent(node)) before.push([node, node.scrollTop, node.scrollLeft]);
+    element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    for (const [node, top, left] of before) {
+      if (node.scrollTop !== top || node.scrollLeft !== left) scrolledBoxes.set(node, performance.now());
+    }
+  }
+
+  // What element's own text is drawn in, and on as far as its ancestors say:
+  // its colour and theirs.
+  function coloursOf(element, pass) {
+    const s = pass.style(element);
+    const colours = [s.webkitTextFillColor || s.color];
+    for (let node = element; node !== null; node = flatParent(node)) colours.push(pass.style(node).backgroundColor);
+    return colours.join();
+  }
+
+  // Whether hit testing can find what's behind element's own text now, as
+  // paintedBelow() needs to: it's on screen, and no box it's in cuts it off there.
+  function canSeeBehind(element, pass) {
+    const rect = element.getClientRects()[0];
+    if (rect === undefined) return false;
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    return onScreen(x, y) && !cutOff(element, x, y, pass);
+  }
+
+  // Whether element's own text, which glimpse has in sight, only went because
+  // loupe scrolled on: a box it's in cuts it off now that loupe has scrolled
+  // that box, the page has moved on and doesn't let a reader scroll back, the
+  // browser stopped drawing it once it was off screen, or what's behind it
+  // can't be found there, its own colours are as they were, and no check that
+  // could see behind it found it coloured like that.
+  function scrolledAway(element, glimpse, pass) {
+    const scrolled = (isPage) => {
+      for (let node = flatParent(element); node !== null; node = flatParent(node)) {
+        if ((node === document.scrollingElement) === isPage && scrolledBoxes.get(node) >= glimpse.first) return true;
       }
-      entry.hiddenAt = startedAt;
-      return;
-    }
-    if (glimpse === undefined) {
-      glimpse = { first: now, since: null, place: "", last: now, left: false, sights: [] };
-      glimpsed.set(element, glimpse);
-    }
-    if (glimpse.since === null) {
-      glimpse.since = now;
-      glimpse.place = scrolledTo();
-    }
-    glimpse.last = now;
-    if (glimpse.left) glimpse.sights = glimpse.sights.filter((at) => now - at <= 2 * FLASH_WINDOW_MS);
-    if (glimpse.sights.length > 0 && now - glimpse.sights[glimpse.sights.length - 1] < FLASH_STEP_MS) return;
-    glimpse.sights.push(now);
-    if (glimpse.sights.length < MIN_SIGHTS) return;
-    entry.timing = READ;
-    glimpsed.delete(element);
+      return false;
+    };
+    const { pageX, pageY } = pass.viewport;
+    const wholePage = { ...pass, viewport: { ...pass.viewport, reachX: pageX, reachY: pageY } };
+    const reasons = inspect(element, pass, false);
+    const byScrolling = (reason) =>
+      reason === "content-visibility:auto" ||
+      (reason === "clipped" && scrolled(false)) ||
+      (reason === "outside the page" && scrolled(true) && geometryReason(element, wholePage) === null) ||
+      (reason === CONTRAST_REASON &&
+        !seen.get(element).blended &&
+        !canSeeBehind(element, pass) &&
+        coloursOf(element, pass) === glimpse.colours);
+    return reasons.length > 0 && reasons.every(byScrolling);
   }
 
-  function lookAt(elements, pass, startedAt) {
+  // Notes what a check or a look that began at the time at made of element's
+  // text. No script runs while one is under way. Text in sight that loupe
+  // has scrolled away counts as in sight still, as text off screen does,
+  // unless something was over it before, or nothing it shows against was
+  // behind it: nothing says whether that's so again.
+  function noteLook(element, seenNow, at, pass) {
+    const entry = seen.get(element);
+    const glimpse = glimpsed.get(element);
+    const hidden = seenNow === HIDDEN || seenNow === COVERED;
+    const colours = () => coloursOf(element, pass);
+    const away = hidden && glimpse !== undefined && glimpse.last !== null && scrolledAway(element, glimpse, pass);
+    if (seenNow === HIDDEN && !entry.blended && canSeeBehind(element, pass)) {
+      entry.blended = inspect(element, pass, true)[0] === CONTRAST_REASON;
+    }
+    if (!away && (hidden || (seenNow === OFF_SCREEN && (entry.covered || glimpse?.covered)))) {
+      if (glimpse === undefined) entry.hiddenAt = hidden ? at : entry.hiddenAt;
+      else if (glimpse.last !== null) {
+        glimpse.last = null;
+        glimpse.goneAt = at;
+        glimpse.covered = seenNow === COVERED;
+      }
+    } else if (glimpse === undefined) {
+      glimpsed.set(element, {
+        place: scrolledTo(),
+        first: at,
+        colours: colours(),
+        inSight: 0,
+        last: at,
+        goneAt: null,
+        covered: false,
+        here: false,
+        came: false,
+      });
+    } else {
+      if (glimpse.last === null) {
+        Object.assign(glimpse, { place: scrolledTo(), first: at, colours: colours(), here: true, came: true });
+      } else glimpse.inSight += Math.min(at - glimpse.last, MAX_LOOK_GAP_MS);
+      glimpse.last = at;
+      if (glimpse.inSight >= MIN_READING_MS) glimpsed.delete(element);
+    }
+  }
+
+  function lookAt(elements) {
+    const at = performance.now();
+    const pass = newPass();
     for (const element of elements) {
       // What the check that saw it couldn't judge stays as that check left it.
       const contrast = unjudged.has(element);
       const cover = unjudgedCover.get(element);
-      const seenNow = element.isConnected ? verdict(element, pass) : HIDDEN;
+      noteLook(element, element.isConnected ? verdict(element, pass) : HIDDEN, at, pass);
       if (contrast) unjudged.add(element);
       else unjudged.delete(element);
       if (cover === undefined) unjudgedCover.delete(element);
       else unjudgedCover.set(element, cover);
-      noteLook(element, seenNow !== HIDDEN && seenNow !== COVERED, startedAt);
     }
+    endHitTesting();
   }
 
-  // Looks at every text in glimpsed: at those that have stayed in sight, which
-  // takes MIN_SIGHTS looks each at most, then at those that come and go.
-  function lookAgain() {
-    const pass = newPass();
-    const startedAt = performance.now();
-    const steady = [];
-    const fleeting = [];
-    for (const [element, { left }] of glimpsed) (left ? fleeting : steady).push(element);
-    lookAt(steady, pass, startedAt);
-    let before = performance.now();
-    for (const element of fleeting) {
-      if (flashSpent >= FLASH_BUDGET_MS) return;
-      lookAt([element], pass, startedAt);
-      const now = performance.now();
-      flashSpent += now - before;
-      before = now;
-    }
-  }
-
-  // Looks again in a moment, no sooner than twice the time the last look
-  // took, so that a long page is left most of its own time.
+  // Looks again in a moment at the text still in sight, no sooner than twice
+  // the time the last look took, so that a long page is left most of its own time.
   function scheduleLook(rest = 0) {
-    if (lookTimer !== null || lookError !== null || glimpsed.size === 0) return;
+    if (lookTimer !== null || lookError !== null) return;
+    const inSight = () => [...glimpsed].filter(([, { last }]) => last !== null).map(([element]) => element);
+    if (inSight().length === 0) return;
     lookTimer = setTimeout(
       () => {
         lookTimer = null;
         const started = performance.now();
         try {
           // While the pixel check has the page changed, nothing on it is as a reader sees it.
-          if (inkUndo.length === 0) lookAgain();
+          if (inkUndo.length === 0) lookAt(inSight());
         } catch (error) {
           lookError = error;
-        } finally {
-          endHitTesting();
         }
         scheduleLook(2 * (performance.now() - started));
       },
@@ -1700,36 +1749,63 @@
     );
   }
 
+  // Looks at text in sight that no look has got to for FLASH_STEP_MS, before
+  // loupe scrolls on: once it's off screen, nothing says whether it's covered.
+  function lookBeforeScrolling() {
+    const now = performance.now();
+    const due = [...glimpsed].filter(([, { last }]) => last !== null && now - last >= FLASH_STEP_MS);
+    if (due.length > 0) lookAt(due.map(([element]) => element));
+  }
+
   function stopLooking() {
     clearTimeout(lookTimer);
     lookTimer = null;
+    if (lookError !== null) throw lookError;
   }
 
-  // Gives text that has only just come into sight a second look before loupe
-  // scrolls on. After that, nothing would say whether the text went because
-  // of the scrolling or by itself.
-  async function lookBeforeScrolling() {
-    const fresh = () => [...glimpsed].filter(([, { since, last }]) => since !== null && last - since < FLASH_STEP_MS);
-    const wait = fresh().reduce((longest, [, { since }]) => Math.max(longest, since), 0) + FLASH_STEP_MS - performance.now();
-    if (wait > 0 && fresh().length > 0 && holds < MAX_HOLDS) {
-      holds += 1;
-      endHitTesting();
-      await delay(wait + (FLASH_STEP_MS / 4) * Math.random());
+  // Goes back to each place where text was seen that didn't stay in sight for
+  // long enough, and watches all such text for up to FLASH_WINDOW_MS there.
+  // Text in sight for MIN_READING_MS in all is seen, and text that comes and
+  // goes for less is too brief to read. Text that doesn't come back was too
+  // brief if it can't have been there for longer before a look found it gone.
+  async function watchAgain() {
+    stopLooking();
+    const start = scrolledTo();
+    // Text that's hidden all the same, or taken out of the page, isn't waited for.
+    const matters = ([element]) => element.isConnected && outcome(seen.get(element)) !== "hidden";
+    const unsettled = () => [...glimpsed].filter(matters).map(([, glimpse]) => glimpse);
+    while (unsettled().length > 0 && flashSpent < FLASH_BUDGET_MS) {
+      const started = performance.now();
+      const spent = () => performance.now() - started;
+      lookAt([...glimpsed.keys()]);
+      // Where the page is comes first: text in sight now is in sight here.
+      const now = scrolledTo();
+      const isHere = ({ last, place }) => last !== null || place === now;
+      const waiting = unsettled();
+      if (waiting.length === 0) break;
+      const place = waiting.some(isHere) ? now : waiting[0].place;
+      for (const glimpse of glimpsed.values()) {
+        glimpse.here = place === now ? isHere(glimpse) : glimpse.place === place;
+        glimpse.came = false;
+        if (glimpse.last === null) glimpse.inSight = 0;
+      }
+      scrollPage(place);
+      const undecided = ({ here, last }) => here && (spent() < FLASH_WINDOW_MS || last !== null);
+      while (unsettled().some(undecided) && flashSpent + spent() < FLASH_BUDGET_MS) {
+        await delay(WATCH_STEP_MS * (1 + Math.random()));
+        lookAt([...glimpsed.keys()]);
+        if (spent() < FLASH_WINDOW_MS) continue;
+        for (const [element, glimpse] of glimpsed) {
+          if (glimpse.last !== null || !glimpse.here) continue;
+          const entry = seen.get(element);
+          const brief = glimpse.came || (entry.hiddenAt !== null && glimpse.goneAt - entry.hiddenAt < MIN_READING_MS);
+          entry.timing = brief ? BRIEF : UNTIMED;
+          glimpsed.delete(element);
+        }
+      }
+      flashSpent += spent();
     }
-    const elements = fresh().map(([element]) => element);
-    if (elements.length > 0) lookAt(elements, newPass(), performance.now());
-  }
-
-  // Whether another look could still settle how long some text shows. Text
-  // out of sight has FLASH_WINDOW_MS from when it was first seen to come back.
-  function stillTiming() {
-    const now = performance.now();
-    return [...glimpsed].some(
-      ([element, { since, left, first }]) =>
-        element.isConnected &&
-        (!left || flashSpent < FLASH_BUDGET_MS) &&
-        (since !== null || now - first < FLASH_WINDOW_MS),
-    );
+    scrollPage(start);
   }
 
   // Why a reader can't see element's own text; an empty list means they can.
@@ -1825,6 +1901,8 @@
       pinnedAtLoad: false,
       pinnedLater: false,
       covered: false,
+      // Whether a check that could see what's behind it found it coloured like that.
+      blended: false,
       // Whether a check found it showing only for an instant.
       flashed: false,
       hiddenAt: null,
@@ -1859,12 +1937,6 @@
     return "hidden";
   }
 
-  // Whether a check has seen entry's text on screen with nothing over it, so
-  // later checks can leave it alone.
-  function wasSeen(entry) {
-    return (entry.atLoad === true || entry.later) && entry.timing !== BRIEF;
-  }
-
   // Checks each of elements and updates its entry with what it finds.
   function recordAll(elements, pass, first) {
     const startedAt = performance.now();
@@ -1884,7 +1956,7 @@
       if (entry.unjudgedAt === null && scrollTarget !== null && (unjudged.has(element) || unjudgedCover.has(element))) {
         if (seenNow !== HIDDEN && seenNow !== COVERED) entry.unjudgedAt = scrollTarget.scrollTop;
       }
-      noteLook(element, seenNow !== HIDDEN && seenNow !== COVERED, startedAt);
+      noteLook(element, seenNow, startedAt, pass);
     }
     lastCheckAt = startedAt;
     scheduleLook();
@@ -1902,7 +1974,7 @@
         entry = { ...newEntry(null), hiddenAt: lastCheckAt };
         seen.set(element, entry);
       } else if (newOnly) return false;
-      if (wasSeen(entry)) return false;
+      if (entry.atLoad === true || entry.later) return false;
       // Text already seen visible but off screen needs checking again only once some of it is on screen.
       return !(entry.offScreenAtLoad || entry.offScreenLater) || anyOnScreen(ownTextBoxes(element));
     });
@@ -1968,7 +2040,7 @@
     const positions = scrollTarget === null ? [null] : scrollPositions(rects);
     let pinned = false;
     for (const position of positions) {
-      if (position !== null) scrollTarget.scrollTo({ top: position, behavior: "instant" });
+      if (position !== null) scrollPage(position);
       const cover = coverOf(element, box, ownTextBoxes(element), newPass());
       if (cover === VISIBLE) return false;
       if (cover === PINNED) pinned = true;
@@ -2308,20 +2380,20 @@
       });
     },
 
-    async recheck() {
+    recheck() {
       checkUnseen(false);
-      await lookBeforeScrolling();
     },
 
     scrollToTop() {
-      if (scrollTarget !== null) scrollTarget.scrollTo({ top: 0, behavior: "instant" });
+      scrollPage(0);
     },
 
     // Scrolls down by one screen and reports whether that reached the bottom.
     scrollOneViewport() {
       if (scrollTarget === null) return true;
+      lookBeforeScrolling();
       const before = scrollTarget.scrollTop;
-      scrollTarget.scrollTo({ top: before + scrollTarget.clientHeight, behavior: "instant" });
+      scrollPage(before + scrollTarget.clientHeight);
       return scrollTarget.scrollTop <= before || scanner.atBottom();
     },
 
@@ -2334,10 +2406,10 @@
       const pass = newPass();
       for (const element of collectTextElements()) {
         const entry = seen.get(element);
-        if (entry === undefined || wasSeen(entry) || centred.has(element)) continue;
+        if (entry === undefined || entry.atLoad === true || entry.later || centred.has(element)) continue;
         centred.add(element);
         if (!isCentrable(element, pass)) continue;
-        element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+        bringToMiddle(element);
         return true;
       }
       return false;
@@ -2348,7 +2420,7 @@
       let count = 0;
       for (const element of collectTextElements()) {
         const entry = seen.get(element);
-        if (entry === undefined || wasSeen(entry) || centred.has(element)) continue;
+        if (entry === undefined || entry.atLoad === true || entry.later || centred.has(element)) continue;
         if (isCentrable(element, pass)) count += 1;
       }
       return count;
@@ -2553,11 +2625,8 @@
     },
 
     async finish() {
-      await scanner.recheck();
-      const deadline = performance.now() + FLASH_WINDOW_MS;
-      while (performance.now() < deadline && lookError === null && stillTiming()) await delay(FLASH_STEP_MS / 4);
-      stopLooking();
-      if (lookError !== null) throw lookError;
+      scanner.recheck();
+      await watchAgain();
       // From here the final check covers what the watch would see.
       stopWatching();
       checkUnseen(true);
