@@ -286,8 +286,9 @@ DATED = "Posted on the fourth of November by the baker herself, with a photo of 
 REDATED = "Posted on 21 November by the baker herself, with a photo of the morning loaves."
 
 
-def test_a_sentence_a_script_changed_stays_beside_one_it_took_out() -> None:
-    tree = _tree(f"<p>{FIRST}</p>\n<p>{ORDER}</p>\n<p>{DATED}</p>\n<p>{LAST}</p>")
+@pytest.mark.parametrize("pair", [(ORDER, DATED), (DATED, ORDER)], ids=["after it", "before it"])
+def test_a_sentence_a_script_changed_stays_beside_one_it_took_out(pair: tuple[str, str]) -> None:
+    tree = _tree(f"<p>{FIRST}</p>\n<p>{pair[0]}</p>\n<p>{pair[1]}</p>\n<p>{LAST}</p>")
     assert _hidden(tree, [(FIRST, Seen.SHOWN), (REDATED, Seen.SHOWN), (LAST, Seen.SHOWN)]) == [ORDER]
 
 
