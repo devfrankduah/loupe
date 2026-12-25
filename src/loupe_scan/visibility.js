@@ -12,11 +12,11 @@
   "use strict";
 
   // Text inside these is not page copy (scripts, styles), is fallback content
-  // a browser shows only when it can't play or draw the element, or is drawn
-  // by the browser as part of a form control. The static scan reports the
-  // text of noscript and of fallback content that never shows.
+  // a browser shows only when it can't play or draw the element, or is data
+  // a form control reads. The static scan reports the text of noscript and of
+  // fallback content that never shows.
   const EXCLUDED = [
-    "script", "style", "template", "noscript", "head", "datalist", "textarea", "progress", "meter",
+    "script", "style", "template", "noscript", "head", "datalist", "progress", "meter",
     "canvas", "video", "audio", "iframe", "noframes", "noembed", "embed", "rp",
     "svg title", "svg desc", "svg metadata", "svg style", "svg script",
   ].join(", ");
@@ -707,9 +707,46 @@
     );
   }
 
+  // Form controls whose text the browser draws in boxes no script can ask
+  // about, so it's judged by the control's own box.
+  const DRAWN_BY_BROWSER = new Set(["select", "textarea"]);
+
+  // Whether a <textarea> has room for text inside its padding, in letters
+  // big enough to make out.
+  function hasRoomForText(textarea) {
+    const s = getComputedStyle(textarea);
+    const before = parseFloat(s.direction === "rtl" ? s.paddingRight : s.paddingLeft);
+    return (
+      parseFloat(s.fontSize) >= MIN_READABLE_PX &&
+      textarea.clientWidth - before >= MIN_READABLE_PX &&
+      textarea.clientHeight - parseFloat(s.paddingTop) >= MIN_READABLE_PX
+    );
+  }
+
+  // Whether a <textarea> holds text out of its box where no one can scroll to
+  // it. Which part of the text that is can't be told, so all of it counts.
+  function cutsOffText(textarea, s) {
+    const size = parseFloat(s.fontSize);
+    const stuck = (overflow) => overflow === "hidden" || overflow === "clip";
+    const indent = parseFloat(s.textIndent) * (s.textIndent.endsWith("%") ? textarea.clientWidth / 100 : 1);
+    return (
+      -indent >= textarea.clientWidth ||
+      (stuck(s.overflowY) && textarea.scrollHeight - textarea.clientHeight > size) ||
+      (stuck(s.overflowX) && textarea.scrollWidth - textarea.clientWidth > size)
+    );
+  }
+
+  // Whether a script, or a reader typing, has put other text in a <textarea>
+  // than the text it came with, which stays in the page's HTML.
+  function holdsOtherText(textarea) {
+    const plain = (text) => text.replace(/\s+/g, " ").trim();
+    return !plain(textarea.value).includes(plain(textarea.textContent));
+  }
+
   // The boxes of element's own text a reader could make something out in.
   function* readableBoxes(element) {
-    if (element.localName === "select") {
+    if (DRAWN_BY_BROWSER.has(element.localName)) {
+      if (element.localName === "textarea" && !hasRoomForText(element)) return;
       const rect = element.getBoundingClientRect();
       if (rect.width >= MIN_READABLE_PX && rect.height >= MIN_READABLE_PX) yield rect;
       return;
@@ -721,7 +758,7 @@
     let reason = "too small to see";
     if (squashed(element, pass)) return reason;
     for (const rect of readableBoxes(element)) {
-      const blocked = reach(element, rect, pass, element.localName === "select");
+      const blocked = reach(element, rect, pass, DRAWN_BY_BROWSER.has(element.localName));
       if (blocked === null) return null;
       reason = blocked;
     }
@@ -1947,7 +1984,7 @@
   // high as a page likes. null for text whose ink has other ways out, such as
   // a shadow, a filter or a reflection, which is judged by itself.
   function inkReach(element, pass) {
-    if (!(element instanceof HTMLElement) || element.localName === "select") return null;
+    if (!(element instanceof HTMLElement) || DRAWN_BY_BROWSER.has(element.localName)) return null;
     const rects = [];
     for (const rect of readableBoxes(element)) {
       const onScreenWhole =
@@ -2446,6 +2483,7 @@
     };
     // A closed <details> is drawn, for its summary, and text straight inside it isn't.
     if (element.localName === "details" && !element.open) return ["inside a closed <details>"];
+    if (element.localName === "textarea" && holdsOtherText(element) && add("replaced in its text box")) return reasons;
     // content-visibility:hidden on the element itself skips its contents, its own text included.
     if (s.contentVisibility === "hidden" && add(contentVisibilityReason(element))) return reasons;
     const ownBox = box === element;
@@ -2460,6 +2498,7 @@
     if (!(parseFloat(s.fontSize) > 0) && add("font-size:0")) return reasons;
     const geometry = geometryReason(element, pass);
     if (geometry !== null) add(geometry);
+    if (element.localName === "textarea" && geometry === null && cutsOffText(element, s)) add("clipped");
     if (reasons.length === 0) {
       const unread = defacedReason(element, pass) ?? contrastReason(element, pass);
       if (unread !== null) add(unread);
@@ -3118,9 +3157,9 @@
     // Each text node of the document as it stands, shadow roots included,
     // up to limit characters in all, with whether a reader saw it: "1" for
     // text some check saw, "0" for hidden text and "2" for text no check
-    // judges: a <textarea>'s, and the options of a <select> that shows, any
-    // of which a page can keep out of the list. Run after finish(), which
-    // settles them, so the text in the HTML as served can be matched to it.
+    // judges, such as the options of a <select> that shows, any of which a
+    // page can keep out of the list. Run after finish(), which settles them,
+    // so the text in the HTML as served can be matched to it.
     drawnTexts(limit) {
       const texts = [];
       let seenBy = "";
