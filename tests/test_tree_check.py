@@ -113,12 +113,125 @@ TIDY: Final[dict[str, str]] = {
     "raw text": "<script>if (a < b && c) go('</p>')</script><style>.a > .b { color: red }</style><iframe></iframe>",
     "comments": "<!-- a <b> comment --><p>Rye.</p><!-- [if IE]> x <![endif] -->",
     "void tags closed": "<p>Rye<br/>Oat<img src=x /><wbr></p>",
+    "a link round blocks": '<a href="/"><b>Rye</b><br><h2>Oat</h2></a>',
+    "a list in a nobr": "<nobr><ol><li>Rye</li></ol></nobr>",
+    "left open to the end of what holds it": "<ul><li>Rye</ul><div><p>Oat</div><h2><p>Bran</h2><form><p>Rye</form>",
+    "left open to the end of an item": "<li><p>Rye</li><dd><p>Oat</dd>",
+    "left open to the end of a table": "<table><tbody><tr><td><i>Rye</table>",
+    "a group of choices": "<select><optgroup><option>Rye</option></optgroup><hr></select>",
+    "a choice outside a list": "<p><option>Rye</p>",
+    "ruby parts outside ruby": "<div><rt>Rye</rt></div><p>Oat<rp>(</p>",
+    "ruby parts in a container": "<ruby>Rye<rtc><rt>Oat</rt></rtc></ruby>",
+    "a script with a comment": "<script><!-- go('<b>') --></script>",
+    "a drawing's part in HTML": "<div><g>Rye</div>",
+    "white space in a table": "<table>\n<tbody>\n<tr>\n<td>Rye</td>\n</tr>\n</tbody>\n</table>",
+    "a drawing of one piece": '<svg><path d="M0 0h9"/></svg>',
+    "a drawing in a drawing": "<svg><g><svg><path/></svg></g></svg>",
+    "an item apart from the one it's in": "<ul><li>Rye<section><li>Oat</li></section></li></ul>",
+    "a term apart from the one it's in": "<dl><dd>Rye<section><dt>Oat</dt></section></dd></dl>",
+    "a paragraph apart from the one it's in": "<p>Rye<button><p>Oat</p></button></p>",
+    "an end tag too many": "<div>Rye</div></div><b>Oat</h2></b>",
+    "an end tag for what has ended already": "<ul><li>Rye</ul></li><p>Oat</p>",
+    "a second doctype": "<!DOCTYPE x><p>Rye</p>",
+    "two scripts": "<script>a = '<!--'</script><script>b = '<script>'</script>",
+    "a block left open in a template": "<template><div>Rye</template><p>Oat</p>",
+}
+# Pages each settled by one rule of nesting, where a browser's tree is another one.
+NESTED_ANOTHER_WAY: Final[dict[str, str]] = {
+    "bold and italics that cross": "<b>Rye<i>Oat</b>Bran</i>",
+    "an item in a block in an item": "<ul><li>Rye<div><li>Oat</li></div></li></ul>",
+    "a term in a block in another": "<dl><dd>Rye<div><dt>Oat</dt></div></dd></dl>",
+    "a formula in a drawing": "<svg><math><mi><p>Rye</p></mi></math></svg>",
+    "a button left open in a paragraph": "<p>Rye<button>Oat</p>Bran</button>",
+    "a list left open in an item": "<ul><li>Rye<ul></li>Oat</ul></li></ul>",
+    "a paragraph left open in a span": "<span><p>Rye</span>Oat</p></span>",
+    "a block left open in a form": "<form><div>Rye</form>Oat</div></form>",
+    "a heading left open deep in another": "<h1><div><h2>Rye</h1>Oat</h2></div></h1>",
+    "a noscript left open in a paragraph": "<p><noscript>Rye</p>Oat</noscript></p>",
+    "an object left open in a paragraph": "<p><object>Rye</p>Oat</object></p>",
+    "a template left open in a cell": "<table><tbody><tr><td><template>Rye</td>Oat</template></td></tr></tbody></table>",
+    "a list of choices left open in a cell": "<table><tbody><tr><td><select>Rye</td>Oat</select></td></tr></tbody></table>",
+    "a paragraph left open in a formula": "<math><mi><p>Rye</math>Oat</p></mi></math>",
+    "a heading ended as another": "<h1>Rye</h2>Oat</h1>",
+    "a row ended that the page never started": "<table><td>Rye</tr>Oat</td></table>",
+    "a form in a form": "<form><form>Rye</form>Oat</form>",
+    "a nobr in a nobr": "<nobr>Rye<nobr>Oat</nobr></nobr>",
+    "a button in a button": "<button>Rye<button>Oat</button></button>",
+    "a term left open": "<dl><dt>Rye<dd>Oat</dl>",
+    "a cell left open": "<table><tbody><tr><td>Rye<td>Oat</table>",
+    "a choice left open": "<select><option>Rye<option>Oat</select>",
+    "a choice left open outside a list": "<option>Rye<option>Oat</option></option>",
+    "a choice left open before a group": "<select><option>Rye<optgroup>Oat</optgroup></option></select>",
+    "a choice left open before a line": "<select><option>Rye<hr></option></select>",
+    "a group in a group": "<select><optgroup><optgroup>Oat</optgroup></optgroup></select>",
+    "a ruby part left open": "<ruby>Rye<rt>Oat<rp>Bran</ruby>",
+    "a ruby container left open": "<ruby>Rye<rtc>Oat<rb>Bran</ruby>",
+    "a paragraph left open in ruby": "<ruby><p>Rye<rt>Oat</p></ruby>",
+    "a cell outside a table": "<div><td>Rye</td></div>",
+    "a paragraph between a table's cells": "<table><p>Rye</p></table>",
+    "words between a table's cells": "<table>Rye</table>",
+    "a paragraph in a drawing": "<svg><p>Rye</p></svg>",
+    "a break in a drawing": "<svg><br/></svg>",
+    "a paragraph's end in a drawing": "<svg></p><g>Rye</g></svg>",
+    "a tag no browser knows": "<command>Rye</command>",
+}
+# Whole pages that leave tags out, or go on after their end: (HTML, what a browser adds).
+LEFT_OUT: Final[dict[str, tuple[str, set[str]]]] = {
+    "the head and the body": ("<html><title>Notes</title><p>Rye</p></html>", {"head", "body"}),
+    "the body": ("<html><p>Rye</p></html>", {"body"}),
+    "the page and the body": ("<p>Rye</p>", {"body", "html"}),
+    "words with no tags at all": ("Rye", {"body", "html"}),
+    "the page's own tag": ("<head><title>Notes</title></head><body><p>Rye</p></body>", {"html"}),
+    "nothing, with a paragraph left open": ("<html><body><p>Rye</body></html>", set()),
+    "nothing, with a comment after": ("<html><body><p>Rye</p></body></html><!-- c -->", set()),
+    "nothing, with text after": ("<html><body><p>Rye</p></body></html><p>Oat</p>", {"body", "html"}),
+}
+# Whole pages whose second <html>, <head> or <body> a browser takes only the attributes of, and one whose end leaves
+# something open, which takes in what comes after.
+OUT_OF_PLACE: Final[dict[str, str]] = {
+    "a page's tag after its title": "<title>Notes</title><html hidden><p>Rye</p></html>",
+    "a page's tag after an end tag that makes a break": "</br><html hidden><p>Rye</p></html>",
+    "a second head": "<html><head></head><head><title>Notes</title></head><body><p>Rye</p></body></html>",
+    "a second body": "<html><body><p>Rye</p></body><body hidden><p>Oat</p></body></html>",
+    "a head in the body": "<html><body><head></head><p>Rye</p></body></html>",
+    "a block left open past the end": "<html><body><div hidden>Rye</body></html><p>Oat</p></div>",
+    "a block left open past the end, then words": "<html><body><div hidden>Rye</body></html>Oat",
 }
 
 
 @pytest.mark.parametrize("body", TIDY.values(), ids=TIDY.keys())
 def test_a_page_whose_markup_is_whole_reads_the_same(body: str) -> None:
     assert read_browser_tree(_page(body), _no_limit) == BrowserTree(False, frozenset(), False)
+
+
+@pytest.mark.parametrize("body", NESTED_ANOTHER_WAY.values(), ids=NESTED_ANOTHER_WAY.keys())
+def test_a_page_a_browser_nests_another_way_is_told(body: str) -> None:
+    assert read_browser_tree(_page(body), _no_limit).differs
+
+
+@pytest.mark.parametrize(
+    "after", ["<!-- c -->", "<!DOCTYPE x>", "<?x y>", "Oat", "</br>", "</p>", "<b>Oat</b>", "<br/>"]
+)
+def test_a_page_that_nests_another_way_early_on_still_does_at_its_end(after: str) -> None:
+    assert read_browser_tree(_page(f"<p>Rye<p>Oat</p></p>{after}"), _no_limit).differs
+
+
+@pytest.mark.parametrize(("html", "added"), LEFT_OUT.values(), ids=LEFT_OUT.keys())
+def test_what_a_whole_page_leaves_out_is_named(html: str, added: set[str]) -> None:
+    assert read_browser_tree(f"<!doctype html>{html}", _no_limit) == BrowserTree(False, frozenset(added), False)
+
+
+@pytest.mark.parametrize("html", OUT_OF_PLACE.values(), ids=OUT_OF_PLACE.keys())
+def test_a_page_with_a_tag_out_of_place_is_told(html: str) -> None:
+    assert read_browser_tree(f"<!doctype html>{html}", _no_limit).differs
+
+
+@pytest.mark.parametrize(
+    ("body", "added"),
+    [("<div></p></div>", {"p"}), ("<table><td>Rye</td></tr></tbody></table>", {"tbody", "tr"})],
+)
+def test_an_end_tag_alone_moves_nothing_else(body: str, added: set[str]) -> None:
+    assert read_browser_tree(_page(body), _no_limit) == BrowserTree(False, frozenset(added), False)
 
 
 def test_what_a_page_leaves_out_is_named() -> None:
@@ -147,6 +260,19 @@ def test_only_a_selector_the_left_out_tags_bear_on_applies_otherwise(css: str, a
     html = "<!doctype html><title>Notes</title><p>Beans.</p>"
     soup = BeautifulSoup(html, "html.parser")
     assert applies_otherwise([css], read_browser_tree(html, _no_limit), soup) is asks
+
+
+@pytest.mark.parametrize(("css", "asks"), [(".t > tr", True), (".t tr", False), (".t > thead", True), (".t td", False)])
+def test_a_child_selector_asks_when_a_table_leaves_out_its_row_group(css: str, asks: bool) -> None:
+    html = _page("<table class=t><tr><td>Rye</td></tr></table>")
+    tree = read_browser_tree(html, _no_limit)
+    assert applies_otherwise([css], tree, BeautifulSoup(html, "html.parser")) is asks
+
+
+def test_a_page_with_an_old_doctype_and_no_names_in_its_selectors_asks_for_no_browser() -> None:
+    html = _page('<p class="Rye" id="Oat">Bran</p>').replace("<!doctype html>", "")
+    tree = read_browser_tree(html, _no_limit)
+    assert tree.quirks and not applies_otherwise(["p", "[lang] i"], tree, BeautifulSoup(html, "html.parser"))
 
 
 @pytest.mark.parametrize(
@@ -287,11 +413,13 @@ def _frozen(node: object) -> _Node:
     return (str(name), str(identifier), tuple(_frozen(child) for child in children))
 
 
-def test_random_markup_the_check_passes_is_the_same_tree_in_chromium(chromium: None) -> None:
+def test_markup_the_check_passes_is_the_same_tree_in_chromium(chromium: None) -> None:
     from playwright.sync_api import sync_playwright
 
     source = random.Random(20261225)
-    pages = [_soup_of_tags(source) for _ in range(_PAGES)]
+    others = [_page(body) for body in NESTED_ANOTHER_WAY.values()]
+    same = [*map(_page, TIDY.values()), *(f"<!doctype html>{html}" for html, _ in LEFT_OUT.values())]
+    pages = [*others, *same, *(_soup_of_tags(source) for _ in range(_PAGES))]
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True)
         try:
@@ -301,14 +429,14 @@ def test_random_markup_the_check_passes_is_the_same_tree_in_chromium(chromium: N
     passed = 0
     for html, (tree, quirks) in zip(pages, built, strict=True):
         check = read_browser_tree(html, _no_limit)
-        if check.differs:
+        if check.differs and html not in others:
             continue
-        passed += 1
-        assert not quirks or check.quirks, html
         soup = BeautifulSoup(html, "html.parser")
         there = _without_added(_frozen(tree), check.added)
         here = _joined([each for child in _read(soup)[2] for each in _without_added(child, check.added)])
-        assert _joined(there) == here, html
+        assert (_joined(there) == here) is (html not in others), html
+        assert not quirks or check.quirks, html
+        passed += 1
     # Enough of them to mean something.
     assert passed > _PAGES / 6
 
