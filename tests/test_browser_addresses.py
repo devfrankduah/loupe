@@ -181,7 +181,6 @@ SCRIPTED = {
     "ping": """const a = document.createElement("a"); a.href = "#here"; a.ping = "TO"; document.body.append(a);
         a.click()""",
     "service-worker": 'navigator.serviceWorker.register("/worker.js?TO")',
-    "window-open": 'window.open("TO")',
     # These three don't speak HTTP, so an HTTP proxy only sees them if the browser hands them over.
     "stun": """const s = new RTCPeerConnection({ iceServers: [{ urls: "stun:HOST" }] }); s.createDataChannel("x");
         s.createOffer().then((offer) => s.setLocalDescription(offer))""",

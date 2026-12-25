@@ -97,6 +97,9 @@ SUPERSEDED_BY_RENDERING: Final[frozenset[Kind]] = frozenset({Kind.HIDDEN_ATTRIBU
 # "loupe" on PyPI is a different package, so the hint names loupe-scan.
 PLAYWRIGHT_INSTALL_HINT: Final[str] = "run pip install 'loupe-scan[render]' && playwright install chromium"
 CHROMIUM_INSTALL_HINT: Final[str] = "playwright install chromium"
+# A page can't open a window, as a person's browser stops one from doing until they click something. Playwright turns
+# that off, and each window is another page to load and hold in memory.
+NO_WINDOWS_ARGUMENT: Final[str] = "--block-new-web-contents"
 # Chromium behind the public-only proxy is started with these. WebRTC sends UDP itself, which an HTTP proxy never
 # sees, so a page could otherwise send STUN to an address on this machine's network and learn from the answer what's
 # there. With this policy WebRTC uses UDP only through a proxy, which this one can't carry, so it sends none.
@@ -513,7 +516,7 @@ def acquire_browser(
     """The browser at endpoint, or local Chromium when it's None, with its sandbox unless sandbox is False."""
     if endpoint is None:
         try:
-            limits = (f"--js-flags=--max-old-space-size={settings.js_heap_limit_mb}",)
+            limits = (f"--js-flags=--max-old-space-size={settings.js_heap_limit_mb}", NO_WINDOWS_ARGUMENT)
             return launcher.launch(
                 headless=True,
                 chromium_sandbox=sandbox,
@@ -1908,7 +1911,10 @@ def render_page(
 
     _require_http_url(url)
     try:
-        page = browser.new_page(viewport={"width": settings.viewport_width, "height": settings.viewport_height})
+        # A file the page saves would fill this machine's disk, and nothing reads it.
+        page = browser.new_page(
+            viewport={"width": settings.viewport_width, "height": settings.viewport_height}, accept_downloads=False
+        )
     except PlaywrightError as error:
         raise RenderError(redact(f"Rendering {url} failed: couldn't open a tab: {_first_line(error)}")) from None
     crashed: list[Page] = []

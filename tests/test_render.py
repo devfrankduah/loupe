@@ -60,7 +60,7 @@ class FakeBrowser:
 
 
 # The launch arguments every local Chromium gets.
-LIMITS = ("--js-flags=--max-old-space-size=1024",)
+LIMITS = ("--js-flags=--max-old-space-size=1024", "--block-new-web-contents")
 
 
 @dataclass
@@ -134,7 +134,7 @@ def test_no_endpoint_means_a_headless_local_launch_with_its_heap_limited() -> No
     assert acquire_browser(launcher, None, RenderSettings()).how == "launched"
     assert launcher.calls == [("launch", True, True), ("args", LIMITS)]
     acquire_browser(launcher, None, RenderSettings(js_heap_limit_mb=64))
-    assert launcher.calls[-1] == ("args", ("--js-flags=--max-old-space-size=64",))
+    assert launcher.calls[-1] == ("args", ("--js-flags=--max-old-space-size=64", "--block-new-web-contents"))
 
 
 def test_a_failed_connection_reveals_nothing_about_the_endpoint() -> None:
