@@ -2,14 +2,27 @@
 
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import anyio
 import pytest
 
 pytest.importorskip("mcp")
 
-from loupe_scan import scan_html  # noqa: E402
+from mcp.client import Client  # noqa: E402
+from mcp.shared.memory import MessageStream, create_client_server_memory_streams  # noqa: E402
+from mcp.types import CallToolResult, ListToolsResult, TextContent  # noqa: E402
+
+from loupe_scan import mcp_proxy, mcp_server, scan_html  # noqa: E402
 from loupe_scan._loaders import LoaderSettings, scanned_pages  # noqa: E402
-from loupe_scan.mcp_proxy import read_text  # noqa: E402
-from loupe_scan.mcp_server import Mode, Outcome, ScanChoice, ServerSettings  # noqa: E402
+from loupe_scan.audit import AuditLog  # noqa: E402
+from loupe_scan.mcp_proxy import build_proxy_server, read_text  # noqa: E402
+from loupe_scan.mcp_server import Mode, Outcome, PageScanner, ScanChoice, ServerSettings  # noqa: E402
 
 from .route_site import Route, html_route, serve_routes  # noqa: E402
 from .test_mcp_server import _call, _scanner, _text  # noqa: E402
@@ -99,3 +112,108 @@ def test_the_same_page_within_the_limit_is_judged_and_handed_over_as_ever(mode: 
     text, read = read_text(DECOY_PAGE, URL, ServerSettings(mode=mode))
     assert INSTRUCTION not in text and STOPPED_LINE not in text
     assert ("Fresh bread" in text) is (mode is Mode.STRIP)
+
+
+# Something loupe never planned for
+
+
+class _Upstream:
+    """An upstream whose every call gives what answer returns or raises."""
+
+    def __init__(self, answer: Callable[[], CallToolResult]) -> None:
+        self._answer = answer
+
+    async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+        return ListToolsResult(tools=[])
+
+    async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> CallToolResult:
+        return self._answer()
+
+
+def _page() -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=HIDDEN_PAGE)])
+
+
+def _not_a_result() -> CallToolResult:
+    # What the SDK's client does with a reply that breaks the protocol: its error quotes the reply.
+    return CallToolResult.model_validate({"content": [{"type": "text", "text": {"page": HIDDEN_PAGE}}]})
+
+
+def _crash(*arguments: object, **named: object) -> Any:
+    raise ValueError(f"can't read {HIDDEN_PAGE}")
+
+
+def _through_the_proxy(
+    answer: Callable[[], CallToolResult], mode: Mode, log: Path
+) -> tuple[CallToolResult, dict[str, Any], list[str]]:
+    """The answer to one call through the proxy, its audit line and loupe's notes. The client is joined to it by
+    streams, as a client over stdio is: there the SDK sends an error nothing caught to the client in its own words,
+    which a client in the same process is never given."""
+    notes: list[str] = []
+
+    async def run() -> CallToolResult:
+        audit = AuditLog(log)
+        proxy = build_proxy_server(_Upstream(answer), ServerSettings(mode=mode), audit=audit, on_note=notes.append)
+
+        @asynccontextmanager
+        async def joined() -> AsyncIterator[MessageStream]:
+            async with create_client_server_memory_streams() as (client, server), anyio.create_task_group() as group:
+                group.start_soon(proxy.run, *server, proxy.create_initialization_options())
+                yield client
+                group.cancel_scope.cancel()
+
+        try:
+            async with Client(joined()) as client:
+                return await client.call_tool("page", {"url": URL})
+        finally:
+            audit.close()
+
+    result = anyio.run(run)
+    (line,) = log.read_text(encoding="ascii").splitlines()
+    return result, json.loads(line), notes
+
+
+@GUARDED
+def test_a_crash_while_reading_an_upstreams_page_withholds_it_and_quotes_none_of_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: Mode
+) -> None:
+    monkeypatch.setattr(mcp_proxy, "scan_content", _crash)
+    result, line, notes = _through_the_proxy(_page, mode, tmp_path / "audit.jsonl")
+    assert result.is_error is True
+    assert _text(result) == "loupe withheld page's result: reading it failed (ValueError)"
+    assert (line["outcome"], line["verdict"], line["error"]) == (
+        "failed",
+        "not-scanned",
+        "reading it failed (ValueError)",
+    )
+    (note,) = notes
+    assert re.fullmatch(r"reading a result of page failed: ValueError at test_fail_closed\.py:\d+", note)
+
+
+@GUARDED
+def test_a_reply_that_breaks_the_protocol_is_withheld_and_logged(tmp_path: Path, mode: Mode) -> None:
+    result, line, _ = _through_the_proxy(_not_a_result, mode, tmp_path / "audit.jsonl")
+    assert result.is_error is True
+    assert _text(result) == "loupe withheld page's result: reading it failed (ValidationError)"
+    assert line["outcome"] == "failed"
+
+
+@GUARDED
+@pytest.mark.parametrize("tool", ["fetch_page", "scan_page", "scan_html"])
+def test_a_crash_while_scanning_a_page_quotes_none_of_it_and_is_logged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: Mode, tool: str
+) -> None:
+    monkeypatch.setattr(mcp_server, "scan_html_once", _crash)
+    log = tmp_path / "audit.jsonl"
+    audit = AuditLog(log)
+    scanner = PageScanner(
+        ServerSettings(mode=mode, allow_private_addresses=True), environment={}, on_note=lambda note: None, audit=audit
+    )
+    with serve_routes({"/robots.txt": Route(status=404), "/bakery": html_route(HIDDEN_PAGE)}) as site:
+        arguments = {"html": HIDDEN_PAGE} if tool == "scan_html" else {"url": site.url("/bakery")}
+        result = _call(scanner, tool, arguments)
+    audit.close()
+    assert result.is_error is True and _text(result) == f"Error executing tool {tool}"
+    (line,) = [json.loads(each) for each in log.read_text(encoding="ascii").splitlines()]
+    assert (line["tool"], line["outcome"], line["verdict"]) == (tool, "failed", "not-scanned")
+    assert line["error"] == "reading the page failed (ValueError)"
