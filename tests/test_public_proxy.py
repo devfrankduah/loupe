@@ -137,6 +137,54 @@ def test_a_request_it_cant_read_is_refused_as_bad(request_head: bytes) -> None:
     assert reply.startswith(b"HTTP/1.1 400 Bad Request")
 
 
+@pytest.mark.parametrize("method", ["GET", "CONNECT"])
+@pytest.mark.parametrize(
+    "host",
+    ["127.1", "2130706433", "0x7f000001", "0.0.0.0", "localhost.", "[::]", "[::ffff:127.0.0.1]"],
+)
+def test_other_ways_to_write_this_machines_address_are_refused(site: RouteSite, method: str, host: str) -> None:
+    authority = f"{host}:{_port(site)}"
+    target = authority if method == "CONNECT" else f"http://{authority}/ok"
+    with PublicOnlyProxy() as proxy:
+        connection, reply = _raw(proxy, f"{method} {target} HTTP/1.1\r\nhost: {authority}\r\n\r\n".encode())
+        connection.close()
+        assert reply.startswith(b"HTTP/1.1 403 Forbidden")
+        assert proxy.refused == 1
+    assert site.requests == []
+
+
+@pytest.mark.parametrize("method", ["GET", "CONNECT"])
+def test_a_name_that_answers_differently_after_the_check_is_connected_to_where_it_passed(
+    site: RouteSite, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    # DNS rebinding: a public address for the check, then this machine's. Each request looks the name up once, and the
+    # connection goes to the address itself, so the second answer is only ever checked.
+    public = "93.184.216.34"
+    answers = iter([[public], ["127.0.0.1"]])
+    connected: list[str] = []
+    connect = socket.create_connection
+
+    def record(address: tuple[str, int], timeout: float | None = None) -> socket.socket:
+        if address[1] == proxy.port:
+            return connect(address, timeout)
+        connected.append(address[0])
+        raise OSError("nothing leaves this machine in a test")
+
+    authority = f"rebind.test:{_port(site)}"
+    target = authority if method == "CONNECT" else f"http://{authority}/ok"
+    request = f"{method} {target} HTTP/1.1\r\nhost: {authority}\r\n\r\n".encode()
+    with PublicOnlyProxy(public_addresses(lambda host, port: next(answers))) as proxy:
+        monkeypatch.setattr(socket, "create_connection", record)
+        statuses = []
+        for _ in range(2):
+            connection, reply = _raw(proxy, request)
+            connection.close()
+            statuses.append(reply.split(b" ")[1])
+    assert statuses == [b"502", b"403"]
+    assert connected == [public]
+    assert site.requests == []
+
+
 def test_an_oversized_head_gets_no_answer() -> None:
     with PublicOnlyProxy(_admit) as proxy:
         connection, reply = _raw(proxy, b"GET http://allowed.test/ HTTP/1.1\r\nx: " + b"a" * 70_000)
