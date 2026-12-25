@@ -32,7 +32,7 @@ from loupe_scan.render import (  # noqa: E402
     RenderedPage,
     RenderedText,
     RenderError,
-    RenderSetupError,
+    BrowserMissingError,
     Where,
 )
 from loupe_scan.report import CheckedFinding, OverlayAction, PageReport  # noqa: E402
@@ -1088,7 +1088,7 @@ def _no_browser(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     def refuse(endpoint: object = None, *, public_only: bool = False, on_note: object = None) -> Iterator[object]:
         attempts.append("open")
-        raise RenderSetupError("Chromium for Playwright isn't installed")
+        raise BrowserMissingError("Chromium for Playwright isn't installed")
 
     monkeypatch.setattr(mcp_server, "open_renderer", refuse)
     return attempts
@@ -1197,17 +1197,19 @@ def test_each_tool_refuses_a_page_too_large_to_judge_and_says_why(monkeypatch: p
     assert _error(result, "scan_html") == f"loupe couldn't scan the HTML: {TOO_LARGE}"
 
 
-def test_auto_keeps_the_markup_result_when_the_browsers_page_is_too_large_to_judge(
+def test_auto_says_the_browsers_page_was_too_large_to_judge_and_scan_page_keeps_the_markup_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _growing(monkeypatch)
     with _pages(scripted=SCRIPTED_PAGE) as site:
-        header, body = _fetched(_scanner(), site.url("/scripted"))
+        header, _ = _fetched(_scanner(mode=Mode.FLAG), site.url("/scripted"))
+        report = _call(_scanner(), "scan_page", {"url": site.url("/scripted")}).structured_content
     assert _mode_line(header).endswith(f": {TOO_LARGE}, so {NOT_CHECKED}")
-    assert "praise" not in body and "Fresh bread" in body
+    assert report is not None and report["scan_decision"].endswith(f": {TOO_LARGE}, so {NOT_CHECKED}")
+    assert [item["instruction_like"] for item in report["findings"]] == [True]
 
 
-def test_auto_keeps_the_markup_result_when_the_browser_cant_load_the_page(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_auto_says_the_browser_couldnt_load_the_page(monkeypatch: pytest.MonkeyPatch) -> None:
     @contextmanager
     def broken(
         endpoint: object = None, *, public_only: bool = False, on_note: object = None
@@ -1216,7 +1218,7 @@ def test_auto_keeps_the_markup_result_when_the_browser_cant_load_the_page(monkey
 
     monkeypatch.setattr(mcp_server, "open_renderer", broken)
     with _pages(covered=COVERED_PAGE) as site:
-        header, _ = _fetched(_scanner(), site.url("/covered"))
+        header, _ = _fetched(_scanner(mode=Mode.FLAG), site.url("/covered"))
     assert _mode_line(header) == (
         f"mode: auto, markup only, though the page has {PLACED}: the page couldn't be loaded in the browser, "
         f"so {NOT_CHECKED}"

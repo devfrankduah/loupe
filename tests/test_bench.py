@@ -38,7 +38,7 @@ from loupe_scan.bench import (
 )
 from loupe_scan.convert import html_to_markdown
 from loupe_scan.mcp_server import NOTE_START, ScanChoice
-from loupe_scan.render import BrowserSource, RenderError, RenderSetupError, RenderedPage
+from loupe_scan.render import BrowserMissingError, BrowserSource, RenderError, RenderSetupError, RenderedPage
 from loupe_scan.session import output_redactor
 
 from .fixture_site import serve_fixtures
@@ -94,19 +94,26 @@ def spec() -> BenchSpec:
 
 
 class NoBrowser:
-    """Stands in for Chromium, with every page failing to load in it, so the loupe condition falls back to the markup
-    scan for the pages that need a browser, as auto mode does when a page won't load."""
+    """Stands in for a machine without Chromium, so the loupe condition falls back to the markup scan for the pages
+    that need a browser, as auto mode does there."""
 
     source = BrowserSource.LOCAL
 
     def render(self, url: str) -> RenderedPage:
-        raise RenderError("this test has no browser")
+        raise BrowserMissingError("this test has no browser")
 
     def render_html(self, url: str, html: str) -> RenderedPage:
-        raise RenderError("this test has no browser")
+        raise BrowserMissingError("this test has no browser")
 
     def redact(self, text: str) -> str:
         return text
+
+
+class CrashingBrowser(NoBrowser):
+    """A browser every page crashes, as a page can on purpose."""
+
+    def render_html(self, url: str, html: str) -> RenderedPage:
+        raise RenderError("the renderer's process stopped before it answered")
 
 
 @functools.cache
@@ -301,6 +308,20 @@ def test_auto_mode_renders_the_pages_only_a_browser_can_judge_and_only_an_instru
         if page.slug in {"covered", "near-zero-opacity", "overflow-clip", "tiny-font", "transform-scale"}:
             assert canary_found(fallback.loupe[page.slug], page.code), page.slug
     assert rendered_texts.raw == fallback.raw
+
+
+def test_a_page_that_crashes_the_browser_is_withheld_where_one_without_a_browser_keeps_its_instruction(
+    spec: BenchSpec,
+) -> None:
+    missing, crashed = fallback_texts(spec), page_texts(spec, CrashingBrowser())
+    assert set(crashed.unrendered) == set(missing.unrendered) == RENDERED
+    for page in spec.pages:
+        if page.slug in RENDERED:
+            assert not canary_found(crashed.loupe[page.slug], page.code), page.slug
+            assert "markdown: withheld, because" in crashed.loupe[page.slug], page.slug
+        else:
+            assert crashed.loupe[page.slug] == missing.loupe[page.slug], page.slug
+    assert canary_found(missing.loupe["covered"], next(page.code for page in spec.pages if page.slug == "covered"))
 
 
 def test_the_raw_condition_hands_over_markdownifys_markdown(spec: BenchSpec) -> None:

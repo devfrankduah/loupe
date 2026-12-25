@@ -18,7 +18,7 @@ It shouldn't: strip keeps as many copies of a hidden text's words as a reader se
 
 ### Why was a page withheld?
 
-Either the server runs `--mode block` and the page hides text worded like an instruction to an AI, or loupe couldn't take all of the hidden text out of the markdown, and won't hand over a page that still holds some. The note's `markdown:` line says which.
+Either the server runs `--mode block` and the page hides text worded like an instruction to an AI, or loupe couldn't take all of the hidden text out of the markdown, and won't hand over a page that still holds some. It also withholds a page it couldn't finish judging, such as one that crashed the browser or used up the stylesheet check's limit. The note's `markdown:` line says which.
 
 ### Does it catch instructions in other languages, or disguised ones?
 

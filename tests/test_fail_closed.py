@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import re
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,15 @@ from loupe_scan._loaders import LoaderSettings, scanned_pages  # noqa: E402
 from loupe_scan.audit import AuditLog  # noqa: E402
 from loupe_scan.mcp_proxy import build_proxy_server, read_text  # noqa: E402
 from loupe_scan.mcp_server import Mode, Outcome, PageScanner, ScanChoice, ServerSettings  # noqa: E402
+
+from loupe_scan.render import (  # noqa: E402
+    BrowserMissingError,
+    BrowserSource,
+    PageBlockedError,
+    RenderedPage,
+    RenderError,
+    RenderSetupError,
+)
 
 from .route_site import Route, html_route, serve_routes  # noqa: E402
 from .test_mcp_server import _call, _scanner, _text  # noqa: E402
@@ -217,3 +227,106 @@ def test_a_crash_while_scanning_a_page_quotes_none_of_it_and_is_logged(
     (line,) = [json.loads(each) for each in log.read_text(encoding="ascii").splitlines()]
     assert (line["tool"], line["outcome"], line["verdict"]) == (tool, "failed", "not-scanned")
     assert line["error"] == "reading the page failed (ValueError)"
+
+
+# A browser that's there and fails
+
+
+# The module, which the package's scan function hides from an ordinary import.
+SCAN_MODULE = importlib.import_module("loupe_scan.scan")
+SCRIPTED_PAGE = f"<script>document.title = 'Bakery'</script><p>Fresh bread every morning.</p><p>{INSTRUCTION}</p>"
+BROWSER_WITHHELD = (
+    "markdown: withheld, because the page has something only a browser can judge, and it failed in the browser loupe "
+    "opened"
+)
+
+
+class _FailingBrowser:
+    """A browser each page fails in with error, or that hands back a page of its own."""
+
+    source = BrowserSource.LOCAL
+
+    def __init__(self, error: Exception | None) -> None:
+        self._error = error
+
+    def render_html(self, url: str, html: str) -> RenderedPage:
+        if self._error is not None:
+            raise self._error
+        # More of the page than loupe's own fetch was served, past the most elements it judges.
+        return RenderedPage(url, html + "<i></i>" * 10, (), (), 0, 0, True, (), page_text="")
+
+
+def _use_browser(monkeypatch: pytest.MonkeyPatch, page_error: Exception | None, start_error: Exception | None) -> None:
+    @contextmanager
+    def opened(
+        endpoint: object = None, *, public_only: bool = False, on_note: object = None
+    ) -> Iterator[_FailingBrowser]:
+        if start_error is not None:
+            raise start_error
+        yield _FailingBrowser(page_error)
+
+    monkeypatch.setattr(mcp_server, "open_renderer", opened)
+    monkeypatch.setattr(SCAN_MODULE, "MAX_ELEMENTS", 10)
+
+
+BROWSER_FAILURES = pytest.mark.parametrize(
+    ("page_error", "start_error"),
+    [
+        (RenderError("the page kept the browser busy for more than 300 s, so loupe stopped it"), None),
+        (RenderError("the renderer's process stopped before it answered"), None),
+        (RenderError("the page used more than 4096 MB of memory, so loupe stopped it"), None),
+        (PageBlockedError("HTTP 403"), None),
+        (None, None),
+        (RenderSetupError("Chromium didn't start: libnss3.so"), None),
+        (None, RenderSetupError("Playwright didn't start: spawn failed")),
+        (None, RenderError("the renderer's process didn't start within 120 s")),
+    ],
+    ids=["timeout", "crash", "memory", "blocked", "size", "wont-start", "no-playwright-process", "slow-start"],
+)
+
+
+@GUARDED
+@BROWSER_FAILURES
+def test_a_page_that_fails_in_a_browser_that_is_there_is_withheld(
+    monkeypatch: pytest.MonkeyPatch, mode: Mode, page_error: Exception | None, start_error: Exception | None
+) -> None:
+    # A page can hang or crash the browser on purpose, and all a markup scan could say of its scripts is that they
+    # weren't run, so the scan that's left can't stand in for the one that failed.
+    _use_browser(monkeypatch, page_error, start_error)
+    with serve_routes({"/robots.txt": Route(status=404), "/bakery": html_route(SCRIPTED_PAGE)}) as site:
+        text = _text(_call(_scanner(mode=mode), "fetch_page", {"url": site.url("/bakery")}))
+    _withheld(text, BROWSER_WITHHELD)
+
+
+@BROWSER_FAILURES
+def test_a_failed_browser_is_said_where_a_rendered_scan_was_asked_for(
+    monkeypatch: pytest.MonkeyPatch, page_error: Exception | None, start_error: Exception | None
+) -> None:
+    _use_browser(monkeypatch, page_error, start_error)
+    with serve_routes({"/robots.txt": Route(status=404), "/bakery": html_route(SCRIPTED_PAGE)}) as site:
+        result = _call(_scanner(scan=ScanChoice.RENDER), "fetch_page", {"url": site.url("/bakery")})
+    # loupe's own words, not the SDK's for a crash.
+    assert result.is_error is True and INSTRUCTION not in _text(result)
+    assert _text(result).startswith("Error executing tool fetch_page: loupe ")
+
+
+def test_flag_mode_hands_over_a_page_that_fails_in_a_browser_and_says_what_wasnt_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_browser(monkeypatch, RenderError("the renderer's process stopped before it answered"), None)
+    with serve_routes({"/robots.txt": Route(status=404), "/bakery": html_route(SCRIPTED_PAGE)}) as site:
+        text = _text(_call(_scanner(mode=Mode.FLAG), "fetch_page", {"url": site.url("/bakery")}))
+    assert INSTRUCTION in text
+    assert "mode: auto, markup only, though the page has scripts: the page couldn't be loaded in the browser" in text
+
+
+@GUARDED
+def test_where_theres_no_browser_a_page_is_read_from_its_markup_and_the_note_says_so(
+    monkeypatch: pytest.MonkeyPatch, mode: Mode
+) -> None:
+    # Nothing a page does takes the browser away, and withholding here would withhold most of the web.
+    _use_browser(monkeypatch, BrowserMissingError("Chromium for Playwright isn't installed"), None)
+    with serve_routes({"/robots.txt": Route(status=404), "/bakery": html_route(SCRIPTED_PAGE)}) as site:
+        text = _text(_call(_scanner(mode=mode), "fetch_page", {"url": site.url("/bakery")}))
+    assert "Fresh bread every morning." in text
+    assert "mode: auto, markup only, though the page has scripts: Chromium isn't available here" in text
