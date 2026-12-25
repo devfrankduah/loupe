@@ -10,6 +10,7 @@ markdown, in order and contiguous.
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -30,6 +31,55 @@ _INLINE_LINK_TARGET: Final[re.Pattern[str]] = re.compile(rf"\]\({_LINK_TARGET}(?
 
 def normalize_words(text: str) -> str:
     return " ".join(word.lower() for word in _WORD.findall(text))
+
+
+# Text counts as gone when under half of its runs of this many words are left.
+_RUN_WORDS: Final[int] = 4
+# The most words in a row a script changes in a sentence that's still the one a reader sees, as in a date or a price.
+_CHANGED_WORDS: Final[int] = 4
+
+
+class WordsLeft:
+    """The words of a page once its scripts ran, for asking whether a piece of the HTML it was served as is gone."""
+
+    def __init__(self, text: str) -> None:
+        words = normalize_words(text).split()
+        self._padded = f" {' '.join(words)} "
+        self._runs = {tuple(words[index : index + _RUN_WORDS]) for index in range(len(words) - _RUN_WORDS + 1)}
+
+    def whole(self, words: list[str]) -> bool:
+        return f" {' '.join(words)} " in self._padded
+
+    def gone(self, words: list[str]) -> bool:
+        """True when too little of words is left for a script to have only changed it."""
+        if self.whole(words):
+            return False
+        if len(words) < _RUN_WORDS:
+            return True
+        runs = [tuple(words[index : index + _RUN_WORDS]) for index in range(len(words) - _RUN_WORDS + 1)]
+        return sum(run in self._runs for run in runs) * 2 < len(runs)
+
+    def lost(self, text: str) -> list[tuple[int, int]]:
+        """Where in text more words in a row are gone than a script changes in a sentence, so that an order put among
+        words the page still has is found."""
+        found = list(_WORD.finditer(text))
+        words = [word.group().lower() for word in found]
+        kept = [False] * len(words)
+        for index in range(len(words) - _RUN_WORDS + 1):
+            if tuple(words[index : index + _RUN_WORDS]) in self._runs:
+                kept[index : index + _RUN_WORDS] = [True] * _RUN_WORDS
+        # Too few words before the first change, or after the last, to make a run.
+        for size in range(1, min(_RUN_WORDS, len(words))):
+            if self.whole(words[:size]):
+                kept[:size] = [True] * size
+            if self.whole(words[-size:]):
+                kept[-size:] = [True] * size
+        spans = []
+        for is_kept, stretch in itertools.groupby(range(len(words)), kept.__getitem__):
+            indexes = list(stretch)
+            if not is_kept and len(indexes) > _CHANGED_WORDS:
+                spans.append((found[indexes[0]].start(), found[indexes[-1]].end()))
+        return spans
 
 
 def _keep_link_title(match: re.Match[str]) -> str:

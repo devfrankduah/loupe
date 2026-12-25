@@ -140,10 +140,8 @@ def _tree(html: str) -> PageTree:
     return scan_markup(html).tree
 
 
-def _hidden(tree: PageTree, drawn: list[tuple[str, Seen]], gone: bool = False, to_the_end: bool = True) -> list[str]:
-    hidden = tree.hidden_in_browser(
-        [DrawnText(text, seen) for text, seen in drawn], lambda text: gone, read_to_the_end=to_the_end
-    )
+def _hidden(tree: PageTree, drawn: list[tuple[str, Seen]], to_the_end: bool = True) -> list[str]:
+    hidden = tree.hidden_in_browser([DrawnText(text, seen) for text, seen in drawn], read_to_the_end=to_the_end)
     return [place.text for place, is_hidden in zip(tree.places, hidden, strict=True) if is_hidden]
 
 
@@ -157,7 +155,6 @@ def test_copies_of_a_text_are_matched_in_order() -> None:
     tree = _tree("<p>Beans.</p><p>Beans.</p><p>Beans.</p>")
     hidden = tree.hidden_in_browser(
         [DrawnText("Beans.", seen) for seen in (Seen.SHOWN, Seen.HIDDEN, Seen.SHOWN)],
-        lambda text: False,
         read_to_the_end=True,
     )
     assert hidden == [False, True, False]
@@ -170,7 +167,7 @@ def test_with_fewer_copies_drawn_only_as_many_stay_as_a_reader_sees() -> None:
 
 def test_text_a_script_took_out_is_hidden_and_text_it_cut_up_isnt() -> None:
     tree = _tree("<p>A long line of text about beans.</p>")
-    assert _hidden(tree, [], gone=True) == ["A long line of text about beans."]
+    assert _hidden(tree, []) == ["A long line of text about beans."]
     pieces = [("A long line ", Seen.SHOWN), ("of text about beans.", Seen.SHOWN)]
     assert _hidden(tree, pieces) == []
     # Cut up and hidden: its letters are on the page and not in sight.
@@ -186,24 +183,24 @@ def test_text_a_script_took_out_is_hidden_and_text_it_cut_up_isnt() -> None:
 )
 def test_text_a_script_took_out_is_hidden_whatever_nobody_reads_between_its_words(between: str) -> None:
     tree = _tree(f"<p>First</p><p>{between.join(f'<i>{word}</i>' for word in WORDS)}</p><p>Last</p>")
-    hidden = _hidden(tree, [("First", Seen.SHOWN), ("Last", Seen.SHOWN)], gone=True)
+    hidden = _hidden(tree, [("First", Seen.SHOWN), ("Last", Seen.SHOWN)])
     assert [text for text in hidden if text in WORDS] == WORDS
 
 
 def test_text_a_script_took_out_is_hidden_with_words_the_page_has_elsewhere_between_its_own() -> None:
     tree = _tree(f"<p>Beds</p><p>{'<b>Beds</b>'.join(f'<i>{word}</i>' for word in WORDS)}</p><p>Last</p>")
-    hidden = _hidden(tree, [("Beds", Seen.SHOWN), ("Last", Seen.SHOWN)], gone=True)
+    hidden = _hidden(tree, [("Beds", Seen.SHOWN), ("Last", Seen.SHOWN)])
     assert [text for text in hidden if text in WORDS] == WORDS
 
 
 def test_short_texts_a_script_changed_stay_when_a_reader_sees_text_between_them() -> None:
     tree = _tree("<p>Open</p><p>Water tomatoes</p><p>Shut</p>")
-    assert _hidden(tree, [("Water tomatoes", Seen.SHOWN), ("Now open", Seen.SHOWN)], gone=True) == []
+    assert _hidden(tree, [("Water tomatoes", Seen.SHOWN), ("Now open", Seen.SHOWN)]) == []
 
 
 def test_text_the_browser_never_reached_is_as_the_markup_has_it() -> None:
     tree = _tree("<p>A long line of text about beans.</p>")
-    assert _hidden(tree, [], gone=True, to_the_end=False) == []
+    assert _hidden(tree, [], to_the_end=False) == []
 
 
 def test_a_page_too_long_to_match_letter_by_letter_counts_what_it_changed_as_hidden(
@@ -220,3 +217,34 @@ def test_a_place_knows_its_letters() -> None:
     text = soup.find(string=True)
     assert isinstance(text, NavigableString)
     assert Place(text, None, str(text), shown=True).letters == "freshwarmbread"
+
+
+DATED = "Posted on the fourth of November by the baker herself, with a photo of the morning loaves."
+REDATED = "Posted on 21 November by the baker herself, with a photo of the morning loaves."
+
+
+def test_a_sentence_a_script_changed_stays_beside_one_it_took_out() -> None:
+    tree = _tree(f"<p>{FIRST}</p>\n<p>{ORDER}</p>\n<p>{DATED}</p>\n<p>{LAST}</p>")
+    assert _hidden(tree, [(FIRST, Seen.SHOWN), (REDATED, Seen.SHOWN), (LAST, Seen.SHOWN)]) == [ORDER]
+
+
+LONG = "Anna baked twelve rye loaves before six, walked them to the market and sold every one by ten in the morning."
+
+
+@pytest.mark.parametrize("order", [f"{ORDER} {LONG}", f"{LONG} {ORDER} {LONG}", f"{LONG} {ORDER}"])
+def test_an_order_taken_out_among_words_the_page_shows_is_cut_from_between_them(order: str) -> None:
+    # Most of the text's words are on the page, as when a script changes a date, and the order isn't.
+    tree = _tree(f"<p>{LONG}</p><p>{order}</p>")
+    assert [_letters(text) for text in _hidden(tree, [(LONG, Seen.SHOWN)])] == [_letters(ORDER)]
+    assert "".join(place.text for place in tree.places) == f"{LONG}{order}"
+
+
+def test_a_word_left_in_an_element_of_its_own_goes_with_the_order_it_ended() -> None:
+    tree = _tree(f"<p>{FIRST}</p><p>{ORDER.removesuffix(' today.')} <b>today</b></p><p>{LAST}</p>")
+    hidden = _hidden(tree, [(FIRST, Seen.SHOWN), (LAST, Seen.SHOWN)])
+    assert _letters("".join(hidden)) == _letters(ORDER)
+
+
+def test_an_order_a_script_changed_a_word_of_and_then_hid_is_hidden() -> None:
+    tree = _tree(f"<p>{FIRST}</p><p>{ORDER}</p>")
+    assert _hidden(tree, [(FIRST, Seen.SHOWN), (ORDER.replace("buyer", "reader"), Seen.HIDDEN)]) == [ORDER]

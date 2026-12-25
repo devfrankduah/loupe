@@ -84,7 +84,7 @@ from loupe_scan.scan import (
     strings_in,
     without_echoes,
 )
-from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, normalize_words
+from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, WordsLeft, normalize_words
 from loupe_scan.urls import url_problem
 
 if TYPE_CHECKING:
@@ -134,8 +134,6 @@ REMOVED_BY_SCRIPT: Final[str] = "removed by a script"
 _NOT_PAGE_TEXT: Final[frozenset[str]] = (
     frozenset({"head", "script", "style", "template", "noscript"}) | FALLBACK_CONTENT_TAGS
 )
-# Text counts as removed when under half of its runs of this many words are left on the page.
-_RUN_WORDS: Final[int] = 4
 
 # Playwright resource types a remote run may skip to save bandwidth. They never
 # change whether text shows. Stylesheets do, so they can never be blocked.
@@ -867,35 +865,13 @@ def parse_scan_result(value: object) -> ScanResult:
     )
 
 
-class _PageWords:
-    """The words left on the page once its scripts ran, for asking whether a piece of the served HTML is gone."""
-
-    def __init__(self, page_text: str) -> None:
-        words = normalize_words(page_text).split()
-        self._padded = f" {' '.join(words)} "
-        self._runs = {tuple(words[index : index + _RUN_WORDS]) for index in range(len(words) - _RUN_WORDS + 1)}
-
-    def whole(self, words: list[str]) -> bool:
-        return f" {' '.join(words)} " in self._padded
-
-    def gone(self, words: list[str]) -> bool:
-        """True when too little of words is left on the page for a script to have only changed it."""
-        if self.whole(words):
-            return False
-        if len(words) < _RUN_WORDS:
-            return True
-        runs = [tuple(words[index : index + _RUN_WORDS]) for index in range(len(words) - _RUN_WORDS + 1)]
-        return sum(run in self._runs for run in runs) * 2 < len(runs)
-
-
 def _element_words(element: Tag) -> list[str]:
     return normalize_words(" ".join(strings_in(element))).split()
 
 
-def _own_words(element: Tag) -> list[str]:
-    """The words of the text directly in element, not in its children."""
-    own = [str(child) for child in element.children if type(child) in TEXT_TYPES]
-    return normalize_words(" ".join(own)).split()
+def _own_text(element: Tag) -> str:
+    """The text directly in element, not in its children."""
+    return " ".join(str(child) for child in element.children if type(child) in TEXT_TYPES)
 
 
 def _comparable(words: list[str]) -> bool:
@@ -906,13 +882,7 @@ def cloned_onto_page(finding: Finding, page_text: str) -> bool:
     """True when a template's text is on the page as it stands, all of it or all but a few words: a script copied
     the template into the page, where the browser judges the copy itself."""
     words = normalize_words(finding.text).split()
-    return bool(words) and not _PageWords(page_text).gone(words)
-
-
-def words_gone(page_text: str) -> Callable[[str], bool]:
-    """Whether a text's words are gone from page_text, as removed_by_scripts asks of an element's."""
-    page = _PageWords(page_text)
-    return lambda text: page.gone(normalize_words(text).split())
+    return bool(words) and not WordsLeft(page_text).gone(words)
 
 
 def removed_by_scripts(html: str, page_text: str, check_time: Callable[[], None] | None = None) -> list[Finding]:
@@ -924,14 +894,32 @@ def removed_by_scripts(html: str, page_text: str, check_time: Callable[[], None]
     page_text: wholly, or for all but a few words. So a script changing a
     date or a price in a sentence, or the time in "Local time 12:00", doesn't
     count as removing it. The outermost such element is reported, never the
-    body itself.
+    body itself. In any other element, a stretch of its own text too long for
+    a script to have only changed it counts by itself, since a page can put an
+    order among words it shows elsewhere.
     """
     soup = BeautifulSoup(html, "html.parser", on_duplicate_attribute="ignore")
     root = soup.body if soup.body is not None else soup
-    page = _PageWords(page_text)
+    page = WordsLeft(page_text)
     findings: list[Finding] = []
-    pending: list[Tag] = [child for child in root.find_all(True, recursive=False)][::-1]
+
+    def report(element: Tag, text: str) -> None:
+        line = element.sourceline
+        found = make_finding(
+            Kind.RENDERED_HIDDEN,
+            REMOVED_BY_SCRIPT,
+            element.name,
+            normalize_whitespace(text),
+            ScanMode.RENDERED,
+            line=line,
+            check_time=check_time,
+        )
+        findings.append(found)
+
+    pending: list[Tag] = [root]
     while pending:
+        if check_time is not None:
+            check_time()
         element = pending.pop()
         if element.name in _NOT_PAGE_TEXT:
             continue
@@ -940,25 +928,18 @@ def removed_by_scripts(html: str, page_text: str, check_time: Callable[[], None]
         if not _comparable(words) or page.whole(words):
             continue
         children = [child for child in element.find_all(True, recursive=False) if child.name not in _NOT_PAGE_TEXT]
-        own = _own_words(element)
+        own_text = _own_text(element)
+        own = normalize_words(own_text).split()
         if (
-            page.gone(words)
+            element is not root
+            and page.gone(words)
             and (not own or page.gone(own))
             and all(page.gone(child_words) for child_words in map(_element_words, children) if _comparable(child_words))
         ):
-            text = normalize_whitespace(" ".join(strings_in(element)))
-            findings.append(
-                make_finding(
-                    Kind.RENDERED_HIDDEN,
-                    REMOVED_BY_SCRIPT,
-                    element.name,
-                    text,
-                    ScanMode.RENDERED,
-                    line=element.sourceline,
-                    check_time=check_time,
-                )
-            )
+            report(element, " ".join(strings_in(element)))
             continue
+        for start, end in page.lost(own_text):
+            report(element, own_text[start:end])
         pending.extend(reversed(children))
     return findings
 

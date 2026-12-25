@@ -52,7 +52,6 @@ from loupe_scan.render import (
     read_browser_endpoint,
     removed_by_scripts,
     rendered_findings,
-    words_gone,
 )
 from loupe_scan.report import FailureKind, PageReport, check_findings, overlaid_texts
 from loupe_scan.scan import Finding, Kind, ScanMode, header_findings, scan_markup, time_limit
@@ -342,12 +341,11 @@ def _check_rendered(
     page.findings = [item for item in checked if id(item.finding) not in removed_ids or item.in_markdown is True]
     drawn = rendered.drawn_texts
     if drawn is not None and page_text is not None:
-        gone = words_gone(page_text)
         _mark_hidden(
             page,
             page.url,
             served.tree,
-            lambda: served.tree.hidden_in_browser(drawn, gone, read_to_the_end=not rendered.stopped_navigations),
+            lambda: served.tree.hidden_in_browser(drawn, read_to_the_end=not rendered.stopped_navigations),
         )
     return page
 

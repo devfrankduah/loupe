@@ -8,8 +8,9 @@ characters no page holds before the page is converted, and strip cuts what's bet
 
 from __future__ import annotations
 
+import itertools
 import re
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Final
@@ -18,7 +19,7 @@ from bs4 import BeautifulSoup, Tag
 from bs4.element import NavigableString
 
 from loupe_scan.phrases import find_phrases_in_letters
-from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, normalize_words
+from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, WordsLeft, normalize_words
 
 # Unicode noncharacters, set aside for a program's own use and never for text a page sends. A page that holds one
 # anyway loses it. A hidden piece is _OPEN, its group's number, a mark for whether it's worded like an instruction,
@@ -88,17 +89,16 @@ class PageTree:
     def hidden_by_markup(self) -> list[bool]:
         return [not place.shown for place in self.places]
 
-    def hidden_in_browser(
-        self, drawn: Sequence[DrawnText], removed: Callable[[str], bool], *, read_to_the_end: bool
-    ) -> list[bool]:
-        """Whether each place's text is hidden, as the browser drew the page.
+    def hidden_in_browser(self, drawn: Sequence[DrawnText], *, read_to_the_end: bool) -> list[bool]:
+        """Whether each place's text is hidden, as the browser drew the page. A place a script took only a part of the
+        text out of is cut in two or three, so that part is a place of its own.
 
         The served HTML's texts are matched to drawn, the browser's, by their letters. Where both have as many copies
         of a text, the first goes with the first, and so on. Text that isn't in drawn is text a script took out or
         changed, or cut into nodes of other lengths: a run of it counts as shown where its letters are among those a
-        reader sees, and as hidden where removed says its words are gone from the page, or where they're there but
-        not in sight. Shorter runs than strip can compare are left as the markup has them. read_to_the_end is whether
-        the browser read all of the HTML; where it didn't, what it never drew is as the markup has it."""
+        reader sees, and as hidden where its words aren't, or are there but not in sight. Shorter runs than strip can
+        compare are left as the markup has them, and so is a sentence a script changed a few words of. read_to_the_end
+        is whether the browser read all of the HTML; where it didn't, what it never drew is as the markup has it."""
         copies: dict[str, list[bool]] = {}
         unjudged: set[str] = set()
         for text in drawn:
@@ -122,7 +122,7 @@ class PageTree:
             for index, shown in self._matched(indexes, copies.get(letters, [])):
                 hidden[index] = not shown
         if read_to_the_end:
-            self._judge_unmatched(hidden, drawn, removed)
+            hidden = self._cut(hidden, self._judge_unmatched(hidden, drawn))
         return [not self.places[index].shown if value is None else value for index, value in enumerate(hidden)]
 
     def _matched(self, indexes: Sequence[int], copies: Sequence[bool]) -> Iterator[tuple[int, bool]]:
@@ -139,25 +139,83 @@ class PageTree:
             yield index, index in kept
 
     def _judge_unmatched(
-        self, hidden: list[bool | None], drawn: Sequence[DrawnText], removed: Callable[[str], bool]
-    ) -> None:
+        self, hidden: list[bool | None], drawn: Sequence[DrawnText]
+    ) -> dict[int, list[tuple[int, int]]]:
+        """Settle in hidden each place nothing drawn was matched to that can be, and return where in the others text
+        is hidden."""
         everything = "".join(letters_of(text.text) for text in drawn)
         in_sight = "".join(letters_of(text.text) if text.seen is not Seen.HIDDEN else "\0" for text in drawn)
-        left = _MAX_LETTERS_READ
+        left = WordsLeft(" ".join(text.text for text in drawn if text.seen is not Seen.HIDDEN))
+        budget = _MAX_LETTERS_READ
+
+        def judged(places: Sequence[int]) -> bool | None:
+            """Whether the text at places, read together, is hidden, or None when only some of it may be."""
+            nonlocal budget
+            words = normalize_words(" ".join(self.places[index].text for index in places))
+            if len(words) < MIN_COMPARABLE_CHARACTERS:
+                return None
+            budget -= 2 * len(everything)
+            letters = words.replace(" ", "")
+            if budget >= 0 and letters in in_sight:
+                return False
+            return True if budget < 0 or letters in everything or left.gone(words.split()) else None
+
+        parts: dict[int, list[tuple[int, int]]] = {}
         for run in self._runs_unmatched(hidden):
-            text = " ".join(self.places[index].text for index in run)
-            if len(normalize_words(text)) < MIN_COMPARABLE_CHARACTERS:
-                continue
-            left -= 2 * len(everything)
-            letters = "".join(self.places[index].letters for index in run)
-            if left >= 0 and letters in in_sight:
-                verdict = False
-            elif left < 0 or letters in everything or removed(text):
-                verdict = True
+            groups = list(self._comparable_groups(run))
+            verdicts = [judged(group) for group in groups]
+            for position, (group, verdict) in enumerate(zip(groups, verdicts, strict=True)):
+                texts = [self.places[index].text for index in group]
+                if verdict is None and len(normalize_words(" ".join(texts))) < MIN_COMPARABLE_CHARACTERS:
+                    # The end of a text that's gone, such as an order's last word in an element of its own.
+                    if (
+                        any(verdicts[max(position - 1, 0) : position + 2])
+                        and letters_of(" ".join(texts)) not in in_sight
+                    ):
+                        verdict = True
+                elif verdict is None:
+                    lost = left.lost(" ".join(texts))
+                    if len(group) == 1 and lost:
+                        parts[group[0]] = lost
+                    start = 0
+                    for index, text in zip(group, texts, strict=True):
+                        if len(group) > 1 and any(first < start + len(text) and start < last for first, last in lost):
+                            hidden[index] = True
+                        start += len(text) + 1
+                    continue
+                for index in group:
+                    hidden[index] = verdict
+        return parts
+
+    def _comparable_groups(self, run: Sequence[int]) -> Iterator[list[int]]:
+        """run a place at a time, with those too short to compare on their own joined to the ones beside them."""
+        for alone, group in itertools.groupby(
+            run, lambda index: len(normalize_words(self.places[index].text)) >= MIN_COMPARABLE_CHARACTERS
+        ):
+            if alone:
+                yield from ([index] for index in group)
             else:
+                yield list(group)
+
+    def _cut(self, hidden: list[bool | None], parts: dict[int, list[tuple[int, int]]]) -> list[bool | None]:
+        """Cut each place in parts at the ends of its hidden stretches, and return hidden for the places there are
+        then."""
+        places: list[Place] = []
+        verdicts: list[bool | None] = []
+        for index, (place, verdict) in enumerate(zip(self.places, hidden, strict=True)):
+            if index not in parts:
+                places.append(place)
+                verdicts.append(verdict)
                 continue
-            for index in run:
-                hidden[index] = verdict
+            ends = sorted({0, len(place.text), *(end for span in parts[index] for end in span)})
+            pieces = [NavigableString(place.text[start:end]) for start, end in itertools.pairwise(ends)]
+            place.holder.replace_with(*pieces)
+            starts = {start for start, _ in parts[index]}
+            for start, piece in zip(ends, pieces):
+                places.append(Place(piece, None, str(piece), place.shown))
+                verdicts.append(True if start in starts else None)
+        self.places[:] = places
+        return verdicts
 
     def _runs_unmatched(self, hidden: Sequence[bool | None]) -> Iterator[list[int]]:
         """The places nothing drawn was matched to, with no text a reader sees between them, a run at a time. A picture

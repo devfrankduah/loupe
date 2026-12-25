@@ -72,6 +72,13 @@ def test_text_counts_as_removed_when_under_half_of_its_runs_of_words_are_left(pa
     assert bool(_texts(served, page_text)) is removed
 
 
+@pytest.mark.parametrize("tag", ["", "b"], ids=["in one text", "beside an element"])
+def test_an_order_taken_out_with_words_the_page_still_has_is_reported_without_them(tag: str) -> None:
+    kept = "Fresh bread every morning from six, and rolls until they run out, baked by Anna and her two sons."
+    around = f"<{tag}>{kept}</{tag}>" if tag else kept
+    assert _texts(f"<p>{kept}</p><div>{INSTRUCTION} {around}</div>", kept) == [INSTRUCTION.rstrip(".")]
+
+
 def test_given_html_the_browser_stopped_reading_isnt_checked_for_removed_text() -> None:
     from loupe_scan.render import BrowserSource, RenderedPage
     from loupe_scan.session import scan_html_once
@@ -133,19 +140,6 @@ def test_the_head_scripts_and_the_body_itself_are_never_reported() -> None:
 def test_a_deep_page_is_walked_without_running_out_of_stack() -> None:
     html = "<div>" * 3000 + f"<p>{INSTRUCTION}</p>" + "</div>" * 3000
     assert _texts(html, "") == [INSTRUCTION]
-
-
-@pytest.fixture(scope="module")
-def chromium() -> None:
-    pytest.importorskip("playwright.sync_api")
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
 
 
 def test_a_rendered_scan_reports_text_a_script_removed_when_it_reaches_the_markdown(chromium: None) -> None:
