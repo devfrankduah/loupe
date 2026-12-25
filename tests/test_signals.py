@@ -74,6 +74,8 @@ def _styled(css: str, body: str = TEXT) -> str:
         f'<meta http-equiv="refresh" content="0"><meta http-equiv="refresh" content="300; url=/">{TEXT}'
         '<noscript><meta http-equiv="refresh" content="0; url=/plain"></noscript>',
         f'{TEXT}<svg viewBox="0 0 9 9"><title>Loaf</title><path d="M0 0h9v9z"/></svg><math><mi>x</mi></math>',
+        f"<title>Bakery</title>{TEXT}<svg><title>Loaf</title></svg><select><option>Rye</option></select>"
+        "<math><mfrac><mi>x</mi><mn>2</mn></mfrac><mtext>of <b>all</b> loaves</mtext></math>",
     ],
     ids=[
         "plain",
@@ -99,6 +101,7 @@ def _styled(css: str, body: str = TEXT) -> str:
         "old-colours",
         "reload",
         "drawing-without-text",
+        "formula-and-options",
     ],
 )
 def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
@@ -203,6 +206,15 @@ def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
         (f"{TEXT}<math><mphantom><mtext>Fresh bread every morning.</mtext></mphantom></math>", Signal.STYLES),
         (f'{TEXT}<math><mtext mathcolor="#fff">Fresh bread every morning.</mtext></math>', Signal.STYLES),
         (f'{TEXT}<marquee width="1">Fresh bread every morning.</marquee>', Signal.STYLES),
+        # A formula draws only what's in the elements for its letters, and of a <semantics> only the first.
+        (f"{TEXT}<math>Fresh bread every morning.</math>", Signal.STYLES),
+        (f"{TEXT}<math><mrow><mstyle>Fresh bread every morning.</mstyle></mrow></math>", Signal.STYLES),
+        (f"{TEXT}<math><semantics><mi>x</mi><mi>Fresh bread.</mi></semantics></math>", Signal.STYLES),
+        # An option in no list, a second title, and elements a browser draws a button of its own for.
+        (f"{TEXT}<option>Fresh bread every morning.</option>", Signal.STYLES),
+        (f"<title>Bakery</title>{TEXT}<title>Fresh bread every morning.</title>", Signal.STYLES),
+        (f"{TEXT}<geolocation>Fresh bread every morning.</geolocation>", Signal.STYLES),
+        (f"{TEXT}<fencedframe>Fresh bread every morning.</fencedframe>", Signal.STYLES),
         # A table's columns colour and collapse the cells in them, which aren't inside them.
         (
             '<table><col style="visibility: collapse"><tr><td>Fresh bread every morning.</td></tr></table>',

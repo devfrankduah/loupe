@@ -47,10 +47,14 @@ FALLBACK_CONTENT_TAGS: Final[frozenset[str]] = frozenset(
     {"iframe", "noframes", "noembed", "canvas", "video", "audio", "progress", "meter", "datalist", "rp"}
 )
 # Elements whose text a browser draws by rules of their own, not only their styles: a <marquee> moves it, an <svg>
-# places it anywhere or defines it for later, and these parts of a formula leave it out or move it.
+# places it anywhere or defines it for later, these parts of a formula leave it out or move it, and Chromium puts a
+# button or a frame of its own in place of the last ones.
 _DRAWN_BY_OWN_RULES: Final[frozenset[str]] = frozenset(
-    {"marquee", "svg", "mphantom", "mpadded", "maction", "annotation", "annotation-xml"}
+    {"marquee", "svg", "mphantom", "mpadded", "maction", "semantics", "annotation", "annotation-xml"}
+    | {"fencedframe", "geolocation", "install", "permission", "usermedia"}
 )
+# The parts of a formula that hold its letters. A browser draws no text straight in any other.
+_FORMULA_LETTERS: Final[frozenset[str]] = frozenset({"mi", "mn", "mo", "ms", "mtext"})
 # What colours or sizes the text of a formula without a style.
 _FORMULA_STYLES: Final[tuple[str, ...]] = ("mathcolor", "mathbackground", "mathsize")
 # An SVG's own labels and data, which a browser never draws: a <title> shows at most as a tooltip.
@@ -637,6 +641,11 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     # those, as a rule, so they count as shown in the tree.
     short_aria = _Group()
     drawn_by_own_rules = _Group()
+    formulas = _Group()
+    formula_letters = _Group()
+    # The lists an <option> shows in.
+    choices = _Group()
+    has_title = False
     signals: set[Signal] = set()
     page_text = PageWordsBuilder()
     places: list[Place] = []
@@ -760,6 +769,19 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             continue
         if tag_name in _DRAWN_BY_OWN_RULES or any(node.has_attr(name) for name in _FORMULA_STYLES):
             drawn_by_own_rules.add(node)
+        elif tag_name == "math":
+            formulas.add(node)
+        elif tag_name in _FORMULA_LETTERS:
+            formula_letters.add(node)
+        elif tag_name in ("select", "datalist"):
+            choices.add(node)
+        elif tag_name == "option" and not choices.holds(node):
+            drawn_by_own_rules.add(node)
+        elif tag_name == "title" and not _in_svg(node):
+            # The first names the page. A browser draws no other.
+            if has_title:
+                drawn_by_own_rules.add(node)
+            has_title = True
         if tag_name in _FRAME_TAGS and not unseen.holds(node) and not _in_raw_text(node):
             signals.add(Signal.FRAMES)
 
@@ -807,7 +829,12 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             continue
         _add_concerns(node, styles, signals)
         if Signal.STYLES not in signals and _has_own_text(node):
-            if id(node) in drawn_by_own_rules.ids or drawn_by_own_rules.holds(node):
+            bare_in_formula = (
+                (tag_name == "math" or formulas.holds(node))
+                and tag_name not in _FORMULA_LETTERS
+                and not formula_letters.holds(node)
+            )
+            if bare_in_formula or id(node) in drawn_by_own_rules.ids or drawn_by_own_rules.holds(node):
                 signals.add(Signal.STYLES)
 
     check = styles.check

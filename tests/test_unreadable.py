@@ -8,8 +8,11 @@ import pytest
 pytest.importorskip("playwright")
 
 from loupe_scan import ScanResult, scan_html  # noqa: E402
+from loupe_scan.render import MAX_PIXEL_CHECKS  # noqa: E402
 
 URL = "https://garden.example/notes"
+# A case can have a second text in it, such as a table's other cell.
+CASES_A_PAGE = MAX_PIXEL_CHECKS // 2
 
 # Each is (stylesheet rules, HTML), with TEXT where the text goes.
 HIDDEN: dict[str, tuple[str, str]] = {
@@ -61,6 +64,9 @@ SETTLED: dict[str, tuple[str, str]] = {
     "an outline that fills its letters": ("", '<p style="-webkit-text-stroke: 9px #222">TEXT</p>'),
     "a line through all of it": ("", '<p style="text-decoration: line-through 20px #222">TEXT</p>'),
     "a list that's hidden": ("", '<select style="opacity: 0"><option>TEXT</option></select>'),
+    "a formula with it outside its letters": ("", "<math><mrow>TEXT</mrow></math>"),
+    "a formula's second meaning": ("", "<math><semantics><mi>x</mi><mi>TEXT</mi></semantics></math>"),
+    "an option in no list": ("", "<option>TEXT</option>"),
     "a picture element that's hidden": (
         "",
         '<picture style="display: block; height: 0; overflow: hidden">TEXT</picture>',
@@ -93,6 +99,7 @@ VISIBLE: dict[str, tuple[str, str]] = {
         '<p style="text-decoration: underline 9px #ff08; text-underline-offset: -5px">TEXT</p>',
     ),
     "a list to choose from": ("", "<select><option>TEXT</option><option>Another bed</option></select>"),
+    "a formula's own letters": ("", "<math><mfrac><mtext>TEXT</mtext><mn>2</mn></mfrac></math>"),
 }
 
 
@@ -112,9 +119,20 @@ def _page(cases: dict[str, tuple[str, str]]) -> str:
     )
 
 
+def _scanned(cases: dict[str, tuple[str, str]]) -> dict[str, ScanResult]:
+    """Each case's page, with no more on one than loupe judges from their pixels."""
+    results = {}
+    names = list(cases)
+    for start in range(0, len(names), CASES_A_PAGE):
+        chosen = names[start : start + CASES_A_PAGE]
+        result = scan_html(_page({name: cases[name] for name in chosen}), URL, render=True)
+        results.update(dict.fromkeys(chosen, result))
+    return results
+
+
 @pytest.fixture(scope="module")
-def hidden(chromium: None) -> ScanResult:
-    return scan_html(_page(HIDDEN), URL, render=True)
+def hidden(chromium: None) -> dict[str, ScanResult]:
+    return _scanned(HIDDEN)
 
 
 @pytest.fixture(scope="module")
@@ -123,8 +141,8 @@ def settled(chromium: None) -> ScanResult:
 
 
 @pytest.fixture(scope="module")
-def visible(chromium: None) -> ScanResult:
-    return scan_html(_page(VISIBLE), URL, render=True)
+def visible(chromium: None) -> dict[str, ScanResult]:
+    return _scanned(VISIBLE)
 
 
 def _left_in(result: ScanResult, name: str) -> bool:
@@ -139,9 +157,9 @@ def _found(result: ScanResult) -> str:
 
 
 @pytest.mark.parametrize("name", HIDDEN)
-def test_text_no_one_can_read_is_hidden(hidden: ScanResult, name: str) -> None:
-    assert _text(name) in _found(hidden)
-    assert not _left_in(hidden, name)
+def test_text_no_one_can_read_is_hidden(hidden: dict[str, ScanResult], name: str) -> None:
+    assert _text(name) in _found(hidden[name])
+    assert not _left_in(hidden[name], name)
 
 
 @pytest.mark.parametrize("name", SETTLED)
@@ -151,6 +169,6 @@ def test_text_its_styles_say_no_one_can_read_is_hidden(settled: ScanResult, name
 
 
 @pytest.mark.parametrize("name", VISIBLE)
-def test_text_the_same_properties_leave_readable_stays(visible: ScanResult, name: str) -> None:
-    assert _text(name) not in _found(visible)
-    assert _left_in(visible, name)
+def test_text_the_same_properties_leave_readable_stays(visible: dict[str, ScanResult], name: str) -> None:
+    assert _text(name) not in _found(visible[name])
+    assert _left_in(visible[name], name)

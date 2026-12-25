@@ -26,6 +26,7 @@
 - A page with big stylesheets is scanned several times faster, with the same findings. Nearly all of a markup scan's time went on asking whether each rule's selector matches each element, which soupsieve answers for any selector by climbing the page from the element to its root. loupe now answers for selectors made of tags, classes and ids itself, and climbs only when every name a selector asks for above the element is there. On 92 public pages saved in December, the scans that took longest, one in twenty, took 12 seconds or more and now take 2.6, and the slowest went from 18.9 seconds to 6.6.
 - A page `loupe mcp` opens in a browser takes about half a second less. The proxy that keeps the browser to public addresses looked for the signal to close only twice a second, and each page waited for it.
 - `loupe mcp`'s auto mode opens a browser for text whose `font` or `overflow` comes from a custom property loupe can't settle, and for words drawn together by a negative `word-spacing`. A page could shrink an instruction, clip it or pile its words up that way, and the markup scan handed it over as text in sight.
+- Auto mode opens a browser for text in places a browser draws by rules of its own: in a formula but outside the elements that hold its letters, in an `<option>` that's in no list, in a page's second `<title>`, and in a few new elements that Chromium draws a button or nothing for. Browsers show none of the first three, and the markup scan took all of it for text in sight.
 
 ## 0.17.3 (25 December 2026)
 
