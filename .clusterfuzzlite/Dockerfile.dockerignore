@@ -1,0 +1,12 @@
+# Docker reads this for the fuzz image in place of the .dockerignore at the top, which leaves out the targets. Only
+# what builds them: loupe, the tests they call, and the lock they install from.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!src
+!fuzz
+!tests/test_fuzz.py
+!.github/test-requirements.txt
+!.clusterfuzzlite/build.sh
+**/__pycache__
