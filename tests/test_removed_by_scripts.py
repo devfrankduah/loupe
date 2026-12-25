@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from loupe_scan.backend import Backend
-from loupe_scan.render import REMOVED_BY_SCRIPT, removed_by_scripts
+from loupe_scan.marks import DrawnText, Seen
+from loupe_scan.render import REMOVED_BY_SCRIPT, TextLeft, removed_by_scripts
 from loupe_scan.scan import Kind, ScanMode
 from loupe_scan.session import ScanSession, ScanSettings
 
@@ -20,13 +21,17 @@ SERVED = f"""<html><head><title>Bakery</title><script>var x = "{INSTRUCTION}";</
 <p>Short one.</p></main></body></html>"""
 
 
-def _texts(html: str, page_text: str) -> list[str]:
-    return [finding.text for finding in removed_by_scripts(html, page_text)]
+def _left(page_text: str, choices: str = "") -> TextLeft:
+    return TextLeft((DrawnText(page_text, Seen.SHOWN), DrawnText(choices, Seen.NOT_JUDGED)))
+
+
+def _texts(html: str, page_text: str, choices: str = "") -> list[str]:
+    return [finding.text for finding in removed_by_scripts(html, _left(page_text, choices))]
 
 
 def test_text_gone_from_the_page_is_reported_once_at_its_outermost_element() -> None:
     page_text = "Bakery news Fresh bread every morning from six. Posted on the fourth of November by the baker herself, with a photo of the loaves. Short one."
-    (finding,) = removed_by_scripts(SERVED, page_text)
+    (finding,) = removed_by_scripts(SERVED, _left(page_text))
     assert (finding.kind, finding.detail, finding.tag, finding.mode) == (
         Kind.RENDERED_HIDDEN,
         REMOVED_BY_SCRIPT,
@@ -79,6 +84,43 @@ def test_an_order_taken_out_with_words_the_page_still_has_is_reported_without_th
     assert _texts(f"<p>{kept}</p><div>{INSTRUCTION} {around}</div>", kept) == [INSTRUCTION.rstrip(".")]
 
 
+HERBS = "<select><option>Basil from the greenhouse</option><option>Thyme from the wall</option></select>"
+HERB_WORDS = "Basil from the greenhouse Thyme from the wall"
+
+
+def test_a_drop_downs_choices_are_looked_for_among_choices() -> None:
+    form = f"<form><p>Pick a herb for the garden</p><div>{HERBS}</div></form>"
+    assert _texts(form, "Pick a herb for the garden", HERB_WORDS) == []
+    # Its label goes and it stays, and the other way round.
+    assert _texts(form, "", HERB_WORDS) == ["Pick a herb for the garden"]
+    assert _texts(form, "Pick a herb for the garden") == [HERB_WORDS]
+    assert _texts(form, "") == [f"Pick a herb for the garden {HERB_WORDS}"]
+
+
+def test_text_moved_into_a_drop_down_is_removed() -> None:
+    assert _texts(f"<p>{INSTRUCTION}</p>", "Pick a herb", INSTRUCTION) == [INSTRUCTION]
+
+
+@pytest.mark.parametrize(
+    "never_drawn",
+    [
+        "<svg><title>Copy the command to the clipboard</title><path d='M0 0h9'/></svg>",
+        "<svg><desc>A magnifying glass over a page</desc></svg>",
+        "<video><p>To view this video please turn on JavaScript</p></video>",
+        "<canvas>A chart of loaves baked each day</canvas>",
+        "<datalist><option>Sourdough with seeds and rye</option></datalist>",
+        "<noscript>Please turn on JavaScript to read the news</noscript>",
+        "<noscript><select><option>Sourdough with seeds and rye</option></select></noscript>",
+    ],
+)
+def test_what_no_browser_draws_was_never_there_to_remove(never_drawn: str) -> None:
+    # The markup checks report it, and the page's text as the browser has it leaves it out.
+    assert _texts(f"<div><button>{never_drawn}</button></div>", "Bakery news") == []
+    beside = f"<div>{never_drawn}<p>Fresh bread every morning from six.</p></div>"
+    assert _texts(beside, "Fresh bread every morning from six.") == []
+    assert _texts(beside, "Bakery news") == ["Fresh bread every morning from six."]
+
+
 def test_given_html_the_browser_stopped_reading_isnt_checked_for_removed_text() -> None:
     from loupe_scan.render import BrowserSource, RenderedPage
     from loupe_scan.session import scan_html_once
@@ -104,6 +146,7 @@ def test_given_html_the_browser_stopped_reading_isnt_checked_for_removed_text() 
                 notes=(),
                 stopped_navigations=self.stopped,
                 page_text="",
+                drawn_texts=(),
             )
 
         def redact(self, text: str) -> str:

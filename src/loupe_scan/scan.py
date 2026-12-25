@@ -276,7 +276,7 @@ def _in_svg(element: Tag) -> bool:
     return False
 
 
-def _apart_kind(element: Tag) -> Kind | None:
+def apart_kind(element: Tag) -> Kind | None:
     """The kind of an element whose text a rendered scan never judges, so the markup scan reports it on its own,
     even inside another hidden element, whose finding then leaves it out. None for any other element."""
     name = element.name.lower()
@@ -299,13 +299,25 @@ def strings_in(element: Tag) -> Iterator[str]:
             yield text
 
 
+def drawn_strings_in(element: Tag) -> Iterator[str]:
+    """strings_in's, but for those in elements no browser draws the text of, which the markup scan reports apart."""
+    pending: list[PageElement] = list(reversed(element.contents))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, Tag):
+            if apart_kind(node) is None:
+                pending.extend(reversed(node.contents))
+        elif type(node) in TEXT_TYPES and (text := str(node).strip()):
+            yield text
+
+
 def _apart_detail(element: Tag, kind: Kind) -> str:
     return f"<{element.name.lower()}> in <svg>" if kind is Kind.SVG_LABEL else f"<{element.name.lower()}>"
 
 
 def _text_of(element: Tag, styles: PageStyles, *, leave_out_apart: bool = False) -> str:
     """element's text: that of any shadow root declared in it too, but not of an ordinary <template>, whose
-    content never shows and is reported on its own, nor, with leave_out_apart, of an element _apart_kind names."""
+    content never shows and is reported on its own, nor, with leave_out_apart, of an element apart_kind names."""
     parts: list[str] = []
     pending: list[PageElement] = list(reversed(element.contents))
     while pending:
@@ -314,7 +326,7 @@ def _text_of(element: Tag, styles: PageStyles, *, leave_out_apart: bool = False)
             name = node.name.lower()
             if name == "template" and not styles.is_shadow_root(node):
                 continue
-            if not (leave_out_apart and _apart_kind(node) is not None):
+            if not (leave_out_apart and apart_kind(node) is not None):
                 pending.extend(reversed(node.contents))
         elif isinstance(node, NavigableString) and type(node) in TEXT_TYPES:
             text = node.strip()
@@ -720,7 +732,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     hidden_containers = _Group()
     # The hidden containers a reader can't see, aria-hidden ones aside.
     unseen = _Group()
-    # Elements _apart_kind names, already reported, so one inside another isn't reported again.
+    # Elements apart_kind names, already reported, so one inside another isn't reported again.
     apart = _Group()
     # Ordinary templates, whose content never shows.
     templates = _Group()
@@ -892,18 +904,18 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         if tag_name in _FRAME_TAGS and not unseen.holds(node) and not _in_raw_text(node):
             signals.add(Signal.FRAMES)
 
-        apart_kind = _apart_kind(node)
-        if apart_kind is not None:
+        drawn_apart = apart_kind(node)
+        if drawn_apart is not None:
             if not apart.holds(node):
                 apart.add(node)
                 hidden_containers.add(node)
                 unseen.add(node)
                 text = _text_of(node, styles)
                 if text:
-                    detail = f"{_apart_detail(node, apart_kind)}{where}"
+                    detail = f"{_apart_detail(node, drawn_apart)}{where}"
                     findings.append(
                         make_finding(
-                            apart_kind, detail, tag_name, text, line=node.sourceline, check_time=limits.check_time
+                            drawn_apart, detail, tag_name, text, line=node.sourceline, check_time=limits.check_time
                         )
                     )
             continue

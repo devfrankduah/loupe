@@ -202,8 +202,24 @@ def test_what_the_browser_says_wins_over_the_markup() -> None:
 
 
 def test_text_the_browser_script_doesnt_judge_is_as_the_markup_has_it() -> None:
-    tree = _tree(f"<p hidden>{ORDER}</p><p>{FIRST}</p>")
+    choices = "<option>{}</option>"
+    tree = _tree(f"<select hidden>{choices.format(ORDER)}</select><select>{choices.format(FIRST)}</select>")
     assert _hidden(tree, [(ORDER, Seen.NOT_JUDGED), (FIRST, Seen.NOT_JUDGED)]) == [ORDER]
+
+
+def test_text_moved_to_where_no_check_judges_it_is_hidden_where_it_was() -> None:
+    tree = _tree(f"<p>{ORDER}</p><p>{FIRST}</p>")
+    assert _hidden(tree, [(ORDER, Seen.NOT_JUDGED), (FIRST, Seen.SHOWN)]) == [ORDER]
+    # Its first words too, where a script put them in a sentence of its own.
+    assert _hidden(tree, [(f"Our order: {ORDER}", Seen.NOT_JUDGED), (FIRST, Seen.SHOWN)]) == [ORDER]
+
+
+@pytest.mark.parametrize("holder", ["<title>{}</title>", "<select><option>{}</option></select>"])
+def test_a_title_or_a_choice_a_script_reworded_stays(holder: str) -> None:
+    text = "Water tomatoes in the morning"
+    tree = _tree(f"<p>{FIRST}</p>{holder.format(text)}")
+    assert _hidden(tree, [(FIRST, Seen.SHOWN), (text, Seen.NOT_JUDGED)]) == []
+    assert _hidden(tree, [(FIRST, Seen.SHOWN), (f"{text} (2 new)", Seen.NOT_JUDGED)]) == []
 
 
 @pytest.mark.parametrize("name", ["template", "noscript"])

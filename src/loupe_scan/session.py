@@ -47,7 +47,7 @@ from loupe_scan.render import (
     RenderedPage,
     RenderError,
     Where,
-    cloned_onto_page,
+    TextLeft,
     open_renderer,
     read_browser_endpoint,
     removed_by_scripts,
@@ -204,7 +204,8 @@ def scan_page(
     return page
 
 
-# Kinds of hidden text that stay in the document a browser draws, so a rendered scan's page text holds them.
+# Kinds of hidden text that stay in the document a browser draws, so a rendered scan's page text holds them. A choice in
+# a drop-down does too.
 _IN_DRAWN_DOCUMENT: Final[frozenset[Kind]] = frozenset(
     {
         Kind.RENDERED_HIDDEN,
@@ -212,8 +213,6 @@ _IN_DRAWN_DOCUMENT: Final[frozenset[Kind]] = frozenset(
         Kind.INLINE_STYLE,
         Kind.STYLESHEET,
         Kind.ARIA_HIDDEN,
-        Kind.FALLBACK_CONTENT,
-        Kind.SVG_LABEL,
     }
 )
 
@@ -238,6 +237,7 @@ def _drawn_copies(
                 (False, normalize_words(finding.text).split())
                 for finding in hidden
                 if finding.kind in _IN_DRAWN_DOCUMENT
+                or (finding.kind is Kind.FALLBACK_CONTENT and finding.tag == "select")
             ),
             *((False, normalize_words(text).split()) for text in covered),
         ]
@@ -297,8 +297,9 @@ def _check_rendered(
     try:
         browser_findings = rendered_findings(rendered, check_time)
         removed: list[Finding] = []
-        if rendered.page_text is not None and not rendered.stopped_navigations:
-            removed = removed_by_scripts(rendered.html, rendered.page_text, check_time)
+        left = None if rendered.drawn_texts is None else TextLeft(rendered.drawn_texts)
+        if left is not None and not rendered.stopped_navigations:
+            removed = removed_by_scripts(rendered.html, left, check_time)
         overlaid = overlaid_texts(rendered, check_time)
     except PageTooLargeError as error:
         record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
@@ -328,19 +329,16 @@ def _check_rendered(
     ]
     markup_findings.extend(header_findings(headers or rendered.served_headers))
     # A template a script copied into the page shows through the copy, which the browser judged above.
-    page_text = rendered.page_text
-    if page_text is not None:
+    if left is not None:
         markup_findings = [
-            finding
-            for finding in markup_findings
-            if finding.kind is not Kind.TEMPLATE or not cloned_onto_page(finding, page_text)
+            finding for finding in markup_findings if finding.kind is not Kind.TEMPLATE or not left.has_copy(finding)
         ]
     on_page = _drawn_copies(rendered.page_text, markup_findings + browser_findings, served.text)
     checked = check_findings(markup_findings + browser_findings + removed, markdown_text, on_page)
     removed_ids = {id(finding) for finding in removed}
     page.findings = [item for item in checked if id(item.finding) not in removed_ids or item.in_markdown is True]
     drawn = rendered.drawn_texts
-    if drawn is not None and page_text is not None:
+    if drawn is not None:
         _mark_hidden(
             page,
             page.url,

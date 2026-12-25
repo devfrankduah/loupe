@@ -15,11 +15,12 @@
   // a browser shows only when it can't play or draw the element, or is data
   // a form control reads. The static scan reports the text of noscript and of
   // fallback content that never shows.
-  const EXCLUDED = [
-    "script", "style", "template", "noscript", "head", "datalist", "progress", "meter",
-    "canvas", "video", "audio", "iframe", "noframes", "noembed", "embed", "rp",
+  const NEVER_DRAWN = [
+    "script", "style", "template", "noscript", "datalist", "progress", "meter", "canvas",
+    "video", "audio", "iframe", "noframes", "noembed", "embed", "rp",
     "svg title", "svg desc", "svg metadata", "svg style", "svg script",
   ].join(", ");
+  const EXCLUDED = `head, ${NEVER_DRAWN}`;
 
   // Screen-reader-only styles shrink text to a 1px box. A single pixel shows
   // nothing readable, so anything thinner than this counts as unseen.
@@ -3137,16 +3138,15 @@
       return count;
     },
 
-    // The document's text as it stands, outside scripts, styles, templates
-    // and noscript, up to limit characters, so the HTML as served can be
-    // checked for text the page's scripts took out.
+    // The document's text as it stands, without what no browser draws, up to
+    // limit characters, for counting how many copies of a text it shows.
     pageText(limit) {
       const parts = [];
       let size = 0;
       const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
         const parent = node.parentElement;
-        if (parent !== null && parent.closest("script, style, template, noscript") !== null) continue;
+        if (parent !== null && parent.closest(NEVER_DRAWN) !== null) continue;
         parts.push(node.data);
         size += node.data.length + 1;
         if (size > limit) return { text: "", complete: false };
@@ -3154,12 +3154,13 @@
       return { text: parts.join(" "), complete: true };
     },
 
-    // Each text node of the document as it stands, shadow roots included,
-    // up to limit characters in all, with whether a reader saw it: "1" for
-    // text some check saw, "0" for hidden text and "2" for text no check
-    // judges, such as the options of a <select> that shows, any of which a
-    // page can keep out of the list. Run after finish(), which settles them,
-    // so the text in the HTML as served can be matched to it.
+    // Each text node of the document as it stands, shadow roots included and
+    // what no browser draws left out, up to limit characters in all, with
+    // whether a reader saw it: "1" for text some check saw, "0" for hidden
+    // text and "2" for text no check judges, the page's title and the options
+    // of a <select> that shows, any of which a page can keep out of the list.
+    // Run after finish(), which settles them, so the text in the HTML as
+    // served can be matched to it.
     drawnTexts(limit) {
       const texts = [];
       let seenBy = "";
@@ -3170,7 +3171,7 @@
         if (node.nodeType !== Node.TEXT_NODE || size > limit) return;
         const owner = ownerOf(node);
         if (owner === null || node.data.trim() === "") return;
-        if (["script", "style", "template", "noscript"].includes(owner.localName)) return;
+        if (composedClosest(owner, NEVER_DRAWN) !== null) return;
         size += node.data.length + 1;
         texts.push(node.data);
         const entry = seen.get(owner);

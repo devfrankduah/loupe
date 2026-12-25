@@ -19,9 +19,10 @@ from loupe_scan import cli
 from loupe_scan.backend import Backend
 from loupe_scan.errors import PageTooLargeError
 from loupe_scan.phrases import TIMED_FROM, find_instruction_phrases
-from loupe_scan.render import BrowserSource, RenderedPage, RenderedText
+from loupe_scan.marks import DrawnText, Seen
+from loupe_scan.render import BrowserSource, RenderedPage, RenderedText, TextLeft
 from loupe_scan.report import FailureKind, PageReport, page_result, page_to_dict, verdict
-from loupe_scan.scan import MAX_NESTING, scan_markup
+from loupe_scan.scan import MAX_NESTING, Kind, make_finding, scan_markup
 from loupe_scan.session import local_markdown, scan_html_once, scan_rendered_page
 from loupe_scan.stylesheets import Specificity, specificity
 
@@ -300,6 +301,7 @@ def _rendered_with(text: str, where: str) -> RenderedPage:
         True,
         (),
         page_text="Rye.",
+        drawn_texts=(DrawnText("Rye.", Seen.SHOWN),),
         under_overlay=(item,) if where == "under an overlay" else (),
     )
 
@@ -367,3 +369,12 @@ def test_the_api_reference_gives_the_limits_the_scan_uses() -> None:
         f"more than {SCAN_MODULE.MAX_SCAN_SECONDS:g} seconds",
     )
     assert all(limit in line for limit in limits), line
+
+
+def test_a_pages_text_is_read_once_however_many_templates_it_has() -> None:
+    # Each template read it all again, so a page of 5 MB with thousands of them held loupe for most of an hour.
+    left = TextLeft((DrawnText(" ".join(f"loaf{number}" for number in range(150_000)), Seen.SHOWN),))
+    template = make_finding(Kind.TEMPLATE, "<template>", "template", "Rye loaves baked this morning.")
+    started = time.process_time()
+    assert not any(left.has_copy(template) for _ in range(500))
+    assert time.process_time() - started < 6

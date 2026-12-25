@@ -10,7 +10,7 @@ import pytest
 from bs4 import BeautifulSoup, Tag
 from bs4.element import NavigableString, PreformattedString
 
-from loupe_scan.render import removed_by_scripts
+from loupe_scan.render import TextLeft, removed_by_scripts
 from loupe_scan.scan import scan_markup
 from loupe_scan.signals import Signal
 from loupe_scan.tree_check import BrowserTree, applies_otherwise, read_browser_tree
@@ -313,7 +313,7 @@ def test_an_attribute_given_twice_counts_the_first_time() -> None:
     shown = f'<p style="color: red" style="display: none" title="Rye" title="Oat">{ORDER}</p>'
     assert [finding.text for finding in scan_markup(_page(shown)).findings] == ["Rye"]
     # Text a script took out is read from the same HTML.
-    (removed,) = removed_by_scripts(_page(f'<div id="first" id="second">{ORDER}</div>'), "Beans.")
+    (removed,) = removed_by_scripts(_page(f'<div id="first" id="second">{ORDER}</div>'), TextLeft(()))
     assert removed.text == ORDER
 
 

@@ -72,16 +72,16 @@ from loupe_scan.fetch import MAX_BODY_BYTES
 from loupe_scan.marks import DrawnText, Seen
 from loupe_scan.public_proxy import REFUSED_MESSAGE, Admit, PublicOnlyProxy
 from loupe_scan.scan import (
-    FALLBACK_CONTENT_TAGS,
     MAX_ELEMENTS,
     TEXT_TYPES,
     Finding,
     Kind,
     ScanMode,
+    apart_kind,
+    drawn_strings_in,
     make_finding,
     normalize_whitespace,
     scan_html,
-    strings_in,
     without_echoes,
 )
 from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, WordsLeft, normalize_words
@@ -129,11 +129,9 @@ _READY_POLL_MS: Final[float] = 100
 # The most of a page's final text read back to check for text its scripts removed.
 PAGE_TEXT_LIMIT: Final[int] = 5_000_000
 REMOVED_BY_SCRIPT: Final[str] = "removed by a script"
-# Parts of the served HTML that are never page text, or that a person never reads as part of the page. The
-# markup checks report the text of noscript, fallback content and templates, which a browser keeps but never shows.
-_NOT_PAGE_TEXT: Final[frozenset[str]] = (
-    frozenset({"head", "script", "style", "template", "noscript"}) | FALLBACK_CONTENT_TAGS
-)
+# Parts of the served HTML that are never page text, along with those apart_kind names. The markup checks report the
+# text of a template, which a browser keeps but never shows.
+_NOT_PAGE_TEXT: Final[frozenset[str]] = frozenset({"head", "script", "style", "template"})
 
 # Playwright resource types a remote run may skip to save bandwidth. They never
 # change whether text shows. Stylesheets do, so they can never be blocked.
@@ -868,7 +866,11 @@ def parse_scan_result(value: object) -> ScanResult:
 
 
 def _element_words(element: Tag) -> list[str]:
-    return normalize_words(" ".join(strings_in(element))).split()
+    return normalize_words(" ".join(drawn_strings_in(element))).split()
+
+
+def _is_page_text(element: Tag) -> bool:
+    return element.name not in _NOT_PAGE_TEXT and apart_kind(element) is None
 
 
 def _own_text(element: Tag) -> str:
@@ -880,20 +882,40 @@ def _comparable(words: list[str]) -> bool:
     return len(" ".join(words)) >= MIN_COMPARABLE_CHARACTERS
 
 
-def cloned_onto_page(finding: Finding, page_text: str) -> bool:
-    """True when a template's text is on the page as it stands, all of it or all but a few words: a script copied
-    the template into the page, where the browser judges the copy itself."""
-    words = normalize_words(finding.text).split()
-    return bool(words) and not WordsLeft(page_text).gone(words)
+class TextLeft:
+    """What's left of a page's text once its scripts ran, from its drawn_texts."""
+
+    def __init__(self, texts: Sequence[DrawnText]) -> None:
+        self._texts = texts
+
+    @functools.cached_property
+    def _drawn(self) -> WordsLeft:
+        return WordsLeft(" ".join(text.text for text in self._texts if text.seen is not Seen.NOT_JUDGED))
+
+    @functools.cached_property
+    def _with_choices(self) -> WordsLeft:
+        return WordsLeft(" ".join(text.text for text in self._texts))
+
+    def of(self, element: Tag) -> WordsLeft:
+        """What element's text has to be in to be on the page still. A drop-down's can be in one, where no check
+        judges it. Any other's can't, since a reader saw it where it was and doesn't see it there."""
+        return self._with_choices if element.name == "select" else self._drawn
+
+    def has_copy(self, template: Finding) -> bool:
+        """True when a template's text is on the page as it stands, all of it or all but a few words: a script copied
+        the template into the page, where the browser judges the copy itself."""
+        words = normalize_words(template.text).split()
+        return bool(words) and not self._drawn.gone(words)
 
 
-def removed_by_scripts(html: str, page_text: str, check_time: Callable[[], None] | None = None) -> list[Finding]:
-    """Text in the HTML as served that the page's scripts took out, as rendered findings, in document order, each
-    text's phrase check keeping to check_time when it's long.
+def removed_by_scripts(html: str, left: TextLeft, check_time: Callable[[], None] | None = None) -> list[Finding]:
+    """Text in the HTML as served that the page's scripts took out, or moved to where no browser draws it, as rendered
+    findings, in document order but for those in drop-downs, which come last, each text's phrase check keeping to
+    check_time when it's long.
 
     An element counts when its text, its own text outside its children, and
     the text of each of its children long enough to compare, are gone from
-    page_text: wholly, or for all but a few words. So a script changing a
+    what's left: wholly, or for all but a few words. So a script changing a
     date or a price in a sentence, or the time in "Local time 12:00", doesn't
     count as removing it. The outermost such element is reported, never the
     body itself. In any other element, a stretch of its own text too long for
@@ -902,8 +924,8 @@ def removed_by_scripts(html: str, page_text: str, check_time: Callable[[], None]
     """
     soup = BeautifulSoup(html, "html.parser", on_duplicate_attribute="ignore")
     root = soup.body if soup.body is not None else soup
-    page = WordsLeft(page_text)
     findings: list[Finding] = []
+    reported: set[int] = set()
 
     def report(element: Tag, text: str) -> None:
         line = element.sourceline
@@ -918,31 +940,46 @@ def removed_by_scripts(html: str, page_text: str, check_time: Callable[[], None]
         )
         findings.append(found)
 
+    def gone(element: Tag) -> bool:
+        words = _element_words(element)
+        return not _comparable(words) or left.of(element).gone(words)
+
     pending: list[Tag] = [root]
     while pending:
         if check_time is not None:
             check_time()
         element = pending.pop()
-        if element.name in _NOT_PAGE_TEXT:
+        if element.name == "select" or not _is_page_text(element):
             continue
+        page = left.of(element)
         words = _element_words(element)
         # Whatever is wholly on the page, its children are too.
         if not _comparable(words) or page.whole(words):
             continue
-        children = [child for child in element.find_all(True, recursive=False) if child.name not in _NOT_PAGE_TEXT]
+        children = [child for child in element.find_all(True, recursive=False) if _is_page_text(child)]
         own_text = _own_text(element)
         own = normalize_words(own_text).split()
         if (
             element is not root
             and page.gone(words)
             and (not own or page.gone(own))
-            and all(page.gone(child_words) for child_words in map(_element_words, children) if _comparable(child_words))
+            and all(map(gone, children))
+            and all(map(gone, element.find_all("select")))
         ):
-            report(element, " ".join(strings_in(element)))
+            report(element, " ".join(drawn_strings_in(element)))
+            reported.add(id(element))
             continue
         for start, end in page.lost(own_text):
             report(element, own_text[start:end])
         pending.extend(reversed(children))
+    for select in root.find_all("select"):
+        if check_time is not None:
+            check_time()
+        if not all(map(_is_page_text, select.parents)) or not reported.isdisjoint(map(id, select.parents)):
+            continue
+        if _comparable(_element_words(select)) and gone(select):
+            report(select, " ".join(drawn_strings_in(select)))
+            reported.add(id(select))
     return findings
 
 

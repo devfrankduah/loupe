@@ -8,6 +8,7 @@ characters no page holds before the page is converted, and strip cuts what's bet
 
 from __future__ import annotations
 
+import functools
 import itertools
 import re
 from collections.abc import Iterable, Iterator, Sequence
@@ -75,6 +76,11 @@ class Place:
         self.letters = letters_of(self.text)
 
     @property
+    def is_drawn_apart(self) -> bool:
+        """Whether it's in a drop-down or the page's title, whose text a browser shows but no check of it judges."""
+        return self.attribute is None and self.holder.find_parent(("select", "title")) is not None
+
+    @property
     def is_picture_label(self) -> bool:
         return self.attribute is not None and isinstance(self.holder, Tag) and self.holder.name == "img"
 
@@ -114,7 +120,9 @@ class PageTree:
             elif place.never_drawn:
                 # A template a script copied onto the page shows through the copy.
                 hidden[index] = True not in copies.get(place.letters, ())
-            elif not place.letters or (place.letters in unjudged and place.letters not in copies):
+            elif not place.letters or (
+                place.letters in unjudged and place.letters not in copies and place.is_drawn_apart
+            ):
                 hidden[index] = not place.shown
             else:
                 served.setdefault(place.letters, []).append(index)
@@ -144,9 +152,18 @@ class PageTree:
         """Settle in hidden each place nothing drawn was matched to that can be, and return where in the others text
         is hidden."""
         everything = "".join(letters_of(text.text) for text in drawn)
-        in_sight = "".join(letters_of(text.text) if text.seen is not Seen.HIDDEN else "\0" for text in drawn)
-        left = WordsLeft(" ".join(text.text for text in drawn if text.seen is not Seen.HIDDEN))
         budget = _MAX_LETTERS_READ
+
+        @functools.cache
+        def in_sight(apart: bool) -> tuple[str, WordsLeft]:
+            """What a reader sees, as letters and as words: with apart, for a place whose text no check judges, the
+            text no check judged too."""
+            seen = (Seen.SHOWN, Seen.NOT_JUDGED) if apart else (Seen.SHOWN,)
+            letters = "".join(letters_of(text.text) if text.seen in seen else "\0" for text in drawn)
+            return letters, WordsLeft(" ".join(text.text for text in drawn if text.seen in seen))
+
+        def sight_for(places: Sequence[int]) -> tuple[str, WordsLeft]:
+            return in_sight(all(self.places[index].is_drawn_apart for index in places))
 
         def judged(places: Sequence[int]) -> bool | None:
             """Whether the text at places, read together, is hidden, or None when only some of it may be."""
@@ -156,7 +173,8 @@ class PageTree:
                 return None
             budget -= 2 * len(everything)
             letters = words.replace(" ", "")
-            if budget >= 0 and letters in in_sight:
+            seen, left = sight_for(places)
+            if budget >= 0 and letters in seen:
                 return False
             return True if budget < 0 or letters in everything or left.gone(words.split()) else None
 
@@ -170,11 +188,11 @@ class PageTree:
                     # The end of a text that's gone, such as an order's last word in an element of its own.
                     if (
                         any(verdicts[max(position - 1, 0) : position + 2])
-                        and letters_of(" ".join(texts)) not in in_sight
+                        and letters_of(" ".join(texts)) not in sight_for(group)[0]
                     ):
                         verdict = True
                 elif verdict is None:
-                    lost = left.lost(" ".join(texts))
+                    lost = sight_for(group)[1].lost(" ".join(texts))
                     if len(group) == 1 and lost:
                         parts[group[0]] = lost
                     start = 0
