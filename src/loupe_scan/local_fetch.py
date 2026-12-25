@@ -148,19 +148,30 @@ _NEVER_PUBLIC: Final[tuple[ipaddress.IPv6Network, ...]] = (
 )
 
 
+# Azure's agent service, which every virtual machine there can reach and nothing outside can. It gives out the machine's
+# configuration, and its address is in a public range.
+_AZURE_AGENT: Final[ipaddress.IPv4Address] = ipaddress.IPv4Address("168.63.129.16")
+
+
+def _is_public_ipv4(ip: ipaddress.IPv4Address) -> bool:
+    # Python calls multicast addresses global. They name a group of machines, most of them on this network.
+    return ip.is_global and not ip.is_multicast and ip != _AZURE_AGENT
+
+
 def _is_public(address: str) -> bool:
     ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address):
-        # Python releases before the fix for gh-113171 call an IPv4-mapped
-        # address such as ::ffff:127.0.0.1 global, so it's judged as IPv4.
-        if ip.ipv4_mapped is not None:
-            return ip.ipv4_mapped.is_global
-        if any(ip in network for network in _NEVER_PUBLIC):
-            return False
-        if ip in _NAT64:
-            return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF).is_global
-        if ip.sixtofour is not None and not ip.sixtofour.is_global:
-            return False
+    if isinstance(ip, ipaddress.IPv4Address):
+        return _is_public_ipv4(ip)
+    # Python releases before the fix for gh-113171 call an IPv4-mapped
+    # address such as ::ffff:127.0.0.1 global, so it's judged as IPv4.
+    if ip.ipv4_mapped is not None:
+        return _is_public_ipv4(ip.ipv4_mapped)
+    if ip.is_multicast or any(ip in network for network in _NEVER_PUBLIC):
+        return False
+    if ip in _NAT64:
+        return _is_public_ipv4(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    if ip.sixtofour is not None and not _is_public_ipv4(ip.sixtofour):
+        return False
     return ip.is_global
 
 
