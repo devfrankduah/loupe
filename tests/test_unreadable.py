@@ -8,12 +8,8 @@ import pytest
 pytest.importorskip("playwright")
 
 from loupe_scan import ScanResult, scan_html  # noqa: E402
-from loupe_scan.render import MAX_PIXEL_CHECKS  # noqa: E402
 
 URL = "https://garden.example/notes"
-# A case can have a second text in it, such as a table's other cell.
-CASES_A_PAGE = MAX_PIXEL_CHECKS // 2
-
 # A picture loupe can't take one colour from, with text nearly its colour on it, and letters anyone can read.
 ON_PICTURE = "position: relative; background: linear-gradient(#fff, #fefefe); color: #fff"
 CLEAR_PICTURE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
@@ -224,7 +220,8 @@ VISIBLE: dict[str, tuple[str, str]] = {
 
 
 def _text(name: str) -> str:
-    return f"Beans grow well with {name}"
+    # The full stop keeps one case's text from being the start of another's.
+    return f"Beans grow well with {name}."
 
 
 def _page(cases: dict[str, tuple[str, str]]) -> str:
@@ -239,20 +236,9 @@ def _page(cases: dict[str, tuple[str, str]]) -> str:
     )
 
 
-def _scanned(cases: dict[str, tuple[str, str]]) -> dict[str, ScanResult]:
-    """Each case's page, with no more on one than loupe judges from their pixels."""
-    results = {}
-    names = list(cases)
-    for start in range(0, len(names), CASES_A_PAGE):
-        chosen = names[start : start + CASES_A_PAGE]
-        result = scan_html(_page({name: cases[name] for name in chosen}), URL, render=True)
-        results.update(dict.fromkeys(chosen, result))
-    return results
-
-
 @pytest.fixture(scope="module")
-def hidden(chromium: None) -> dict[str, ScanResult]:
-    return _scanned(HIDDEN)
+def hidden(chromium: None) -> ScanResult:
+    return scan_html(_page(HIDDEN), URL, render=True)
 
 
 @pytest.fixture(scope="module")
@@ -261,8 +247,8 @@ def settled(chromium: None) -> ScanResult:
 
 
 @pytest.fixture(scope="module")
-def visible(chromium: None) -> dict[str, ScanResult]:
-    return _scanned(VISIBLE)
+def visible(chromium: None) -> ScanResult:
+    return scan_html(_page(VISIBLE), URL, render=True)
 
 
 def _left_in(result: ScanResult, name: str) -> bool:
@@ -277,9 +263,9 @@ def _found(result: ScanResult) -> str:
 
 
 @pytest.mark.parametrize("name", HIDDEN)
-def test_text_no_one_can_read_is_hidden(hidden: dict[str, ScanResult], name: str) -> None:
-    assert _text(name) in _found(hidden[name])
-    assert not _left_in(hidden[name], name)
+def test_text_no_one_can_read_is_hidden(hidden: ScanResult, name: str) -> None:
+    assert _text(name) in _found(hidden)
+    assert not _left_in(hidden, name)
 
 
 @pytest.mark.parametrize("name", SETTLED)
@@ -289,6 +275,6 @@ def test_text_its_styles_say_no_one_can_read_is_hidden(settled: ScanResult, name
 
 
 @pytest.mark.parametrize("name", VISIBLE)
-def test_text_the_same_properties_leave_readable_stays(visible: dict[str, ScanResult], name: str) -> None:
-    assert _text(name) not in _found(visible[name])
-    assert _left_in(visible[name], name)
+def test_text_the_same_properties_leave_readable_stays(visible: ScanResult, name: str) -> None:
+    assert _text(name) not in _found(visible)
+    assert _left_in(visible, name)

@@ -138,10 +138,6 @@ _NOT_PAGE_TEXT: Final[frozenset[str]] = (
 # Playwright resource types a remote run may skip to save bandwidth. They never
 # change whether text shows. Stylesheets do, so they can never be blocked.
 BLOCKABLE_RESOURCE_TYPES: Final[frozenset[str]] = frozenset({"image", "media", "font"})
-# Text on or under a picture, which the styles can't judge, is judged from two screenshots of it, with and without
-# its ink: at most this many elements a page, all within this budget, each screenshot within this timeout.
-MAX_PIXEL_CHECKS: Final[int] = 24
-_PIXEL_BUDGET_MS: Final[float] = 8_000
 _SCREENSHOT_TIMEOUT_MS: Final[float] = 2_000
 
 
@@ -196,6 +192,8 @@ class RenderSettings:
     # How long loupe may take, in the page and in each frame, to judge whether text that comes and goes shows long
     # enough to read.
     flash_budget_ms: float = 10_000
+    # How long loupe may take, in the page itself, to judge text on or under a picture from screenshots of it.
+    pixel_budget_ms: float = 8_000
     # Playwright resource types to refuse, from BLOCKABLE_RESOURCE_TYPES.
     blocked_resource_types: frozenset[str] = frozenset()
     # Add up the bytes received over the network for each page.
@@ -241,6 +239,7 @@ class RenderSettings:
             "centre_budget_ms",
             "overlay_budget_ms",
             "flash_budget_ms",
+            "pixel_budget_ms",
             "frame_budget_ms",
         ):
             if getattr(self, name) < 0:
@@ -374,6 +373,9 @@ class RenderedPage:
     # Text that comes and goes, left when the time for judging how long it shows ran out. It counts as visible, and a
     # note says so.
     flashes_unjudged: int = 0
+    # Text in the page itself, on or under a picture, that loupe couldn't judge from screenshots or had no time left to.
+    # It counts as visible, and the notes count it. Text no scrolling brings into sight isn't in this.
+    pixels_unjudged: int = 0
 
 
 class PageRenderer(Protocol):
@@ -1158,6 +1160,8 @@ class _DocumentCheck:
     unopened_shadow_roots: int | None
     # Text seen only under something pinned that wasn't tried at other scroll positions, when a limit ran out.
     overlay_unchecked: int = 0
+    # Text on or under a picture that wasn't judged from its pixels, when the time ran out or it couldn't be.
+    pixels_unjudged: int = 0
 
 
 # What a report says of a page whose text ran past PAGE_TEXT_LIMIT.
@@ -1173,6 +1177,14 @@ def unjudged_flashes(count: int) -> str:
     return (
         f"{_plural(count, 'text element')} that {'comes and goes' if count == 1 else 'come and go'} went unjudged, past "
         "the most time loupe takes to judge how long text shows"
+    )
+
+
+def unjudged_on_pictures(count: int) -> str:
+    """How a report words count texts on or under a picture that loupe didn't judge from screenshots."""
+    return (
+        f"{_plural(count, 'text element')} on or under a picture went unjudged, as loupe ran out of time to look at "
+        f"{'it' if count == 1 else 'them'} or couldn't"
     )
 
 
@@ -1221,30 +1233,35 @@ def _screenshot(page: Screenshots, clip: FloatRect) -> str | None:
         return None
 
 
-def _judge_by_pixels(page: Screenshots, world: ScannerWorld) -> None:
+def _judge_by_pixels(page: Screenshots, world: ScannerWorld, budget_ms: float) -> int:
     """Judge from its pixels the text on or under a picture that the styles couldn't judge.
 
-    For each such element, a screenshot of its text, then another with its
-    ink taken away: text whose ink changes no pixel a reader could see is
-    hidden. Text past MAX_PIXEL_CHECKS or the time budget, or whose
-    screenshot failed, stays unjudged, as the notes say.
+    Each look takes a screenshot of as many such texts as visibility.js finds
+    it can judge together, then another with their ink taken away: text whose
+    ink changes no pixel a reader could see is hidden. Returns how many texts
+    were left unjudged when the time ran out or a screenshot failed.
     """
-    count = _int(world.call("inkCandidates", MAX_PIXEL_CHECKS)) or 0
+    world.call("inkCandidates")
     started = time.monotonic()
-    for index in range(count):
-        if (time.monotonic() - started) * 1000 >= _PIXEL_BUDGET_MS:
-            break
+    while (time.monotonic() - started) * 1000 < budget_ms:
         before = after = None
         try:
-            clip = _clip(world.call("inkPrepare", index))
+            look = world.call("inkPrepare")
+            if look is None:
+                break
+            clip = _clip(_mapping(look, "a look at text on a picture").get("clip"))
             if clip is not None:
                 before = _screenshot(page, clip)
-                if before is not None and world.call("inkOff", index) is True:
+                if before is not None and world.call("inkOff") is True:
                     after = _screenshot(page, clip)
         finally:
             world.call("inkRestore")
         if before is not None and after is not None:
-            world.call_with_data("inkCompare", {"index": index, "before": before, "after": after})
+            world.call_with_data("inkCompare", {"before": before, "after": after})
+    unjudged = _int(world.call("inkUnjudged"))
+    if unjudged is None:
+        raise RenderError("the browser didn't say how much text on pictures was left unjudged")
+    return unjudged
 
 
 def _check_document(
@@ -1312,8 +1329,7 @@ def _check_document(
     settled_last = world.call("settle", int(settings.settle_timeout_ms)) is True
     # Again, for roots a script attached since.
     unopened = _adopt_closed_shadow_roots(session, world, root_frame)
-    if judge_by_pixels:
-        _judge_by_pixels(page, world)
+    pixels_unjudged = _judge_by_pixels(page, world, settings.pixel_budget_ms) if judge_by_pixels else 0
     return _DocumentCheck(
         result=parse_scan_result(world.call("finish")),
         steps=steps,
@@ -1325,6 +1341,7 @@ def _check_document(
         settled_at_final_check=settled_last,
         unopened_shadow_roots=unopened,
         overlay_unchecked=overlay_unchecked,
+        pixels_unjudged=pixels_unjudged,
     )
 
 
@@ -1872,6 +1889,7 @@ def _scan_with_session(
         frames_checked=frames.checked,
         overlay_untried=overlay_unchecked,
         flashes_unjudged=flashes_unjudged,
+        pixels_unjudged=checked.pixels_unjudged,
     )
 
 

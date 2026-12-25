@@ -170,6 +170,11 @@ class PageReport:
         return 0 if self.rendered is None else self.rendered.flashes_unjudged
 
     @property
+    def pixels_unjudged(self) -> int:
+        """Text on or under a picture that a rendered scan didn't judge from screenshots, counted as visible."""
+        return 0 if self.rendered is None else self.rendered.pixels_unjudged
+
+    @property
     def left_for_another(self) -> bool:
         """Whether the page sent the browser to another document while loupe judged it. loupe holds the browser on the
         page, where a person's would go on, and the browser may have stopped reading the HTML there."""
@@ -190,6 +195,8 @@ class PageReport:
                 "loupe didn't judge whether some text that comes and goes shows long enough to read, so some could be "
                 "hidden"
             )
+        if self.pixels_unjudged:
+            return "loupe didn't judge whether some text on or under a picture can be read, so some could be hidden"
         if self.left_for_another:
             return LEFT_FOR_ANOTHER
         return REMOVED_TEXT_UNJUDGED if self.removed_text_unjudged else None
@@ -360,6 +367,7 @@ def _rendering_to_dict(page: PageReport, quote_limit: int) -> dict[str, object] 
         "centre_checks": rendered.centre_checks,
         "frames_checked": rendered.frames_checked,
         "flashes_unjudged": rendered.flashes_unjudged,
+        "pixels_unjudged": rendered.pixels_unjudged,
         "notes": list(rendered.notes),
         "revealed_on_scroll": [_text_to_dict(item, quote_limit) for item in rendered.revealed_on_scroll],
         "under_overlay": [_overlaid_to_dict(item, phrases, quote_limit) for item, phrases in page.overlaid],

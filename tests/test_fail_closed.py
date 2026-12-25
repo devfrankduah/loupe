@@ -409,6 +409,11 @@ LEFT_UNJUDGED = pytest.mark.parametrize(
             "hidden",
         ),
         (
+            {"pixels_unjudged": 3},
+            "3 text elements on or under a picture went unjudged, as loupe ran out of time to look at them or couldn't",
+            "loupe didn't judge whether some text on or under a picture can be read, so some could be hidden",
+        ),
+        (
             {"page_text": None},
             "the page's text is longer than 5,000,000 characters, so it wasn't checked for text its scripts removed",
             "the page's text is longer than 5,000,000 characters, so it wasn't checked for text its scripts removed",
@@ -419,7 +424,7 @@ LEFT_UNJUDGED = pytest.mark.parametrize(
             "the page tried to load another document, which is what a person's browser would show",
         ),
     ],
-    ids=["flashes", "too-much-text", "navigates"],
+    ids=["flashes", "pictures", "too-much-text", "navigates"],
 )
 
 
