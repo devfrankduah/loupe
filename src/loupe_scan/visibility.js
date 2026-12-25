@@ -16,8 +16,8 @@
   // by the browser as part of a form control. The static scan reports the
   // text of noscript and of fallback content that never shows.
   const EXCLUDED = [
-    "script", "style", "template", "noscript", "head", "select", "datalist", "textarea",
-    "canvas", "video", "audio", "object", "iframe", "noframes", "noembed", "embed", "picture", "rp",
+    "script", "style", "template", "noscript", "head", "datalist", "textarea", "progress", "meter",
+    "canvas", "video", "audio", "iframe", "noframes", "noembed", "embed", "rp",
     "svg title", "svg desc", "svg metadata", "svg style", "svg script",
   ].join(", ");
 
@@ -111,11 +111,12 @@
   }
 
   // The element a text node is the own text of: its parent, or the host of
-  // the shadow root it's written straight into.
+  // the shadow root it's written straight into. A <select>'s options have no
+  // boxes of their own until it opens, so their text is the <select>'s.
   function ownerOf(node) {
     const parent = node.parentNode;
     if (parent instanceof ShadowRoot) return parent.host;
-    return parent instanceof Element ? parent : null;
+    return parent instanceof Element ? (parent.closest("select") ?? parent) : null;
   }
 
   // A node's parent in the tree the browser lays out and paints: the slot it
@@ -141,6 +142,7 @@
 
   // The text nodes that are element's own text, its shadow root's included.
   function ownTextNodes(element) {
+    if (element.localName === "select") return textNodesIn(element);
     const nodes = [];
     const shadow = shadowRootOf(element);
     for (const parent of shadow === null ? [element] : [shadow, element]) {
@@ -148,6 +150,13 @@
         if (child.nodeType === Node.TEXT_NODE) nodes.push(child);
       }
     }
+    return nodes;
+  }
+
+  function textNodesIn(element) {
+    const nodes = [];
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode() !== null) nodes.push(walker.currentNode);
     return nodes;
   }
 
@@ -200,6 +209,19 @@
 
   function collectTextElements(root = document.body) {
     return readTree(root).elements;
+  }
+
+  // Filters that leave text as readable as it was.
+  const HARMLESS_FILTERS = /^(?:none|(?:(?:drop-shadow\((?:[^()]|\([^()]*\))*\)|grayscale\([^()]*\))\s*)+)$/;
+
+  // Whether element, or something it's in, is turned out of the plane of the
+  // page, as a box has to be to show its back.
+  function turnedInDepth(element, style) {
+    for (let node = element; node !== null; node = flatParent(node)) {
+      const { transform, rotate } = style(node);
+      if (transform.startsWith("matrix3d(") || rotate.includes(" ")) return true;
+    }
+    return false;
   }
 
   // One pass caches computed styles and box geometry, which don't change
@@ -328,6 +350,40 @@
       }
       return value;
     };
+    // Whether element or something it's in is painted in a way that makes its
+    // text's colours no guide to what shows: through a filter, a mask or a
+    // blend, or with its back to the reader.
+    const repaintCache = new Map();
+    const repainted = (element) => {
+      let value = repaintCache.get(element);
+      if (value === undefined) {
+        const s = style(element);
+        const parent = flatParent(element);
+        value =
+          !HARMLESS_FILTERS.test(s.filter) ||
+          s.maskImage !== "none" ||
+          (s.webkitMaskBoxImageSource ?? "none") !== "none" ||
+          s.mixBlendMode !== "normal" ||
+          (s.backfaceVisibility === "hidden" && turnedInDepth(element, style)) ||
+          (parent !== null && repainted(parent));
+        repaintCache.set(element, value);
+      }
+      return value;
+    };
+    // The nearest of element and its ancestors whose background is cut to
+    // the shape of the letters in it, and so paints them, or null.
+    const lettersCache = new Map();
+    const paintsLetters = (element) => {
+      let value = lettersCache.get(element);
+      if (value === undefined) {
+        const s = style(element);
+        const parent = flatParent(element);
+        if (/\btext\b/.test(s.backgroundClip)) value = element;
+        else value = parent === null ? null : paintsLetters(parent);
+        lettersCache.set(element, value);
+      }
+      return value;
+    };
     const viewport = describeViewport(style);
     const pass = {
       style,
@@ -336,6 +392,8 @@
       generated,
       animations,
       viewport,
+      repainted,
+      paintsLetters,
       modal,
       modals,
       modalPainters,
@@ -560,14 +618,22 @@
     );
   }
 
+  // The boxes of element's own text a reader could make something out in.
+  function* readableBoxes(element) {
+    if (element.localName === "select") {
+      const rect = element.getBoundingClientRect();
+      if (rect.width >= MIN_READABLE_PX && rect.height >= MIN_READABLE_PX) yield rect;
+      return;
+    }
+    for (const node of ownTextNodes(element)) yield* textBoxes(node);
+  }
+
   function geometryReason(element, pass) {
     let reason = "too small to see";
-    for (const child of ownTextNodes(element)) {
-      for (const rect of textBoxes(child)) {
-        const blocked = reach(element, rect, pass);
-        if (blocked === null) return null;
-        reason = blocked;
-      }
+    for (const rect of readableBoxes(element)) {
+      const blocked = reach(element, rect, pass, element.localName === "select");
+      if (blocked === null) return null;
+      reason = blocked;
     }
     return reason;
   }
@@ -791,6 +857,7 @@
     for (const node of below) {
       if (node !== element && PICTURES.has(node.nodeName)) return null;
       const s = pass.style(node);
+      if (s.borderImageSource !== "none" || shadedInside(s) || onBorder(element, node, s)) return null;
       if (s.backgroundImage !== "none") {
         const color = singleColourGradient(s.backgroundImage);
         if (color === null) return null;
@@ -804,23 +871,116 @@
     return layers.reduceRight((below, layer) => blend(layer, below), WHITE);
   }
 
+  // The shadows of a computed box-shadow or text-shadow, each with its
+  // colour, its lengths in px and whether it's inside the box.
+  function shadowsOf(value) {
+    if (value === "none") return [];
+    return value.split(/,(?![^(]*\))/).map((shadow) => {
+      const color = /[a-z-]+\([^()]*\)|#[0-9a-f]+/i.exec(shadow);
+      const rest = color === null ? shadow : shadow.replace(color[0], "");
+      return {
+        color: color === null ? null : parseColor(color[0]),
+        lengths: (rest.match(/-?[\d.]+(?=px)/g) ?? []).map(Number),
+        inset: /\binset\b/.test(rest),
+      };
+    });
+  }
+
+  // A shadow inside a box more than this many px deep can lie under its text.
+  const MIN_SHADE_PX = 8;
+
+  function shadedInside(s) {
+    return shadowsOf(s.boxShadow).some(({ lengths, inset }) => inset && lengths.some((px) => Math.abs(px) > MIN_SHADE_PX));
+  }
+
+  // Whether some of element's own text lies over a border of node, a box
+  // it's in, as text does that's taller than its box or its line.
+  const MIN_BORDER_PX = 4;
+  function onBorder(element, node, s) {
+    const [top, right, bottom, left] = ["Top", "Right", "Bottom", "Left"].map((side) => parseFloat(s[`border${side}Width`]));
+    if (!(Math.max(top, right, bottom, left) >= MIN_BORDER_PX) || !isFlatAncestor(node, element)) return false;
+    const box = node.getBoundingClientRect();
+    return ownTextBoxes(element).some(
+      (rect) =>
+        rect.left < box.right &&
+        rect.right > box.left &&
+        rect.top < box.bottom &&
+        rect.bottom > box.top &&
+        ((top >= MIN_BORDER_PX && rect.top < box.top + top - 1) ||
+          (bottom >= MIN_BORDER_PX && rect.bottom > box.bottom - bottom + 1) ||
+          (left >= MIN_BORDER_PX && rect.left < box.left + left - 1) ||
+          (right >= MIN_BORDER_PX && rect.right > box.right - right + 1)),
+    );
+  }
+
+  function contrast(one, other) {
+    const [a, b] = [luminance(one), luminance(other)];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
+  // Whether an outline or a shadow draws letters filled with fill plainly
+  // enough to read whatever is behind them.
+  function standsOut(s, fill) {
+    const plain = (color) => color !== null && color[3] >= 0.5 && contrast(color, fill) >= MIN_CONTRAST;
+    if (parseFloat(s.webkitTextStrokeWidth) >= 0.5 && plain(parseColor(s.webkitTextStrokeColor))) return true;
+    const size = parseFloat(s.fontSize);
+    return shadowsOf(s.textShadow).some(({ color, lengths: [x = 0, y = 0, blur = 0] }) => {
+      const away = Math.max(Math.abs(x), Math.abs(y));
+      return away <= size / 2 && away + blur >= 1 && blur <= size && plain(color);
+    });
+  }
+
   // CONTRAST_REASON when element's own text is too close in colour to what's
   // behind it to see, null otherwise. Text it can't judge goes in unjudged.
   function contrastReason(element, pass) {
     const s = pass.style(element);
-    // A shadow or an outline can make text stand out whatever its colour.
-    if (s.textShadow !== "none" || parseFloat(s.webkitTextStrokeWidth) > 0) return null;
     const fill = parseColor(s.webkitTextFillColor || s.color);
-    const behind = backgroundBehind(element, pass);
-    if (fill === null || behind === null) {
+    if (pass.repainted(element) || (pass.paintsLetters(element) !== null && (fill === null || fill[3] < 1))) {
       unjudged.add(element);
       return null;
     }
-    unjudged.delete(element);
-    const text = luminance(blend(fill, behind));
-    const background = luminance(behind);
-    const ratio = (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05);
-    return ratio < MIN_CONTRAST ? CONTRAST_REASON : null;
+    const outlined = s.textShadow !== "none" || parseFloat(s.webkitTextStrokeWidth) > 0;
+    const behind = backgroundBehind(element, pass);
+    if (fill === null || behind === null) {
+      if (outlined && fill !== null && standsOut(s, fill)) unjudged.delete(element);
+      else unjudged.add(element);
+      return null;
+    }
+    if (contrast(blend(fill, behind), behind) >= MIN_CONTRAST) {
+      unjudged.delete(element);
+      return null;
+    }
+    if (!outlined) {
+      unjudged.delete(element);
+      return CONTRAST_REASON;
+    }
+    // A shadow or an outline can make text stand out whatever its colour.
+    if (standsOut(s, fill)) unjudged.delete(element);
+    else unjudged.add(element);
+    return null;
+  }
+
+  // Why no one could read element's text though it's drawn: dots stand in
+  // for its letters, or a line fills or crosses them. Null when they could.
+  function defacedReason(element, pass) {
+    const s = pass.style(element);
+    if ((s.webkitTextSecurity ?? "none") !== "none") return "drawn as dots";
+    const size = parseFloat(s.fontSize);
+    if (parseFloat(s.webkitTextStrokeWidth) >= size * 0.3 && !transparent(s.webkitTextStrokeColor)) {
+      const under = s.paintOrder.startsWith("stroke");
+      const [fill, stroke] = [parseColor(s.webkitTextFillColor || s.color), parseColor(s.webkitTextStrokeColor)];
+      const apart = fill !== null && stroke !== null && contrast(blend(fill, stroke), stroke) >= MIN_CONTRAST;
+      if (!under || !apart) return "filled in by its own outline";
+    }
+    // Lines are drawn by whatever sets them, across the text of everything in it.
+    for (let node = element; node !== null; node = flatParent(node)) {
+      const line = pass.style(node);
+      if (!line.textDecorationLine.includes("line-through")) continue;
+      if (parseFloat(line.textDecorationThickness) >= size * 0.7 && !transparent(line.textDecorationColor)) {
+        return "under a line drawn through it";
+      }
+    }
+    return null;
   }
 
   // A box painted over text hides it only where it paints a solid colour at
@@ -1340,11 +1500,9 @@
   // The first few boxes of element's own text.
   function ownTextBoxes(element) {
     const boxes = [];
-    for (const node of ownTextNodes(element)) {
-      for (const rect of textBoxes(node)) {
-        boxes.push(rect);
-        if (boxes.length >= MAX_COVER_BOXES) return boxes;
-      }
+    for (const rect of readableBoxes(element)) {
+      boxes.push(rect);
+      if (boxes.length >= MAX_COVER_BOXES) break;
     }
     return boxes;
   }
@@ -1365,14 +1523,12 @@
   // The most pixels one screenshot may have: a few lines of text.
   const MAX_INK_PIXELS = 400000;
   // Everything that paints a text's glyphs, and transitions, which would
-  // fade the change in rather than make it at once.
+  // fade the change in rather than make it at once. The text's color stays,
+  // since an outline or a line drawn over the letters can be in it.
   const INK_OFF = [
-    ["color", "transparent"],
     ["-webkit-text-fill-color", "transparent"],
     ["-webkit-text-stroke-color", "transparent"],
     ["text-shadow", "none"],
-    ["text-decoration-color", "transparent"],
-    ["text-emphasis-color", "transparent"],
     ["fill", "transparent"],
     ["stroke", "transparent"],
     ["transition", "none"],
@@ -1427,6 +1583,76 @@
     });
     element.setAttribute(attribute, "");
     inkUndo.push(() => element.removeAttribute(attribute));
+  }
+
+  // What a box draws outside its edges, over what's beside it, and hit
+  // testing can't find: an outline at least this thick, or a shadow at least
+  // this far out and nearly solid.
+  const MIN_RING_PX = 4;
+  const MAX_RINGS = 200;
+
+  function grown(rect, by) {
+    return { left: rect.left - by, top: rect.top - by, right: rect.right + by, bottom: rect.bottom + by };
+  }
+
+  function overlap(one, other) {
+    return one.left < other.right && one.right > other.left && one.top < other.bottom && one.bottom > other.top;
+  }
+
+  // Each outline and shadow on the page that could cover text, as the box it
+  // paints within and the box inside that it leaves alone. shortcut: the
+  // first MAX_RINGS, and none on a fixed or sticky element, which text
+  // scrolls out from under.
+  function ringsOn(pass) {
+    const rings = [];
+    if (document.body === null) return rings;
+    forEachComposed(document.body, (node) => {
+      if (node.nodeType !== Node.ELEMENT_NODE || rings.length >= MAX_RINGS) return;
+      const s = pass.style(node);
+      const width = s.outlineStyle === "none" ? 0 : parseFloat(s.outlineWidth);
+      const shadows = shadowsOf(s.boxShadow).filter(
+        ({ color, inset, lengths: [x = 0, y = 0, blur = 0, spread = 0] }) =>
+          !inset && (color === null || color[3] >= 0.5) && Math.max(Math.abs(x), Math.abs(y)) + spread - blur >= MIN_RING_PX,
+      );
+      if ((width < MIN_RING_PX && shadows.length === 0) || !node.checkVisibility() || pass.pin(node) !== null) return;
+      const box = node.getBoundingClientRect();
+      if (width >= MIN_RING_PX) {
+        const offset = parseFloat(s.outlineOffset) || 0;
+        rings.push({ outer: grown(box, offset + width), inner: grown(box, offset) });
+      }
+      for (const { lengths: [x = 0, y = 0, , spread = 0] } of shadows) {
+        const moved = { left: box.left + x, top: box.top + y, right: box.right + x, bottom: box.bottom + y };
+        rings.push({ outer: grown(moved, spread), inner: box });
+      }
+    });
+    return rings;
+  }
+
+  function underRing(element, rings, pass) {
+    if (rings.length === 0 || pass.pin(element) !== null) return false;
+    return ownTextBoxes(element).some((rect) =>
+      rings.some(
+        ({ outer, inner }) =>
+          overlap(rect, outer) &&
+          !(rect.left >= inner.left && rect.right <= inner.right && rect.top >= inner.top && rect.bottom <= inner.bottom),
+      ),
+    );
+  }
+
+  // Whether a rule draws the first line or letter of the block element's text
+  // is in differently from the rest, which the element's own styles don't say.
+  function firstLineApart(element, pass) {
+    let block = element;
+    while (block !== null && /^(?:inline|contents|ruby)/.test(pass.style(block).display)) {
+      if (/^inline-./.test(pass.style(block).display)) break;
+      block = flatParent(block);
+    }
+    if (block === null) return false;
+    const own = pass.style(block);
+    return ["::first-line", "::first-letter"].some((name) => {
+      const s = getComputedStyle(block, name);
+      return ["webkitTextFillColor", "webkitTextSecurity"].some((property) => s[property] && s[property] !== own[property]);
+    });
   }
 
   function transparent(value) {
@@ -1859,8 +2085,8 @@
     const geometry = geometryReason(element, pass);
     if (geometry !== null) add(geometry);
     if (reasons.length === 0) {
-      const contrast = contrastReason(element, pass);
-      if (contrast !== null) add(contrast);
+      const unread = defacedReason(element, pass) ?? contrastReason(element, pass);
+      if (unread !== null) add(unread);
     }
     return reasons;
   }
@@ -2513,6 +2739,32 @@
       return { text: parts.join(" "), complete: true };
     },
 
+    // Each text node of the document as it stands, shadow roots included,
+    // up to limit characters in all, with whether a reader saw it: "1" for
+    // text some check saw, "0" for hidden text and "2" for text no check
+    // judges: a <textarea>'s, and the options of a <select> that shows, any
+    // of which a page can keep out of the list. Run after finish(), which
+    // settles them, so the text in the HTML as served can be matched to it.
+    drawnTexts(limit) {
+      const texts = [];
+      let seenBy = "";
+      let size = 0;
+      const root = document.documentElement;
+      if (root === null) return { texts, seen: seenBy, complete: true };
+      forEachComposed(root, (node) => {
+        if (node.nodeType !== Node.TEXT_NODE || size > limit) return;
+        const owner = ownerOf(node);
+        if (owner === null || node.data.trim() === "") return;
+        if (["script", "style", "template", "noscript"].includes(owner.localName)) return;
+        size += node.data.length + 1;
+        texts.push(node.data);
+        const entry = seen.get(owner);
+        if (entry !== undefined && outcome(entry) === "hidden") seenBy += "0";
+        else seenBy += entry === undefined || owner.localName === "select" ? "2" : "1";
+      });
+      return size > limit ? { texts: [], seen: "", complete: false } : { texts, seen: seenBy, complete: true };
+    },
+
     atBottom() {
       if (scrollTarget === null) return true;
       return scrollTarget.scrollTop + scrollTarget.clientHeight >= scrollTarget.scrollHeight - 2;
@@ -2545,15 +2797,17 @@
     // Returns how many it chose.
     inkCandidates(limit) {
       const pass = newPass();
+      const rings = ringsOn(pass);
       inkElements = [];
       for (const element of collectTextElements()) {
         if (inkElements.length >= limit) break;
         const entry = seen.get(element);
         if (entry === undefined || outcome(entry) === "hidden") continue;
-        if (!unjudged.has(element) && !unjudgedCover.has(element)) continue;
-        // A background clipped to the text paints the letters, whatever their colour.
-        const s = pass.style(element);
-        if (s.backgroundClip === "text" || s.webkitBackgroundClip === "text") continue;
+        if (!unjudged.has(element) && !unjudgedCover.has(element)) {
+          if (underRing(element, rings, pass)) unjudgedCover.set(element, COVERED_REASON);
+          else if (firstLineApart(element, pass)) unjudged.add(element);
+          else continue;
+        }
         // An element outside the HTML, SVG and MathML namespaces has no inline style to set.
         if (element.style === undefined) continue;
         inkElements.push(element);
@@ -2612,11 +2866,17 @@
     inkOff(index) {
       const element = inkElements[index];
       if (element === undefined || !element.isConnected) return false;
+      const letters = newPass().paintsLetters(element);
       markForInk(element, INK_ATTRIBUTE);
       for (const [property, value] of INK_OFF) overrideStyle(element, property, value);
+      if (letters !== null) {
+        // A background cut to the letters' shape paints them, whatever their colour.
+        overrideStyle(letters, "transition", "none");
+        overrideStyle(letters, "background-image", "none");
+        overrideStyle(letters, "background-color", "transparent");
+      }
       const s = getComputedStyle(element);
       return (
-        transparent(s.color) &&
         transparent(s.webkitTextFillColor) &&
         s.textShadow === "none" &&
         (parseFloat(s.webkitTextStrokeWidth) === 0 || transparent(s.webkitTextStrokeColor))
@@ -2739,32 +2999,6 @@
           unit = { bucket, reasons: [], shadow: false };
           units.set(root, unit);
         }
-    // Each text node of the document as it stands, shadow roots included,
-    // up to limit characters in all, with whether a reader saw it: "1" for
-    // text some check saw, "0" for hidden text and "2" for text no check
-    // judges: a <textarea>'s, and the options of a <select> that shows, any
-    // of which a page can keep out of the list. Run after finish(), which
-    // settles them, so the text in the HTML as served can be matched to it.
-    drawnTexts(limit) {
-      const texts = [];
-      let seenBy = "";
-      let size = 0;
-      const root = document.documentElement;
-      if (root === null) return { texts, seen: seenBy, complete: true };
-      forEachComposed(root, (node) => {
-        if (node.nodeType !== Node.TEXT_NODE || size > limit) return;
-        const owner = ownerOf(node);
-        if (owner === null || node.data.trim() === "") return;
-        if (["script", "style", "template", "noscript"].includes(owner.localName)) return;
-        size += node.data.length + 1;
-        texts.push(node.data);
-        const entry = seen.get(owner);
-        if (entry !== undefined && outcome(entry) === "hidden") seenBy += "0";
-        else seenBy += entry === undefined || owner.localName === "select" ? "2" : "1";
-      });
-      return size > limit ? { texts: [], seen: "", complete: false } : { texts, seen: seenBy, complete: true };
-    },
-
         if (inShadow(element)) unit.shadow = true;
         if (bucket === "hidden") {
           const reasons = inspect(element, pass, false);

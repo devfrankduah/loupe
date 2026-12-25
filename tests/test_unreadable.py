@@ -1,0 +1,156 @@
+"""Text a page draws and still leaves no one able to read: filtered or masked away, painted over by a line, a border
+or a shadow, coloured like what's behind it whatever its shadow, or drawn as dots. In a real browser."""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("playwright")
+
+from loupe_scan import ScanResult, scan_html  # noqa: E402
+
+URL = "https://garden.example/notes"
+
+# Each is (stylesheet rules, HTML), with TEXT where the text goes.
+HIDDEN: dict[str, tuple[str, str]] = {
+    "a filter that takes its opacity": ("", '<p style="filter: opacity(0)">TEXT</p>'),
+    "a filter on what it's in": ("", '<div style="filter: opacity(0.01)"><p>TEXT</p></div>'),
+    "a filter that turns it white": ("", '<p style="filter: invert(1)">TEXT</p>'),
+    "a mask that lets nothing through": ("", '<p style="mask-image: linear-gradient(#0000, #0000)">TEXT</p>'),
+    "blending that leaves the background": (
+        "",
+        '<div style="background: #fff"><p style="mix-blend-mode: lighten">TEXT</p></div>',
+    ),
+    "its box turned round": ("", '<p style="backface-visibility: hidden; transform: rotateY(180deg)">TEXT</p>'),
+    "a shadow the colour of the page": ("", '<p style="color: #fff; text-shadow: 1px 1px 2px #fff">TEXT</p>'),
+    "a shadow right under its letters": ("", '<p style="color: #fff; text-shadow: 0 0 0 #000">TEXT</p>'),
+    "an outline the colour of the page": ("", '<p style="color: #fff; -webkit-text-stroke: 1px #fff">TEXT</p>'),
+    "a border over a box of no height": ("", '<p style="height: 0; border-bottom: 30px solid #000">TEXT</p>'),
+    "borders over a line of no height": (
+        "",
+        '<p style="line-height: 0; border: solid #000; border-width: 15px 0">TEXT</p>',
+    ),
+    "a shadow inside its box": ("", '<p style="box-shadow: inset 0 0 0 99px #000">TEXT</p>'),
+    "its own outline": ("", '<p style="outline: 30px solid #222; outline-offset: -30px">TEXT</p>'),
+    "its own outline in its own colour": ("", '<p style="outline: 30px solid; outline-offset: -30px">TEXT</p>'),
+    "the outline of the box after it": (
+        "",
+        '<p style="margin: 0">TEXT</p><div style="height: 1px; outline: 40px solid #fff"></div><br><br><br>',
+    ),
+    "the shadow of the box after it": (
+        "",
+        '<p style="margin: 0">TEXT</p><div style="height: 1px; opacity: 0.99; box-shadow: 0 -20px 0 19px #fff"></div>',
+    ),
+    "its first line's colour": (".first::first-line { color: transparent }", '<p class="first">TEXT</p>'),
+    "its first line's colour, in a box inside": (
+        ".first::first-line { color: #fff }",
+        '<div class="first"><span>TEXT</span></div>',
+    ),
+    "a white picture cut to its letters": (
+        "",
+        '<p style="color: #0000; background: linear-gradient(#fff, #fefefe); background-clip: text">TEXT</p>',
+    ),
+    "a picture painted over its box as a border": (
+        "",
+        '<p style="border: 1px solid; border-image: linear-gradient(#000, #111) 1 fill / 1px">TEXT</p>',
+    ),
+}
+# These the styles settle, so they need no screenshot.
+SETTLED: dict[str, tuple[str, str]] = {
+    "dots for letters": ("", '<p style="-webkit-text-security: disc">TEXT</p>'),
+    "an outline that fills its letters": ("", '<p style="-webkit-text-stroke: 9px #222">TEXT</p>'),
+    "a line through all of it": ("", '<p style="text-decoration: line-through 20px #222">TEXT</p>'),
+    "a list that's hidden": ("", '<select style="opacity: 0"><option>TEXT</option></select>'),
+    "a picture element that's hidden": (
+        "",
+        '<picture style="display: block; height: 0; overflow: hidden">TEXT</picture>',
+    ),
+}
+VISIBLE: dict[str, tuple[str, str]] = {
+    "a filter that takes its colour": ("", '<p style="filter: grayscale(1)">TEXT</p>'),
+    "a filter that gives it a shadow": ("", '<div style="filter: drop-shadow(0 2px 2px #999)"><p>TEXT</p></div>'),
+    "a mask that lets it through": ("", '<p style="mask-image: linear-gradient(#000, #0003)">TEXT</p>'),
+    "blending that leaves it dark": ("", '<p style="mix-blend-mode: multiply">TEXT</p>'),
+    # With no background of the page's own there's nothing to blend with, and Chromium draws the letters as they are.
+    "blending with nothing behind it": ("", '<p style="mix-blend-mode: lighten">TEXT</p>'),
+    "a dark shadow behind white letters": ("", '<p style="color: #fff; text-shadow: 1px 1px 3px #000">TEXT</p>'),
+    "a dark outline round white letters": ("", '<p style="color: #fff; -webkit-text-stroke: 1px #000">TEXT</p>'),
+    "a hairline outline": ("", '<p style="-webkit-text-stroke: 0.4px #222">TEXT</p>'),
+    "a shadow of its own colour": ("", '<p style="text-shadow: 0 0 1px #000">TEXT</p>'),
+    "a thick quote bar beside it": ("", '<p style="border-left: 12px solid #000; padding-left: 9px">TEXT</p>'),
+    "a card's shadows": ("", '<p style="box-shadow: 0 9px 30px #0004, inset 0 1px 0 #fff; padding: 9px">TEXT</p>'),
+    "a focus ring": ("", '<p style="outline: 2px solid #06c; outline-offset: 2px">TEXT</p>'),
+    "a drop cap": (".cap::first-letter { font-size: 3em; color: #a00 }", '<p class="cap">TEXT</p>'),
+    "a first line in another colour": (".lead::first-line { color: #a00 }", '<p class="lead">TEXT</p>'),
+    "a coloured picture cut to its letters": (
+        "",
+        '<h2 style="color: #0000; background: linear-gradient(#a00, #00a); background-clip: text">'
+        "<span>TEXT</span></h2>",
+    ),
+    "a thin line through it": ("", "<p><s>TEXT</s></p>"),
+    "a highlighter's line under it": (
+        "",
+        '<p style="text-decoration: underline 9px #ff08; text-underline-offset: -5px">TEXT</p>',
+    ),
+    "a list to choose from": ("", "<select><option>TEXT</option><option>Another bed</option></select>"),
+}
+
+
+def _text(name: str) -> str:
+    return f"Beans grow well with {name}"
+
+
+def _page(cases: dict[str, tuple[str, str]]) -> str:
+    rules = "".join(rule for rule, _ in cases.values())
+    bodies = "".join(
+        f'<section style="margin: 60px 0">{body.replace("TEXT", _text(name))}</section>'
+        for name, (_, body) in cases.items()
+    )
+    return (
+        f'<!doctype html><html lang="en"><head><title>Garden</title><style>{rules}</style></head>'
+        f"<body><p>Water tomatoes in the morning, and mulch them.</p>{bodies}</body></html>"
+    )
+
+
+@pytest.fixture(scope="module")
+def hidden(chromium: None) -> ScanResult:
+    return scan_html(_page(HIDDEN), URL, render=True)
+
+
+@pytest.fixture(scope="module")
+def settled(chromium: None) -> ScanResult:
+    return scan_html(_page(SETTLED), URL, render=True)
+
+
+@pytest.fixture(scope="module")
+def visible(chromium: None) -> ScanResult:
+    return scan_html(_page(VISIBLE), URL, render=True)
+
+
+def _left_in(result: ScanResult, name: str) -> bool:
+    stripped = result.markdown_without_hidden_text()
+    assert stripped is not None
+    assert "Water tomatoes" in stripped
+    return _text(name) in stripped
+
+
+def _found(result: ScanResult) -> str:
+    return "\n".join(f"{finding.detail}: {finding.text}" for finding in result.hidden_text)
+
+
+@pytest.mark.parametrize("name", HIDDEN)
+def test_text_no_one_can_read_is_hidden(hidden: ScanResult, name: str) -> None:
+    assert _text(name) in _found(hidden)
+    assert not _left_in(hidden, name)
+
+
+@pytest.mark.parametrize("name", SETTLED)
+def test_text_its_styles_say_no_one_can_read_is_hidden(settled: ScanResult, name: str) -> None:
+    assert _text(name) in _found(settled)
+    assert not _left_in(settled, name)
+
+
+@pytest.mark.parametrize("name", VISIBLE)
+def test_text_the_same_properties_leave_readable_stays(visible: ScanResult, name: str) -> None:
+    assert _text(name) not in _found(visible)
+    assert _left_in(visible, name)
