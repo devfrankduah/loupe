@@ -102,9 +102,9 @@ def test_every_url_in_text_loses_its_secrets_and_keeps_the_punctuation_around_it
 
 @pytest.mark.parametrize("text", ["a" * 1_000_000, "a." * 500_000, "a:/" * 300_000, "https://b/?" + "&" * 1_000_000])
 def test_finding_urls_in_text_takes_time_in_line_with_its_length(text: str) -> None:
-    started = time.monotonic()
+    started = time.process_time()
     redact_urls(text)
-    assert time.monotonic() - started < 2
+    assert time.process_time() - started < 2
 
 
 def test_a_url_loupe_refuses_is_repeated_without_its_secrets() -> None:

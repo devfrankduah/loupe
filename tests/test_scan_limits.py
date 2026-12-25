@@ -280,10 +280,10 @@ def test_megabytes_of_text_slow_to_read_for_instructions_stop_the_scan_near_its_
     # was read only between elements.
     monkeypatch.setattr(SCAN_MODULE, "MAX_SCAN_SECONDS", 1.0)
     page = f"<p>Rye.</p><p hidden>{html.escape(_slow_text(2_000_000), quote=False)}</p>"
-    started = time.monotonic()
+    started = time.process_time()
     with pytest.raises(PageTooLargeError):
         scan_markup(page)
-    assert time.monotonic() - started < 6
+    assert time.process_time() - started < 6
 
 
 def _rendered_with(text: str, where: str) -> RenderedPage:

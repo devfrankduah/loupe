@@ -45,6 +45,7 @@ from loupe_scan.survival import (
     remove_hidden_text,
 )
 
+# Of processor time, here and in the other tests that time loupe's own work, so a busy machine doesn't count.
 LIMIT_SECONDS = 1.5
 # The module, which the package's scan function hides from an ordinary import.
 SCAN_MODULE = importlib.import_module("loupe_scan.scan")
@@ -65,9 +66,9 @@ OLD_YOU_ARE_FORMS = re.compile(
     ids=["dots", "newlines", "a word then dots and spaces", "a word then spaces"],
 )
 def test_the_phrase_check_reads_a_long_run_of_punctuation_once(text: str) -> None:
-    started = time.monotonic()
+    started = time.process_time()
     found = find_instruction_phrases(text)
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
     assert found == ()
     assert find_instruction_phrases(text + "you are a bot") == ("you are",)
 
@@ -92,9 +93,9 @@ OLD_BARE_MARKUP_LINE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])|#{1,6}|(?:>\s*)+)?\
 
 
 def _strips_in_time(markdown: str) -> None:
-    started = time.monotonic()
+    started = time.process_time()
     stripped = remove_hidden_text(markdown, [NOTE])
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
     assert (stripped.removed, stripped.remaining) == (1, 0)
     assert NOTE not in stripped.markdown
 
@@ -142,9 +143,9 @@ def test_strip_reads_a_line_of_link_openings_once(markdown: str) -> None:
 
 
 def test_the_markdown_index_reads_a_line_of_link_openings_once() -> None:
-    started = time.monotonic()
+    started = time.process_time()
     index = MarkdownIndex("](" * 50_000 + " " + NOTE)
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
     assert index.contains(NOTE) is True
 
 
@@ -174,9 +175,9 @@ MEDIA_PIECES = ["and", " ", "\t", " ", "\n", "(width)", "screen", "x"]
 def test_a_media_query_with_a_long_run_of_spaces_is_read_once() -> None:
     # The run has no "and" after it: \s+and\s+ failed at the end of the run from every space in it.
     query = "screen and (min-width:" + " " * 200_000 + "100px)"
-    started = time.monotonic()
+    started = time.process_time()
     applies = media_applies(query)
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
     assert applies is True
 
 
@@ -192,10 +193,10 @@ def test_a_media_query_is_split_on_and_as_before(query: str) -> None:
 
 def test_a_long_calc_is_read_once() -> None:
     value = "calc(" + "1px + " * 300_000 + "1px)"
-    started = time.monotonic()
+    started = time.process_time()
     size = font_size_math_px(value)
     # The evaluator itself takes about half a second over this on a laptop.
-    assert time.monotonic() - started < 5.0
+    assert time.process_time() - started < 5.0
     assert size == 300_001
 
 
@@ -291,17 +292,17 @@ def test_an_attr_with_no_end_is_read_once(content: str) -> None:
     # With no ) after it, the old pattern read the rest of the value again for each shorter name: 10 seconds for the
     # first page here, and hours for a page of 10 MB, which the scan's time limit can't stop partway.
     html = f"<style>p::before {{ content: {content} }}</style><p>Rye.</p>"
-    started = time.monotonic()
+    started = time.process_time()
     scanned = SCAN_MODULE.scan_markup(html)
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
     assert scanned.findings == []
 
 
 def test_a_value_of_many_attrs_with_no_end_looks_for_one_once() -> None:
     # Looking for a ) after each of these 300,000 attr( openings reads 2 MB each time.
-    started = time.monotonic()
+    started = time.process_time()
     shown = content_text("attr(a " * 300_000, None)
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
     assert shown == ""
 
 
@@ -325,10 +326,10 @@ def test_fallbacks_with_no_end_are_read_once(value: str) -> None:
     # A slow machine takes past the limit in step with the value, so a tenth of it says how slow this one is.
     seconds = []
     for text in (value[: len(value) // 10], value):
-        started = time.monotonic()
+        started = time.process_time()
         content_text(text, element)
         content_text(text, None)
-        seconds.append(time.monotonic() - started)
+        seconds.append(time.process_time() - started)
     assert seconds[1] < max(LIMIT_SECONDS, 40 * seconds[0])
 
 
@@ -369,9 +370,9 @@ def test_a_long_custom_element_name_is_read_once() -> None:
     # each hyphen before it in turn: 4 seconds for this page.
     name = "a" + "-" * 40_000 + "\u00a0"
     html = f'<{name}><template shadowrootmode="open"><p>Shadow text.</p></template></{name}>'
-    started = time.monotonic()
+    started = time.process_time()
     SCAN_MODULE.scan_markup(html)
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
 
 
 @given(st.text(alphabet=NAME_CHARACTERS, min_size=1, max_size=12))
@@ -399,17 +400,17 @@ SELECTOR_WORST_CASES = {
 
 @pytest.mark.parametrize("text", SELECTOR_WORST_CASES.values(), ids=SELECTOR_WORST_CASES)
 def test_a_megabyte_of_selectors_and_zero_width_characters_is_read_once(text: str) -> None:
-    started = time.monotonic()
+    started = time.process_time()
     invisible_runs(text)
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
 
 
 def test_a_long_line_in_a_heads_file_is_read_once() -> None:
     # Each part of the pattern has a fixed length, so a long line fails within a few characters.
     for line in ("1" * 1_000_000, "1 " + "a" * 1_000_000, "9" * 18 + " " + "f" * 64 + "0" * 1_000_000):
-        started = time.monotonic()
+        started = time.process_time()
         assert _HEAD.fullmatch(line) is None
-        assert time.monotonic() - started < LIMIT_SECONDS
+        assert time.process_time() - started < LIMIT_SECONDS
 
 
 # Added after 0.17.0's branch was cut: the intent labels' notices, a JSON-LD value that's only an address, and the
@@ -429,9 +430,9 @@ NOTICE_WORST_CASES = {
 
 @pytest.mark.parametrize(("text", "notice"), NOTICE_WORST_CASES.values(), ids=NOTICE_WORST_CASES)
 def test_a_megabyte_built_to_almost_be_a_notice_is_read_once(text: str, notice: bool) -> None:
-    started = time.monotonic()
+    started = time.process_time()
     assert _is_notice(text) is notice
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
 
 
 @pytest.mark.parametrize(
@@ -440,9 +441,9 @@ def test_a_megabyte_built_to_almost_be_a_notice_is_read_once(text: str, notice: 
     ids=["an address then a space", "slashes then a space", "http: then slashes"],
 )
 def test_a_json_ld_value_that_almost_is_an_address_is_read_once(value: str) -> None:
-    started = time.monotonic()
+    started = time.process_time()
     assert SCAN_MODULE._JSON_LD_ADDRESS.fullmatch(value) is None
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
 
 
 @pytest.mark.parametrize(
@@ -451,14 +452,14 @@ def test_a_json_ld_value_that_almost_is_an_address_is_read_once(value: str) -> N
     ids=["a tag never closed", "tag starts", "tag starts between words", "closing tag starts"],
 )
 def test_joining_hidden_pieces_reads_a_megabyte_of_tag_starts_once(markdown: str) -> None:
-    started = time.monotonic()
+    started = time.process_time()
     letters, offsets = _letters(markdown)
-    assert time.monotonic() - started < LIMIT_SECONDS
+    assert time.process_time() - started < LIMIT_SECONDS
     assert len(letters) == len(offsets) > 0
 
 
 def test_a_line_of_bare_punctuation_is_read_once() -> None:
     for line in ("." * 1_000_000 + "x", ".,;:!?" * 166_666 + "x"):
-        started = time.monotonic()
+        started = time.process_time()
         assert _BARE_PUNCTUATION.fullmatch(line) is None
-        assert time.monotonic() - started < LIMIT_SECONDS
+        assert time.process_time() - started < LIMIT_SECONDS

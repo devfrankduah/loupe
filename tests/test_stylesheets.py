@@ -480,9 +480,9 @@ def test_selectors_soupsieve_once_took_exponential_time_to_refuse_are_quick() ->
     css = "".join(
         f"{selector} {{ display: none }}" for selector in (f"[a={escapes}!]", f"a{escapes}!", f"[a{escapes}]")
     )
-    started = time.monotonic()
+    started = time.process_time()
     scan_markup(f"<style>{css}</style><p>Bread.</p>")
-    assert time.monotonic() - started < 2
+    assert time.process_time() - started < 2
 
 
 @pytest.mark.parametrize(("extra", "hidden"), [(0, ["Rye.", "Bread."]), (1, ["Rye."])])
@@ -513,12 +513,12 @@ def test_a_selector_that_old_soupsieve_matched_once_for_seconds_on_a_page_500_de
     # soupsieve 2.10, which the Python 3.10 tests use, took 9.5 seconds over this selector's one match, on the one p,
     # which no budget can stop partway. Timed against the same page without it, so a slow machine's scan doesn't count.
     body = "<div>" * 500 + "<p>Bread.</p>" + "</div>" * 500
-    started = time.monotonic()
+    started = time.process_time()
     scan_markup(body)
-    bare = time.monotonic() - started
-    started = time.monotonic()
+    bare = time.process_time() - started
+    started = time.process_time()
     scan_markup(f"<style>section div div p {{ display: none }}</style>{body}")
-    assert time.monotonic() - started - bare < 3
+    assert time.process_time() - started - bare < 3
 
 
 def _parents(length: int) -> str:
@@ -551,9 +551,9 @@ def test_a_nested_selector_as_long_as_the_limit_is_read_and_a_longer_one_might_a
 def test_a_nested_selector_that_doubles_at_each_level_is_never_written_out() -> None:
     # Each level holds its parent's selector twice, so the 40th would run to trillions of characters.
     doubling = ".note {" + " & & {" * 40 + " display: none " + "}" * 41
-    started = time.monotonic()
+    started = time.process_time()
     scanned = scan_markup(f'<style>{doubling}</style><p class="note">Bread.</p>')
-    assert time.monotonic() - started < 5
+    assert time.process_time() - started < 5
     assert scanned.findings == []
     assert scanned.stylesheets.uncertain_rules == 1
 
@@ -852,9 +852,9 @@ def test_a_large_stylesheet_on_a_large_page_is_checked_in_reasonable_time() -> N
     body = "".join(
         f'<div class="d{number}"><p class="c{number} x y">text {number}</p></div>' for number in range(5_000)
     )
-    started = time.monotonic()
+    started = time.process_time()
     findings = _style_findings(scan_html(_page(rules, body)))
-    elapsed = time.monotonic() - started
+    elapsed = time.process_time() - started
     hidden = {finding.text for finding in findings}
     # .c0, .c50, ... hide, unless the media rule for the same number applies at 1280px and shows them again.
     assert hidden == {f"text {number}" for number in range(0, 5_000, 50) if number % 2000 > 1280}

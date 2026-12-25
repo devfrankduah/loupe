@@ -103,9 +103,9 @@ def test_css_keeps_nothing_to_load(css: str, expected: str) -> None:
 )
 def test_css_with_a_long_run_is_read_once(css: str) -> None:
     # Each took the patterns before them 10 seconds or more, the first growing with the cube of its spaces.
-    started = time.monotonic()
+    started = time.process_time()
     result = without_loading(css)
-    assert time.monotonic() - started < 2.0
+    assert time.process_time() - started < 2.0
     assert "url(" not in result and "image-set(" not in result
 
 

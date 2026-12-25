@@ -121,9 +121,9 @@ def test_stripping_many_hidden_texts_takes_time_in_proportion_to_the_page() -> N
 
     # Matching every text against every word took about a second for 1,000 texts and grew with the square.
     markdown, notes = _page_of_hidden_notes(20_000)
-    started = time.monotonic()
+    started = time.process_time()
     stripped = remove_hidden_text(markdown, notes)
-    assert time.monotonic() - started < 10.0
+    assert time.process_time() - started < 10.0
     assert (stripped.removed, stripped.remaining) == (20_000, 0)
     assert "Hidden note" not in stripped.markdown and stripped.markdown.count("Visible text about bread") == 20_000
 
@@ -142,9 +142,9 @@ def test_a_page_built_to_match_everywhere_is_given_up_on_rather_than_tying_loupe
     # Every word is the same, so every text could start anywhere: far more comparisons than strip mode allows.
     markdown = "spam " * 200_000
     texts = ["spam " * length for length in range(3, 400)]
-    started = time.monotonic()
+    started = time.process_time()
     stripped = remove_hidden_text(markdown, texts)
-    assert time.monotonic() - started < 10.0
+    assert time.process_time() - started < 10.0
     assert stripped.remaining == len(texts)
 
 
@@ -337,9 +337,9 @@ def test_asking_where_the_page_shows_one_text_many_times_costs_one_count() -> No
     words = PageWords([(False, ["bread"] * copies)])
     first = words.on_page("bread")
     assert first == OnPage(0, (False,) * copies)
-    started = time.monotonic()
+    started = time.process_time()
     assert all(words.on_page("bread") == first for _ in range(copies))
-    assert time.monotonic() - started < 1.0
+    assert time.process_time() - started < 1.0
 
 
 # An order hidden in pieces: each cut where its words aren't, and each too short to compare.

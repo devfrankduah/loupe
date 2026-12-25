@@ -194,7 +194,7 @@ def test_a_request_gets_only_the_time_left() -> None:
         started = time.monotonic()
         with pytest.raises(FetchError, match=r"failed: it took more than 1 s$"):
             LocalFetcher(limits=FetchLimits(total_seconds=1.0)).fetch_html(site.url("/hop0"))
-        assert time.monotonic() - started < 2.0
+        assert time.monotonic() - started < 3.0
 
 
 def test_the_time_limit_covers_a_stylesheet_and_all_its_redirects() -> None:

@@ -944,12 +944,12 @@ def test_reading_crafted_markdown_takes_time_in_line_with_its_length(unit: str) 
     # A markdown reader takes some seconds a megabyte on the worst of these. Ten times the text taking a hundred
     # times as long would show a quadratic.
     small, large = unit * (20_000 // len(unit)), unit * (200_000 // len(unit))
-    started = time.monotonic()
+    started = time.process_time()
     markup_a_reader_gets(small)
-    small_seconds = time.monotonic() - started
-    started = time.monotonic()
+    small_seconds = time.process_time() - started
+    started = time.process_time()
     markup_a_reader_gets(large)
-    assert time.monotonic() - started < max(1.0, 40 * small_seconds)
+    assert time.process_time() - started < max(1.0, 40 * small_seconds)
 
 
 @pytest.mark.parametrize(
@@ -976,9 +976,9 @@ def test_telling_html_takes_one_pass_however_the_comments_fall() -> None:
     # Each "--><!--" could end one comment and start the next, or sit inside a longer one; a pattern that tried
     # both would take twice as long with each repeat.
     runs = ["<!--" + "--><!--" * 584 + "x", "<!--" + " --> <!--" * 450 + "x", "\ufeff " * 2000 + "<!--" * 500]
-    started = time.monotonic()
+    started = time.process_time()
     assert not any(looks_like_html(text) for text in runs)
-    assert time.monotonic() - started < 1
+    assert time.process_time() - started < 1
 
 
 def test_page_content_reads_a_json_objects_content_and_nothing_else() -> None:
