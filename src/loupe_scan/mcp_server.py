@@ -226,13 +226,16 @@ def _not_judged(report: PageReport, otherwise: str) -> str:
     return otherwise
 
 
+def left_unchecked(signals: tuple[Signal, ...]) -> str:
+    """What follows a markup scan's reason, naming what it left that only a browser can judge, or nothing."""
+    return f"; the page has {describe(signals)}, which weren't checked in a browser" if signals else ""
+
+
 def _forced_markup(signals: tuple[Signal, ...], render_asked: bool) -> ScanDecision:
     why = "markup only, as this server was started with --scan markup"
     if render_asked:
         why += ", which render=true doesn't change"
-    if signals:
-        why += f"; the page has {describe(signals)}, which weren't checked in a browser"
-    return ScanDecision(False, why)
+    return ScanDecision(False, why + left_unchecked(signals))
 
 
 @dataclass(frozen=True)

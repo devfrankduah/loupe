@@ -515,6 +515,29 @@ def test_strip_instructions_takes_out_only_the_instruction_and_the_invisible_cha
     assert taken == [("inline-style", True), ("invisible-unicode", False)]
 
 
+UPSTREAM_FETCHED = "markup only, as the upstream server fetched the page and loupe fetches nothing itself"
+
+
+@pytest.mark.parametrize(
+    ("head", "unchecked"),
+    [
+        ("<style>@supports (display: block) { .x { display: none } }</style>", "style rules loupe couldn't settle"),
+        ("<script>go()</script><iframe src='/a'></iframe>", "frames and scripts"),
+        ('<link rel="stylesheet" href="https://cdn.example/a.css">', "stylesheets loupe couldn't read"),
+        ("", None),
+    ],
+    ids=["rules", "scripts", "stylesheet", "nothing"],
+)
+def test_the_note_and_the_audit_line_name_what_only_a_browser_could_judge(head: str, unchecked: str | None) -> None:
+    # "No hidden text found" alone would vouch for text these could hide.
+    page = f'<!doctype html><html><head>{head}</head><body><p>Fresh bread.</p><p class="x">Rye too.</p></body></html>'
+    text, read = read_text(page, URL, ServerSettings())
+    said = "" if unchecked is None else f"; the page has {unchecked}, which weren't checked in a browser"
+    assert f"mode: {UPSTREAM_FETCHED}{said}" in text.splitlines()
+    record = mcp_proxy.audit_record("fetch", URL, ServerSettings(), [read])
+    assert record["scan_decision"] == f"{UPSTREAM_FETCHED}{said}"
+
+
 def test_flag_mode_leaves_the_markdown_as_the_upstream_sent_it_under_the_note() -> None:
     text = _text(_call("page_markdown", {"url": URL}, mode=Mode.FLAG))
     assert "markdown: unchanged, so it still holds the 3 pieces of hidden text that reached it" in text
