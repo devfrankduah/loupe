@@ -162,6 +162,7 @@ def scan_page(
     page.needs_browser = scanned.needs_browser
     page.generated_unjudged = scanned.stylesheets.generated_unjudged
     page.matching_timed_out = scanned.stylesheets.matching_timed_out
+    page.matching_stopped = scanned.stylesheets.matching_stopped
     page.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
     page.findings = check_findings(
         [*scanned.findings, *header_findings(fetched.headers)],
@@ -275,6 +276,7 @@ def _check_rendered(
     unjudged = served.stylesheets.generated_unjudged
     page.generated_unjudged = unjudged
     page.matching_timed_out = served.stylesheets.matching_timed_out
+    page.matching_stopped = served.stylesheets.matching_stopped
     notes = (
         *((unjudged_generated_rules(unjudged),) if unjudged else ()),
         *((f"the stylesheet check of the served HTML {TIMED_OUT_MATCHING}",) if page.matching_timed_out else ()),
@@ -383,6 +385,7 @@ def scan_html_once(
         page.needs_browser = scanned.needs_browser
         page.generated_unjudged = scanned.stylesheets.generated_unjudged
         page.matching_timed_out = scanned.stylesheets.matching_timed_out
+        page.matching_stopped = scanned.stylesheets.matching_stopped
         page.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
         page.findings = check_findings(
             [*scanned.findings, *header_findings(headers)],

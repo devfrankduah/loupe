@@ -128,6 +128,9 @@ class PageReport:
     # True when the stylesheet check of the served HTML ran out of time matching selectors, from either scan, so the
     # result can differ from run to run: StylesheetCheck.matching_timed_out.
     matching_timed_out: bool = False
+    # True when that check stopped matching selectors at its limit, whether the count or the time:
+    # StylesheetCheck.matching_stopped.
+    matching_stopped: bool = False
     # Findings the settings file's ignore rules took out of findings.
     ignored_findings: int = 0
     # Findings a --baseline file already held, taken out of findings so only new ones count.
@@ -139,6 +142,12 @@ class PageReport:
     @property
     def instruction_like(self) -> list[CheckedFinding]:
         return [item for item in self.findings if item.finding.is_instruction_like]
+
+    @property
+    def styles_unjudged(self) -> bool:
+        """Whether loupe stopped matching the page's style rules at its limit with no browser to apply them, so text
+        the rest hide could be in the markdown with nothing said of it. A page can use up the limit on purpose."""
+        return self.matching_stopped and self.mode is ScanMode.STATIC
 
     @property
     def flashes_unjudged(self) -> int:

@@ -125,10 +125,11 @@ class ScanResult:
         Every piece of hidden text the scan found goes from the markdown, wherever it reaches it, and so does every
         run of invisible characters. Where the page also shows a hidden text's words, as many copies stay as the
         page shows, so nothing a reader sees goes. None when there's no markdown to give: the scan ran with
-        markdown=False, the markdown couldn't be made, or some of the hidden text couldn't be taken out of it.
+        markdown=False, the markdown couldn't be made, some of the hidden text couldn't be taken out of it, or a
+        markup scan stopped matching the page's style rules at its limit, so the rest could hide text it didn't find.
         """
         markdown = self._report.markdown
-        if markdown is None:
+        if markdown is None or self._report.styles_unjudged:
             return None
         stripped = strip_hidden_text(
             markdown, self._report.findings, hidden_instruction_runs=self._report.hidden_instruction_runs
