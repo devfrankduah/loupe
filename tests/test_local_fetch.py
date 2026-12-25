@@ -481,6 +481,17 @@ def test_a_declared_length_over_the_limit_is_refused_before_reading_any_of_it() 
         "::ffff:0:a00:1",
         "2002:a00:1::1",
         "fec0::1",
+        # Azure's agent service, which only a machine in Azure can reach, at an address that looks like any site's, and
+        # Oracle's metadata service. Then the multicast ranges. Python calls all but Oracle's global.
+        "168.63.129.16",
+        "::ffff:168.63.129.16",
+        "64:ff9b::a83f:8110",
+        "2002:a83f:8110::1",
+        "192.0.0.192",
+        "224.0.0.251",
+        "::ffff:224.0.0.251",
+        "ff02::fb",
+        "ff0e::1",
     ],
 )
 def test_a_public_only_fetcher_refuses_a_host_on_a_non_public_address(address: str) -> None:
