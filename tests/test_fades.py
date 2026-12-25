@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from loupe_scan.render import RenderedPage, open_renderer
+from loupe_scan.render import RenderedPage, _IsolatedWorld, _scanner_source, open_renderer
 
 from .fixture_site import serve_fixtures
 
@@ -49,3 +49,29 @@ def test_text_an_animation_only_flashes_is_hidden_whenever_a_check_catches_it(re
     for kind in KINDS:
         assert any(TOO_BRIEF in why for case, why in reasons.items() if case.startswith(f"CASE-FLASH-{kind}"))
     assert all(why for why in reasons.values())
+
+
+def test_text_shown_after_the_last_check_says_why_it_was_hidden(chromium: None) -> None:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.set_content(
+                "<p>Shown all along.</p><p id=late style='opacity: 0'>CASE-LAST-MOMENT shows too late.</p>"
+            )
+            world = _IsolatedWorld(page.context.new_cdp_session(page))
+            world.evaluate(_scanner_source())
+            world.call("recordLoad", 5000)
+            # finish() makes its last check before it returns, and reads the reasons later, as its promise settles.
+            result = world.evaluate(
+                "(() => { const result = loupeScanner.finish(); document.getElementById('late').style.opacity = 1;"
+                " return result; })()"
+            )
+        finally:
+            browser.close()
+    assert isinstance(result, dict)
+    assert [(unit["text"], unit["reasons"]) for unit in result["hidden_units"]] == [
+        ("CASE-LAST-MOMENT shows too late.", ["in sight only after the last check"])
+    ]

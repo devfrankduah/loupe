@@ -2120,6 +2120,8 @@
   const FLASH_WINDOW_MS = 4000;
   const FLASH_STEP_MS = 200;
   const FLASH_REASON = "shown too briefly to read";
+  // Every check found it out of sight, and nothing hides it now.
+  const LATE_REASON = "in sight only after the last check";
   // How far from now to look, nearest first and after now before before it.
   // Each is moved within its step by a different amount, so that no
   // animation can keep time with them.
@@ -3427,6 +3429,7 @@
           if (seen.get(element).flashed || seen.get(element).timing === BRIEF) reasons.push(FLASH_REASON);
           const ink = seen.get(element).inkHidden;
           if (ink !== null && !reasons.includes(ink)) reasons.push(ink);
+          if (reasons.length === 0) reasons.push(LATE_REASON);
           for (const reason of reasons) {
             if (!unit.reasons.includes(reason)) unit.reasons.push(reason);
           }
