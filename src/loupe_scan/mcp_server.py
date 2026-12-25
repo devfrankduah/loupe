@@ -97,7 +97,7 @@ from loupe_scan.local_fetch import (
 from loupe_scan.render import (
     LEFT_FOR_ANOTHER,
     PLAYWRIGHT_INSTALL_HINT,
-    REMOVED_TEXT_UNJUDGED,
+    TEXT_UNMATCHED,
     BrowserMissingError,
     LocalChromium,
     PageRenderer,
@@ -585,8 +585,8 @@ def page_text_and_outcome(
         lines.append(f"unjudged: {unjudged_on_pictures(report.pixels_unjudged)}")
     if report.left_for_another:
         lines.append(f"unjudged: {LEFT_FOR_ANOTHER}")
-    if report.removed_text_unjudged:
-        lines.append(f"unjudged: {REMOVED_TEXT_UNJUDGED}")
+    if report.text_unmatched:
+        lines.append(f"unjudged: {TEXT_UNMATCHED}")
     if report.matching_timed_out:
         lines.append(f"styles: the stylesheet check {TIMED_OUT_MATCHING}")
     elif report.styles_unjudged:

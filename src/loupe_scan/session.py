@@ -309,7 +309,7 @@ def _check_rendered(
     page.generated_unjudged = unjudged
     page.matching_timed_out = served.stylesheets.matching_timed_out
     page.matching_stopped = served.stylesheets.matching_stopped
-    page.removed_text_unjudged = rendered.page_text is None
+    page.text_unmatched = rendered.page_text is None or rendered.drawn_texts is None
     notes = (
         *((unjudged_generated_rules(unjudged),) if unjudged else ()),
         *((f"the stylesheet check of the served HTML {TIMED_OUT_MATCHING}",) if page.matching_timed_out else ()),

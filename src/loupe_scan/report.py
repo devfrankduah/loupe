@@ -17,7 +17,7 @@ from loupe_scan.invisible import invisible_runs
 from loupe_scan.phrases import find_instruction_phrases
 from loupe_scan.render import (
     LEFT_FOR_ANOTHER,
-    REMOVED_TEXT_UNJUDGED,
+    TEXT_UNMATCHED,
     BrowserSource,
     Landing,
     RenderedPage,
@@ -144,8 +144,8 @@ class PageReport:
     # StylesheetCheck.matching_stopped.
     matching_stopped: bool = False
     # True when a rendered scan's page had more text than loupe reads, so nothing says which of the served text its
-    # scripts took out.
-    removed_text_unjudged: bool = False
+    # scripts took out, or where in the markdown the text they hid is.
+    text_unmatched: bool = False
     # Findings the settings file's ignore rules took out of findings.
     ignored_findings: int = 0
     # Findings a --baseline file already held, taken out of findings so only new ones count.
@@ -199,7 +199,7 @@ class PageReport:
             return "loupe didn't judge whether some text on or under a picture can be read, so some could be hidden"
         if self.left_for_another:
             return LEFT_FOR_ANOTHER
-        return REMOVED_TEXT_UNJUDGED if self.removed_text_unjudged else None
+        return TEXT_UNMATCHED if self.text_unmatched else None
 
     @property
     def not_rendered_by_design(self) -> list[CheckedFinding]:

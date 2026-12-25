@@ -24,6 +24,7 @@ from loupe_scan import mcp_proxy, mcp_server, scan_html  # noqa: E402
 from loupe_scan._loaders import LoaderSettings, scanned_pages  # noqa: E402
 from loupe_scan.audit import AuditLog  # noqa: E402
 from loupe_scan.local_fetch import FetchLimits  # noqa: E402
+from loupe_scan.marks import DrawnText, Seen  # noqa: E402
 from loupe_scan.mcp_proxy import build_proxy_server, read_text  # noqa: E402
 from loupe_scan.mcp_server import Mode, Outcome, PageScanner, ScanChoice, ServerSettings  # noqa: E402
 
@@ -394,7 +395,9 @@ class _Browser:
         self._left = left
 
     def render_html(self, url: str, html: str) -> RenderedPage:
-        whole = RenderedPage(url, html, (), (), 2, 0, True, (), page_text=f"Fresh bread every morning. {INSTRUCTION}")
+        text = f"Fresh bread every morning. {INSTRUCTION}"
+        drawn = (DrawnText(text, Seen.SHOWN),)
+        whole = RenderedPage(url, html, (), (), 2, 0, True, (), page_text=text, drawn_texts=drawn)
         return replace(whole, **self._left)
 
 
@@ -415,8 +418,17 @@ LEFT_UNJUDGED = pytest.mark.parametrize(
         ),
         (
             {"page_text": None},
-            "the page's text is longer than 5,000,000 characters, so it wasn't checked for text its scripts removed",
-            "the page's text is longer than 5,000,000 characters, so it wasn't checked for text its scripts removed",
+            "the page's text is longer than 5,000,000 characters, so loupe didn't match it all to the page's HTML, which "
+            "could hold hidden text it didn't find",
+            "the page's text is longer than 5,000,000 characters, so loupe didn't match it all to the page's HTML, which "
+            "could hold hidden text it didn't find",
+        ),
+        (
+            {"drawn_texts": None},
+            "the page's text is longer than 5,000,000 characters, so loupe didn't match it all to the page's HTML, which "
+            "could hold hidden text it didn't find",
+            "the page's text is longer than 5,000,000 characters, so loupe didn't match it all to the page's HTML, which "
+            "could hold hidden text it didn't find",
         ),
         (
             {"stopped_navigations": 1},
@@ -424,7 +436,7 @@ LEFT_UNJUDGED = pytest.mark.parametrize(
             "the page tried to load another document, which is what a person's browser would show",
         ),
     ],
-    ids=["flashes", "pictures", "too-much-text", "navigates"],
+    ids=["flashes", "pictures", "too-much-text", "too-much-text-in-shadow-roots", "navigates"],
 )
 
 

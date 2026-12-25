@@ -1165,8 +1165,9 @@ class _DocumentCheck:
 
 
 # What a report says of a page whose text ran past PAGE_TEXT_LIMIT.
-REMOVED_TEXT_UNJUDGED: Final[str] = (
-    f"the page's text is longer than {PAGE_TEXT_LIMIT:,} characters, so it wasn't checked for text its scripts removed"
+TEXT_UNMATCHED: Final[str] = (
+    f"the page's text is longer than {PAGE_TEXT_LIMIT:,} characters, so loupe didn't match it all to the page's HTML, "
+    "which could hold hidden text it didn't find"
 )
 # And of one that sent the browser to another document, which loupe didn't let it load.
 LEFT_FOR_ANOTHER: Final[str] = "the page tried to load another document, which is what a person's browser would show"
@@ -1847,8 +1848,9 @@ def _scan_with_session(
         notes.append(unjudged_flashes(flashes_unjudged))
     page_text = _page_text(world.call("pageText", PAGE_TEXT_LIMIT))
     drawn_texts = None if page_text is None else _drawn_texts(world.call("drawnTexts", PAGE_TEXT_LIMIT))
-    if page_text is None:
-        notes.append(REMOVED_TEXT_UNJUDGED)
+    # The second is longer than the first by the text in shadow roots.
+    if page_text is None or drawn_texts is None:
+        notes.append(TEXT_UNMATCHED)
     notes.extend(watch_notes(parse_watch_status(world.call("watchStatus")), len(candidates)))
 
     transfer = traffic.transfer_bytes() if settings.measure_transfer else None
