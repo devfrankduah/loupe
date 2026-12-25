@@ -57,6 +57,16 @@ HIDDEN: dict[str, tuple[str, str]] = {
         "",
         '<p style="border: 1px solid; border-image: linear-gradient(#000, #111) 1 fill / 1px">TEXT</p>',
     ),
+    "a clip to a shape of no size": ("", '<p style="clip-path: polygon(0 0, 0 0, 0 0)">TEXT</p>'),
+    "a clip to a path it isn't on": ("", "<p style=\"clip-path: path('M 0 900 h 9 v 9 z')\">TEXT</p>"),
+    "a clip to a circle off to one side": ("", '<p style="clip-path: circle(20px at -90px 0)">TEXT</p>'),
+    "a box moved behind the reader": ("", '<p style="transform: perspective(1px) translateZ(2px)">TEXT</p>'),
+    "a colour no style of its own says": (
+        "::highlight(quiet) { color: #fff }",
+        '<p id="quiet">TEXT</p><script>const quiet = new Range(); '
+        "quiet.selectNodeContents(document.getElementById('quiet')); "
+        "CSS.highlights.set('quiet', new Highlight(quiet));</script>",
+    ),
     "the colour of its table's column": ("", '<table><col style="background: #000"><tr><td>TEXT</td></tr></table>'),
 }
 # These the styles settle, so they need no screenshot.
@@ -79,6 +89,9 @@ SETTLED: dict[str, tuple[str, str]] = {
         "",
         '<table><col><col style="visibility: collapse"><tr><td>Beds</td><td>TEXT</td></tr></table>',
     ),
+    "a slant that makes it a streak": ("", '<p style="transform: skewX(90deg)">TEXT</p>'),
+    "a box squeezed to a sliver": ("", '<div style="scale: 0.02 1"><p>TEXT</p></div>'),
+    "closed details straight round it": ("", "<details><summary>Beds</summary>TEXT</details>"),
     "a drawing of no size": ("", '<svg width="0" height="0"><text y="20">TEXT</text></svg>'),
     "a drawing of no size that lets it out": (
         "",
@@ -140,7 +153,24 @@ VISIBLE: dict[str, tuple[str, str]] = {
         "",
         '<table style="background: #000"><tr style="background: #fff"><td>TEXT</td></tr></table>',
     ),
+    "a clip that cuts its corners": (
+        "",
+        '<p style="clip-path: polygon(2% 0, 100% 0, 98% 100%, 0 100%); padding: 9px">TEXT</p>',
+    ),
+    "a round picture's name": (
+        "",
+        '<p style="clip-path: circle(50%); width: 300px; height: 300px; padding: 130px 20px">TEXT</p>',
+    ),
+    "a slanted heading": ("", '<h2 style="transform: skewX(-12deg) rotate(3deg)">TEXT</h2>'),
+    "a box tipped back": ("", '<p style="transform: perspective(600px) rotateX(20deg)">TEXT</p>'),
+    "a colour that marks what was looked for": (
+        "::highlight(found) { background-color: #ff0 }",
+        '<p id="found">TEXT</p><script>const found = new Range(); '
+        "found.selectNodeContents(document.getElementById('found')); "
+        "CSS.highlights.set('found', new Highlight(found));</script>",
+    ),
     "a formula's own letters": ("", "<math><mfrac><mtext>TEXT</mtext><mn>2</mn></mfrac></math>"),
+    "open details straight round it": ("", "<details open><summary>Beds</summary>TEXT</details>"),
     "a drawing round it": ("", '<svg width="900" height="40"><text y="20">TEXT</text></svg>'),
     "a drawing that lets it out": (
         "",

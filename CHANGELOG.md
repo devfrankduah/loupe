@@ -29,6 +29,7 @@
 - Auto mode opens a browser for text in places a browser draws by rules of its own: in a formula but outside the elements that hold its letters, in an `<option>` that's in no list, in a page's second `<title>`, and in a few new elements that Chromium draws a button or nothing for. Browsers show none of the first three, and the markup scan took all of it for text in sight.
 - Strip mode takes out text a script removed when something else is between its words, such as a picture, a hidden word or a word that's elsewhere on the page. loupe took each piece for a text of its own, too short to compare with the page, so an order cut up that way reached the agent.
 - A rendered scan and the extension judge text in a table by the colours of the rows and columns it's over, and text in a drawing by the drawing's edges. The browser leaves rows and columns out when it's asked what's at a point, so black text on a black `<tr>` counted as seen, and white text on a dark row or a dark `<thead>` was called hidden: that false alarm is gone. Text in a collapsed column, and text outside an `<svg>` that cuts it off, is hidden.
+- A rendered scan and the extension find four more ways to draw text no one can read: squashed or slanted to a streak by a transform, cut away by a `clip-path` of an odd shape, coloured like the page by a CSS highlight, and straight inside a closed `<details>`.
 
 ## 0.17.3 (25 December 2026)
 

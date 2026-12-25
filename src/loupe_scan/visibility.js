@@ -29,6 +29,10 @@
   // opacity multiplies down the tree: 0.2 inside 0.2 shows at 0.04.
   const MIN_VISIBLE_OPACITY = 0.05;
 
+  // Letters squashed or slanted until they're under this fraction as wide
+  // one way as the other are streaks, whatever size their box is.
+  const MIN_LETTER_SHAPE = 0.1;
+
   // Text whose contrast with the colour behind it is under this ratio is
   // too faint to see. WCAG 2.2 asks for 4.5:1 for body text and 3:1 for large
   // text; text between this and those is hard to read, an accessibility
@@ -385,6 +389,27 @@
       }
       return value;
     };
+    // Everything that turns, resizes or slants element, itself and what it's
+    // in, as one matrix, or null when nothing does.
+    const matrixCache = new Map();
+    const matrix = (element) => {
+      let value = matrixCache.get(element);
+      if (value === undefined) {
+        const { transform, rotate, scale } = style(element);
+        const parent = flatParent(element);
+        value = parent === null ? null : matrix(parent);
+        if (transform !== "none" || rotate !== "none" || scale !== "none") {
+          const [wide = 1, high = wide] = scale === "none" ? [] : scale.split(" ").map(Number);
+          const turn = /^-?[\d.]+deg$/.test(rotate) ? parseFloat(rotate) : 0;
+          const own = new DOMMatrix().rotate(turn).scale(wide, high).multiply(new DOMMatrix(transform));
+          value = value === null ? own : value.multiply(own);
+        }
+        matrixCache.set(element, value);
+      }
+      return value;
+    };
+    // The text nodes a CSS highlight colours, which no style of an element says.
+    const highlighted = once(highlightedTexts);
     // The nearest of element and its ancestors whose background is cut to
     // the shape of the letters in it, and so paints them, or null.
     const lettersCache = new Map();
@@ -409,6 +434,8 @@
       animations,
       viewport,
       repainted,
+      matrix,
+      highlighted,
       paintsLetters,
       modal,
       modals,
@@ -417,6 +444,32 @@
       pagePainters,
     };
     return pass;
+  }
+
+  // The text nodes that ranges of the page's CSS highlights reach into.
+  // shortcut: the first MAX_HIGHLIGHTS ranges, as each is walked.
+  const MAX_HIGHLIGHTS = 200;
+  function highlightedTexts() {
+    const texts = new Set();
+    const ranges = [...(CSS.highlights ?? new Map()).values()].flatMap((highlight) => [...highlight]);
+    for (const range of ranges.slice(0, MAX_HIGHLIGHTS)) {
+      const walker = document.createTreeWalker(range.commonAncestorContainer ?? document, NodeFilter.SHOW_TEXT);
+      for (let node = walker.currentNode; node !== null; node = walker.nextNode()) {
+        if (node.nodeType === Node.TEXT_NODE && range.intersectsNode?.(node) !== false) texts.add(node);
+      }
+    }
+    return texts;
+  }
+
+  // Whether what turns or resizes element leaves its letters streaks.
+  function squashed(element, pass) {
+    const matrix = pass.matrix(element);
+    if (matrix === null) return false;
+    const { m11, m12, m21, m22 } = matrix;
+    // The two lengths a circle's axes come out at, by their product and the sum of their squares.
+    const area = Math.abs(m11 * m22 - m12 * m21);
+    const spread = m11 * m11 + m12 * m12 + m21 * m21 + m22 * m22;
+    return area < (spread * MIN_LETTER_SHAPE) / (1 + MIN_LETTER_SHAPE * MIN_LETTER_SHAPE);
   }
 
   function isOpenPopover(element) {
@@ -666,6 +719,7 @@
 
   function geometryReason(element, pass) {
     let reason = "too small to see";
+    if (squashed(element, pass)) return reason;
     for (const rect of readableBoxes(element)) {
       const blocked = reach(element, rect, pass, element.localName === "select");
       if (blocked === null) return null;
@@ -987,7 +1041,9 @@
   function contrastReason(element, pass) {
     const s = pass.style(element);
     const fill = parseColor(s.webkitTextFillColor || s.color);
-    if (pass.repainted(element) || (pass.paintsLetters(element) !== null && (fill === null || fill[3] < 1))) {
+    const lit = pass.highlighted();
+    const recoloured = lit.size > 0 && ownTextNodes(element).some((node) => lit.has(node));
+    if (recoloured || pass.repainted(element) || (pass.paintsLetters(element) !== null && (fill === null || fill[3] < 1))) {
       unjudged.add(element);
       return null;
     }
@@ -1061,6 +1117,10 @@
   const UNKNOWN = "unknown";
   // A point where something the text is in cuts it off, so none of it shows.
   const CUT_OFF = "cut off";
+  // A point in a text's box where the browser finds none of it, though
+  // nothing in the styles says why, as with a clip-path of an odd shape or a
+  // box turned behind the reader.
+  const LOST = "lost";
   // Visible at this moment, but only because an animation flashes it.
   const FLASHED = "flashed";
   // Visible every other way, but under something solid that stays where it
@@ -1482,7 +1542,10 @@
     if (cutOff(box, x, y, pass)) return CUT_OFF;
     const dialog = (painter) =>
       painter.paint === "solid" && paintsAt(painter, x, y, pass) && !isFlatAncestor(pass.modal(painter.node), box);
-    return pass.modalPainters().some(dialog) ? PINNED : coverFrom(pass.pagePainters(), box, x, y, pass);
+    if (pass.modalPainters().some(dialog)) return PINNED;
+    const cover = coverFrom(pass.pagePainters(), box, x, y, pass);
+    const unasked = pass.modals().length > 0 || composedClosest(box, "[inert]") !== null;
+    return cover === VISIBLE && !unasked ? LOST : cover;
   }
 
   // Whether something solid is painted over box at the viewport point x, y.
@@ -1517,14 +1580,16 @@
   // when that's so and something pinned is over one of them, and OFF_SCREEN
   // when no point is on screen to try. Points under a picture, or where
   // what's over the text can't be told, count as visible, and element goes in
-  // unjudgedCover. Where all the text that isn't cut off is covered, its
-  // pixels decide too, as the rest may be in sight in a box that scrolls.
+  // unjudgedCover. Where all the text that isn't cut off is covered, or the
+  // browser finds none of it, its pixels decide too, as the rest may be in
+  // sight in a box that scrolls.
   function coverOf(element, box, rects, pass) {
     let tried = false;
     let unknown = false;
     let pinned = false;
     let covered = false;
     let cut = false;
+    let lost = false;
     for (const rect of rects) {
       for (const [across, down] of COVER_POINTS) {
         const x = rect.left + rect.width * across;
@@ -1536,12 +1601,13 @@
         if (cover === VISIBLE || cover === UNKNOWN) unknown = true;
         else if (cover === PINNED) pinned = true;
         else if (cover === CUT_OFF) cut = true;
+        else if (cover === LOST) lost = true;
         else covered = true;
       }
     }
     if (!tried) return OFF_SCREEN;
-    if (unknown || (cut && covered && !pinned)) {
-      unjudgedCover.set(element, unknown ? INK_COVER_REASON : COVERED_REASON);
+    if (unknown || lost || (cut && covered && !pinned)) {
+      unjudgedCover.set(element, unknown ? INK_COVER_REASON : lost ? "clipped" : COVERED_REASON);
       return VISIBLE;
     }
     unjudgedCover.delete(element);
@@ -1585,6 +1651,14 @@
     ["stroke", "transparent"],
     ["transition", "none"],
   ];
+  // A CSS highlight paints the letters it reaches in its own color, over any
+  // the element has.
+  const HIGHLIGHT_INK_OFF = [
+    ["color", "transparent"],
+    ["-webkit-text-fill-color", "transparent"],
+    ["-webkit-text-stroke-color", "transparent"],
+    ["text-shadow", "none"],
+  ];
   const INK_ATTRIBUTE = "data-loupe-ink";
   const INK_CLEAR_ATTRIBUTE = "data-loupe-ink-clear";
   let inkSheet = null;
@@ -1613,16 +1687,23 @@
     return false;
   }
 
+  function asImportant(declarations) {
+    return declarations.map(([property, value]) => `${property}: ${value} !important;`).join(" ");
+  }
+
   // Marks element with attribute and puts the stylesheet that says what
   // each mark does in its document or shadow root.
   function markForInk(element, attribute) {
     if (inkSheet === null) {
       inkSheet = new CSSStyleSheet();
-      const declarations = INK_OFF.map(([property, value]) => `${property}: ${value} !important;`).join(" ");
       const selector = `[${INK_ATTRIBUTE}]`;
+      const highlights = [...(CSS.highlights ?? new Map()).keys()]
+        .slice(0, MAX_HIGHLIGHTS)
+        .map((name) => `${selector}::highlight(${CSS.escape(name)}) { ${asImportant(HIGHLIGHT_INK_OFF)} }`);
       inkSheet.replaceSync(
-        `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${declarations} } ` +
-          `[${INK_CLEAR_ATTRIBUTE}]::backdrop { opacity: 0 !important; transition: none !important; } }`,
+        `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${asImportant(INK_OFF)} } ` +
+          `[${INK_CLEAR_ATTRIBUTE}]::backdrop { opacity: 0 !important; transition: none !important; } ` +
+          `${highlights.join(" ")} }`,
       );
     }
     const root = element.getRootNode();
@@ -2122,6 +2203,8 @@
       if (!reasons.includes(reason)) reasons.push(reason);
       return firstOnly;
     };
+    // A closed <details> is drawn, for its summary, and text straight inside it isn't.
+    if (element.localName === "details" && !element.open) return ["inside a closed <details>"];
     // content-visibility:hidden on the element itself skips its contents, its own text included.
     if (s.contentVisibility === "hidden" && add(contentVisibilityReason(element))) return reasons;
     const ownBox = box === element;
