@@ -53,6 +53,7 @@ from bs4 import BeautifulSoup, Tag
 from soupsieve.__meta__ import __version_info__ as soupsieve_version
 
 from loupe_scan.errors import PageFetchError
+from loupe_scan.selectors import ElementNames, QuickSelector, read_quick_selector
 from loupe_scan.signals import Signal
 
 # The rendered scan's viewport (RenderSettings), which media queries are judged against.
@@ -1469,6 +1470,18 @@ class _Rule:
     compiled: soupsieve.SoupSieve | None
     # The deepest element the compiled selector is matched on, as _match_depth gives it, or None for any.
     match_depth: int | None
+    # The selector's tags, classes and ids, which rule most elements out without asking soupsieve, or None when it holds
+    # something their reader doesn't know.
+    quick: QuickSelector | None
+
+    def matches(self, element: Tag, names: ElementNames) -> bool:
+        """Whether the selector, which has to be compiled, matches element."""
+        if self.quick is not None:
+            if not self.quick.may_match(element, names):
+                return False
+            if self.quick.settles:
+                return True
+        return self.compiled is not None and self.compiled.match(element)
 
 
 # soupsieve before 4.0, all that Python 3.10 can install, matches a descendant combinator by trying each ancestor in
@@ -1741,7 +1754,8 @@ class _RuleList:
             if not applies and any(declaration.name in _JUDGED_PROPERTIES for declaration in declarations):
                 self.uncertain += 1
             depth = _match_depth(selector) if compiled is not None else None
-            self.rules.append(_Rule(selector, found, tuple(declarations), applies, self.order, compiled, depth))
+            quick = read_quick_selector(selector) if compiled is not None else None
+            self.rules.append(_Rule(selector, found, tuple(declarations), applies, self.order, compiled, depth, quick))
 
     def add_keyframes(self, name: str, frames: Iterable[str]) -> None:
         if any(
@@ -2237,6 +2251,7 @@ class StyleCascade:
             self._buckets.setdefault(index_key(rule.selector), []).append(rule)
         self._resolved: dict[int, _Resolved] = {}
         self._depths: dict[int, int] = {}
+        self._names = ElementNames()
         # What each element inherits from its ancestors, worked out once for each element, so that a page nested deep
         # is climbed once rather than once for every element in it.
         self._inherited_colours: dict[int, tuple[str, bool] | None | _Unsettled] = {}
@@ -2253,7 +2268,7 @@ class StyleCascade:
                     or not self._budget.take()
                 ):
                     yield rule, False
-                elif rule.compiled.match(element):
+                elif rule.matches(element, self._names):
                     yield rule, rule.certain
 
     def _depth(self, element: Tag) -> int:

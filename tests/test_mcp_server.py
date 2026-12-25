@@ -536,8 +536,9 @@ def test_calls_that_arrive_together_are_answered_one_page_at_a_time() -> None:
 
 def test_stylesheets_that_would_take_minutes_to_match_cant_tie_the_server_up(monkeypatch: pytest.MonkeyPatch) -> None:
     # Each rule ends in .a, which every element has, and backtracks up all 300 ancestors looking for a .never-N that
-    # isn't there: 60,200 matches of about a millisecond each, too few for the count to stop them.
-    rules = "\n".join(f".never-{index} .a .a .a .a {{ display: none }}" for index in range(200))
+    # isn't there: 60,200 matches of about a millisecond each, too few for the count to stop them. The :is() leaves
+    # them to soupsieve.
+    rules = "\n".join(f":is(.never-{index}) .a .a .a .a {{ display: none }}" for index in range(200))
     page = (
         f"<style>{rules}</style>"
         + '<div class="a">' * 300
