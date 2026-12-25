@@ -130,6 +130,13 @@ def test_a_page_cant_write_marks_of_its_own() -> None:
     assert "![](/a.png)" in stripped
 
 
+def test_a_picture_label_that_stays_loses_a_marks_characters() -> None:
+    # Left in, one would look like a mark without its other half, and the page would be withheld.
+    body = f'<img src="/a.png" alt="\ufdd3Rye\ufdd0"><p>Oat</p><p style="display:none">{ORDER}</p>'
+    stripped = scan_html(_page(body), URL).markdown_without_hidden_text()
+    assert stripped is not None and "![Rye](/a.png)" in stripped
+
+
 def test_a_mark_left_without_its_other_half_withholds_the_page() -> None:
     # In an address, which the marking doesn't touch, a page can still write one.
     body = f'<a href="/a\ufdd0b">Beans</a><p style="display:none">{ORDER}</p>'

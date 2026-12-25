@@ -65,6 +65,18 @@ def test_a_public_host_is_reached_at_its_checked_address_with_its_name_kept(site
     assert headers["connection"] == "close" and "proxy-connection" not in headers
 
 
+def test_bytes_sent_along_with_a_tunnels_request_go_through_it(site: RouteSite) -> None:
+    authority = f"{ALLOWED}:{_port(site)}"
+    inside = f"GET /ok HTTP/1.1\r\nhost: {authority}\r\nconnection: close\r\n\r\n"
+    with PublicOnlyProxy(_admit) as proxy:
+        with socket.create_connection(("127.0.0.1", proxy.port), timeout=10) as client:
+            client.sendall(f"CONNECT {authority} HTTP/1.1\r\n\r\n{inside}".encode())
+            answer = b""
+            while chunk := client.recv(65_536):
+                answer += chunk
+    assert answer.endswith(b"<p>ok</p>")
+
+
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "[::1]"])
 def test_a_request_to_this_machine_is_refused_and_never_sent(site: RouteSite, host: str) -> None:
     with PublicOnlyProxy(_admit) as proxy:
@@ -417,6 +429,14 @@ def test_a_tunnel_is_asked_of_the_proxy_and_carries_the_browsers_bytes(upstream:
         "host: bakery.test:443",
         "proxy-authorization: Basic dXNlcjpwQHNz",
     ]
+
+
+def test_a_tunnel_with_no_port_asked_for_goes_to_443(upstream: _Upstream) -> None:
+    with PublicOnlyProxy(_public_name, use_environment_proxy=True) as proxy:
+        client, reply = _raw(proxy, b"CONNECT bakery.test HTTP/1.1\r\n\r\n")
+        client.close()
+    assert reply.startswith(b"HTTP/1.1 200")
+    assert upstream.heads[0].startswith("CONNECT bakery.test:443 ")
 
 
 def test_a_proxy_with_no_credentials_is_sent_none(upstream: _Upstream, monkeypatch: pytest.MonkeyPatch) -> None:
