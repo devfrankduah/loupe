@@ -159,6 +159,9 @@ class ScanChoice(str, Enum):
 DEFAULT_CALLS_AT_ONCE: Final[int] = 8
 
 
+FLAG_WITHHOLDS_NOTHING: Final[str] = "--require-browser withholds pages, and --mode flag hands over every one"
+
+
 @dataclass(frozen=True)
 class ServerSettings:
     mode: Mode = Mode.STRIP
@@ -172,6 +175,9 @@ class ServerSettings:
     zone: str = DEFAULT_UNLOCKER_ZONE
     quote_hidden_text: bool = False
     max_characters: int = DEFAULT_MAX_CHARACTERS
+    # Has strip and block modes withhold a page with something only a browser can judge when none read it, whether
+    # there's no Chromium here, the server only reads markup or an upstream fetched the page.
+    require_browser: bool = False
     # Lets the local backend fetch this machine and its network: for testing, or a network you trust.
     allow_private_addresses: bool = False
     # Which hosts the tools fetch, and with --upstream, which pages a call may name.
@@ -187,6 +193,8 @@ class ServerSettings:
             raise ValueError("calls_at_once must be at least 1")
         if self.mode is Mode.FLAG and self.overlay_action is OverlayAction.STRIP:
             raise ValueError(FLAG_KEEPS_THE_MARKDOWN)
+        if self.mode is Mode.FLAG and self.require_browser:
+            raise ValueError(FLAG_WITHHOLDS_NOTHING)
 
 
 class Fallback(str, Enum):
@@ -506,15 +514,20 @@ def page_text(report: PageReport, settings: ServerSettings, decision: ScanDecisi
     return page_text_and_outcome(report, settings, decision)[0]
 
 
-def _unfinished(report: PageReport, decision: ScanDecision | None) -> str | None:
+def _unfinished(report: PageReport, settings: ServerSettings, decision: ScanDecision | None) -> str | None:
     """Why loupe can't say what report's page hides, in its own words, where it gave up part way and a page could have
-    made it, or None when it finished."""
+    made it, or where settings has it withhold a page no browser read, or None when it finished."""
     if report.styles_unjudged:
         # A page can use the limit up on rules that match nothing, ahead of the one that hides its instruction.
         return "loupe stopped matching the page's style rules at its limit, and the rest could hide text it didn't find"
     if decision is not None and decision.fell_back is Fallback.BROWSER_FAILED:
         # A page can hang or crash the browser to be read from its markup alone.
         return "the page has something only a browser can judge, and it failed in the browser loupe opened"
+    if settings.require_browser and report.needs_browser:
+        return (
+            f"the page has {describe(report.needs_browser)}, which loupe didn't check in a browser, and this server "
+            "was started with --require-browser"
+        )
     return None
 
 
@@ -597,7 +610,7 @@ def page_text_and_outcome(
         )
         body = None
         outcome = Outcome.WITHHELD
-    elif settings.mode is not Mode.FLAG and (unfinished := _unfinished(report, decision)) is not None:
+    elif settings.mode is not Mode.FLAG and (unfinished := _unfinished(report, settings, decision)) is not None:
         lines.append(f"markdown: withheld, because {unfinished}")
         body = None
         outcome = Outcome.WITHHELD
@@ -1409,6 +1422,15 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--require-browser",
+        action="store_true",
+        help=(
+            "withhold a page with something only a browser can judge, such as scripts, when no browser read it: where "
+            "Chromium isn't installed, under --scan markup and with --upstream. Without it, such a page is handed over "
+            "with a note naming what wasn't checked. It can't go with --mode flag, which withholds nothing"
+        ),
+    )
+    parser.add_argument(
         "--backend",
         type=Backend,
         choices=list(Backend),
@@ -1595,15 +1617,15 @@ def _note(message: str) -> None:
 BROWSER_CHECK_THREAD: Final[str] = "loupe-browser-check"
 
 
-def browser_warning(state: LocalChromium, why: str | None, scan: ScanChoice) -> str | None:
+def browser_warning(state: LocalChromium, why: str | None, settings: ServerSettings) -> str | None:
     """What a server that may need a browser says as it starts when this machine's is missing or won't start, or None
     when it starts. why is loupe's own words for what stopped it."""
     if state in (LocalChromium.SANDBOXED, LocalChromium.UNSANDBOXED):
         return None
     check = chromium_check(state, why)
-    if scan is ScanChoice.RENDER:
+    if settings.scan is ScanChoice.RENDER:
         effect = "Every fetch and scan of a page fails until it does, as this server renders them all"
-    elif state is LocalChromium.WONT_START:
+    elif state is LocalChromium.WONT_START or settings.require_browser:
         effect = "Strip and block modes withhold every page that needs a browser until it does"
     else:
         effect = (
@@ -1613,14 +1635,14 @@ def browser_warning(state: LocalChromium, why: str | None, scan: ScanChoice) -> 
     return f"{check.summary}. {effect}. {check.next_step}"
 
 
-def _look_for_a_browser(scan: ScanChoice) -> None:
+def _look_for_a_browser(settings: ServerSettings) -> None:
     """Say so on standard error if a server that may need Chromium has none that starts. The answer takes the start of
     a browser, so it comes on a thread of its own, and the server answers its client meanwhile."""
-    if scan is ScanChoice.MARKUP:
+    if settings.scan is ScanChoice.MARKUP:
         return
 
     def look() -> None:
-        warning = browser_warning(*probe_local_chromium(), scan)
+        warning = browser_warning(*probe_local_chromium(), settings)
         if warning is not None:
             _note(warning)
 
@@ -1657,6 +1679,9 @@ def main(argv: Sequence[str]) -> int:
     if arguments.mode is Mode.FLAG and overlay_action is OverlayAction.STRIP:
         _note(FLAG_KEEPS_THE_MARKDOWN)
         return EXIT_SETUP_FAILED
+    if arguments.mode is Mode.FLAG and arguments.require_browser:
+        _note(FLAG_WITHHOLDS_NOTHING)
+        return EXIT_SETUP_FAILED
     settings = ServerSettings(
         mode=arguments.mode,
         strip=strip,
@@ -1666,6 +1691,7 @@ def main(argv: Sequence[str]) -> int:
         zone=arguments.zone,
         quote_hidden_text=arguments.quote_hidden_text,
         max_characters=arguments.max_characters,
+        require_browser=arguments.require_browser,
         allow_private_addresses=arguments.allow_private_addresses,
         domains=DomainPolicy(tuple(arguments.allow_domain), tuple(arguments.deny_domain)),
         calls_at_once=arguments.calls_at_once,
@@ -1674,8 +1700,8 @@ def main(argv: Sequence[str]) -> int:
         given = [option for option, name, unset in _FETCHING_OPTIONS if getattr(arguments, name) != unset]
         if given:
             _note(
-                "--upstream takes --mode, --strip, --config, --max-characters, --allow-domain, --deny-domain, "
-                "--calls-at-once, --audit-log, --audit-resource and its own limits only, "
+                "--upstream takes --mode, --strip, --config, --max-characters, --require-browser, --allow-domain, "
+                "--deny-domain, --calls-at-once, --audit-log, --audit-resource and its own limits only, "
                 f"not {', '.join(given)}"
             )
             return EXIT_SETUP_FAILED
@@ -1745,10 +1771,10 @@ def main(argv: Sequence[str]) -> int:
             f"serving fetch_page, scan_page and scan_html over stdio: {settings.mode.value} mode, "
             f"strip {settings.strip.value}, "
             f"overlay {settings.overlay_action.value}, "
-            f"{settings.scan.value} scan, "
+            f"{settings.scan.value} scan{', browser required' if settings.require_browser else ''}, "
             f"{scanner.backend.value} backend{logging}"
         )
-        _look_for_a_browser(settings.scan)
+        _look_for_a_browser(settings)
         build_server(scanner, audit_summary=arguments.audit_resource).run("stdio")
         return 0
     finally:

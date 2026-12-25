@@ -32,7 +32,7 @@ NO_RENDER_EXTRA = "Chromium for rendered scans: the render extra isn't installed
 @pytest.mark.parametrize("scan", [ScanChoice.AUTO, ScanChoice.RENDER])
 @pytest.mark.parametrize("state", [LocalChromium.SANDBOXED, LocalChromium.UNSANDBOXED])
 def test_a_chromium_that_starts_needs_no_warning(state: LocalChromium, scan: ScanChoice) -> None:
-    assert browser_warning(state, None, scan) is None
+    assert browser_warning(state, None, ServerSettings(scan=scan)) is None
 
 
 @pytest.mark.parametrize(
@@ -70,7 +70,12 @@ def test_a_missing_or_broken_chromium_is_said_with_what_it_means_and_what_to_do(
     state: LocalChromium, scan: ScanChoice, warning: str
 ) -> None:
     why = "Chromium didn't start: libnss3.so" if state is LocalChromium.WONT_START else None
-    assert browser_warning(state, why, scan) == warning
+    assert browser_warning(state, why, ServerSettings(scan=scan)) == warning
+
+
+def test_a_server_that_requires_a_browser_says_a_missing_one_withholds_pages() -> None:
+    warning = browser_warning(LocalChromium.NOT_INSTALLED, None, ServerSettings(require_browser=True))
+    assert warning is not None and "Strip and block modes withhold every page that needs a browser until it" in warning
 
 
 def _started(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> int:
