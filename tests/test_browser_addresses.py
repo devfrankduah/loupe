@@ -13,7 +13,7 @@ import re
 import socket
 import socketserver
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -212,7 +212,7 @@ def _page(targets: dict[str, str]) -> str:
 
     tags = "".join(fill(way, html) for way, html in IN_HTML.items())
     scripts = "\n".join(f"try {{ {fill(way, code)} }} catch {{}}" for way, code in SCRIPTED.items())
-    return f"<!doctype html><title>Bakery</title><p>Bread.</p>{tags}<script>{scripts}</script>"
+    return f"<!doctype html><title>Bakery</title><p>Bread.</p>{tags}<script>fetch('/last');\n{scripts}</script>"
 
 
 WAYS = (*IN_HTML, *SCRIPTED)
@@ -223,9 +223,11 @@ OVER_UDP = {"stun", "webtransport"}
 
 
 @contextmanager
-def _bakery(targets: dict[str, str]) -> Iterator[str]:
-    """The page's own site, which redirects to its targets and serves the service worker."""
-    with serve_routes({"/": html_route(_page(targets))}) as site:
+def _bakery(targets: dict[str, str], done: Callable[[], bool]) -> Iterator[str]:
+    """The page's own site, which redirects to its targets and serves the service worker. One request of
+    the page's stays open until done, since a busy machine can take longer over the rest than a render waits for the
+    network to go quiet."""
+    with serve_routes({"/": html_route(_page(targets)), "/last": Route(status=404, until=done)}) as site:
         for target in targets.values():
             site.routes[f"/to?{target}"] = Route(status=302, headers={"location": target})
         site.routes[f"/worker.js?{targets['service-worker']}"] = Route(
@@ -242,6 +244,7 @@ def _asked(log: Path) -> set[str]:
 
 @pytest.fixture
 def asked_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    expected = set(WAYS) - SAYS_NOTHING
     log = tmp_path / "asked.txt"
     log.touch()
     monkeypatch.setenv(LOG, str(log))
@@ -254,23 +257,31 @@ def _refused(page: RenderedPage) -> int:
     return sum(counts)
 
 
+    through_the_guard = set(WAYS) - SAYS_NOTHING - OVER_UDP
+
+    def asked() -> set[str]:
+        return {name.removesuffix(".private.localhost") for name in _asked(asked_log)} - {SITE}
+
 def test_without_the_guard_each_way_reaches_this_machine(chromium: None) -> None:
     with _listener() as (port, heard):
-        with _bakery({way: f"http://{way}.private.localhost:{port}/" for way in WAYS}) as url:
-            with open_renderer(None) as renderer:
-                renderer.render(url)
-    reached = {name.removesuffix(".private.localhost") for name in heard}
-    assert reached == set(WAYS) - SAYS_NOTHING
+
+        def reached() -> set[str]:
+            return {name.removesuffix(".private.localhost") for name in heard}
+
+        targets = {way: f"http://{way}.private.localhost:{port}/" for way in WAYS}
+        with _bakery(targets, lambda: expected <= reached()) as url, open_renderer(None) as renderer:
+            renderer.render(url)
+    assert reached() == expected
 
 
 def test_with_the_guard_no_way_reaches_this_machine(chromium: None, asked_log: Path) -> None:
     with _listener() as (port, heard):
-        with _bakery({way: f"http://{way}.private.localhost:{port}/" for way in WAYS}) as url:
+        targets = {way: f"http://{way}.private.localhost:{port}/" for way in WAYS}
+        with _bakery(targets, lambda: through_the_guard <= asked()) as url:
             with open_renderer(None, public_only=True, admit=_admit) as renderer:
                 page = renderer.render(url)
     assert heard == []
-    through_the_guard = set(WAYS) - SAYS_NOTHING - OVER_UDP
-    assert {name.removesuffix(".private.localhost") for name in _asked(asked_log)} - {SITE} == through_the_guard
+    assert asked() == through_the_guard
     assert _refused(page) >= len(through_the_guard)
 
 

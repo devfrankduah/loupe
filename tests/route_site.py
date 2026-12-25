@@ -19,6 +19,8 @@ class Route:
     declare_length: bool = True
     # Wait this long before answering at all.
     delay_seconds: float = 0.0
+    # Wait for this to be true before answering, for up to 20 seconds.
+    until: Callable[[], bool] | None = None
     # Send the body in pieces of this many bytes with this pause between them.
     drip_bytes: int = 0
     drip_seconds: float = 0.0
@@ -80,6 +82,9 @@ def serve_routes(routes: dict[str, Route]) -> Iterator[RouteSite]:
             route = site.routes.get(self.path, Route(status=404, body=b"not found"))
             if route.delay_seconds:
                 time.sleep(route.delay_seconds)
+            give_up = time.monotonic() + 20
+            while route.until is not None and not route.until() and time.monotonic() < give_up:
+                time.sleep(0.05)
             self.send_response(route.status)
             for name, value in route.headers.items():
                 self.send_header(name, value)
