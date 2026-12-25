@@ -86,17 +86,17 @@ _TRAILING_SPACE: Final[re.Pattern[str]] = re.compile(r"(?<![ \t])[ \t]+$", re.MU
 # Left where text was taken out, so the markdown it emptied can be tidied
 # there and nowhere else. It isn't a word character, so it never joins or
 # splits the words the check compares.
-_CUT: Final[str] = "\x00"
+CUT: Final[str] = "\x00"
 # Markdown that wrapped text now taken out, and is empty: emphasis, strikethrough, code, link text and link titles.
 _EMPTIED: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
-    (re.compile(r"\*\*[ \t]*\x00[ \t]*\*\*"), _CUT),
-    (re.compile(r"(?<![\w*])\*[ \t]*\x00[ \t]*\*(?![\w*])"), _CUT),
-    (re.compile(r"__[ \t]*\x00[ \t]*__"), _CUT),
-    (re.compile(r"(?<!\w)_[ \t]*\x00[ \t]*_(?!\w)"), _CUT),
-    (re.compile(r"~~[ \t]*\x00[ \t]*~~"), _CUT),
-    (re.compile(r"`[ \t]*\x00[ \t]*`"), _CUT),
-    (re.compile(rf"(?<!!)\[[ \t]*\x00[ \t]*\]\({_LINK_TARGET}(?:\s+\"[^\"]*\")?\)"), _CUT),
-    (re.compile(rf"\]\(({_LINK_TARGET})\s+\"[ \t]*\x00[ \t]*\"\)"), "](\\1)" + _CUT),
+    (re.compile(r"\*\*[ \t]*\x00[ \t]*\*\*"), CUT),
+    (re.compile(r"(?<![\w*])\*[ \t]*\x00[ \t]*\*(?![\w*])"), CUT),
+    (re.compile(r"__[ \t]*\x00[ \t]*__"), CUT),
+    (re.compile(r"(?<!\w)_[ \t]*\x00[ \t]*_(?!\w)"), CUT),
+    (re.compile(r"~~[ \t]*\x00[ \t]*~~"), CUT),
+    (re.compile(r"`[ \t]*\x00[ \t]*`"), CUT),
+    (re.compile(rf"(?<!!)\[[ \t]*\x00[ \t]*\]\({_LINK_TARGET}(?:\s+\"[^\"]*\")?\)"), CUT),
+    (re.compile(rf"\]\(({_LINK_TARGET})\s+\"[ \t]*\x00[ \t]*\"\)"), "](\\1)" + CUT),
 )
 # Starts only where a run of spaces and tabs does, so a long run with no cut in it is read once, not once per space.
 _CUTS: Final[re.Pattern[str]] = re.compile(r"(?<![ \t])[ \t]*\x00(?:[ \t]*\x00)*[ \t]*")
@@ -455,13 +455,13 @@ def _remove_copies(markdown: str, needles: list[_Needle], removed: set[int], bud
 
 
 def _cut_spans(markdown: str, spans: list[tuple[int, int]]) -> str:
-    """markdown with each span, as character offsets, replaced by one _CUT mark, overlapping spans as one."""
+    """markdown with each span, as character offsets, replaced by one CUT mark, overlapping spans as one."""
     pieces: list[str] = []
     position = 0
     for start, end in sorted(spans):
         if start >= position:
             pieces.append(markdown[position:start])
-            pieces.append(_CUT)
+            pieces.append(CUT)
         position = max(position, end)
     pieces.append(markdown[position:])
     return "".join(pieces)
@@ -558,10 +558,10 @@ def _close_up(match: re.Match[str]) -> str:
 
 
 def _tidy_cuts(markdown: str) -> str:
-    """markdown with the lines text was taken out of tidied, and every _CUT mark gone."""
+    """markdown with the lines text was taken out of tidied, and every CUT mark gone."""
     lines: list[str] = []
     for line in markdown.split("\n"):
-        if _CUT not in line:
+        if CUT not in line:
             lines.append(line)
             continue
         tidied = _tidy_line(line)

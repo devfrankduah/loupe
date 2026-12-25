@@ -126,6 +126,9 @@ class PageReport:
     stylesheet_check: StylesheetCheck | None = None
     # The markdown compared, kept only when the caller asks, as loupe mcp does to hand it on.
     markdown: str | None = field(default=None, repr=False)
+    # The same markdown with its hidden text marked by place, for strip mode, as loupe_scan.marks describes. None when
+    # the markdown wasn't kept, loupe didn't make it itself, or none of its text is hidden.
+    marked_markdown: str | None = field(default=None, repr=False, compare=False)
     # The served HTML's runs of hidden words that spell an instruction phrase, as letters, for strip mode, as
     # PageWords.hidden_instruction_runs gives them: None when the page was too big to look for them, and empty when no
     # markup scan read the page.

@@ -132,7 +132,10 @@ class ScanResult:
         if markdown is None or self._report.unjudged_reason is not None:
             return None
         stripped = strip_hidden_text(
-            markdown, self._report.findings, hidden_instruction_runs=self._report.hidden_instruction_runs
+            markdown,
+            self._report.findings,
+            marked=self._report.marked_markdown,
+            hidden_instruction_runs=self._report.hidden_instruction_runs,
         ).markdown
         return None if stripped is None else self._redact(stripped)
 

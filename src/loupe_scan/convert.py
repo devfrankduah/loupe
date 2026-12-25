@@ -10,16 +10,19 @@ and drops comments, scripts and styles.
 from __future__ import annotations
 
 import functools
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from typing import Final
 
-from markdownify import markdownify
+from bs4 import BeautifulSoup
+from markdownify import MarkdownConverter, markdownify
 
 from loupe_scan.errors import PageFetchError
 
 CONVERTER: Final[str] = "markdownify"
 CONVERTER_LICENSE: Final[str] = "MIT"
+_HEADINGS: Final[str] = "ATX"
 
 
 class ConversionError(PageFetchError):
@@ -68,8 +71,17 @@ def local_markdown_source() -> MarkdownSource:
 
 def html_to_markdown(url: str, html: str) -> str:
     """The markdown for a page's HTML. Raises ConversionError if the converter fails."""
+    return _converted(url, lambda: markdownify(html, heading_style=_HEADINGS))
+
+
+def tree_to_markdown(url: str, soup: BeautifulSoup) -> str:
+    """The markdown html_to_markdown would make of the HTML soup was parsed from, as soup is now."""
+    return _converted(url, lambda: MarkdownConverter(heading_style=_HEADINGS).convert_soup(soup))
+
+
+def _converted(url: str, convert: Callable[[], str]) -> str:
     try:
-        return markdownify(html, heading_style="ATX")
+        return convert()
     except RecursionError:
         raise ConversionError(f"Converting {url} to markdown failed: its HTML is nested too deeply") from None
     except Exception as error:

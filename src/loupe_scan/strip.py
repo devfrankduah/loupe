@@ -8,9 +8,11 @@ from dataclasses import dataclass
 from enum import Enum
 
 from loupe_scan.invisible import remove_invisible_text
+from loupe_scan.marks import cut_marked
 from loupe_scan.report import CheckedFinding
 from loupe_scan.scan import Kind
 from loupe_scan.survival import (
+    CUT,
     MIN_COMPARABLE_CHARACTERS,
     MarkdownIndex,
     OnPage,
@@ -82,6 +84,7 @@ def strip_hidden_text(
     findings: Sequence[CheckedFinding],
     policy: StripPolicy = StripPolicy.HIDDEN,
     *,
+    marked: str | None = None,
     markdown_is_page: bool = False,
     hidden_instruction_runs: Sequence[str] | None = (),
 ) -> StrippedMarkdown:
@@ -97,19 +100,29 @@ def strip_hidden_text(
     Where the page also shows a hidden text's words, as many copies stay as the page shows, as remove_hidden_text
     describes, so strip never takes out what a reader sees.
 
+    marked is the same markdown with its hidden text marked by place, as PageReport.marked_markdown gives it. With it,
+    what's marked is cut out first, however its words are spelled or broken up, whatever its length, and what's below
+    looks for what's left.
+
     markdown_is_page says markdown is the page itself, as a text an upstream tool returns is, so all of its hidden text
     is in it: a text to take out whose words strip can't find there, as the page spells it another way, gives None,
     as one it couldn't take out does, rather than be left in.
     """
-    visible, invisible = remove_invisible_text(markdown)
+    unmarked: str | None = markdown
+    placed = 0
+    if marked is not None:
+        unmarked, placed = cut_marked(marked, orders_only=policy is StripPolicy.INSTRUCTIONS, cut=CUT)
+    if unmarked is None:
+        return StrippedMarkdown(None, placed)
+    visible, invisible = remove_invisible_text(unmarked)
     texts = texts_to_strip(findings, policy)
     if markdown_is_page and texts and _unmatched(markdown, findings, set(texts)):
-        return StrippedMarkdown(None, invisible)
+        return StrippedMarkdown(None, placed + invisible)
     if hidden_instruction_runs is None:
-        return StrippedMarkdown(None, invisible)
+        return StrippedMarkdown(None, placed + invisible)
     on_page = {item.finding.text: item.on_page for item in findings}
     stripped = remove_hidden_text(visible, texts, on_page, hidden_instruction_runs)
-    removed = stripped.removed + invisible
+    removed = placed + stripped.removed + invisible
     if stripped.remaining:
         return StrippedMarkdown(None, removed)
     return StrippedMarkdown(stripped.markdown if removed else markdown, removed)

@@ -32,7 +32,8 @@ from loupe_scan.stylesheets import (
     pseudo_hiding,
     read_page_styles,
 )
-from loupe_scan.survival import PageWords, PageWordsBuilder, normalize_words
+from loupe_scan.marks import PageTree, Place
+from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, PageWords, PageWordsBuilder, normalize_words
 
 _LABEL_ATTRIBUTES: Final[tuple[str, ...]] = ("alt", "title", "aria-label")
 _META_KEY_ATTRIBUTES: Final[tuple[str, ...]] = ("name", "property", "http-equiv", "itemprop")
@@ -503,6 +504,8 @@ class MarkupScan:
     needs_browser: tuple[Signal, ...] = ()
     # The page's text in document order, as markdownify carries it, each piece marked as text a reader sees or not.
     text: PageWords = field(default_factory=lambda: PageWords(()))
+    # The parsed page, with each piece of the same text where it is in the tree.
+    tree: PageTree = field(default_factory=lambda: PageTree(BeautifulSoup("", "html.parser"), []), compare=False)
 
 
 class _ScanLimits:
@@ -609,8 +612,12 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     apart = _Group()
     # Ordinary templates, whose content never shows.
     templates = _Group()
+    # Elements marked aria-hidden with less text than strip can compare, such as a price's currency sign. People see
+    # those, as a rule, so they count as shown in the tree.
+    short_aria = _Group()
     signals: set[Signal] = set()
     page_text = PageWordsBuilder()
+    places: list[Place] = []
     # Links whose title markdownify writes after their text, the innermost last, each with the nodes inside it so far.
     titled_links: list[tuple[Tag, str, set[int]]] = []
 
@@ -623,7 +630,12 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             holder = node.parent
             if isinstance(holder, Tag):
                 findings.extend(_invisible_findings(str(node), holder, "", styles, limits.check_time))
-                page_text.add_text(str(node), seen=not (hidden_containers.holds(node) or templates.holds(node)))
+                hidden = hidden_containers.holds(node) or templates.holds(node)
+                page_text.add_text(str(node), seen=not hidden)
+                if isinstance(node, NavigableString) and node.strip():
+                    drawn_never = apart.holds(node) or templates.holds(node)
+                    shown = not hidden or (short_aria.holds(node) and not (unseen.holds(node) or drawn_never))
+                    places.append(Place(node, None, str(node), shown, drawn_never))
             continue
         if isinstance(node, Comment):
             text = normalize_whitespace(str(node))
@@ -655,11 +667,15 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
                 findings.extend(_invisible_findings(label, node, f", in {attribute}", styles, limits.check_time))
         if tag_name == "img":
             for attribute in ("alt", "title"):
-                page_text.add_place(_attribute_text(node, attribute))
+                label = _attribute_text(node, attribute)
+                page_text.add_place(label)
+                if label:
+                    places.append(Place(node, attribute, label, shown=False))
         elif tag_name == "a" and node.get("href"):
             title = _attribute_text(node, "title")
             if title:
                 titled_links.append((node, title, set()))
+                places.append(Place(node, "title", title, shown=False))
 
         if tag_name == "meta":
             meta_key = _meta_key(node)
@@ -751,6 +767,8 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             else:
                 _add_concerns(node, styles, signals)
             text = _text_of(node, styles, leave_out_apart=True)
+            if kind is Kind.ARIA_HIDDEN and len(normalize_words(text)) < MIN_COMPARABLE_CHARACTERS:
+                short_aria.add(node)
             if text:
                 findings.append(
                     make_finding(
@@ -776,7 +794,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     findings.extend(generated)
     if unjudged:
         check = replace(check, generated_unjudged=unjudged)
-    return MarkupScan(findings, check, in_order(signals), page_text.build())
+    return MarkupScan(findings, check, in_order(signals), page_text.build(), PageTree(soup, places))
 
 
 # How many elements a rule styling a ::before or ::after box is matched on, past which only its own declarations judge

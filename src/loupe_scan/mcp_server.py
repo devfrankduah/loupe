@@ -632,6 +632,7 @@ def page_text_and_outcome(
             markdown,
             report.findings,
             settings.strip,
+            marked=report.marked_markdown,
             markdown_is_page=markdown_is_page,
             hidden_instruction_runs=report.hidden_instruction_runs,
         )

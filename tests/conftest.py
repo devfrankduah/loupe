@@ -31,7 +31,8 @@ def visible_html() -> str:
 
 
 @pytest.fixture(scope="module")
-def renderer() -> Iterator[PageRenderer]:
+def chromium() -> None:
+    """Skips when Chromium isn't installed. Playwright is closed again, so this process holds none."""
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import sync_playwright
@@ -41,6 +42,10 @@ def renderer() -> Iterator[PageRenderer]:
             playwright.chromium.launch(headless=True).close()
         except PlaywrightError as error:
             pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
+
+
+@pytest.fixture(scope="module")
+def renderer(chromium: None) -> Iterator[PageRenderer]:
     with open_renderer(None) as opened:
         yield opened
 

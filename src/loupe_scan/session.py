@@ -14,7 +14,13 @@ from types import TracebackType
 from typing import Final, Protocol
 
 from loupe_scan.backend import Backend, choose_backend
-from loupe_scan.convert import BRIGHT_DATA_MARKDOWN, MarkdownSource, html_to_markdown, local_markdown_source
+from loupe_scan.convert import (
+    BRIGHT_DATA_MARKDOWN,
+    MarkdownSource,
+    html_to_markdown,
+    local_markdown_source,
+    tree_to_markdown,
+)
 from loupe_scan.errors import BlockedError, PageFetchError, PageTooLargeError, SetupError
 from loupe_scan.fetch import (
     DEFAULT_UNLOCKER_ZONE,
@@ -31,6 +37,7 @@ from loupe_scan.local_fetch import (
     NonPublicAddressError,
     RobotsDisallowedError,
 )
+from loupe_scan.marks import PageTree, letters_of, marked_letters
 from loupe_scan.render import (
     BROWSER_ENDPOINT_VARIABLE,
     ENDPOINT_PLACEHOLDER,
@@ -45,6 +52,7 @@ from loupe_scan.render import (
     read_browser_endpoint,
     removed_by_scripts,
     rendered_findings,
+    words_gone,
 )
 from loupe_scan.report import FailureKind, PageReport, check_findings, overlaid_texts
 from loupe_scan.scan import Finding, Kind, ScanMode, header_findings, scan_markup, time_limit
@@ -97,6 +105,30 @@ def _markdown_for(
     if keep:
         page.markdown = markdown
     return markdown
+
+
+def _mark_hidden(page: PageReport, url: str, tree: PageTree, hidden: Callable[[], Sequence[bool]]) -> None:
+    """Keep page's markdown again with its hidden text marked by place, for strip mode, when loupe made that markdown
+    from tree's own HTML and kept it. hidden says which of tree's places are, asked only then."""
+    if page.markdown is None or page.markdown_source is None or not page.markdown_source.approximation:
+        return
+    texts = [(item.finding.text, item.finding.is_instruction_like) for item in page.findings]
+    if not tree.mark(hidden(), texts):
+        return
+    try:
+        page.marked_markdown = tree_to_markdown(url, tree.soup)
+    except PageFetchError as error:
+        # The same page converted a moment ago, so this is one built to fail here. Without its marks, some of its
+        # hidden text could stay in, so nobody gets its markdown.
+        page.markdown, page.markdown_error = None, str(error)
+        return
+    marked = marked_letters(page.marked_markdown)
+    page.findings = [
+        replace(item, in_markdown=True)
+        if item.in_markdown is False and letters_of(item.finding.text) in marked
+        else item
+        for item in page.findings
+    ]
 
 
 class HtmlSource(Protocol):
@@ -169,6 +201,7 @@ def scan_page(
         _markdown_for(markdown, url, html, page, keep=keep_markdown),
         scanned.text.on_page,
     )
+    _mark_hidden(page, url, scanned.tree, scanned.tree.hidden_by_markup)
     return page
 
 
@@ -307,6 +340,15 @@ def _check_rendered(
     checked = check_findings(markup_findings + browser_findings + removed, markdown_text, on_page)
     removed_ids = {id(finding) for finding in removed}
     page.findings = [item for item in checked if id(item.finding) not in removed_ids or item.in_markdown is True]
+    drawn = rendered.drawn_texts
+    if drawn is not None and page_text is not None:
+        gone = words_gone(page_text)
+        _mark_hidden(
+            page,
+            page.url,
+            served.tree,
+            lambda: served.tree.hidden_in_browser(drawn, gone, read_to_the_end=not rendered.stopped_navigations),
+        )
     return page
 
 
@@ -393,6 +435,7 @@ def scan_html_once(
             _markdown_for(maker, url, html, page, keep=keep_markdown),
             scanned.text.on_page,
         )
+        _mark_hidden(page, url, scanned.tree, scanned.tree.hidden_by_markup)
         return page
     page = PageReport(url=url, backend=backend, mode=ScanMode.RENDERED, browser=renderer.source, supplied_html=supplied)
     try:

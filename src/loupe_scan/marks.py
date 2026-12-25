@@ -1,0 +1,280 @@
+"""Mark a page's hidden text in the tree its markdown is made from, so strip can take it out by place.
+
+Looking for a hidden text's words in finished markdown misses every text whose words the page or the converter breaks
+up there: with a tag or a comment inside a word, a picture or a list number between two, or a "](" that makes the rest
+read as a link's address. So where loupe makes the markdown itself, each piece of hidden text is put between two
+characters no page holds before the page is converted, and strip cuts what's between them.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Final
+
+from bs4 import BeautifulSoup, Tag
+from bs4.element import NavigableString
+
+from loupe_scan.phrases import find_phrases_in_letters
+from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, normalize_words
+
+# Unicode noncharacters, set aside for a program's own use and never for text a page sends. A page that holds one
+# anyway loses it. A hidden piece is _OPEN, its group's number, a mark for whether it's worded like an instruction,
+# its text, then _CLOSE.
+_OPEN: Final[str] = "\ufdd0"
+_ORDER: Final[str] = "\ufdd1"
+_OTHER: Final[str] = "\ufdd2"
+_CLOSE: Final[str] = "\ufdd3"
+_RESERVED: Final[re.Pattern[str]] = re.compile("[\ufdd0-\ufdd3]")
+_PIECE: Final[re.Pattern[str]] = re.compile(f"{_OPEN}([0-9]+)([{_ORDER}{_OTHER}])([^{_OPEN}{_CLOSE}]*){_CLOSE}")
+# Past this many letters read to place text the browser spells differently from the served HTML, what's left counts as
+# hidden. shortcut: each run of such text is looked for in the whole page's; no page swept has come near it.
+_MAX_LETTERS_READ: Final[int] = 500_000_000
+
+
+def letters_of(text: str) -> str:
+    """text's words, lowercased, with nothing between them."""
+    return "".join(normalize_words(text).split())
+
+
+class Seen(Enum):
+    """What a browser made of one of a page's texts."""
+
+    SHOWN = "shown"
+    HIDDEN = "hidden"
+    # Text loupe's script doesn't judge, such as a select's options.
+    NOT_JUDGED = "not judged"
+
+
+@dataclass(frozen=True)
+class DrawnText:
+    """One text node of the page as the browser ended up with it."""
+
+    text: str
+    seen: Seen
+
+
+@dataclass
+class Place:
+    """One piece of a page's text that markdown made from its HTML can hold: a text node, or an attribute."""
+
+    holder: Tag | NavigableString
+    # The attribute of holder the text is in, or None for a text node.
+    attribute: str | None
+    text: str
+    # Whether a reader sees it, as far as the markup tells.
+    shown: bool
+    # Whether it's in an element a browser never draws the text of, such as noscript, whatever its styles.
+    never_drawn: bool = False
+    letters: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.letters = letters_of(self.text)
+
+    @property
+    def is_picture_label(self) -> bool:
+        return self.attribute is not None and isinstance(self.holder, Tag) and self.holder.name == "img"
+
+
+@dataclass(frozen=True)
+class PageTree:
+    """A parsed page and every piece of its text, in document order."""
+
+    soup: BeautifulSoup = field(repr=False)
+    places: list[Place] = field(repr=False)
+
+    def hidden_by_markup(self) -> list[bool]:
+        return [not place.shown for place in self.places]
+
+    def hidden_in_browser(
+        self, drawn: Sequence[DrawnText], removed: Callable[[str], bool], *, read_to_the_end: bool
+    ) -> list[bool]:
+        """Whether each place's text is hidden, as the browser drew the page.
+
+        The served HTML's texts are matched to drawn, the browser's, by their letters. Where both have as many copies
+        of a text, the first goes with the first, and so on. Text that isn't in drawn is text a script took out or
+        changed, or cut into nodes of other lengths: a run of it counts as shown where its letters are among those a
+        reader sees, and as hidden where removed says its words are gone from the page, or where they're there but
+        not in sight. Shorter runs than strip can compare are left as the markup has them. read_to_the_end is whether
+        the browser read all of the HTML; where it didn't, what it never drew is as the markup has it."""
+        copies: dict[str, list[bool]] = {}
+        unjudged: set[str] = set()
+        for text in drawn:
+            if text.seen is Seen.NOT_JUDGED:
+                unjudged.add(letters_of(text.text))
+            else:
+                copies.setdefault(letters_of(text.text), []).append(text.seen is Seen.SHOWN)
+        served: dict[str, list[int]] = {}
+        hidden: list[bool | None] = [None] * len(self.places)
+        for index, place in enumerate(self.places):
+            if place.attribute is not None:
+                hidden[index] = True
+            elif place.never_drawn:
+                # A template a script copied onto the page shows through the copy.
+                hidden[index] = True not in copies.get(place.letters, ())
+            elif not place.letters or (place.letters in unjudged and place.letters not in copies):
+                hidden[index] = not place.shown
+            else:
+                served.setdefault(place.letters, []).append(index)
+        for letters, indexes in served.items():
+            for index, shown in self._matched(indexes, copies.get(letters, [])):
+                hidden[index] = not shown
+        if read_to_the_end:
+            self._judge_unmatched(hidden, drawn, removed)
+        return [not self.places[index].shown if value is None else value for index, value in enumerate(hidden)]
+
+    def _matched(self, indexes: Sequence[int], copies: Sequence[bool]) -> Iterator[tuple[int, bool]]:
+        """The places at indexes, all with the same letters, each with whether the browser shows it."""
+        if not copies:
+            return
+        if len(copies) == len(indexes):
+            yield from zip(indexes, copies, strict=True)
+            return
+        count = min(sum(copies), len(indexes))
+        guessed = [index for index in indexes if self.places[index].shown]
+        kept = set(guessed if len(guessed) == count else indexes[:count])
+        for index in indexes:
+            yield index, index in kept
+
+    def _judge_unmatched(
+        self, hidden: list[bool | None], drawn: Sequence[DrawnText], removed: Callable[[str], bool]
+    ) -> None:
+        everything = "".join(letters_of(text.text) for text in drawn)
+        in_sight = "".join(letters_of(text.text) if text.seen is not Seen.HIDDEN else "\0" for text in drawn)
+        left = _MAX_LETTERS_READ
+        for run in self._runs_unmatched(hidden):
+            text = " ".join(self.places[index].text for index in run)
+            if len(normalize_words(text)) < MIN_COMPARABLE_CHARACTERS:
+                continue
+            left -= 2 * len(everything)
+            letters = "".join(self.places[index].letters for index in run)
+            if left >= 0 and letters in in_sight:
+                verdict = False
+            elif left < 0 or letters in everything or removed(text):
+                verdict = True
+            else:
+                continue
+            for index in run:
+                hidden[index] = verdict
+
+    @staticmethod
+    def _runs_unmatched(hidden: Sequence[bool | None]) -> Iterator[list[int]]:
+        run: list[int] = []
+        for index, value in enumerate(hidden):
+            if value is None:
+                run.append(index)
+            elif run:
+                yield run
+                run = []
+        if run:
+            yield run
+
+    def mark(self, hidden: Sequence[bool], findings: Iterable[tuple[str, bool]]) -> bool:
+        """Mark in the tree every place hidden says is hidden, and return whether there was any.
+
+        findings are the texts of the page's hidden-text findings, each with whether it's worded like an instruction.
+        Places next to each other that spell one finding are one group, and so is what's left between two shown texts.
+        A picture's label too short to compare, such as an icon's one word, stays as it is, since it says what the
+        picture is, unless the hidden places it's among come to that length, as an order cut into labels would."""
+        is_order: dict[str, bool] = {}
+        for text, order in findings:
+            letters = letters_of(text)
+            is_order[letters] = is_order.get(letters, False) or order
+        number = 0
+        for place in self.places:
+            _clean(place)
+        for run in self._runs(hidden):
+            length = len(normalize_words(" ".join(self.places[index].text for index in run)))
+            if length < MIN_COMPARABLE_CHARACTERS:
+                run = [index for index in run if not self.places[index].is_picture_label]
+            groups = self._groups(run, is_order)
+            orders = [is_order.get(letters, False) or bool(find_phrases_in_letters(letters)) for letters, _ in groups]
+            rest = "".join(letters for (letters, _), order in zip(groups, orders, strict=True) if not order)
+            spelled = bool(find_phrases_in_letters(rest))
+            for (_, indexes), order in zip(groups, orders, strict=True):
+                number += 1
+                for index in indexes:
+                    _mark(self.places[index], number, order or spelled)
+        return number > 0
+
+    def _runs(self, hidden: Sequence[bool]) -> Iterator[list[int]]:
+        """The hidden places with no text a reader sees between them, a run at a time."""
+        run: list[int] = []
+        for index, place in enumerate(self.places):
+            if hidden[index]:
+                run.append(index)
+            elif place.letters and run:
+                yield run
+                run = []
+        if run:
+            yield run
+
+    def _groups(self, run: Sequence[int], findings: dict[str, bool]) -> list[tuple[str, list[int]]]:
+        """run cut after each stretch of it that spells a finding, each part with its letters."""
+        groups: list[tuple[str, list[int]]] = []
+        letters, indexes = "", []
+        for index in run:
+            letters += self.places[index].letters
+            indexes.append(index)
+            if letters in findings:
+                groups.append((letters, indexes))
+                letters, indexes = "", []
+        if indexes:
+            groups.append((letters, indexes))
+        return groups
+
+
+def _clean(place: Place) -> None:
+    """Take the marks' own characters out of a place, so a page can't write a mark."""
+    if place.attribute is None or not isinstance(place.holder, Tag):
+        if _RESERVED.search(str(place.holder)) is not None:
+            _replace(place, _RESERVED.sub("", str(place.holder)))
+    elif _RESERVED.search(place.text) is not None:
+        place.holder[place.attribute] = _RESERVED.sub("", place.text)
+
+
+def _replace(place: Place, text: str) -> None:
+    new = NavigableString(text)
+    place.holder.replace_with(new)
+    place.holder = new
+
+
+def _mark(place: Place, number: int, order: bool) -> None:
+    opening = f"{_OPEN}{number}{_ORDER if order else _OTHER}"
+    if place.attribute is not None and isinstance(place.holder, Tag):
+        place.holder[place.attribute] = f"{opening}{_RESERVED.sub('', place.text)}{_CLOSE}"
+        return
+    text = str(place.holder)
+    inside = text.strip()
+    if inside:
+        # The white space around it stays outside, where the converter trims it as it would have.
+        start = text.index(inside)
+        _replace(place, f"{text[:start]}{opening}{inside}{_CLOSE}{text[start + len(inside) :]}")
+
+
+def cut_marked(markdown: str, *, orders_only: bool, cut: str) -> tuple[str | None, int]:
+    """markdown with cut in place of each marked piece, and how many groups of them that took out. With orders_only,
+    pieces not worded like an instruction are put back as they were. None when a mark is left without its other half,
+    so what it marked can't be told from the rest."""
+    groups: set[str] = set()
+
+    def taken(piece: re.Match[str]) -> str:
+        number, kind, text = piece.groups()
+        if orders_only and kind != _ORDER:
+            return text
+        if normalize_words(text):
+            groups.add(number)
+        return cut
+
+    left = _PIECE.sub(taken, markdown)
+    return None if _RESERVED.search(left) is not None else left, len(groups)
+
+
+def marked_letters(markdown: str) -> set[str]:
+    """The letters of each marked group in markdown."""
+    groups: dict[str, list[str]] = {}
+    for number, _, text in _PIECE.findall(markdown):
+        groups.setdefault(number, []).append(letters_of(text))
+    return {"".join(parts) for parts in groups.values()}

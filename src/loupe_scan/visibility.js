@@ -2739,6 +2739,32 @@
           unit = { bucket, reasons: [], shadow: false };
           units.set(root, unit);
         }
+    // Each text node of the document as it stands, shadow roots included,
+    // up to limit characters in all, with whether a reader saw it: "1" for
+    // text some check saw, "0" for hidden text and "2" for text no check
+    // judges: a <textarea>'s, and the options of a <select> that shows, any
+    // of which a page can keep out of the list. Run after finish(), which
+    // settles them, so the text in the HTML as served can be matched to it.
+    drawnTexts(limit) {
+      const texts = [];
+      let seenBy = "";
+      let size = 0;
+      const root = document.documentElement;
+      if (root === null) return { texts, seen: seenBy, complete: true };
+      forEachComposed(root, (node) => {
+        if (node.nodeType !== Node.TEXT_NODE || size > limit) return;
+        const owner = ownerOf(node);
+        if (owner === null || node.data.trim() === "") return;
+        if (["script", "style", "template", "noscript"].includes(owner.localName)) return;
+        size += node.data.length + 1;
+        texts.push(node.data);
+        const entry = seen.get(owner);
+        if (entry !== undefined && outcome(entry) === "hidden") seenBy += "0";
+        else seenBy += entry === undefined || owner.localName === "select" ? "2" : "1";
+      });
+      return size > limit ? { texts: [], seen: "", complete: false } : { texts, seen: seenBy, complete: true };
+    },
+
         if (inShadow(element)) unit.shadow = true;
         if (bucket === "hidden") {
           const reasons = inspect(element, pass, false);

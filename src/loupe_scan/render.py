@@ -69,19 +69,20 @@ from bs4 import BeautifulSoup, Tag
 from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import BlockedError, PageTooLargeError, SetupError
 from loupe_scan.fetch import MAX_BODY_BYTES
+from loupe_scan.marks import DrawnText, Seen
 from loupe_scan.public_proxy import REFUSED_MESSAGE, Admit, PublicOnlyProxy
 from loupe_scan.scan import (
     FALLBACK_CONTENT_TAGS,
     MAX_ELEMENTS,
-    Finding,
     TEXT_TYPES,
+    Finding,
     Kind,
     ScanMode,
     make_finding,
     normalize_whitespace,
     scan_html,
-    without_echoes,
     strings_in,
+    without_echoes,
 )
 from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, normalize_words
 from loupe_scan.urls import url_problem
@@ -355,6 +356,9 @@ class RenderedPage:
     stopped_navigations: int = 0
     # The document's text at the end of the scan, outside scripts and styles, or None when it wasn't read in full.
     page_text: str | None = field(default=None, repr=False)
+    # The same page's text nodes, shadow roots' included, each with whether a reader saw it, for placing hidden text in
+    # the HTML as served. None when the page's text wasn't read in full.
+    drawn_texts: tuple[DrawnText, ...] | None = field(default=None, repr=False)
     # Frames whose text was checked, the page's own document not counted.
     frames_checked: int = 0
     # Where html came from after HTTP redirects, which its links resolve against. A script can move the page
@@ -903,6 +907,12 @@ def cloned_onto_page(finding: Finding, page_text: str) -> bool:
     the template into the page, where the browser judges the copy itself."""
     words = normalize_words(finding.text).split()
     return bool(words) and not _PageWords(page_text).gone(words)
+
+
+def words_gone(page_text: str) -> Callable[[str], bool]:
+    """Whether a text's words are gone from page_text, as removed_by_scripts asks of an element's."""
+    page = _PageWords(page_text)
+    return lambda text: page.gone(normalize_words(text).split())
 
 
 def removed_by_scripts(html: str, page_text: str, check_time: Callable[[], None] | None = None) -> list[Finding]:
@@ -1838,6 +1848,7 @@ def _scan_with_session(
     if flashes_unjudged:
         notes.append(unjudged_flashes(flashes_unjudged))
     page_text = _page_text(world.call("pageText", PAGE_TEXT_LIMIT))
+    drawn_texts = None if page_text is None else _drawn_texts(world.call("drawnTexts", PAGE_TEXT_LIMIT))
     if page_text is None:
         notes.append(REMOVED_TEXT_UNJUDGED)
     notes.extend(watch_notes(parse_watch_status(world.call("watchStatus")), len(candidates)))
@@ -1876,6 +1887,7 @@ def _scan_with_session(
         viewport=result.viewport,
         stopped_navigations=0 if supplied is None else supplied.stopped_navigations,
         page_text=page_text,
+        drawn_texts=drawn_texts,
         frames_checked=frames.checked,
         overlay_untried=overlay_unchecked,
         flashes_unjudged=flashes_unjudged,
@@ -1888,6 +1900,19 @@ def _page_text(value: object) -> str | None:
     if record.get("complete") is not True or not isinstance(text, str):
         return None
     return text
+
+
+_SEEN: Final[Mapping[str, Seen]] = {"1": Seen.SHOWN, "0": Seen.HIDDEN, "2": Seen.NOT_JUDGED}
+
+
+def _drawn_texts(value: object) -> tuple[DrawnText, ...] | None:
+    record = _mapping(value, "the page's text nodes")
+    texts, seen = record.get("texts"), record.get("seen")
+    if record.get("complete") is not True or not isinstance(texts, list) or not isinstance(seen, str):
+        return None
+    if len(texts) != len(seen) or not all(isinstance(text, str) for text in texts) or set(seen) - set(_SEEN):
+        raise RenderError("the scan script returned no usable text")
+    return tuple(DrawnText(text, _SEEN[state]) for text, state in zip(texts, seen, strict=True))
 
 
 def _close_quietly(closeable: Closeable) -> None:
