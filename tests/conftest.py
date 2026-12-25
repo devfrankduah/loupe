@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import ipaddress
 import socket
 from collections.abc import Iterator
@@ -8,7 +9,7 @@ from pathlib import Path
 import pytest
 from hypothesis import settings
 
-from loupe_scan.render import PageRenderer, open_renderer
+from loupe_scan.render import LocalChromium, PageRenderer, open_renderer
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -50,6 +51,15 @@ def no_real_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     # Bright Data token, and no remote browser, so rendering stays local.
     monkeypatch.delenv("BRIGHTDATA_API_TOKEN", raising=False)
     monkeypatch.delenv("BRIGHTDATA_BROWSER_WSS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_look_for_a_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    # loupe mcp looks for a working Chromium as it starts, on a thread that would outlive a test that starts the
+    # server and never runs it, and start a browser there.
+    if importlib.util.find_spec("mcp") is not None:
+        found = (LocalChromium.SANDBOXED, None)
+        monkeypatch.setattr("loupe_scan.mcp_server.probe_local_chromium", lambda: found)
 
 
 class NetworkAccessError(AssertionError):

@@ -606,6 +606,8 @@ def audit_record(
         "strip": settings.strip.value,
         "scan": ScanMode.STATIC.value if reports else None,
         "scan_decision": DECISION.why if reports else None,
+        # loupe never opens a browser for an upstream's pages, so none is left without one.
+        "fell_back": None,
         "verdict": verdict,
         "outcome": outcome,
         "hidden": sum(len(report.findings) for report in reports),
