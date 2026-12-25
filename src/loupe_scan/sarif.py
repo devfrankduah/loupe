@@ -64,7 +64,8 @@ KIND_DESCRIPTIONS: Final[dict[Kind, tuple[str, str]]] = {
     Kind.FALLBACK_CONTENT: (
         "Fallback text inside an embedded element",
         "Text written inside an iframe, video, audio, canvas, noframes, noembed, progress, meter, datalist or rp tag "
-        "shows only when the browser can't show the element itself.",
+        "shows only when the browser can't show the element itself. A long or instruction-like choice in a closed "
+        "drop-down, which nobody sees until they open it, counts too.",
     ),
     Kind.SVG_LABEL: (
         "Text in an SVG's title, desc or metadata",

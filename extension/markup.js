@@ -276,6 +276,47 @@
     return kind === kinds.SVG_LABEL ? `<${name}> in <svg>` : `<${name}>`;
   }
 
+  // The text in a <select> that no one sees as the page stands and that could be an order, as
+  // loupe_scan.scan._unseen_choices gives it: a choice of a closed one that isn't the one it shows, a choice shown
+  // under another label, and text outside its choices, when it's longer than an ordinary choice or worded like an
+  // instruction, alone or together.
+  function unseenChoices(select) {
+    const pieces = [];
+    const walker = document.createTreeWalker(select, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if (NOT_TEXT_TAGS.has(node.parentNode.localName)) continue;
+      const option = node.parentElement.closest("option");
+      const last = pieces[pieces.length - 1];
+      if (option !== null && last !== undefined && last.option === option) last.parts.push(node.data);
+      else pieces.push({ option, parts: [node.data] });
+    }
+    const showsList = select.multiple || select.size > 1;
+    const shown = showsList ? null : (select.selectedOptions[0] ?? null);
+    const words = (text) => (text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).join(" ");
+    const runs = [[]];
+    for (const { option, parts } of pieces) {
+      const text = normalize(parts.join(""));
+      if (text === "") continue;
+      const label = normalize(option?.getAttribute("label") ?? "");
+      if (option === null) runs[runs.length - 1].push({ detail: "in a <select>, outside its choices", text });
+      else if (label !== "" && words(label) !== words(text)) {
+        runs[runs.length - 1].push({ detail: "an <option> with another label", text });
+      } else if (showsList || option === shown) runs.push([]);
+      else runs[runs.length - 1].push({ detail: "a choice in a closed <select>", text });
+    }
+    return runs.flatMap((run) => {
+      const alone = [];
+      const rest = [];
+      for (const choice of run) {
+        const { text } = choice;
+        const isLong = text.split(" ").length > rules.choices.mostWords || Array.from(text).length > rules.choices.mostCharacters;
+        (isLong || instructionPhrases(text).length > 0 ? alone : rest).push(choice);
+      }
+      if (instructionPhrases(rest.map(({ text }) => text).join(" ")).length === 0) return alone;
+      return [{ detail: run[0].detail, text: run.map(({ text }) => text).join(" ") }];
+    });
+  }
+
   // Generated content, as loupe_scan.scan._generated_findings reports it: the text a ::before or ::after rule in the
   // page's <style> blocks or the stylesheets it links from its own host adds in a box its own declarations hide for
   // certain, on no element, or only on elements that are hidden themselves. The browser parses the stylesheets and
@@ -1027,6 +1068,9 @@
         const text = textOf(element, true);
         if (text) add(kinds.ARIA_HIDDEN, `aria-hidden="true"${where}`, tag, text, element);
         return descend({ ...context, hidden: true });
+      }
+      if (element instanceof HTMLSelectElement) {
+        for (const { detail, text } of unseenChoices(element)) add(kinds.FALLBACK_CONTENT, `${detail}${where}`, tag, text, element);
       }
       descend(context);
     }

@@ -159,7 +159,7 @@ How a piece of text was hidden. The values are part of the JSON format.
 - `Kind.LABEL_ATTRIBUTE`, `'label-attribute'`: alt, title or aria-label text.
 - `Kind.META`, `'meta'`: The content of a &lt;meta&gt; tag.
 - `Kind.NOSCRIPT`, `'noscript'`: A &lt;noscript&gt; block.
-- `Kind.FALLBACK_CONTENT`, `'fallback-content'`: Inside an element in FALLBACK_CONTENT_TAGS.
+- `Kind.FALLBACK_CONTENT`, `'fallback-content'`: Inside an element in FALLBACK_CONTENT_TAGS, or a &lt;select&gt;'s text that no one sees and that could be an order.
 - `Kind.SVG_LABEL`, `'svg-label'`: An element in SVG_LABEL_TAGS inside an &lt;svg&gt;.
 - `Kind.TEMPLATE`, `'template'`: Inside a &lt;template&gt; that isn't a declared shadow root, kept for scripts to copy and never shown itself.
 - `Kind.RENDERED_HIDDEN`, `'rendered-hidden'`: Found by loupe_scan.render: a browser drew the page and this text never showed.

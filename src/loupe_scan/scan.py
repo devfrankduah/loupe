@@ -54,6 +54,12 @@ _DRAWN_BY_OWN_RULES: Final[frozenset[str]] = frozenset(
     {"marquee", "svg", "mphantom", "mpadded", "maction", "semantics", "annotation", "annotation-xml"}
     | {"fencedframe", "geolocation", "install", "permission", "usermedia"}
 )
+# What a choice in a drop-down is reported past, unless it's worded like an instruction. On 92 public pages the longest
+# of 886 choices has 7 words. Characters count too, for languages written without spaces.
+MOST_WORDS_IN_A_CHOICE: Final[int] = 10
+MOST_CHARACTERS_IN_A_CHOICE: Final[int] = 100
+# The number a size attribute starts with, as HTML reads one.
+_SIZE: Final[re.Pattern[str]] = re.compile(r"[ \t\n\f\r]*\+?([0-9]+)")
 # The parts of a formula that hold its letters. A browser draws no text straight in any other.
 _FORMULA_LETTERS: Final[frozenset[str]] = frozenset({"mi", "mn", "mo", "ms", "mtext"})
 # What colours or sizes the text of a formula without a style.
@@ -160,7 +166,7 @@ class Kind(str, Enum):
     META = "meta"
     # A <noscript> block.
     NOSCRIPT = "noscript"
-    # Inside an element in FALLBACK_CONTENT_TAGS.
+    # Inside an element in FALLBACK_CONTENT_TAGS, or a <select>'s text that no one sees and that could be an order.
     FALLBACK_CONTENT = "fallback-content"
     # An element in SVG_LABEL_TAGS inside an <svg>.
     SVG_LABEL = "svg-label"
@@ -477,6 +483,84 @@ def make_finding(
     )
 
 
+@dataclass
+class _UnseenChoice:
+    """Text in a <select> that no one sees as the page stands, reported when the walk first reaches a part of it."""
+
+    detail: str
+    nodes: list[NavigableString]
+    text: str
+    reported: bool = False
+
+    @property
+    def is_long(self) -> bool:
+        return len(self.text.split()) > MOST_WORDS_IN_A_CHOICE or len(self.text) > MOST_CHARACTERS_IN_A_CHOICE
+
+
+def _is_disabled(option: Tag) -> bool:
+    group = option.find_parent("optgroup")
+    return option.has_attr("disabled") or (group is not None and group.has_attr("disabled"))
+
+
+def _shows_a_list(select: Tag) -> bool:
+    """Whether select shows its choices in a list on the page, rather than one of them until it's opened."""
+    size = _SIZE.match(_attribute_text(select, "size"))
+    return select.has_attr("multiple") or (size is not None and int(size[1]) > 1)
+
+
+def _choice_shown(select: Tag) -> Tag | None:
+    """The choice a closed select shows: the last one marked as selected, or the first that can be picked."""
+    options = select.find_all("option")
+    selected = [option for option in options if option.has_attr("selected")]
+    return selected[-1] if selected else next((option for option in options if not _is_disabled(option)), None)
+
+
+def _unseen_choices(select: Tag, check_time: Callable[[], None]) -> Iterator[_UnseenChoice]:
+    """The text in select that no one sees as the page stands and that could be an order: a choice of a closed one that
+    isn't the one it shows, a choice shown under another label, and text outside its choices, which is never drawn.
+
+    Only text longer than an ordinary choice or worded like an instruction is given, since every drop-down has choices
+    people haven't opened yet and an agent filling in the form needs them. An instruction cut up across choices is given
+    as one text."""
+    pieces: list[tuple[Tag | None, list[NavigableString]]] = []
+    for node in select.descendants:
+        check_time()
+        if type(node) not in TEXT_TYPES or not isinstance(node, NavigableString):
+            continue
+        option = node.parent
+        while option is not None and option is not select and option.name != "option":
+            option = option.parent
+        holder = None if option is select else option
+        if holder is not None and pieces and pieces[-1][0] is holder:
+            pieces[-1][1].append(node)
+        else:
+            pieces.append((holder, [node]))
+    shows_a_list = _shows_a_list(select)
+    shown = None if shows_a_list else _choice_shown(select)
+    runs: list[list[_UnseenChoice]] = [[]]
+    for holder, nodes in pieces:
+        text = normalize_whitespace("".join(nodes))
+        if not text:
+            continue
+        label = "" if holder is None else _attribute_text(holder, "label")
+        if holder is None:
+            runs[-1].append(_UnseenChoice("in a <select>, outside its choices", nodes, text))
+        elif label and normalize_words(label) != normalize_words(text):
+            runs[-1].append(_UnseenChoice("an <option> with another label", nodes, text))
+        elif shows_a_list or holder is shown:
+            runs.append([])
+        else:
+            runs[-1].append(_UnseenChoice("a choice in a closed <select>", nodes, text))
+    for run in runs:
+        alone = [choice.is_long or bool(find_instruction_phrases(choice.text, check_time)) for choice in run]
+        rest = " ".join(choice.text for choice, on_its_own in zip(run, alone, strict=True) if not on_its_own)
+        if find_instruction_phrases(rest, check_time):
+            nodes = [node for choice in run for node in choice.nodes]
+            yield _UnseenChoice(run[0].detail, nodes, " ".join(choice.text for choice in run))
+        else:
+            yield from (choice for choice, on_its_own in zip(run, alone, strict=True) if on_its_own)
+
+
 class _Group:
     """Elements the walk puts in one group, and whether a node is inside one of them. The walk reaches an element
     before anything inside it and only ever adds the element it's at, so by the time a node is asked about, whether
@@ -648,6 +732,8 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     formula_letters = _Group()
     # The lists an <option> shows in.
     choices = _Group()
+    # The text in drop-downs that no one sees, by the text nodes that hold it.
+    unseen_choices: dict[int, _UnseenChoice] = {}
     has_title = False
     signals: set[Signal] = set()
     page_text = PageWordsBuilder()
@@ -665,9 +751,24 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             if isinstance(holder, Tag):
                 findings.extend(_invisible_findings(str(node), holder, "", styles, limits.check_time))
                 hidden = hidden_containers.holds(node) or templates.holds(node)
+                choice = None if hidden else unseen_choices.get(id(node))
+                if choice is not None:
+                    hidden = True
+                    if not choice.reported:
+                        choice.reported = True
+                        findings.append(
+                            make_finding(
+                                Kind.FALLBACK_CONTENT,
+                                f"{choice.detail}{IN_SHADOW_ROOT if styles.in_shadow_root(holder) else ''}",
+                                "select",
+                                choice.text,
+                                line=holder.sourceline,
+                                check_time=limits.check_time,
+                            )
+                        )
                 page_text.add_text(str(node), seen=not hidden)
                 if isinstance(node, NavigableString) and node.strip():
-                    drawn_never = apart.holds(node) or templates.holds(node)
+                    drawn_never = choice is not None or apart.holds(node) or templates.holds(node)
                     shown = not hidden or (short_aria.holds(node) and not (unseen.holds(node) or drawn_never))
                     places.append(Place(node, None, str(node), shown, drawn_never))
             continue
@@ -777,6 +878,9 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         elif tag_name in _FORMULA_LETTERS:
             formula_letters.add(node)
         elif tag_name in ("select", "datalist"):
+            if tag_name == "select" and not choices.holds(node):
+                for unseen_choice in _unseen_choices(node, limits.check_time):
+                    unseen_choices.update((id(text), unseen_choice) for text in unseen_choice.nodes)
             choices.add(node)
         elif tag_name == "option" and not choices.holds(node):
             drawn_by_own_rules.add(node)

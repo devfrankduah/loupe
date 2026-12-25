@@ -169,6 +169,8 @@ def rules() -> dict[str, object]:
         "labelAttributes": list(scan._LABEL_ATTRIBUTES),
         "metaKeyAttributes": list(scan._META_KEY_ATTRIBUTES),
         "fallbackContentTags": sorted(scan.FALLBACK_CONTENT_TAGS),
+        # What a choice in a drop-down is reported past.
+        "choices": {"mostWords": scan.MOST_WORDS_IN_A_CHOICE, "mostCharacters": scan.MOST_CHARACTERS_IN_A_CHOICE},
         "svgLabelTags": sorted(scan.SVG_LABEL_TAGS),
         "inShadowRoot": scan.IN_SHADOW_ROOT,
         "perRequestPlaceholder": scan.PER_REQUEST_PLACEHOLDER,
