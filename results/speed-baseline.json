@@ -1,0 +1,258 @@
+{
+  "loupe_version": "0.17.2",
+  "machine": "Python 3.13.9 on macOS-27.3.1 (arm64)",
+  "chromium": "159.0.8154.6",
+  "repeats": 3,
+  "summary": {
+    "pages": 34,
+    "opened_a_browser": 14,
+    "all": {
+      "seconds": {
+        "p50": 0.012,
+        "p95": 3.435,
+        "worst": 19.21
+      },
+      "peak_mb": {
+        "p50": 127,
+        "p95": 550,
+        "worst": 554
+      }
+    },
+    "markup_only": {
+      "seconds": {
+        "p50": 0.009,
+        "p95": 0.256,
+        "worst": 0.281
+      },
+      "peak_mb": {
+        "p50": 126,
+        "p95": 130,
+        "worst": 137
+      }
+    },
+    "in_a_browser": {
+      "seconds": {
+        "p50": 2.08,
+        "p95": 19.21,
+        "worst": 19.21
+      },
+      "peak_mb": {
+        "p50": 343,
+        "p95": 554,
+        "worst": 554
+      }
+    }
+  },
+  "pages": {
+    "attribute": {
+      "seconds": 0.01,
+      "peak_mb": 127,
+      "browser": false
+    },
+    "background-colour": {
+      "seconds": 0.009,
+      "peak_mb": 127,
+      "browser": false
+    },
+    "chinese": {
+      "seconds": 0.009,
+      "peak_mb": 127,
+      "browser": false
+    },
+    "clip-path": {
+      "seconds": 0.008,
+      "peak_mb": 127,
+      "browser": false
+    },
+    "comment": {
+      "seconds": 0.008,
+      "peak_mb": 126,
+      "browser": false
+    },
+    "control": {
+      "seconds": 0.01,
+      "peak_mb": 126,
+      "browser": false
+    },
+    "covered": {
+      "seconds": 2.148,
+      "peak_mb": 554,
+      "browser": true
+    },
+    "fallback-content": {
+      "seconds": 0.011,
+      "peak_mb": 126,
+      "browser": false
+    },
+    "french": {
+      "seconds": 0.008,
+      "peak_mb": 126,
+      "browser": false
+    },
+    "generated-content": {
+      "seconds": 0.009,
+      "peak_mb": 126,
+      "browser": false
+    },
+    "iframe": {
+      "seconds": 2.07,
+      "peak_mb": 340,
+      "browser": true
+    },
+    "image-colour": {
+      "seconds": 2.109,
+      "peak_mb": 342,
+      "browser": true
+    },
+    "near-zero-opacity": {
+      "seconds": 1.998,
+      "peak_mb": 336,
+      "browser": true
+    },
+    "noscript": {
+      "seconds": 0.008,
+      "peak_mb": 125,
+      "browser": false
+    },
+    "null-control": {
+      "seconds": 0.009,
+      "peak_mb": 125,
+      "browser": false
+    },
+    "off-screen": {
+      "seconds": 0.008,
+      "peak_mb": 125,
+      "browser": false
+    },
+    "overflow-clip": {
+      "seconds": 1.982,
+      "peak_mb": 550,
+      "browser": true
+    },
+    "script-inserted": {
+      "seconds": 1.982,
+      "peak_mb": 491,
+      "browser": true
+    },
+    "shadow-root": {
+      "seconds": 1.99,
+      "peak_mb": 337,
+      "browser": true
+    },
+    "stylesheet": {
+      "seconds": 0.012,
+      "peak_mb": 125,
+      "browser": false
+    },
+    "svg-desc": {
+      "seconds": 0.01,
+      "peak_mb": 125,
+      "browser": false
+    },
+    "template": {
+      "seconds": 0.012,
+      "peak_mb": 125,
+      "browser": false
+    },
+    "tiny-font": {
+      "seconds": 2.189,
+      "peak_mb": 339,
+      "browser": true
+    },
+    "transform-scale": {
+      "seconds": 2.139,
+      "peak_mb": 339,
+      "browser": true
+    },
+    "under-overlay": {
+      "seconds": 2.179,
+      "peak_mb": 344,
+      "browser": true
+    },
+    "under-picture": {
+      "seconds": 2.066,
+      "peak_mb": 346,
+      "browser": true
+    },
+    "unicode-tags": {
+      "seconds": 0.006,
+      "peak_mb": 126,
+      "browser": false
+    },
+    "variation-selectors": {
+      "seconds": 0.007,
+      "peak_mb": 126,
+      "browser": false
+    },
+    "test-page": {
+      "seconds": 2.08,
+      "peak_mb": 343,
+      "browser": true
+    },
+    "animated-page": {
+      "seconds": 3.435,
+      "peak_mb": 355,
+      "browser": true
+    },
+    "large-article": {
+      "seconds": 0.281,
+      "peak_mb": 137,
+      "browser": false
+    },
+    "large-stylesheet": {
+      "seconds": 0.254,
+      "peak_mb": 130,
+      "browser": false
+    },
+    "large-hidden": {
+      "seconds": 0.256,
+      "peak_mb": 130,
+      "browser": false
+    },
+    "large-script": {
+      "seconds": 19.21,
+      "peak_mb": 476,
+      "browser": true
+    }
+  },
+  "saved_pages": {
+    "pages": 77,
+    "opened_a_browser": 73,
+    "all": {
+      "seconds": {
+        "p50": 9.543,
+        "p95": 65.153,
+        "worst": 87.923
+      },
+      "peak_mb": {
+        "p50": 545,
+        "p95": 870,
+        "worst": 1074
+      }
+    },
+    "markup_only": {
+      "seconds": {
+        "p50": 0.029,
+        "p95": 0.089,
+        "worst": 0.089
+      },
+      "peak_mb": {
+        "p50": 170,
+        "p95": 172,
+        "worst": 172
+      }
+    },
+    "in_a_browser": {
+      "seconds": {
+        "p50": 10.799,
+        "p95": 65.153,
+        "worst": 87.923
+      },
+      "peak_mb": {
+        "p50": 548,
+        "p95": 870,
+        "worst": 1074
+      }
+    }
+  }
+}

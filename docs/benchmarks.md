@@ -1,6 +1,6 @@
 # How long a scan takes
 
-These are the times loupe takes on this repository's two test pages in each of `loupe mcp`'s scan modes, measured on one machine, and the times from a sweep of 100 public pages. `scripts/benchmark.py` measures the first, and measures the second on a list of pages you choose.
+These are the times loupe takes on this repository's two test pages in each of `loupe mcp`'s scan modes, measured on one machine, the times from a sweep of 100 public pages, and the baseline later versions are held against. `scripts/benchmark.py` measures the first and the last, and measures the second on a list of pages you choose.
 
 ## The test pages
 
@@ -66,6 +66,21 @@ The rendered scans are where 0.17.0 does more. One sweep page that took 22% long
 
 The work that joined 0.17.0 on 22 December, after these timings, wasn't timed against 0.16.0, since the machine didn't have the memory to spare for clean timings then. Two of its parts were timed as they landed, on the 92 pages swept, scanned from their markup. Strip's joining of hidden pieces took 0.13 seconds on its slowest page. The stylesheet check now runs to its count of matches, so the page that always stopped at 10 seconds of matching now finishes, its markup scan taking 13.3 seconds. Reading JSON-LD and headers and labelling each finding weren't timed apart.
 
+## The baseline
+
+On 25 December 2026, the branch that will be the next release was measured in auto mode, the way `loupe mcp` scans, with Python 3.13.9 and Chromium 159 on the same Apple M5, running macOS 27.3. The 34 pages are the 28 canary pages, the two test pages and four large ones the script makes, each heavy on one part of a scan: a long article, a big stylesheet, 1,500 hidden paragraphs, and 3,000 paragraphs a script writes. Each was scanned three times and its median counts. The 77 saved pages are the ones from the sweep above, served from this machine with their scripts taken out, scanned once each, while other programs were running. Memory is the most loupe and its browser held at once, read ten times a second.
+
+| Pages | Opened a browser | Time, p50 | p95 | Worst | Memory, p50 | p95 | Worst |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| All 34 | 14 | 0.01 s | 3.4 s | 19.2 s | 127 MB | 550 MB | 554 MB |
+| Markup only | 0 of 20 | 0.01 s | 0.26 s | 0.28 s | 126 MB | 130 MB | 137 MB |
+| In a browser | 14 of 14 | 2.1 s | 19.2 s | 19.2 s | 343 MB | 554 MB | 554 MB |
+| 77 saved pages | 73 | 9.5 s | 65.2 s | 87.9 s | 545 MB | 870 MB | 1,074 MB |
+
+The browser is what costs. A page settled from its markup takes a few milliseconds, and up to 0.28 s when it's large, while the smallest page that needs the browser takes 2 seconds. Real pages nearly all need it, 73 of the 77. The slowest of the 34 is the one whose script writes 3,000 paragraphs.
+
+[results/speed-baseline.json](../results/speed-baseline.json) has each page's numbers. A test checks that auto still opens the browser for the same 14 pages, since that decides what a scan costs and doesn't depend on the machine, and that reading the markup of all 34 stays under a minute.
+
 ## Measure them yourself
 
 From a checkout of this repository:
@@ -85,3 +100,11 @@ python scripts/benchmark.py --urls-file pages.txt --scan render
 ```
 
 It scans each page once, on public addresses only and as robots.txt allows, and prints how many pages were scanned and how long they took, by outcome, naming none of them. A page the fetch or Chromium failed on, or that robots.txt kept loupe out of, counts as not scanned, and a URL loupe won't request at all counts as refused. `--scan render` is the nearest to the sweep above, which rendered every page. `--scan auto`, the default, and `--scan markup` time the other modes.
+
+To measure the baseline, and add up a folder of saved pages with it:
+
+```bash
+python scripts/benchmark.py --baseline speed.json --repeats 3 --saved-pages pages/
+```
+
+It writes each page's median time, its peak memory and whether auto opened the browser, and for the saved pages only what they add up to. Leave `--saved-pages` out to measure the repository's own pages alone.
