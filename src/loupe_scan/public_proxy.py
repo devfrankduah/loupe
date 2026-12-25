@@ -296,7 +296,10 @@ class PublicOnlyProxy:
         self._server = PublicOnlyServer(
             admit if admit is not None else public_addresses(), use_environment_proxy=use_environment_proxy
         )
-        self._thread = threading.Thread(target=self._server.serve_forever, name="loupe-public-proxy", daemon=True)
+        # Its default of half a second is how long closing it could take, which every guarded render would wait.
+        self._thread = threading.Thread(
+            target=self._server.serve_forever, kwargs={"poll_interval": 0.05}, name="loupe-public-proxy", daemon=True
+        )
 
     def __repr__(self) -> str:
         return f"PublicOnlyProxy(port={self.port}, refused={self.refused})"

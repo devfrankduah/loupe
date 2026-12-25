@@ -11,6 +11,7 @@ from __future__ import annotations
 import socket
 import socketserver
 import threading
+import time
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -463,3 +464,12 @@ def test_a_proxy_that_isnt_plain_http_is_refused(
     with PublicOnlyProxy(_public_name, use_environment_proxy=True) as proxy:
         assert _through(proxy, "http://bakery.test/menu").status_code == 502
     assert upstream.heads == []
+
+
+def test_closing_the_proxy_doesnt_keep_a_scan_waiting() -> None:
+    # Every guarded render opens one and closes it. The server's own default has it look for a shutdown twice a second.
+    started = time.monotonic()
+    for _ in range(6):
+        with PublicOnlyProxy(_admit):
+            pass
+    assert time.monotonic() - started < 1.5
