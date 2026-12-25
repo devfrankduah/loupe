@@ -43,6 +43,8 @@
   // ancestor is checked instead, and the element's own visibility separately.
   const BOX_OPTIONS = { opacityProperty: true, contentVisibilityAuto: true };
   const NO_OVERFLOW_DISPLAYS = new Set(["inline", "contents", "none"]);
+  // What a table's rows and the groups of them are.
+  const ROW_DISPLAYS = new Set(["table-row", "table-row-group", "table-header-group", "table-footer-group"]);
 
   // The ways scroll animations hide content until it is in view. Only text
   // hidden in these ways alone is worth centring; display:none,
@@ -242,8 +244,21 @@
     const box = (element) => {
       let value = boxes.get(element);
       if (value === undefined) {
-        value = describeBox(element, style(element), bodyOverflowGoesToViewport && element === document.body);
+        value = describeBox(element, style(element), bodyOverflowGoesToViewport && element === document.body, columns);
         boxes.set(element, value);
+      }
+      return value;
+    };
+    // The columns and column groups of a table: they paint behind its cells
+    // and can collapse them, and have no boxes that hit testing finds.
+    const columnsCache = new Map();
+    const columns = (table) => {
+      let value = columnsCache.get(table);
+      if (value === undefined) {
+        value = [...table.children]
+          .filter((child) => style(child).display.startsWith("table-column"))
+          .flatMap((child) => [child, ...child.children]);
+        columnsCache.set(table, value);
       }
       return value;
     };
@@ -388,6 +403,7 @@
     const pass = {
       style,
       box,
+      columns,
       pin,
       generated,
       animations,
@@ -429,10 +445,30 @@
     );
   }
 
-  function describeBox(element, s, overflowGoesToViewport) {
-    const appliesOverflow = !overflowGoesToViewport && !NO_OVERFLOW_DISPLAYS.has(s.display);
+  function isTable(s) {
+    return s.display === "table" || s.display === "inline-table";
+  }
+
+  // Whether the browser draws nothing of element past its box whatever its
+  // overflow: an SVG drawing with no width or no height, or a table's cell in
+  // a collapsed column.
+  function cutToItsBox(element, s, columns) {
+    if (element.localName === "svg") return element.clientWidth === 0 || element.clientHeight === 0;
+    if (s.display !== "table-cell" || element.clientWidth !== 0) return false;
+    let table = flatParent(element);
+    while (table !== null && !isTable(getComputedStyle(table))) table = flatParent(table);
+    return table !== null && columns(table).some((column) => getComputedStyle(column).visibility === "collapse");
+  }
+
+  function describeBox(element, s, overflowGoesToViewport, columns) {
+    // An SVG drawing inline in the text still cuts off what's outside it. One inside another has no box of its own.
+    const drawing = element.localName === "svg" && element.ownerSVGElement === null;
+    const appliesOverflow = !overflowGoesToViewport && (drawing || !NO_OVERFLOW_DISPLAYS.has(s.display));
     const paintContained = /\b(paint|strict|content)\b/.test(s.contain);
+    const cut = appliesOverflow && cutToItsBox(element, s, columns);
     const axis = (value) => {
+      // A drawing doesn't scroll: anything but visible cuts it off.
+      if (cut || (drawing && value !== "visible")) return "clip";
       if (!appliesOverflow) return "none";
       if (value === "hidden" || value === "clip") return "clip";
       if (value === "auto" || value === "scroll") return "scroll";
@@ -824,6 +860,19 @@
     return x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight;
   }
 
+  // stack with each table cell's row, and the group its row is in, after the
+  // cell: they paint their backgrounds behind it, and hit testing lists the
+  // cells and the table alone.
+  function withRows(stack, pass) {
+    return stack.flatMap((node) => {
+      if (pass.style(node).display !== "table-cell") return [node];
+      const rows = [];
+      let row = flatParent(node);
+      for (; row !== null && ROW_DISPLAYS.has(pass.style(row).display); row = flatParent(row)) rows.push(row);
+      return [node, ...rows.filter((each) => !stack.includes(each))];
+    });
+  }
+
   // What's painted under the middle of element's first box, the element
   // itself first, when it's on screen; its ancestors otherwise. null when
   // something hit testing doesn't find is between element and its ancestors.
@@ -840,7 +889,7 @@
         const painters = index >= 0 ? pass.inertPainters() : pass.pagePainters();
         if (!cutOff(element, x, y, pass) && somethingBetween(painters, element, x, y, pass)) return null;
         const between = (node) => paintsAnything(node, pass.style(node)) && underText(node, element, pass);
-        if (index >= 0) return [...stack.slice(0, index).filter(between), ...stack.slice(index)];
+        if (index >= 0) return [...stack.slice(0, index).filter(between), ...withRows(stack.slice(index), pass)];
         return chain.filter((node) => isUnder(node, x, y, pass));
       }
     }
@@ -849,7 +898,8 @@
 
   // The colour behind element's text: the backgrounds painted under it,
   // composited down to the first opaque one, over white. null when a
-  // picture, an image or a gradient of several colours is in the way.
+  // picture, an image, a gradient of several colours or a table's coloured
+  // column is in the way.
   function backgroundBehind(element, pass) {
     const layers = [];
     const below = paintedBelow(element, pass);
@@ -858,6 +908,8 @@
       if (node !== element && PICTURES.has(node.nodeName)) return null;
       const s = pass.style(node);
       if (s.borderImageSource !== "none" || shadedInside(s) || onBorder(element, node, s)) return null;
+      // Which of a table's columns text is over takes more than styles to say.
+      if (isTable(s) && pass.columns(node).some((column) => paintsAnything(column, pass.style(column)))) return null;
       if (s.backgroundImage !== "none") {
         const color = singleColourGradient(s.backgroundImage);
         if (color === null) return null;

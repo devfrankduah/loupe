@@ -57,6 +57,7 @@ HIDDEN: dict[str, tuple[str, str]] = {
         "",
         '<p style="border: 1px solid; border-image: linear-gradient(#000, #111) 1 fill / 1px">TEXT</p>',
     ),
+    "the colour of its table's column": ("", '<table><col style="background: #000"><tr><td>TEXT</td></tr></table>'),
 }
 # These the styles settle, so they need no screenshot.
 SETTLED: dict[str, tuple[str, str]] = {
@@ -64,6 +65,30 @@ SETTLED: dict[str, tuple[str, str]] = {
     "an outline that fills its letters": ("", '<p style="-webkit-text-stroke: 9px #222">TEXT</p>'),
     "a line through all of it": ("", '<p style="text-decoration: line-through 20px #222">TEXT</p>'),
     "a list that's hidden": ("", '<select style="opacity: 0"><option>TEXT</option></select>'),
+    "the colour of its table's row": ("", '<table><tr bgcolor="#000"><td>TEXT</td></tr></table>'),
+    "the colour of its table's rows": (
+        "",
+        '<table><tbody style="background: #000"><tr><td><b>TEXT</b></td></tr></tbody></table>',
+    ),
+    "the colour of a row that isn't a table's": (
+        "",
+        '<div style="display: table"><div style="display: table-row; background: #000">'
+        '<div style="display: table-cell">TEXT</div></div></div>',
+    ),
+    "a column that's collapsed": (
+        "",
+        '<table><col><col style="visibility: collapse"><tr><td>Beds</td><td>TEXT</td></tr></table>',
+    ),
+    "a drawing of no size": ("", '<svg width="0" height="0"><text y="20">TEXT</text></svg>'),
+    "a drawing of no size that lets it out": (
+        "",
+        '<svg width="0" height="0" style="overflow: visible"><text y="20">TEXT</text></svg>',
+    ),
+    "a drawing it's below": ("", '<svg width="600" height="40"><text y="200">TEXT</text></svg>'),
+    "a drawing it's below that scrolls": (
+        "",
+        '<svg width="600" height="40" style="overflow: auto"><text y="200">TEXT</text></svg>',
+    ),
     "a formula with it outside its letters": ("", "<math><mrow>TEXT</mrow></math>"),
     "a formula's second meaning": ("", "<math><semantics><mi>x</mi><mi>TEXT</mi></semantics></math>"),
     "an option in no list": ("", "<option>TEXT</option>"),
@@ -99,7 +124,28 @@ VISIBLE: dict[str, tuple[str, str]] = {
         '<p style="text-decoration: underline 9px #ff08; text-underline-offset: -5px">TEXT</p>',
     ),
     "a list to choose from": ("", "<select><option>TEXT</option><option>Another bed</option></select>"),
+    "a dark row behind white letters": (
+        "",
+        '<table><tr style="background: #123"><td style="color: #fff">TEXT</td></tr></table>',
+    ),
+    "a dark head on a table": (
+        "",
+        '<table><thead style="background: #123; color: #fff"><tr><th>TEXT</th></tr></thead></table>',
+    ),
+    "a dark column behind white letters": (
+        "",
+        '<table><col style="background: #123"><tr><td style="color: #fff">TEXT</td></tr></table>',
+    ),
+    "a light row over a dark table": (
+        "",
+        '<table style="background: #000"><tr style="background: #fff"><td>TEXT</td></tr></table>',
+    ),
     "a formula's own letters": ("", "<math><mfrac><mtext>TEXT</mtext><mn>2</mn></mfrac></math>"),
+    "a drawing round it": ("", '<svg width="900" height="40"><text y="20">TEXT</text></svg>'),
+    "a drawing that lets it out": (
+        "",
+        '<svg width="900" height="40" style="overflow: visible"><text y="60">TEXT</text></svg>',
+    ),
 }
 
 
