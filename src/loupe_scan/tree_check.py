@@ -386,7 +386,7 @@ def read_browser_tree(html: str, check_time: Callable[[], None]) -> BrowserTree:
 
 
 # A selector's strings and attributes, where a name or a combinator is none.
-_QUOTED: Final[re.Pattern[str]] = re.compile(r""""[^"]*"|'[^']*'|\[[^\]]*\]""")
+_QUOTED: Final[re.Pattern[str]] = re.compile(r""""[^"]*"|'[^']*'|\[[^\[\]]*\]""")
 _TYPE: Final[re.Pattern[str]] = re.compile(r"(?<![\w.#:\\-])[a-z][a-z0-9]*(?![\w-])", re.IGNORECASE)
 _CLASS_OR_ID: Final[re.Pattern[str]] = re.compile(r"([.#])((?:[\w-]|[^\x00-\x7f]|\\.)+)", re.ASCII)
 _ESCAPE: Final[re.Pattern[str]] = re.compile(r"\\(.)")

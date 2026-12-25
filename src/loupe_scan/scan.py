@@ -340,7 +340,7 @@ def _runs(script: Tag) -> bool:
 
 
 # A refresh's delay, in seconds, and the address after it. One that names no address loads the same page again.
-_REFRESH: Final[re.Pattern[str]] = re.compile(r"\s*([0-9]*)[0-9.]*\s*[;,\s]\s*\S")
+_REFRESH: Final[re.Pattern[str]] = re.compile(r"([0-9]*)(?:\.[0-9.]*)?\s*[;,\s]\s*\S")
 # A page that moves on later than this has been read by the time it does.
 _MAX_REFRESH_SECONDS: Final[int] = 5
 

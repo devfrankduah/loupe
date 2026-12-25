@@ -463,3 +463,44 @@ def test_a_line_of_bare_punctuation_is_read_once() -> None:
         started = time.process_time()
         assert _BARE_PUNCTUATION.fullmatch(line) is None
         assert time.process_time() - started < LIMIT_SECONDS
+
+
+# Refreshes
+
+OLD_REFRESH = re.compile(r"\s*([0-9]*)[0-9.]*\s*[;,\s]\s*\S")
+REFRESH_PIECES = ["0", "5", "12", ".", ";", ",", " ", "u", "url=/a"]
+
+
+def _refreshes(content: str) -> bool:
+    return (
+        SCAN_MODULE.Signal.REFRESH
+        in SCAN_MODULE.scan_markup(f'<meta http-equiv="refresh" content="{content}">').needs_browser
+    )
+
+
+@pytest.mark.parametrize(
+    "content", ["1" * 400_000, "1" + "." * 400_000, "0" + " ;" * 200_000], ids=["digits", "dots", "marks"]
+)
+def test_a_long_refresh_is_read_once(content: str) -> None:
+    # The digits had two ways to match, so a page of 40,000 of them took 8 seconds.
+    started = time.process_time()
+    _refreshes(content)
+    assert time.process_time() - started < LIMIT_SECONDS
+
+
+@given(st.lists(st.sampled_from(REFRESH_PIECES), max_size=10).map("".join))
+def test_a_refresh_is_read_as_before(content: str) -> None:
+    old = OLD_REFRESH.match(" ".join(content.split()))
+    assert _refreshes(content) == (old is not None and int(old.group(1) or 0) <= 5)
+
+
+# Selectors
+
+
+@pytest.mark.parametrize("opening", ["[", "[a", "['", '["a'])
+def test_a_selector_of_openings_is_read_once(opening: str) -> None:
+    # Each bracket looked for the one that closes it, to the selector's end. Without a doctype, a browser takes classes
+    # in any case, so the check of what it matches reads every selector.
+    started = time.process_time()
+    SCAN_MODULE.scan_markup(f"<style>.a {opening * 200_000} {{ color: red }}</style><p class=a>Rye.</p>")
+    assert time.process_time() - started < LIMIT_SECONDS
