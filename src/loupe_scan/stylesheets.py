@@ -42,7 +42,7 @@ import functools
 import math
 import re
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Final, Protocol
@@ -91,6 +91,13 @@ COLOUR_PROPERTIES: Final[frozenset[str]] = frozenset({"color", "background-color
 # What only a browser can judge: where an element is placed, and styles that can hide text in ways the checks
 # don't evaluate. loupe_scan.signals names them, for fetch_page's auto mode.
 _MARGINS: Final[tuple[str, ...]] = ("margin-top", "margin-right", "margin-bottom", "margin-left")
+# The same margins and offsets named by the direction text runs in. A value can hold both ends.
+_LOGICAL_MARGINS: Final[tuple[str, ...]] = tuple(
+    f"margin-{axis}{end}" for axis in ("inline", "block") for end in ("", "-start", "-end")
+)
+_LOGICAL_OFFSETS: Final[tuple[str, ...]] = tuple(
+    f"inset-{axis}{end}" for axis in ("inline", "block") for end in ("", "-start", "-end")
+)
 _GRID_PLACEMENT: Final[frozenset[str]] = frozenset(
     {
         "grid-area",
@@ -102,7 +109,7 @@ _GRID_PLACEMENT: Final[frozenset[str]] = frozenset(
         "grid-column-end",
     }
 )
-_TRANSFORMS: Final[frozenset[str]] = frozenset({"transform", "translate", "rotate", "scale"})
+_TRANSFORMS: Final[frozenset[str]] = frozenset({"transform", "translate", "rotate", "scale", "offset", "offset-path"})
 _PAINT_EFFECTS: Final[dict[str, frozenset[str]]] = {
     # Each property, and the values that leave text alone.
     "filter": frozenset({"none"}),
@@ -112,12 +119,64 @@ _PAINT_EFFECTS: Final[dict[str, frozenset[str]]] = {
     "mask-image": frozenset({"none"}),
     "-webkit-mask": frozenset({"none"}),
     "-webkit-mask-image": frozenset({"none"}),
+    "-webkit-mask-box-image": frozenset({"none"}),
+    "-webkit-mask-box-image-source": frozenset({"none"}),
+    "border-image": frozenset({"none"}),
+    "border-image-source": frozenset({"none"}),
+    "font-size-adjust": frozenset({"none"}),
+    "-webkit-text-security": frozenset({"none"}),
     "content-visibility": frozenset({"visible"}),
     "-webkit-text-fill-color": frozenset({"currentcolor", "inherit", "initial", "unset"}),
     "contain": frozenset({"none", "layout", "style", "size", "inline-size"}),
 }
+# What squeezes letters together or draws over them, by how much of it leaves them readable: see _drawn_unreadable.
+_BORDERS: Final[tuple[str, ...]] = tuple(
+    f"border{side}{part}"
+    for side in (
+        "",
+        "-top",
+        "-right",
+        "-bottom",
+        "-left",
+        "-block",
+        "-block-start",
+        "-block-end",
+        "-inline",
+        "-inline-start",
+        "-inline-end",
+    )
+    for part in ("", "-width")
+)
+_HEIGHTS: Final[tuple[str, ...]] = ("height", "max-height", "block-size", "max-block-size")
+_STROKES: Final[tuple[str, ...]] = ("-webkit-text-stroke", "-webkit-text-stroke-width")
+_DECORATIONS: Final[tuple[str, ...]] = ("text-decoration", "text-decoration-thickness", "-webkit-text-decoration")
+_OUTLINES: Final[tuple[str, ...]] = ("outline", "outline-width")
+_ANIMATIONS: Final[tuple[str, ...]] = ("animation", "animation-name", "-webkit-animation", "-webkit-animation-name")
 _SIGNAL_PROPERTIES: Final[frozenset[str]] = frozenset(
-    {"z-index", "overflow-x", "overflow-y", *_MARGINS, *_GRID_PLACEMENT, *_TRANSFORMS, *_PAINT_EFFECTS}
+    {
+        "z-index",
+        "overflow-x",
+        "overflow-y",
+        "zoom",
+        "letter-spacing",
+        "line-height",
+        "outline-offset",
+        "box-shadow",
+        "text-shadow",
+        "content",
+        *_MARGINS,
+        *_LOGICAL_MARGINS,
+        *_LOGICAL_OFFSETS,
+        *_GRID_PLACEMENT,
+        *_TRANSFORMS,
+        *_PAINT_EFFECTS,
+        *_BORDERS,
+        *_HEIGHTS,
+        *_STROKES,
+        *_DECORATIONS,
+        *_OUTLINES,
+        *_ANIMATIONS,
+    }
 )
 _JUDGED_PROPERTIES: Final[frozenset[str]] = HIDING_PROPERTIES | COLOUR_PROPERTIES
 _COLLECTED_PROPERTIES: Final[frozenset[str]] = _JUDGED_PROPERTIES | _SIGNAL_PROPERTIES
@@ -219,10 +278,28 @@ _LEGACY_PSEUDO_ELEMENTS: Final[frozenset[str]] = frozenset({"before", "after", "
 _FORWARDING_PSEUDO_CLASSES: Final[frozenset[str]] = frozenset(
     {"is", "not", "has", "matches", "-webkit-any", "-moz-any"}
 )
-# At-rules whose rules may or may not apply, depending on things the markup can't settle.
-_UNCERTAIN_AT_RULES: Final[frozenset[str]] = frozenset(
-    {"supports", "layer", "container", "scope", "document", "-moz-document"}
+# At-rules whose blocks hold no rule for an element. Every other one but @media, such as @supports, @layer,
+# @starting-style and any this doesn't know, holds rules that may or may not apply, which the markup can't settle.
+_AT_RULES_WITHOUT_RULES: Final[frozenset[str]] = frozenset(
+    {
+        "charset",
+        "color-profile",
+        "counter-style",
+        "font-face",
+        "font-feature-values",
+        "font-palette-values",
+        "function",
+        "import",
+        "namespace",
+        "page",
+        "position-try",
+        "view-transition",
+        "viewport",
+        "-ms-viewport",
+        "-o-viewport",
+    }
 )
+_KEYFRAMES: Final[frozenset[str]] = frozenset({"keyframes", "-webkit-keyframes", "-moz-keyframes", "-o-keyframes"})
 _NO_MEDIA_TYPES: Final[frozenset[str]] = frozenset(
     {"print", "speech", "tty", "tv", "projection", "handheld", "braille", "embossed", "aural"}
 )
@@ -856,6 +933,13 @@ def _opacity(value: str) -> float | None:
     return min(max(number, 0.0), 1.0)
 
 
+def _could_be_negative(length: str) -> bool:
+    """True for a length under zero, and for math that takes something away or that can't be read."""
+    if length.startswith("-") and not length.startswith(_MATH_FUNCTIONS):
+        return not _is_zero_quantity(length)
+    return "var(" in length or (_is_math(length) and "-" in length.partition("(")[2])
+
+
 def _placed(values: Callable[[str], list[str]]) -> bool:
     """True when element is positioned, transformed or grid-placed, or has a negative margin or z-index."""
     positions = values("position")
@@ -874,7 +958,19 @@ def _placed(values: Callable[[str], list[str]]) -> bool:
         return True
     if any(value not in ("none", *_NOT_PLACED) for name in _TRANSFORMS for value in values(name)):
         return True
-    if any(value.startswith("-") and not _is_zero_quantity(value) for name in _MARGINS for value in values(name)):
+    if "relative" in positions and any(
+        part not in _NO_OFFSET and not _is_zero_quantity(part)
+        for name in _LOGICAL_OFFSETS
+        for value in values(name)
+        for part in _split_values(value)
+    ):
+        return True
+    if any(
+        _could_be_negative(part)
+        for name in (*_MARGINS, *_LOGICAL_MARGINS)
+        for value in values(name)
+        for part in _split_values(value)
+    ):
         return True
     return any(value not in _NO_OFFSET for name in _GRID_PLACEMENT for value in values(name))
 
@@ -906,6 +1002,121 @@ def _styled_past_judging(values: Callable[[str], list[str]]) -> bool:
             return True
     # A hiding property set with var(), or to anything else the checks can't read, could hold anything.
     return any(not _readable(name, value) for name in HIDING_PROPERTIES for value in values(name))
+
+
+def _rough_px(value: str) -> float | None:
+    """A length in px, counting em and rem as PX_PER_EM and every other unit, and a percentage of an em, as an em, which
+    is close enough to tell a hairline from a bar. None for anything that isn't a length."""
+    match = _LENGTH_PATTERN.match(value)
+    if match is None:
+        return None
+    number, unit = float(match.group(1)), match.group(2)
+    if unit in ("", "px"):
+        return number
+    if unit == "%":
+        return number / 100 * PX_PER_EM
+    return number * PX_PER_EM if unit in _LENGTH_UNITS else None
+
+
+def _is_math(value: str) -> bool:
+    """True for a value that holds var(), calc() or any other function that could give a length."""
+    return "var(" in value or "env(" in value or "attr(" in value or value.startswith(_MATH_FUNCTIONS)
+
+
+def _wider_than(limit: float, values: Iterable[str]) -> bool:
+    """True when a length in any of values, each a property's whole value, is over limit px either way. One that can't
+    be read counts, unless a length that can be is there, as in "2px solid var(--focus)"."""
+    for value in values:
+        parts = _split_values(value)
+        lengths = [length for part in parts if (length := _rough_px(part)) is not None]
+        if any(abs(length) > limit for length in lengths) or (not lengths and any(map(_is_math, parts))):
+            return True
+    return False
+
+
+def _covers(shadow: str) -> bool:
+    """True for a box-shadow that could hide text: a solid one drawn past its box, or one inside its box, under the
+    text there."""
+    parts = _split_values(shadow)
+    lengths = [length for part in parts if (length := _rough_px(part)) is not None]
+    if not lengths:
+        return any(map(_is_math, parts))
+    if "inset" in parts:
+        return any(abs(length) > 8 for length in lengths)
+    blur = lengths[2] if len(lengths) > 2 else 0.0
+    reach = max(abs(length) for length in (*lengths[:2], *lengths[3:4]))
+    return reach > (6 if blur <= 2 else 40)
+
+
+def _drawn_unreadable(values: Callable[[str], list[str]]) -> bool:
+    """True for styles that leave text in place and could still make it unreadable: squeezed into one spot, scaled to
+    nothing, under a line, a stroke, a border or a shadow, or drawn as something else."""
+    if any(
+        value not in ("normal", "reset", "document", *_GLOBAL_KEYWORDS)
+        and ((scale := _scale_of(value)) is None or scale < 0.5)
+        for value in values("zoom")
+    ):
+        return True
+    if any(
+        value not in ("normal", *_GLOBAL_KEYWORDS) and ((width := _rough_px(value)) is None or width <= -2)
+        for value in values("letter-spacing")
+    ):
+        return True
+    # A line or a box of next to no height leaves text over its own borders.
+    if any(_is_flat_line(value) for value in values("line-height")):
+        return True
+    flat = any((height := _rough_px(value)) is not None and height < 8 for name in _HEIGHTS for value in values(name))
+    thick = 5 if flat else 12
+    limits = ((thick, _BORDERS), (1.5, _STROKES), (6, _DECORATIONS), (8, _OUTLINES), (6, ("outline-offset",)))
+    if any(_wider_than(limit, values(name)) for limit, names in limits for name in names):
+        return True
+    if any(_covers(shadow) for value in values("box-shadow") for shadow in _split_values(value, ",")):
+        return True
+    if any(len(_split_values(value, ",")) > 2 or _is_math(value) for value in values("text-shadow")):
+        return True
+    # A picture given as an element's content takes the place of what's in it.
+    return any(
+        "gradient(" in value or "var(" in value or any(function in value for function in _IMAGE_FUNCTIONS)
+        for value in values("content")
+    )
+
+
+def _is_flat_line(line_height: str) -> bool:
+    """True for a line-height under 0.7 of its text, or 8px."""
+    scale = _scale_of(line_height)
+    if scale is not None:
+        return scale < 0.7
+    height = _rough_px(line_height)
+    return height is not None and height < 8
+
+
+def _scale_of(value: str) -> float | None:
+    """A number or percentage as a number, or None when it's neither."""
+    match = _LENGTH_PATTERN.match(value)
+    if match is None or match.group(2) not in ("", "%"):
+        return None
+    return float(match.group(1)) / (100 if match.group(2) else 1)
+
+
+_FIRST_LINE: Final[re.Pattern[str]] = re.compile(r"::?first-(?:line|letter)\s*$", re.IGNORECASE)
+
+
+def _could_hide_a_line(declarations: Sequence[Declaration]) -> bool:
+    """True when declarations, a ::first-line or ::first-letter rule's, set a colour or could make letters unreadable."""
+
+    def values(name: str) -> list[str]:
+        return [declaration.value for declaration in declarations if declaration.name == name]
+
+    return (
+        any(declaration.name in COLOUR_PROPERTIES for declaration in declarations)
+        or _styled_past_judging(values)
+        or _drawn_unreadable(values)
+        or any(_is_zero_quantity(value) for value in values("font-size"))
+    )
+
+
+def _animation_name(name: str) -> str:
+    return _ESCAPE.sub(_escape_read, name).strip().strip("\"'").lower()
 
 
 def _edges(values: list[str]) -> tuple[str, str, str, str]:
@@ -1489,6 +1700,11 @@ class _RuleList:
     check_time: Callable[[], None] = _no_time_limit
     # Each rule styling a ::before or ::after box with content or a hiding property, in order.
     pseudo_rules: list[PseudoRule] = field(default_factory=list)
+    # The name of each @keyframes that changes anything the checks read, lowercased, as values are.
+    keyframes: set[str] = field(default_factory=set)
+    # Whether a rule draws an element's first line or letter in a way that could hide it, which no check of the
+    # element's own styles sees.
+    hides_first_line: bool = False
 
     def add(
         self, selectors: Sequence[str], declarations: Sequence[Declaration], certain: bool, content: str | None = None
@@ -1509,6 +1725,9 @@ class _RuleList:
             try:
                 found: Specificity | None = specificity(selector)
             except _PseudoElement:
+                self.hides_first_line = self.hides_first_line or (
+                    _FIRST_LINE.search(selector) is not None and _could_hide_a_line(declarations)
+                )
                 continue
             except _UnreadableSelector:
                 found = None
@@ -1523,6 +1742,12 @@ class _RuleList:
                 self.uncertain += 1
             depth = _match_depth(selector) if compiled is not None else None
             self.rules.append(_Rule(selector, found, tuple(declarations), applies, self.order, compiled, depth))
+
+    def add_keyframes(self, name: str, frames: Iterable[str]) -> None:
+        if any(
+            declaration.name in _COLLECTED_PROPERTIES for frame in frames for declaration in parse_declarations(frame)
+        ):
+            self.keyframes.add(_animation_name(name))
 
     def _add_pseudo_rules(
         self, selectors: Sequence[str], declarations: Sequence[Declaration], certain: bool, content: str | None
@@ -1688,6 +1913,10 @@ def _items(outline: _Outline, start: int, end: int) -> list[_Item]:
     return items
 
 
+def _blocks(items: Iterable[_Item]) -> Iterator[tuple[str, tuple[int, int]]]:
+    return ((prelude, block) for prelude, block in items if block is not None)
+
+
 # Each level of nested rules wraps its parents' selectors in another :is(), so a rule nested deeper than the selectors
 # loupe reads has one it couldn't read anyway. Past this, a stylesheet nested thousands deep would run past Python's
 # recursion limit.
@@ -1742,7 +1971,12 @@ def _collect(
                 applies = media_applies(prelude[name_end:])
                 if applies is not False:
                     _collect(outline, inner, parents, certain and applies is True, rules, depth + 1)
-            elif name in _UNCERTAIN_AT_RULES:
+            elif name in _KEYFRAMES:
+                rules.add_keyframes(prelude[name_end:], [outline.css[start:end] for _, (start, end) in _blocks(inner)])
+            elif name == "property":
+                # What var() reads where nothing sets the property, or where it isn't inherited, comes from here.
+                rules.custom.append((prelude, prelude[name_end:].strip(), "", False))
+            elif name not in _AT_RULES_WITHOUT_RULES:
                 _collect(outline, inner, parents, False, rules, depth + 1)
             continue
         if block is None:
@@ -1993,8 +2227,10 @@ class StyleCascade:
         rules: Sequence[_Rule],
         custom: CustomProperties = NO_CUSTOM_PROPERTIES,
         budget: MatchBudget | None = None,
+        keyframes: frozenset[str] = frozenset(),
     ) -> None:
         self._custom = custom
+        self._keyframes = keyframes
         self._budget = MatchBudget() if budget is None else budget
         self._buckets: dict[_IndexKey, list[_Rule]] = {}
         for rule in rules:
@@ -2052,6 +2288,8 @@ class StyleCascade:
                     _keep_highest(resolved.winners, declaration.name, key, declaration.value, True)
                 else:
                     _add_alternative(resolved, declaration.name, key, declaration.value)
+        for declaration in _presentational_hints(element):
+            _keep_highest(resolved.winners, declaration.name, _HINT_KEY, declaration.value, False)
         style = element.get("style")
         if isinstance(style, str):
             _add_style_attribute(resolved, style)
@@ -2200,13 +2438,47 @@ class StyleCascade:
             winner = resolved.winners.get(name)
             return ([winner[1]] if winner is not None else []) + list(resolved.alternatives.get(name, ()))
 
-        if Signal.PLACED not in skip and _placed(values):
+        def read(name: str) -> list[str]:
+            """values, with each var() the page's own custom properties settle replaced."""
+            return [self._custom.substitute(value) or value for value in values(name)]
+
+        if Signal.PLACED not in skip and _placed(read):
             found.add(Signal.PLACED)
-        if Signal.STYLES not in skip and (_styled_past_judging(values) or self._faded(element)):
+        if Signal.STYLES not in skip and (
+            _styled_past_judging(values) or _drawn_unreadable(read) or self._animated(read) or self._faded(element)
+        ):
             found.add(Signal.STYLES)
-        if has_text and Signal.COLOURS not in skip and self._colours_unjudged(element):
+        if Signal.COLOURS not in skip and (
+            (has_text and self._colours_unjudged(element)) or self._colours_others(element)
+        ):
             found.add(Signal.COLOURS)
         return found
+
+    def _colours_others(self, element: Tag) -> bool:
+        """True when element colours text outside it: a table's column, its cells, and the body's attributes, links."""
+        name = element.name.lower()
+        if name in ("col", "colgroup"):
+            own = self._own_background(element)
+            return isinstance(own, _Unjudged) or bool(own[0])
+        if name != "body":
+            return False
+        links = [_attribute(element, attribute) for attribute in ("link", "vlink", "alink")]
+        behind = self._behind_text(element)
+        return any(
+            (colour := parse_colour(_hinted_colour(link))) is None
+            or behind.unjudged is not None
+            or contrast_ratio(colour, behind.colour) < MIN_CONTRAST
+            for link in links
+            if link.strip()
+        )
+
+    def _animated(self, values: Callable[[str], list[str]]) -> bool:
+        """True when an animation that changes something the checks read could run on an element with values."""
+        return any(
+            "var(" in value or any(_animation_name(part) in self._keyframes for part in re.split(r"[\s,]+", value))
+            for name in _ANIMATIONS
+            for value in values(name)
+        )
 
     def _lowest_opacity(self, element: Tag) -> float | None:
         """The lowest opacity any rule that might apply gives element, 1 when none does, or None when one can't be
@@ -2310,6 +2582,40 @@ def _add_alternative(resolved: _Resolved, name: str, key: _CascadeKey, value: st
     current = values.get(value)
     if current is None or key > current:
         values[value] = key
+
+
+# What HTML set with attributes before stylesheets, and browsers still apply, ahead of a page's first rule.
+_HINT_KEY: Final[_CascadeKey] = (False, False, (0, 0, 0), 0, 0)
+_HINTED_BACKGROUNDS: Final[frozenset[str]] = frozenset(
+    {"body", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "marquee"}
+)
+_SIX_DIGITS: Final[re.Pattern[str]] = re.compile(r"#?([0-9a-f]{6})")
+
+
+def _hinted_colour(value: str) -> str:
+    """The CSS colour for a colour attribute's value. HTML reads anything at all as some colour, by rules of its own:
+    one that isn't a name or six digits comes back as a value the colour check can't read, for a browser to judge."""
+    value = value.strip().lower()
+    digits = _SIX_DIGITS.fullmatch(value)
+    if digits is not None:
+        return f"#{digits.group(1)}"
+    readable = value in _NAMED_COLOURS or re.fullmatch(r"#[0-9a-f]{3}", value) is not None
+    return value if readable else f"attribute({value})"
+
+
+def _presentational_hints(element: Tag) -> list[Declaration]:
+    """The colours and picture element's own attributes set, such as a <font>'s color."""
+    name = element.name.lower()
+    hints: list[Declaration] = []
+    colour = _attribute(element, "color" if name == "font" else "text") if name in ("font", "body") else ""
+    if colour.strip():
+        hints.append(Declaration("color", _hinted_colour(colour), False))
+    if name in _HINTED_BACKGROUNDS:
+        if _attribute(element, "bgcolor").strip():
+            hints.append(Declaration("background-color", _hinted_colour(_attribute(element, "bgcolor")), False))
+        if _attribute(element, "background").strip():
+            hints.append(Declaration("background-image", "url()", False))
+    return hints
 
 
 def _add_style_attribute(resolved: _Resolved, style: str) -> None:
@@ -2529,6 +2835,8 @@ class PageStyles:
     budget: MatchBudget = field(default_factory=MatchBudget)
     # The page's own rules styling a ::before or ::after box. A shadow root's aren't read for these.
     pseudo_rules: tuple[PseudoRule, ...] = ()
+    # Whether any rule on the page draws an element's first line or letter in a way that could hide it.
+    hides_first_line: bool = False
 
     def hiding(self, element: Tag) -> StyleHiding | None:
         """How element's styles hide it, from the rules of the tree it's in, or None. Content that never shows isn't
@@ -2645,9 +2953,11 @@ def read_page_styles(
         (declaration for rules in rule_lists for declaration in rules.custom), _custom_properties_in_attributes(soup)
     )
     budget = MatchBudget()
+    # A shadow root's elements can run the page's animations as well as its own.
+    keyframes = frozenset(name for rules in rule_lists for name in rules.keyframes)
     for tree in trees:
         _copy_on_its_own(tree)
-        tree.cascade = StyleCascade(tree.rules.rules, custom, budget)
+        tree.cascade = StyleCascade(tree.rules.rules, custom, budget, keyframes)
     check = StylesheetCheck(
         style_blocks=reader.style_blocks,
         linked_read=reader.linked_read,
@@ -2656,12 +2966,13 @@ def read_page_styles(
         shadow_roots=len(trees),
     )
     return PageStyles(
-        StyleCascade(page_rules.rules, custom, budget),
+        StyleCascade(page_rules.rules, custom, budget, keyframes),
         check,
         scopes,
         frozenset(id(tree.template) for tree in trees),
         budget,
         tuple(page_rules.pseudo_rules),
+        any(rules.hides_first_line for rules in rule_lists),
     )
 
 

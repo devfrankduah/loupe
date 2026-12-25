@@ -55,6 +55,25 @@ def _styled(css: str, body: str = TEXT) -> str:
             "div { display: -webkit-box; font: 600 16px/1.4 serif; clip-path: none; position: static }",
             f"<div>{TEXT}</div>",
         ),
+        # The same properties as ordinary pages set them.
+        _styled(
+            ":root { --line: 1px } p { zoom: 1; letter-spacing: -0.02em; text-decoration: underline 2px; outline: none; "
+            "box-shadow: 0 4px 24px rgba(0, 0, 0, 0.2), inset 0 1px 0 #fff; text-shadow: 0 1px 2px #fff; "
+            "border: var(--line) solid #ddd; margin-inline: auto; margin-block: 1em 2em; border-left: 4px solid #a00 } "
+            "div { letter-spacing: .1em; font-size-adjust: none; animation: none; -webkit-text-stroke: 0.4px #222; "
+            "content: normal; backface-visibility: visible; offset-path: none; outline: 2px solid var(--focus) }",
+            f"<div>{TEXT}</div>",
+        ),
+        _styled(
+            "@keyframes sway { to { background-position: 2px } } p { animation: sway 2s } p::first-letter { font-size: 3em }"
+            "@font-face { font-family: Loaf; src: url(/loaf.woff2) } @page { margin: 2cm } @charset 'utf-8';"
+        ),
+        '<body text="#222222" bgcolor="#ffffff" link="#0000ee"><font color="990000" size="2">Fresh bread.</font>'
+        '<table bgcolor="ffffff"><col style="width: 9em"><tr><td bgcolor="#eee">Rye.</td></tr></table></body>',
+        # A page that reloads itself, or moves on once there's been time to read it.
+        f'<meta http-equiv="refresh" content="0"><meta http-equiv="refresh" content="300; url=/">{TEXT}'
+        '<noscript><meta http-equiv="refresh" content="0; url=/plain"></noscript>',
+        f'{TEXT}<svg viewBox="0 0 9 9"><title>Loaf</title><path d="M0 0h9v9z"/></svg><math><mi>x</mi></math>',
     ],
     ids=[
         "plain",
@@ -75,6 +94,11 @@ def _styled(css: str, body: str = TEXT) -> str:
         "fallback-frame",
         "no-move",
         "values-it-reads",
+        "ordinary-values",
+        "harmless-animation",
+        "old-colours",
+        "reload",
+        "drawing-without-text",
     ],
 )
 def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
@@ -132,7 +156,70 @@ def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
         (_styled("p { display: \\6e one }"), Signal.STYLES),
         (_styled("p { visibility: blorp }"), Signal.STYLES),
         (_styled("p { -webkit-text-fill-color: transparent }"), Signal.STYLES),
+        (_styled("p { zoom: 0.01 }"), Signal.STYLES),
+        (_styled("p { zoom: 2% }"), Signal.STYLES),
+        (_styled("p { letter-spacing: -0.5em }"), Signal.STYLES),
+        (_styled("p { letter-spacing: -8px }"), Signal.STYLES),
+        (_styled("p { letter-spacing: var(--tracking) }"), Signal.STYLES),
+        (_styled("p { font-size-adjust: 0 }"), Signal.STYLES),
+        (_styled("p { -webkit-text-security: disc }"), Signal.STYLES),
+        (_styled("p { -webkit-text-stroke: 9px #222 }"), Signal.STYLES),
+        (_styled("p { -webkit-text-stroke-width: 0.5em }"), Signal.STYLES),
+        (_styled("p { text-decoration: line-through #222 1.2em }"), Signal.STYLES),
+        (_styled("p { text-decoration-thickness: 20px }"), Signal.STYLES),
+        (_styled("p { outline: 30px solid #222; outline-offset: -30px }"), Signal.STYLES),
+        (_styled("p { outline-offset: -20px }"), Signal.STYLES),
+        (_styled("p { box-shadow: inset 0 0 0 99px #000 }"), Signal.STYLES),
+        (_styled("div { opacity: 0.99; box-shadow: 0 -20px #fff }", f"{TEXT}<div></div>"), Signal.STYLES),
+        (_styled("p { text-shadow: 0 0 9px #000, 2px 2px 0 #000, -2px -2px 0 #000 }"), Signal.STYLES),
+        (_styled("p { height: 0; border-bottom: 40px solid #000 }"), Signal.STYLES),
+        (_styled("p { border-image: linear-gradient(#000, #000) 1 / 20px }"), Signal.STYLES),
+        (_styled("p { content: url(/loaf.png) }"), Signal.STYLES),
+        (_styled("p { offset-path: path('M -9999 0 L -9999 1') }"), Signal.PLACED),
+        (_styled("p { offset: path('M -9999 0 L -9999 1') }"), Signal.PLACED),
+        (_styled("p { margin-inline-start: -9999px }"), Signal.PLACED),
+        (_styled("p { margin-block: 0 -4rem }"), Signal.PLACED),
+        (_styled("p { position: relative; inset-inline-start: -9999px }"), Signal.PLACED),
+        # What an animation leaves an element with, and what a rule draws its first line in.
+        (_styled("@keyframes go { to { opacity: 0 } } p { animation: 1ms go forwards }"), Signal.STYLES),
+        (_styled("@media screen { @-webkit-keyframes go { to { left: -99em } } } p { animation: go }"), Signal.STYLES),
+        (_styled("@keyframes go { 50% { color: #fff } } p { animation-name: x, 'go' }"), Signal.STYLES),
+        (_styled("@keyframes go { to { opacity: 0 } } p { animation: var(--move) }"), Signal.STYLES),
+        (_styled("p::first-line { color: transparent }"), Signal.STYLES),
+        (_styled("p::first-letter { font-size: 0 }"), Signal.STYLES),
+        (_styled("p:first-line { -webkit-text-fill-color: #fff }"), Signal.STYLES),
+        (_styled("@starting-style { p { translate: -99em } }"), Signal.PLACED),
+        (_styled("p { @starting-style { translate: -99em } }"), Signal.PLACED),
+        # At-rules nothing here knows.
+        (_styled("@when supports(display: grid) { p { visibility: hidden } }"), Signal.UNSETTLED_RULES),
+        # Text drawn in an SVG or a formula, which has ways of its own to go unseen.
+        (f'{TEXT}<svg><text y="20">Fresh bread every morning.</text></svg>', Signal.STYLES),
+        (f"{TEXT}<svg><foreignObject><p>Fresh bread.</p></foreignObject></svg>", Signal.STYLES),
+        (f"{TEXT}<math><mphantom><mtext>Fresh bread every morning.</mtext></mphantom></math>", Signal.STYLES),
+        (f'{TEXT}<math><mtext mathcolor="#fff">Fresh bread every morning.</mtext></math>', Signal.STYLES),
+        (f'{TEXT}<marquee width="1">Fresh bread every morning.</marquee>', Signal.STYLES),
+        # A table's columns colour and collapse the cells in them, which aren't inside them.
+        (
+            '<table><col style="visibility: collapse"><tr><td>Fresh bread every morning.</td></tr></table>',
+            Signal.STYLES,
+        ),
+        ('<table><col style="background: #000"><tr><td>Fresh bread every morning.</td></tr></table>', Signal.COLOURS),
+        # Colours set the way HTML did before stylesheets.
+        ('<font color="white">Fresh bread every morning.</font>', Signal.COLOURS),
+        ('<font color="fff">Fresh bread every morning.</font>', Signal.COLOURS),
+        ('<body text="#ffffff">Fresh bread every morning.</body>', Signal.COLOURS),
+        ('<body link="#ffffff"><a href="/">Fresh bread every morning.</a></body>', Signal.COLOURS),
+        ('<table><tr bgcolor="black"><td>Fresh bread every morning.</td></tr></table>', Signal.COLOURS),
+        ('<table><tr><td background="/crust.png">Fresh bread every morning.</td></tr></table>', Signal.COLOURS),
+        (f'<meta http-equiv="refresh" content="0; url=/elsewhere">{TEXT}', Signal.REFRESH),
+        (f'<meta http-equiv="Refresh" content="1,/elsewhere">{TEXT}', Signal.REFRESH),
         # Colours the check can't read, and text that may be coloured like the page without both being declared.
+        (
+            _styled(
+                "@property --ink { syntax: '*'; inherits: true; initial-value: #fff } p { color: var(--ink, #000) }"
+            ),
+            Signal.COLOURS,
+        ),
         (_styled("p { color: var(--nowhere) }"), Signal.COLOURS),
         (_styled("p { color: hsl(0 0% 100%) }"), Signal.COLOURS),
         (_styled("p { color: #fff }"), Signal.COLOURS),

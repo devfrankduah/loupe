@@ -46,6 +46,13 @@ _NON_CONTENT_TAGS: Final[frozenset[str]] = frozenset({"script", "style", "templa
 FALLBACK_CONTENT_TAGS: Final[frozenset[str]] = frozenset(
     {"iframe", "noframes", "noembed", "canvas", "video", "audio", "progress", "meter", "datalist", "rp"}
 )
+# Elements whose text a browser draws by rules of their own, not only their styles: a <marquee> moves it, an <svg>
+# places it anywhere or defines it for later, and these parts of a formula leave it out or move it.
+_DRAWN_BY_OWN_RULES: Final[frozenset[str]] = frozenset(
+    {"marquee", "svg", "mphantom", "mpadded", "maction", "annotation", "annotation-xml"}
+)
+# What colours or sizes the text of a formula without a style.
+_FORMULA_STYLES: Final[tuple[str, ...]] = ("mathcolor", "mathbackground", "mathsize")
 # An SVG's own labels and data, which a browser never draws: a <title> shows at most as a tooltip.
 SVG_LABEL_TAGS: Final[frozenset[str]] = frozenset({"title", "desc", "metadata"})
 _WHITESPACE: Final[re.Pattern[str]] = re.compile(r"\s+")
@@ -319,6 +326,20 @@ def _runs(script: Tag) -> bool:
     """True for a <script> a browser runs: a JavaScript type and a source or code of its own."""
     kind = _attribute_text(script, "type").partition(";")[0].strip().lower()
     return kind in _SCRIPT_TYPES and bool(_attribute_text(script, "src") or script.get_text().strip())
+
+
+# A refresh's delay, in seconds, and the address after it. One that names no address loads the same page again.
+_REFRESH: Final[re.Pattern[str]] = re.compile(r"\s*([0-9]*)[0-9.]*\s*[;,\s]\s*\S")
+# A page that moves on later than this has been read by the time it does.
+_MAX_REFRESH_SECONDS: Final[int] = 5
+
+
+def _moves_on(meta: Tag) -> bool:
+    """True for a <meta http-equiv="refresh"> that sends a browser to an address before a reader is done."""
+    if _attribute_text(meta, "http-equiv").lower() != "refresh":
+        return False
+    match = _REFRESH.match(_attribute_text(meta, "content"))
+    return match is not None and int(match.group(1)[:9] or 0) <= _MAX_REFRESH_SECONDS
 
 
 def _is_json_ld(script: Tag) -> bool:
@@ -615,6 +636,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     # Elements marked aria-hidden with less text than strip can compare, such as a price's currency sign. People see
     # those, as a rule, so they count as shown in the tree.
     short_aria = _Group()
+    drawn_by_own_rules = _Group()
     signals: set[Signal] = set()
     page_text = PageWordsBuilder()
     places: list[Place] = []
@@ -677,6 +699,8 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
                 titled_links.append((node, title, set()))
                 places.append(Place(node, "title", title, shown=False))
 
+        if tag_name == "meta" and _moves_on(node) and not (styles.never_shown(node) or _in_raw_text(node)):
+            signals.add(Signal.REFRESH)
         if tag_name == "meta":
             meta_key = _meta_key(node)
             text = _attribute_text(node, "content")
@@ -734,6 +758,8 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
             continue
         if tag_name in _NON_CONTENT_TAGS:
             continue
+        if tag_name in _DRAWN_BY_OWN_RULES or any(node.has_attr(name) for name in _FORMULA_STYLES):
+            drawn_by_own_rules.add(node)
         if tag_name in _FRAME_TAGS and not unseen.holds(node) and not _in_raw_text(node):
             signals.add(Signal.FRAMES)
 
@@ -762,6 +788,9 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         if hiding is not None:
             hidden_containers.add(node)
             kind, detail = hiding
+            if tag_name in ("col", "colgroup"):
+                # A collapsed column hides its cells, which aren't inside it.
+                signals.add(Signal.STYLES)
             if kind is not Kind.ARIA_HIDDEN:
                 unseen.add(node)
             else:
@@ -777,10 +806,15 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
                 )
             continue
         _add_concerns(node, styles, signals)
+        if Signal.STYLES not in signals and _has_own_text(node):
+            if id(node) in drawn_by_own_rules.ids or drawn_by_own_rules.holds(node):
+                signals.add(Signal.STYLES)
 
     check = styles.check
     if styles.budget.spent:
         check = replace(check, matching_stopped=True, matching_timed_out=styles.budget.timed_out)
+        signals.add(Signal.STYLES)
+    if styles.hides_first_line:
         signals.add(Signal.STYLES)
     if check.shadow_roots:
         signals.add(Signal.SHADOW_ROOTS)

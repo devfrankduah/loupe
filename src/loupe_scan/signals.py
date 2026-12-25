@@ -36,6 +36,8 @@ class Signal(str, Enum):
     COLOURS = "colours loupe can't compare without a browser"
     # A closed <details> or <dialog>, or a popover: content a click or a script shows.
     CLOSED = "content that opens on a click"
+    # A <meta http-equiv="refresh"> that sends a browser to another page before there's time to read this one.
+    REFRESH = "a refresh that takes a browser elsewhere"
 
 
 def in_order(signals: Iterable[Signal]) -> tuple[Signal, ...]:
