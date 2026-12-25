@@ -100,7 +100,10 @@ def test_a_page_that_stops_a_real_browser_from_judging_it_is_withheld(
 
 def _browsers() -> list[int]:
     """The browsers this process started, itself or through a process it did, without the processes they started."""
-    listed = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, check=True).stdout
+    # Linux's ps cuts a long command line at 80 columns when it isn't writing to a terminal, unless it's given -ww.
+    listed = subprocess.run(
+        ["ps", "-A", "-ww", "-o", "pid=,ppid=,command="], capture_output=True, text=True, check=True
+    ).stdout
     rows = [line.split(maxsplit=2) for line in listed.splitlines()]
     ours = {os.getpid()}
     while True:
