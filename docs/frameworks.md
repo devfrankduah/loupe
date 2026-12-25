@@ -39,7 +39,7 @@ The text, LangChain's `page_content` or LlamaIndex's `text`, is `ScanResult.mark
 - `loupe_verdict`: the line the command prints first, such as `No hidden text found.` Its wording can change between releases.
 - `loupe_hidden_text` and `loupe_instruction_like`: how many pieces of hidden text loupe found, and how many of them read like instructions to an AI.
 - `loupe_scan_mode`: `static` for the markup scan, `rendered` with `render=True`.
-- `loupe_withheld`: True when loupe couldn't take all of the hidden text out, or stopped checking the page's style rules at its limit, in which case the text is empty.
+- `loupe_withheld`: True when loupe couldn't take all of the hidden text out, or stopped part way through judging the page, in which case the text is empty.
 
 Both take `scan()`'s `render`, `backend`, `respect_robots` and `allow_private`. The pages are scanned one at a time, as the framework asks for them, with one `Scanner`, so each site's robots.txt is read once. A page loupe couldn't scan, such as one the site blocked, raises `ScanError` instead of reaching the model unchecked.
 

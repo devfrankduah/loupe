@@ -332,7 +332,7 @@ def test_block_mode_withholds_a_page_with_rules_loupe_left_unjudged_and_the_othe
 
 
 @pytest.mark.parametrize("mode", list(Mode))
-def test_block_mode_withholds_a_page_with_flashing_text_loupe_left_unjudged_and_the_others_say_so(mode: Mode) -> None:
+def test_strip_and_block_withhold_a_page_with_flashing_text_loupe_left_unjudged_and_flag_says_so(mode: Mode) -> None:
     # The page can flash an instruction after enough decoys to use up the time loupe has for judging such text.
     rendered = RenderedPage("https://flash.test/", "<p>x</p>", (), (), 9, 1, True, (), flashes_unjudged=2)
     report = PageReport(
@@ -353,9 +353,9 @@ def test_block_mode_withholds_a_page_with_flashing_text_loupe_left_unjudged_and_
     ) in lines
     withheld = (
         "markdown: withheld, because loupe didn't judge whether some text that comes and goes shows long enough to "
-        "read, and it could hide text worded like instructions to an AI"
+        "read, so some could be hidden"
     )
-    if mode is Mode.BLOCK:
+    if mode is not Mode.FLAG:
         assert outcome is Outcome.WITHHELD and withheld in lines and "Bread rises." not in text
     else:
         assert outcome is not Outcome.WITHHELD and text.endswith("Bread rises.")

@@ -94,7 +94,9 @@ from loupe_scan.local_fetch import (
     RobotsDisallowedError,
 )
 from loupe_scan.render import (
+    LEFT_FOR_ANOTHER,
     PLAYWRIGHT_INSTALL_HINT,
+    REMOVED_TEXT_UNJUDGED,
     BrowserMissingError,
     LocalChromium,
     PageRenderer,
@@ -476,7 +478,8 @@ def _verdict_line(report: PageReport, scan: ScanChoice) -> str:
     elif report.findings:
         line = "loupe: this page hides text, none of it worded like instructions to an AI"
     else:
-        return "loupe: no hidden text found"
+        unjudged = "" if report.unjudged_reason is None else ", though loupe couldn't judge all of the page"
+        return f"loupe: no hidden text found{unjudged}"
     caveat = scripts_caveat(report, scan)
     return line if caveat is None else f"{line}, though {caveat}"
 
@@ -517,9 +520,8 @@ def page_text(report: PageReport, settings: ServerSettings, decision: ScanDecisi
 def _unfinished(report: PageReport, settings: ServerSettings, decision: ScanDecision | None) -> str | None:
     """Why loupe can't say what report's page hides, in its own words, where it gave up part way and a page could have
     made it, or where settings has it withhold a page no browser read, or None when it finished."""
-    if report.styles_unjudged:
-        # A page can use the limit up on rules that match nothing, ahead of the one that hides its instruction.
-        return "loupe stopped matching the page's style rules at its limit, and the rest could hide text it didn't find"
+    if report.unjudged_reason is not None:
+        return report.unjudged_reason
     if decision is not None and decision.fell_back is Fallback.BROWSER_FAILED:
         # A page can hang or crash the browser to be read from its markup alone.
         return "the page has something only a browser can judge, and it failed in the browser loupe opened"
@@ -569,6 +571,10 @@ def page_text_and_outcome(
         lines.append(f"unjudged: {unjudged_generated_rules(unjudged)}")
     if report.flashes_unjudged:
         lines.append(f"unjudged: {unjudged_flashes(report.flashes_unjudged)}")
+    if report.left_for_another:
+        lines.append(f"unjudged: {LEFT_FOR_ANOTHER}")
+    if report.removed_text_unjudged:
+        lines.append(f"unjudged: {REMOVED_TEXT_UNJUDGED}")
     if report.matching_timed_out:
         lines.append(f"styles: the stylesheet check {TIMED_OUT_MATCHING}")
     elif report.styles_unjudged:
@@ -600,13 +606,6 @@ def page_text_and_outcome(
         lines.append(
             "markdown: withheld, because loupe left some of the page's ::before and ::after rules unjudged, and "
             "they could hide text worded like instructions to an AI"
-        )
-        body = None
-        outcome = Outcome.WITHHELD
-    elif settings.mode is Mode.BLOCK and report.flashes_unjudged:
-        lines.append(
-            "markdown: withheld, because loupe didn't judge whether some text that comes and goes shows long enough "
-            "to read, and it could hide text worded like instructions to an AI"
         )
         body = None
         outcome = Outcome.WITHHELD
