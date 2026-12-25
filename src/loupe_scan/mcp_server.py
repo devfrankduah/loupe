@@ -52,8 +52,9 @@ import os
 import re
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any, Final
@@ -255,6 +256,14 @@ class FetchedPage:
     # Why the page wasn't scanned, in loupe's own words, or None when it was.
     problem: str | None = None
     decision: ScanDecision | None = None
+    # Whether it's the page PageScanner kept from a call before this one.
+    cached: bool = False
+
+    @property
+    def is_settled(self) -> bool:
+        """Whether loupe judged all of the page, with the scan it needed, so scanning it again would tell no more."""
+        fell_back = self.decision is not None and self.decision.fell_back is not None
+        return self.problem is None and not fell_back and self.report.unjudged_reason is None
 
 
 # Not scanned
@@ -689,13 +698,27 @@ def page_text_and_outcome(
 HtmlSource = LocalFetcher | BrightDataClient
 
 
+# How long the last page scanned answers another call for it: long enough for an agent to read a page with one tool and
+# ask about it with the other, and short enough that one watching a page for a change sees it.
+KEEP_PAGE_SECONDS: Final[float] = 30.0
+
+
+@dataclass(frozen=True)
+class _KeptPage:
+    url: str
+    render: bool
+    until: float
+    fetched: FetchedPage
+
+
 class PageScanner:
     """Fetches and scans pages for the tools, one at a time, with the limits the server started with.
 
     Tool calls run on worker threads, so a lock keeps to one page at a time,
     which also keeps every site to one request at a time. The local fetcher
     is shared, so each site's robots.txt and Crawl-delay carry over from one
-    call to the next.
+    call to the next. The last page scanned is kept for KEEP_PAGE_SECONDS, so
+    the same call again is answered from it.
     """
 
     def __init__(
@@ -706,13 +729,16 @@ class PageScanner:
         on_note: Callable[[str], None],
         limits: FetchLimits = FetchLimits(),
         audit: AuditLog | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.settings = settings
         self.limits = limits
         self.backend = choose_backend(settings.backend, environment)
         self._on_note = on_note
         self._audit = audit
+        self._clock = clock
         self._lock = threading.Lock()
+        self._kept: _KeptPage | None = None
         self._redact = endpoint_redactor(environment)
         self._source: HtmlSource
         if self.backend is Backend.LOCAL:
@@ -760,7 +786,15 @@ class PageScanner:
         if refusal is not None:
             raise ToolError(f"loupe didn't fetch {url}: {refusal}")
         with self._lock:
-            return self._scan(url, render)
+            kept = self._kept
+            if kept is not None and (kept.url, kept.render) == (url, render) and self._clock() < kept.until:
+                return replace(kept.fetched, cached=True)
+            # Let go of before the scan, so two pages are never held at once.
+            self._kept = None
+            fetched = self._scan(url, render)
+            if fetched.is_settled:
+                self._kept = _KeptPage(url, render, self._clock() + KEEP_PAGE_SECONDS, fetched)
+            return fetched
 
     def _scan(self, url: str, render: bool) -> FetchedPage:
         choice = self.settings.scan
@@ -946,6 +980,7 @@ def audit_record(
         "flashes_unjudged": 0 if report is None or not scanned else report.flashes_unjudged,
         "matching_timed_out": report is not None and scanned and report.matching_timed_out,
         "stripped": stripped,
+        "cached": fetched is not None and fetched.cached,
         "error": error,
     }
 

@@ -418,6 +418,7 @@ def test_fetch_page_logs_what_it_found_and_where_it_took_text_out_never_the_text
                 "instruction_like": False,
             },
         ],
+        "cached": False,
         "error": None,
     }
     assert (scanned["tool"], scanned["outcome"], scanned["stripped"]) == ("scan_page", "reported", [])
