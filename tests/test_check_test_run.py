@@ -41,6 +41,26 @@ def test_the_summary_line_is_read_from_the_end_of_the_output(output: str, counts
     assert check.summary_counts(output) == counts
 
 
+def test_a_run_in_parts_adds_up_and_one_without_a_summary_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(check, "run_canary", lambda: None)
+    monkeypatch.setattr(check, "COUNT_FILE", tmp_path / "count.txt")
+    (tmp_path / "count.txt").write_text("5\n", encoding="utf-8")
+    parts = [tmp_path / "one.txt", tmp_path / "two.txt"]
+    parts[0].write_text("2 passed, 1 warning in 3.00s\n", encoding="utf-8")
+    parts[1].write_text("3 passed in 4.00s\n", encoding="utf-8")
+    assert check.main([str(part) for part in parts]) == 0
+    assert check.main([str(parts[0])]) == 1
+    parts[1].write_text("2 passed, 1 failed in 4.00s\n", encoding="utf-8")
+    assert check.main([str(part) for part in parts]) == 1
+    assert "the run reported 1 failed" in capsys.readouterr().out
+    parts[1].write_text("Killed\n", encoding="utf-8")
+    assert check.main([str(part) for part in parts]) == 1
+    assert "no summary line" in capsys.readouterr().err
+    assert check.main([]) == 2
+
+
 def test_output_without_a_summary_line_is_refused() -> None:
     for output in ("", "no tests ran in 0.01s\n", "collected 3 items\n"):
         with pytest.raises(ValueError, match="no summary line"):

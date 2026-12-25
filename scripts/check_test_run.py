@@ -1,11 +1,11 @@
 """Check that a pytest run can fail, and that the last one ran every test it should have.
 
-Usage: python scripts/check_test_run.py PYTEST_OUTPUT
+Usage: python scripts/check_test_run.py PYTEST_OUTPUT ...
 
-CI runs it after the tests, with the file their output went to. It first runs tests/canary_must_fail.py, whose one
+CI runs it after the tests, with the files their output went to, one for each part they ran in. It first runs tests/canary_must_fail.py, whose one
 test always fails, and expects pytest to report one failure and exit 1: a plugin or a hook that turned failures into
-passes would let every other test pass as well. Then it reads the summary at the end of PYTEST_OUTPUT and expects as
-many tests to have passed as tests/test-count.txt says, and nothing else to have happened to any, so a test file that
+passes would let every other test pass as well. Then it reads the summary at the end of each PYTEST_OUTPUT and expects as
+many tests to have passed in all as tests/test-count.txt says, and nothing else to have happened to any, so a test file that
 stopped being collected shows up instead of leaving the run green. A commit that adds or removes tests changes that
 number, where a reviewer sees it.
 
@@ -17,10 +17,11 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-USAGE = "Usage: python scripts/check_test_run.py PYTEST_OUTPUT"
+USAGE = "Usage: python scripts/check_test_run.py PYTEST_OUTPUT ..."
 ROOT = Path(__file__).resolve().parent.parent
 CANARY = ROOT / "tests" / "canary_must_fail.py"
 COUNT_FILE = ROOT / "tests" / "test-count.txt"
@@ -94,11 +95,13 @@ def run_canary() -> str | None:
 
 def main(arguments: Sequence[str] | None = None) -> int:
     paths = list(sys.argv[1:] if arguments is None else arguments)
-    if len(paths) != 1:
+    if not paths:
         print(USAGE, file=sys.stderr)
         return 2
     try:
-        counts = summary_counts(Path(paths[0]).read_text(encoding="utf-8"))
+        counts: Counter[str] = Counter()
+        for path in paths:
+            counts.update(summary_counts(Path(path).read_text(encoding="utf-8")))
         expected = int(COUNT_FILE.read_text(encoding="utf-8").strip())
     except (OSError, ValueError) as error:
         print(f"can't check the run: {error}", file=sys.stderr)
