@@ -815,6 +815,8 @@ class ScanResult:
     unjudged_contrast: int = 0
     # Visible text elements under an image, a picture or a many-coloured gradient, which may or may not show through.
     unjudged_cover: int = 0
+    # Visible text elements that weren't watched for long enough to tell whether they show long enough to read.
+    untimed: int = 0
     # Text something pinned covered wherever the page scrolled it, as RenderedPage.under_overlay describes.
     under_overlay: tuple[RenderedText, ...] = ()
 
@@ -842,6 +844,7 @@ def parse_scan_result(value: object) -> ScanResult:
         fetched_images=_count(record, "fetched_images") if "fetched_images" in record else 0,
         unjudged_contrast=_count(record, "unjudged_contrast") if "unjudged_contrast" in record else 0,
         unjudged_cover=_count(record, "unjudged_cover") if "unjudged_cover" in record else 0,
+        untimed=_count(record, "untimed") if "untimed" in record else 0,
         under_overlay=_texts(record, "overlay_units", with_reasons=False) if "overlay_units" in record else (),
     )
 
@@ -1413,6 +1416,7 @@ class _FramesCheck:
     text_elements: int = 0
     unjudged_contrast: int = 0
     unjudged_cover: int = 0
+    untimed: int = 0
     checked: int = 0
     # Frames that didn't load, that loupe refused, or that the browser wouldn't run the checks in.
     unreached: int = 0
@@ -1530,6 +1534,7 @@ def _check_frame(
     check.text_elements += result.text_elements
     check.unjudged_contrast += result.unjudged_contrast
     check.unjudged_cover += result.unjudged_cover
+    check.untimed += result.untimed
     check.unopened_shadow_roots += document.unopened_shadow_roots or 0
     check.shadow_roots_unsearched |= document.unopened_shadow_roots is None
     if not document.reached_bottom or document.uncentred > 0:
@@ -1784,6 +1789,12 @@ def _scan_with_session(
             f"{_plural(cover_unjudged, 'text element')} {'is' if cover_unjudged == 1 else 'are'} under an image, a "
             "picture, a gradient of several colours or a box loupe couldn't place, so whether the text shows "
             "through wasn't judged"
+        )
+    untimed = result.untimed + frames.untimed
+    if untimed:
+        notes.append(
+            f"{_plural(untimed, 'text element')} {'was' if untimed == 1 else 'were'} in sight at one check and gone "
+            f"soon after, so whether {'it shows' if untimed == 1 else 'they show'} long enough to read wasn't judged"
         )
     page_text = _page_text(world.call("pageText", PAGE_TEXT_LIMIT))
     if page_text is None:
