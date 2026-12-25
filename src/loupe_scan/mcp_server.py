@@ -83,6 +83,7 @@ from loupe_scan.audit import (
 )
 from loupe_scan.backend import Backend, choose_backend
 from loupe_scan.config import Config, ConfigError, load_config
+from loupe_scan.doctor import chromium_check
 from loupe_scan.errors import BlockedError, PageFetchError, SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, BrightDataClient
 from loupe_scan.local_fetch import (
@@ -95,9 +96,11 @@ from loupe_scan.local_fetch import (
 from loupe_scan.render import (
     PLAYWRIGHT_INSTALL_HINT,
     BrowserMissingError,
+    LocalChromium,
     PageRenderer,
     RenderError,
     open_renderer,
+    probe_local_chromium,
     unjudged_flashes,
 )
 from loupe_scan.report import (
@@ -908,6 +911,11 @@ def audit_record(
         "strip": scanner.settings.strip.value,
         "scan": None if report is None or not scanned else report.mode.value,
         "scan_decision": None if fetched is None or fetched.decision is None else fetched.decision.why,
+        "fell_back": (
+            None
+            if fetched is None or fetched.decision is None or fetched.decision.fell_back is None
+            else fetched.decision.fell_back.value
+        ),
         "verdict": "not-scanned" if report is None else verdict_name(report, scanned),
         "outcome": outcome,
         "hidden": 0 if report is None or not scanned else len(report.findings),
@@ -1580,6 +1588,42 @@ def _note(message: str) -> None:
     print(f"loupe mcp: {redact_urls(message)}", file=sys.stderr, flush=True)
 
 
+# The thread that looks for a working Chromium while the server starts.
+BROWSER_CHECK_THREAD: Final[str] = "loupe-browser-check"
+
+
+def browser_warning(state: LocalChromium, why: str | None, scan: ScanChoice) -> str | None:
+    """What a server that may need a browser says as it starts when this machine's is missing or won't start, or None
+    when it starts. why is loupe's own words for what stopped it."""
+    if state in (LocalChromium.SANDBOXED, LocalChromium.UNSANDBOXED):
+        return None
+    check = chromium_check(state, why)
+    if scan is ScanChoice.RENDER:
+        effect = "Every fetch and scan of a page fails until it does, as this server renders them all"
+    elif state is LocalChromium.WONT_START:
+        effect = "Strip and block modes withhold every page that needs a browser until it does"
+    else:
+        effect = (
+            "Hidden text that only a browser finds can reach the agent, and the note on such a page says it wasn't "
+            "checked"
+        )
+    return f"{check.summary}. {effect}. {check.next_step}"
+
+
+def _look_for_a_browser(scan: ScanChoice) -> None:
+    """Say so on standard error if a server that may need Chromium has none that starts. The answer takes the start of
+    a browser, so it comes on a thread of its own, and the server answers its client meanwhile."""
+    if scan is ScanChoice.MARKUP:
+        return
+
+    def look() -> None:
+        warning = browser_warning(*probe_local_chromium(), scan)
+        if warning is not None:
+            _note(warning)
+
+    threading.Thread(target=look, name=BROWSER_CHECK_THREAD, daemon=True).start()
+
+
 def _policies(
     strip: StripPolicy | None, overlay_action: OverlayAction | None, config: Path | None, *, upstream: bool
 ) -> tuple[StripPolicy, OverlayAction]:
@@ -1701,6 +1745,7 @@ def main(argv: Sequence[str]) -> int:
             f"{settings.scan.value} scan, "
             f"{scanner.backend.value} backend{logging}"
         )
+        _look_for_a_browser(settings.scan)
         build_server(scanner, audit_summary=arguments.audit_resource).run("stdio")
         return 0
     finally:

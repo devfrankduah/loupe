@@ -388,6 +388,7 @@ def test_fetch_page_logs_what_it_found_and_where_it_took_text_out_never_the_text
         "strip": "hidden",
         "scan": "static",
         "scan_decision": "auto, markup only, as nothing on the page needs a browser",
+        "fell_back": None,
         "verdict": "hides-instructions",
         "outcome": "stripped",
         "hidden": 3,
@@ -778,6 +779,7 @@ def _export_log(tmp_path: Path) -> Path:
             generated_unjudged=7,
             matching_timed_out=True,
             flashes_unjudged=5,
+            fell_back="no-browser",
         ),
         "not json\n",
         _record(time="2026-12-08T12:30:00.000Z", url="=1+1", outcome="failed", error="-oops", hidden="three"),
@@ -825,6 +827,7 @@ def test_loupe_log_export_writes_one_csv_row_a_record_with_formulas_defused(
             "generated_unjudged": "7",
             "matching_timed_out": "true",
             "flashes_unjudged": "5",
+            "fell_back": "no-browser",
         },
         {
             "time": "2026-12-08T12:30:00.000Z",
@@ -847,6 +850,7 @@ def test_loupe_log_export_writes_one_csv_row_a_record_with_formulas_defused(
             "generated_unjudged": "0",
             "matching_timed_out": "false",
             "flashes_unjudged": "0",
+            "fell_back": "",
         },
     ]
     assert printed.err == "loupe log: Skipped 1 line that isn't an audit record this version of loupe writes.\n"
