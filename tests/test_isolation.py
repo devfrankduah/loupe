@@ -75,19 +75,6 @@ await fetch("/opened?" + opened);
 """
 
 
-@pytest.fixture(scope="module")
-def chromium() -> None:
-    pytest.importorskip("playwright.sync_api")
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
-
-
 @pytest.fixture
 def site() -> Iterator[RouteSite]:
     routes = {

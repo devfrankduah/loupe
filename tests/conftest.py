@@ -30,9 +30,10 @@ def visible_html() -> str:
     return (FIXTURES / "visible.html").read_text(encoding="utf-8")
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def chromium() -> None:
-    """Skips when Chromium isn't installed. Playwright is closed again, so this process holds none."""
+    """Skips when Chromium isn't installed, which one launch says for the whole run. Playwright is closed again, so this
+    process holds none."""
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import sync_playwright

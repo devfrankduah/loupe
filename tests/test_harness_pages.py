@@ -190,19 +190,6 @@ def harness_site() -> Iterator[str]:
 
 
 @pytest.fixture(scope="module")
-def chromium() -> None:
-    pytest.importorskip("playwright.sync_api")
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
-
-
-@pytest.fixture(scope="module")
 def rendered_scan(chromium: None, harness_site: str) -> Callable[[str], ScanResult]:
     """Each page's rendered scan, made the first time a test asks for it. Two tests read the same scans, and Chromium
     takes about two seconds a page."""

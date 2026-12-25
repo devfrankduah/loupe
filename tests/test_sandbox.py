@@ -22,18 +22,6 @@ from .fixture_site import serve_fixtures
 pytest.importorskip("playwright.sync_api")
 
 
-@pytest.fixture(scope="module")
-def chromium() -> None:
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
-
-
 def test_real_chromium_runs_sandboxed_where_it_can_and_says_so_where_it_cant(chromium: None) -> None:
     notices: list[str] = []
     with serve_fixtures() as site, open_renderer(None, on_note=notices.append) as renderer:

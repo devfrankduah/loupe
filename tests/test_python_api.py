@@ -130,17 +130,6 @@ def test_the_markdown_comes_without_the_hidden_text_that_reached_it(site: RouteS
     assert clean.markdown_without_hidden_text() == html_to_markdown(site.url("/clean"), visible_html)
 
 
-@pytest.fixture(scope="module")
-def chromium() -> None:
-    """Skips when Chromium isn't installed."""
-    sync_api = pytest.importorskip("playwright.sync_api")
-    with sync_api.sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except sync_api.Error as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
-
-
 def test_a_rendered_page_comes_back_as_markdown_without_its_hidden_text(chromium: None, site: RouteSite) -> None:
     result = scan(site.url("/instruction"), render=True, allow_private=True)
     markdown = result.markdown_without_hidden_text()

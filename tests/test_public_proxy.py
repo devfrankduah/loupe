@@ -196,19 +196,6 @@ def test_an_oversized_head_gets_no_answer() -> None:
 # In Chromium
 
 
-@pytest.fixture(scope="module")
-def chromium() -> None:
-    pytest.importorskip("playwright.sync_api")
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
-
-
 def test_a_guarded_render_lets_the_browser_reach_public_addresses_only(
     chromium: None, site: RouteSite, monkeypatch: pytest.MonkeyPatch
 ) -> None:

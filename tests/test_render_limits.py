@@ -41,19 +41,6 @@ TALL = "<style>body { height: 5000px }</style>"
 MEMORY_READABLE = sys.platform.startswith("linux") or sys.platform == "darwin"
 
 
-@pytest.fixture(scope="module")
-def chromium() -> None:
-    pytest.importorskip("playwright.sync_api")
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
-
-
 def _render(html: str, settings: RenderSettings = LOCAL_SETTINGS) -> RenderedPage:
     """html served from this machine and rendered in Chromium in this process, with the arguments loupe launches it
     with."""

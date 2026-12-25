@@ -18,19 +18,6 @@ from loupe_scan.render import IsolatedRenderer, RenderError, _RendererOptions, o
 TEXT = "<p>Visible text for the scan to read.</p><p style='display:none'>CASE-HIDDEN note</p>"
 
 
-@pytest.fixture(scope="module")
-def chromium() -> None:
-    """Skips when Chromium isn't installed. Playwright is closed again, so this process holds none."""
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
-
-
 @pytest.mark.parametrize(
     "script",
     ["setTimeout(function () { while (true) {} }, 100);", "while (true) {}"],

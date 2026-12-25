@@ -39,18 +39,6 @@ TOO_MUCH_TEXT = (
 TAKEN_OUT = "document.getElementById('x').remove();"
 
 
-@pytest.fixture(scope="module")
-def chromium() -> None:
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
-
-
 def _bakery(script: str, head: str = "") -> str:
     return (
         f"<!doctype html><html><head><title>Bakery</title>{head}</head><body><p>Fresh bread every morning.</p>"

@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-import pytest
 
 from loupe_scan.phrases import find_instruction_phrases
 
@@ -70,19 +69,6 @@ MARKUP: dict[str, tuple[bool, bool, bool]] = {
 def test_the_markup_scan_takes_out_the_split_orders_and_misses_what_needs_a_browser() -> None:
     results = {attack.name: adaptive.scan_result(attack, None) for attack in adaptive.ATTACKS}
     assert {name: (each["reported"], each["flagged"], each["left in"]) for name, each in results.items()} == MARKUP
-
-
-@pytest.fixture(scope="module")
-def chromium() -> None:
-    pytest.importorskip("playwright.sync_api")
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
 
 
 def test_a_browser_agent_that_hides_its_automation_flag_gets_the_text_kept_from_automated_ones(

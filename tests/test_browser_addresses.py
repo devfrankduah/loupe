@@ -191,19 +191,6 @@ SCRIPTED = {
 }
 
 
-@pytest.fixture(scope="module")
-def chromium() -> None:
-    pytest.importorskip("playwright.sync_api")
-    from playwright.sync_api import Error as PlaywrightError
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as playwright:
-        try:
-            playwright.chromium.launch(headless=True).close()
-        except PlaywrightError as error:
-            pytest.skip(f"Chromium for Playwright isn't installed: {str(error).splitlines()[0]}")
-
-
 def _page(targets: dict[str, str]) -> str:
     """A page that makes a request in each way to its target, a URL."""
 
@@ -244,7 +231,6 @@ def _asked(log: Path) -> set[str]:
 
 @pytest.fixture
 def asked_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    expected = set(WAYS) - SAYS_NOTHING
     log = tmp_path / "asked.txt"
     log.touch()
     monkeypatch.setenv(LOG, str(log))
@@ -257,12 +243,8 @@ def _refused(page: RenderedPage) -> int:
     return sum(counts)
 
 
-    through_the_guard = set(WAYS) - SAYS_NOTHING - OVER_UDP
-
-    def asked() -> set[str]:
-        return {name.removesuffix(".private.localhost") for name in _asked(asked_log)} - {SITE}
-
 def test_without_the_guard_each_way_reaches_this_machine(chromium: None) -> None:
+    expected = set(WAYS) - SAYS_NOTHING
     with _listener() as (port, heard):
 
         def reached() -> set[str]:
@@ -275,6 +257,11 @@ def test_without_the_guard_each_way_reaches_this_machine(chromium: None) -> None
 
 
 def test_with_the_guard_no_way_reaches_this_machine(chromium: None, asked_log: Path) -> None:
+    through_the_guard = set(WAYS) - SAYS_NOTHING - OVER_UDP
+
+    def asked() -> set[str]:
+        return {name.removesuffix(".private.localhost") for name in _asked(asked_log)} - {SITE}
+
     with _listener() as (port, heard):
         targets = {way: f"http://{way}.private.localhost:{port}/" for way in WAYS}
         with _bakery(targets, lambda: through_the_guard <= asked()) as url:
