@@ -330,3 +330,49 @@ def test_where_theres_no_browser_a_page_is_read_from_its_markup_and_the_note_say
         text = _text(_call(_scanner(mode=mode), "fetch_page", {"url": site.url("/bakery")}))
     assert "Fresh bread every morning." in text
     assert "mode: auto, markup only, though the page has scripts: Chromium isn't available here" in text
+
+
+# --require-browser: a page that needs a browser and never got one
+
+
+REQUIRED_WITHHELD = (
+    "markdown: withheld, because the page has scripts, which loupe didn't check in a browser, and this server was "
+    "started with --require-browser"
+)
+
+
+@GUARDED
+@pytest.mark.parametrize("scan", [ScanChoice.AUTO, ScanChoice.MARKUP])
+def test_a_server_that_requires_a_browser_withholds_a_page_that_needs_one_and_got_none(
+    monkeypatch: pytest.MonkeyPatch, mode: Mode, scan: ScanChoice
+) -> None:
+    _use_browser(monkeypatch, BrowserMissingError("Chromium for Playwright isn't installed"), None)
+    pages = {
+        "/robots.txt": Route(status=404),
+        "/bakery": html_route(SCRIPTED_PAGE),
+        "/plain": html_route("<p>Rye.</p>"),
+    }
+    with serve_routes(pages) as site:
+        scanner = _scanner(mode=mode, scan=scan, require_browser=True)
+        text = _text(_call(scanner, "fetch_page", {"url": site.url("/bakery")}))
+        plain = _text(_call(scanner, "fetch_page", {"url": site.url("/plain")}))
+    _withheld(text, REQUIRED_WITHHELD)
+    # A page the markup settles needs no browser.
+    assert "Rye." in plain
+
+
+@GUARDED
+def test_a_proxy_that_requires_a_browser_withholds_what_only_one_could_judge(mode: Mode) -> None:
+    settings = ServerSettings(mode=mode, require_browser=True)
+    text, read = read_text(f"<!doctype html><html><body>{SCRIPTED_PAGE}</body></html>", URL, settings)
+    _withheld(text, REQUIRED_WITHHELD)
+    assert read.outcome is Outcome.WITHHELD
+    assert "Fresh bread" in read_text("Fresh bread every morning.\n", URL, settings)[0]
+
+
+def test_flag_mode_cant_require_a_browser_since_it_withholds_nothing(capsys: pytest.CaptureFixture[str]) -> None:
+    said = "--require-browser withholds pages, and --mode flag hands over every one"
+    with pytest.raises(ValueError, match=said):
+        ServerSettings(mode=Mode.FLAG, require_browser=True)
+    assert mcp_server.main(["--mode", "flag", "--require-browser"]) == mcp_server.EXIT_SETUP_FAILED
+    assert capsys.readouterr().err == f"loupe mcp: {said}\n"
