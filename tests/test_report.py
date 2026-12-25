@@ -98,6 +98,7 @@ def test_a_rendered_page_records_how_it_was_rendered() -> None:
         "reached_bottom": False,
         "centre_checks": 0,
         "frames_checked": 0,
+        "flashes_unjudged": 0,
         "notes": [SCROLL_LIMIT_NOTE],
         "revealed_on_scroll": [{"tag": "p", "text": "Fades in as you s...", "text_characters": 37}],
         "under_overlay": [],

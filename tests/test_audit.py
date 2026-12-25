@@ -395,6 +395,7 @@ def test_fetch_page_logs_what_it_found_and_where_it_took_text_out_never_the_text
         "counts_by_kind": {"comment": 1, "hidden-attribute": 1, "inline-style": 1},
         "overlaid_instruction_like": 0,
         "generated_unjudged": 0,
+        "flashes_unjudged": 0,
         "matching_timed_out": False,
         "stripped": [
             {
@@ -586,23 +587,26 @@ def test_the_summary_lists_pages_that_left_instructions_under_an_overlay_and_cou
         tmp_path,
         "audit.jsonl",
         _record(url=cookies, overlaid_instruction_like=1),
-        _record(url=cookies, overlaid_instruction_like=2, generated_unjudged=4),
-        _record(url="https://plain.example/", overlaid_instruction_like=0, generated_unjudged=0),
+        _record(url=cookies, overlaid_instruction_like=2, generated_unjudged=4, flashes_unjudged=1),
+        _record(url="https://plain.example/", overlaid_instruction_like=0, generated_unjudged=0, flashes_unjudged=3),
         # Written before loupe recorded them, and with values loupe doesn't write.
         _record(url="https://old.example/"),
-        _record(url="https://odd.example/", overlaid_instruction_like=True, generated_unjudged=-1),
+        _record(
+            url="https://odd.example/", overlaid_instruction_like=True, generated_unjudged=-1, flashes_unjudged=1.5
+        ),
     )
     summary = summarize([path])
-    assert (dict(summary.overlay_pages), summary.unjudged_calls) == ({cookies: 2}, 1)
+    assert (dict(summary.overlay_pages), summary.unjudged_calls, summary.flash_calls) == ({cookies: 2}, 1, 2)
     data = summary.to_dict()
     assert data["pages_with_instructions_under_an_overlay"] == {cookies: 2}
-    assert data["calls_with_rules_unjudged"] == 1
+    assert (data["calls_with_rules_unjudged"], data["calls_with_flashes_unjudged"]) == (1, 2)
     text = summary_text(summary)
     assert (
         "Pages handing the agent text under an overlay worded like instructions (1), most often fetched first:\n"
         f"  {cookies} (2 times)\n"
     ) in text
     assert "Calls to pages with ::before and ::after rules loupe left unjudged: 1 call\n" in text
+    assert "Calls to pages with text that comes and goes loupe left unjudged: 2 calls\n" in text
     plain = summary_text(summarize([_log(tmp_path, "plain.jsonl", _record())]))
     assert "overlay" not in plain and "unjudged" not in plain
 
@@ -773,6 +777,7 @@ def _export_log(tmp_path: Path) -> Path:
             overlaid_instruction_like=2,
             generated_unjudged=7,
             matching_timed_out=True,
+            flashes_unjudged=5,
         ),
         "not json\n",
         _record(time="2026-12-08T12:30:00.000Z", url="=1+1", outcome="failed", error="-oops", hidden="three"),
@@ -819,6 +824,7 @@ def test_loupe_log_export_writes_one_csv_row_a_record_with_formulas_defused(
             "overlaid_instruction_like": "2",
             "generated_unjudged": "7",
             "matching_timed_out": "true",
+            "flashes_unjudged": "5",
         },
         {
             "time": "2026-12-08T12:30:00.000Z",
@@ -840,6 +846,7 @@ def test_loupe_log_export_writes_one_csv_row_a_record_with_formulas_defused(
             "overlaid_instruction_like": "0",
             "generated_unjudged": "0",
             "matching_timed_out": "false",
+            "flashes_unjudged": "0",
         },
     ]
     assert printed.err == "loupe log: Skipped 1 line that isn't an audit record this version of loupe writes.\n"

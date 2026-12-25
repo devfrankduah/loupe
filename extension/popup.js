@@ -104,6 +104,7 @@ function checkedResult(result) {
       };
     }),
     overlay_unchecked: whole(result.overlay_unchecked, "overlay_unchecked"),
+    flashes_unjudged: whole(result.flashes_unjudged, "flashes_unjudged"),
   };
   const counted = kinds.reduce((sum, [, count]) => sum + count, 0);
   if (counted !== checked.total || checked.instruction_like > checked.total) refuse("its counts don't add up");
@@ -213,9 +214,11 @@ function showResult(result) {
     list.append(item);
   }
 
-  const unjudged = globalThis.loupeReport.unjudged(result);
-  element("unjudged").hidden = unjudged === null;
-  element("unjudged").textContent = unjudged ?? "";
+  const { unjudged, flashesUnjudged } = globalThis.loupeReport;
+  for (const [id, sentence] of [["unjudged", unjudged(result)], ["flashes-unjudged", flashesUnjudged(result)]]) {
+    element(id).hidden = sentence === null;
+    element(id).textContent = sentence ?? "";
+  }
 
   const leftOut = element("left-out");
   leftOut.hidden = result.left_out === 0;

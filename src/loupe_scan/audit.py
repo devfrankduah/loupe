@@ -109,6 +109,7 @@ EXPORT_FIELDS: Final[tuple[str, ...]] = (
     "overlaid_instruction_like",
     "generated_unjudged",
     "matching_timed_out",
+    "flashes_unjudged",
 )
 # A spreadsheet reads a cell starting with one of these as a formula, so an exported cell that does gets a ' first.
 _FORMULA_STARTS: Final[tuple[str, ...]] = ("=", "+", "-", "@", "\t", "\r")
@@ -506,6 +507,8 @@ class Summary:
     overlay_pages: Counter[str] = field(default_factory=Counter)
     # Calls to pages with ::before and ::after rules loupe left unjudged.
     unjudged_calls: int = 0
+    # Calls to pages with text that comes and goes loupe left unjudged.
+    flash_calls: int = 0
     # Each host's calls by verdict.
     hosts: dict[str, Counter[str]] = field(default_factory=dict)
 
@@ -530,6 +533,7 @@ class Summary:
             "pages_hiding_instructions": dict(self.instruction_pages.most_common()),
             "pages_with_instructions_under_an_overlay": dict(self.overlay_pages.most_common()),
             "calls_with_rules_unjudged": self.unjudged_calls,
+            "calls_with_flashes_unjudged": self.flash_calls,
             "hosts": {
                 host: {"calls": verdicts.total(), "verdicts": dict(verdicts.most_common())}
                 for host, verdicts in self.hosts_by_calls()
@@ -855,6 +859,8 @@ def summarize(paths: Sequence[Path], *, since: datetime | None = None) -> Summar
             summary.overlay_pages[str(record["url"]) or NO_URL] += 1
         if _whole(record.get("generated_unjudged")):
             summary.unjudged_calls += 1
+        if _whole(record.get("flashes_unjudged")):
+            summary.flash_calls += 1
         summary.hosts.setdefault(host_of(str(record["url"])) or NO_URL, Counter())[str(record["verdict"])] += 1
     summary.skipped, summary.left_out = tally.skipped, tally.left_out
     return summary
@@ -932,9 +938,14 @@ def summary_text(summary: Summary) -> str:
             lines += [f"  {url} ({count:,} time{'' if count == 1 else 's'})" for url, count in pages[:LISTED_PAGES]]
             if len(pages) > LISTED_PAGES:
                 lines.append(f"  and {len(pages) - LISTED_PAGES:,} more; --json lists them all")
-        if summary.unjudged_calls:
-            calls = f"{summary.unjudged_calls:,} call{'' if summary.unjudged_calls == 1 else 's'}"
-            lines.append(f"Calls to pages with ::before and ::after rules loupe left unjudged: {calls}")
+        for what, count in (
+            ("::before and ::after rules", summary.unjudged_calls),
+            ("text that comes and goes", summary.flash_calls),
+        ):
+            if count:
+                lines.append(
+                    f"Calls to pages with {what} loupe left unjudged: {count:,} call{'' if count == 1 else 's'}"
+                )
         hosts = summary.hosts_by_calls()
         lines.append(f"Hosts ({len(hosts):,}), most calls first:")
         lines += [_host_line(host, verdicts) for host, verdicts in hosts[:LISTED_PAGES]]
@@ -988,6 +999,7 @@ def export_row(record: Mapping[str, object]) -> dict[str, str | int | bool | Non
         "overlaid_instruction_like": _whole(record.get("overlaid_instruction_like")),
         "generated_unjudged": _whole(record.get("generated_unjudged")),
         "matching_timed_out": record.get("matching_timed_out") is True,
+        "flashes_unjudged": _whole(record.get("flashes_unjudged")),
     }
 
 

@@ -120,13 +120,14 @@ records = st.fixed_dictionaries(
         "cached": st.booleans() | texts,
         "error": texts,
         "mode": texts,
-        # The counts a call records of instructions under an overlay and rules left unjudged.
+        # The counts a call records of instructions under an overlay and of rules and text left unjudged.
         "overlaid_instruction_like": st.integers() | st.booleans() | texts | st.none(),
         "generated_unjudged": st.integers() | st.booleans() | texts | st.none(),
+        "flashes_unjudged": st.integers() | st.booleans() | texts | st.none(),
     },
 )
 lines = st.lists(records.map(json.dumps) | texts, max_size=8)
-COUNTED = ("overlaid_instruction_like", "generated_unjudged")
+COUNTED = ("overlaid_instruction_like", "generated_unjudged", "flashes_unjudged")
 
 
 @given(lines)
@@ -156,6 +157,7 @@ def test_any_audit_log_is_summed_up_and_exported_without_an_error(
     assert all(type(row[name]) is int and row[name] >= 0 for row in rows for name in COUNTED)
     assert sum(summary.overlay_pages.values()) == sum(row["overlaid_instruction_like"] > 0 for row in rows)
     assert summary.unjudged_calls == sum(row["generated_unjudged"] > 0 for row in rows)
+    assert summary.flash_calls == sum(row["flashes_unjudged"] > 0 for row in rows)
     dashboard = gather([path])
     assert (dashboard.overlaid.total(), dashboard.unjudged_calls) <= (summary.calls, summary.calls)
     page = BeautifulSoup(render_dashboard(dashboard), "html.parser")

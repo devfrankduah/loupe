@@ -231,6 +231,7 @@ def rules() -> dict[str, object]:
             "centreBudgetMs": defaults.centre_budget_ms,
             "maxOverlayChecks": defaults.max_overlay_checks,
             "overlayBudgetMs": defaults.overlay_budget_ms,
+            "flashBudgetMs": defaults.flash_budget_ms,
         },
     }
 

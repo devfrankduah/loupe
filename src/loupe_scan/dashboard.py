@@ -61,6 +61,8 @@ class DashboardData:
     overlaid: Counter[str] = field(default_factory=Counter)
     # Calls to pages with ::before and ::after rules loupe left unjudged.
     unjudged_calls: int = 0
+    # Calls to pages with text that comes and goes loupe left unjudged.
+    flash_calls: int = 0
 
     @property
     def taken_out(self) -> int:
@@ -108,6 +110,8 @@ def gather(paths: Sequence[Path], *, since: datetime | None = None) -> Dashboard
             data.overlaid[url] += 1
         if _whole(record.get("generated_unjudged")):
             data.unjudged_calls += 1
+        if _whole(record.get("flashes_unjudged")):
+            data.flash_calls += 1
     data.skipped, data.left_out = tally.skipped, tally.left_out
     return data
 
@@ -351,6 +355,7 @@ def _tiles(data: DashboardData) -> str:
         ("Hosts", len(data.hosts)),
         ("Calls handing over instructions under an overlay", data.overlaid.total()),
         ("Calls with ::before and ::after rules left unjudged", data.unjudged_calls),
+        ("Calls with text that comes and goes left unjudged", data.flash_calls),
     )
     items = "".join(f'<div class="tile"><dt>{label}</dt><dd>{value:,}</dd></div>' for label, value in tiles)
     return f'<dl class="tiles">{items}</dl>'

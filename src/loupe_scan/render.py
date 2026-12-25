@@ -186,6 +186,9 @@ class RenderSettings:
     # screen-sized scroll step can stop with any line under a sticky header, so most pages have some to try.
     max_overlay_checks: int = 200
     overlay_budget_ms: float = 3_000
+    # How long loupe may take, in the page and in each frame, to judge whether text that comes and goes shows long
+    # enough to read.
+    flash_budget_ms: float = 10_000
     # Playwright resource types to refuse, from BLOCKABLE_RESOURCE_TYPES.
     blocked_resource_types: frozenset[str] = frozenset()
     # Add up the bytes received over the network for each page.
@@ -230,6 +233,7 @@ class RenderSettings:
             "settle_timeout_ms",
             "centre_budget_ms",
             "overlay_budget_ms",
+            "flash_budget_ms",
             "frame_budget_ms",
         ):
             if getattr(self, name) < 0:
@@ -357,6 +361,9 @@ class RenderedPage:
     # Text seen only under one of those that the check had no room or time left to try at other scroll positions, so
     # whether it's under an overlay wherever the page scrolls wasn't judged. It counts as visible, and a note says so.
     overlay_untried: int = 0
+    # Text that comes and goes, left when the time for judging how long it shows ran out. It counts as visible, and a
+    # note says so.
+    flashes_unjudged: int = 0
 
 
 class PageRenderer(Protocol):
@@ -817,6 +824,8 @@ class ScanResult:
     unjudged_cover: int = 0
     # Visible text elements that weren't watched for long enough to tell whether they show long enough to read.
     untimed: int = 0
+    # Those left when the time for watching them ran out.
+    flashes_unjudged: int = 0
     # Text something pinned covered wherever the page scrolled it, as RenderedPage.under_overlay describes.
     under_overlay: tuple[RenderedText, ...] = ()
 
@@ -845,6 +854,7 @@ def parse_scan_result(value: object) -> ScanResult:
         unjudged_contrast=_count(record, "unjudged_contrast") if "unjudged_contrast" in record else 0,
         unjudged_cover=_count(record, "unjudged_cover") if "unjudged_cover" in record else 0,
         untimed=_count(record, "untimed") if "untimed" in record else 0,
+        flashes_unjudged=_count(record, "flashes_unjudged") if "flashes_unjudged" in record else 0,
         under_overlay=_texts(record, "overlay_units", with_reasons=False) if "overlay_units" in record else (),
     )
 
@@ -1135,6 +1145,7 @@ class _PassLimits:
     max_scroll_steps: int
     max_centre_steps: int
     centre_budget_ms: float
+    flash_budget_ms: float
 
 
 @dataclass(frozen=True)
@@ -1152,6 +1163,14 @@ class _DocumentCheck:
     unopened_shadow_roots: int | None
     # Text seen only under something pinned that wasn't tried at other scroll positions, when a limit ran out.
     overlay_unchecked: int = 0
+
+
+def unjudged_flashes(count: int) -> str:
+    """How a report words count texts that come and go, left when the time for judging them ran out."""
+    return (
+        f"{_plural(count, 'text element')} that {'comes and goes' if count == 1 else 'come and go'} went unjudged, past "
+        "the most time loupe takes to judge how long text shows"
+    )
 
 
 def _overlay_unchecked(value: object) -> int:
@@ -1249,7 +1268,7 @@ def _check_document(
     settled_first = world.call("settle", int(settings.settle_timeout_ms)) is True
     _refuse_too_many_elements(world)
     _adopt_closed_shadow_roots(session, world, root_frame)
-    world.call("recordLoad")
+    world.call("recordLoad", int(limits.flash_budget_ms))
     if after_first_check is not None:
         after_first_check()
     world.call("scrollToTop")
@@ -1417,6 +1436,7 @@ class _FramesCheck:
     unjudged_contrast: int = 0
     unjudged_cover: int = 0
     untimed: int = 0
+    flashes_unjudged: int = 0
     checked: int = 0
     # Frames that didn't load, that loupe refused, or that the browser wouldn't run the checks in.
     unreached: int = 0
@@ -1517,7 +1537,10 @@ def _check_frame(
     page.wait_for_timeout(settings.scroll_pause_ms)
     remaining_ms = max(0.0, (deadline - time.monotonic()) * 1000)
     limits = _PassLimits(
-        settings.max_frame_scroll_steps, settings.max_centre_steps, min(settings.centre_budget_ms, remaining_ms)
+        settings.max_frame_scroll_steps,
+        settings.max_centre_steps,
+        min(settings.centre_budget_ms, remaining_ms),
+        min(settings.flash_budget_ms, remaining_ms),
     )
     document = _check_document(page, session, world, host_root, settings, limits)
     result = document.result
@@ -1535,6 +1558,7 @@ def _check_frame(
     check.unjudged_contrast += result.unjudged_contrast
     check.unjudged_cover += result.unjudged_cover
     check.untimed += result.untimed
+    check.flashes_unjudged += result.flashes_unjudged
     check.unopened_shadow_roots += document.unopened_shadow_roots or 0
     check.shadow_roots_unsearched |= document.unopened_shadow_roots is None
     if not document.reached_bottom or document.uncentred > 0:
@@ -1730,7 +1754,9 @@ def _scan_with_session(
         )
         world = _watching_world(session, candidates)
 
-    limits = _PassLimits(settings.max_scroll_steps, settings.max_centre_steps, settings.centre_budget_ms)
+    limits = _PassLimits(
+        settings.max_scroll_steps, settings.max_centre_steps, settings.centre_budget_ms, settings.flash_budget_ms
+    )
     checked = _check_document(
         page,
         session,
@@ -1796,6 +1822,9 @@ def _scan_with_session(
             f"{_plural(untimed, 'text element')} {'was' if untimed == 1 else 'were'} in sight at one check and gone "
             f"soon after, so whether {'it shows' if untimed == 1 else 'they show'} long enough to read wasn't judged"
         )
+    flashes_unjudged = result.flashes_unjudged + frames.flashes_unjudged
+    if flashes_unjudged:
+        notes.append(unjudged_flashes(flashes_unjudged))
     page_text = _page_text(world.call("pageText", PAGE_TEXT_LIMIT))
     if page_text is None:
         notes.append(
@@ -1840,6 +1869,7 @@ def _scan_with_session(
         page_text=page_text,
         frames_checked=frames.checked,
         overlay_untried=overlay_unchecked,
+        flashes_unjudged=flashes_unjudged,
     )
 
 

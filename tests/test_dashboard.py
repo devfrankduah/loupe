@@ -81,26 +81,27 @@ def test_the_dashboard_adds_up_calls_by_day_technique_host_and_page(tmp_path: Pa
     assert data.fetched["https://shop.example/"] == 1
 
 
-def test_the_dashboard_counts_calls_that_handed_over_instructions_under_an_overlay_or_left_rules_unjudged(
+def test_the_dashboard_counts_calls_that_handed_over_instructions_under_an_overlay_or_left_text_unjudged(
     tmp_path: Path,
 ) -> None:
     log = _log(
         tmp_path,
         _record(overlaid_instruction_like=2, generated_unjudged=0),
-        _record(overlaid_instruction_like=1, generated_unjudged=3),
+        _record(overlaid_instruction_like=1, generated_unjudged=3, flashes_unjudged=1),
         _record(url="https://cafe.example/", overlaid_instruction_like=1),
         _record(url="https://docs.example.test/", overlaid_instruction_like=0, generated_unjudged=1),
         # Written before the log had these counts.
         _record(url="https://old.example/"),
         # Not whole numbers, so they count as none.
-        _record(url=BREAKOUT, overlaid_instruction_like=True, generated_unjudged=-1),
+        _record(url=BREAKOUT, overlaid_instruction_like=True, generated_unjudged=-1, flashes_unjudged=True),
     )
     data = gather([log])
     assert data.overlaid == Counter({"https://shop.example/": 2, "https://cafe.example/": 1})
-    assert data.unjudged_calls == 2
+    assert (data.unjudged_calls, data.flash_calls) == (2, 1)
     page = render_dashboard(data)
     assert "Calls handing over instructions under an overlay</dt><dd>3</dd>" in page
     assert "Calls with ::before and ::after rules left unjudged</dt><dd>2</dd>" in page
+    assert "Calls with text that comes and goes left unjudged</dt><dd>1</dd>" in page
     section = page.split('aria-labelledby="overlaid"')[1].split("</section>")[0]
     assert "a call's verdict leaves it out, but loupe left it in and the agent got it" in section
     row = '<th scope="row" class="address">https://shop.example/</th><td class="number">2</td><td class="number">2</td>'

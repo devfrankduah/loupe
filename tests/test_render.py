@@ -361,6 +361,8 @@ def test_the_overlay_check_limits_must_not_be_negative() -> None:
         RenderSettings(max_overlay_checks=-1)
     with pytest.raises(ValueError, match="overlay_budget_ms must not be negative"):
         RenderSettings(overlay_budget_ms=-1)
+    with pytest.raises(ValueError, match="flash_budget_ms must not be negative"):
+        RenderSettings(flash_budget_ms=-1)
 
 
 def _scan_result(**changes: object) -> dict[str, object]:

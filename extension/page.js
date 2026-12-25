@@ -56,7 +56,7 @@
   async function checkVisibility(scanner) {
     await scanner.settle(settings.settleTimeoutMs);
     scanner.adoptShadowRoots(...closedShadowRoots());
-    scanner.recordLoad();
+    scanner.recordLoad(settings.flashBudgetMs);
     scanner.scrollToTop();
     await delay(settings.scrollPauseMs);
     scanner.recheck();
@@ -212,6 +212,7 @@
       generated_stopped: generated.stopped,
       under_overlay: underOverlay,
       overlay_unchecked: visibility.overlayUnchecked,
+      flashes_unjudged: visibility.result.flashes_unjudged,
     };
   }
 

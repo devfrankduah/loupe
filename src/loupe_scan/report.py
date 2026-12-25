@@ -141,6 +141,11 @@ class PageReport:
         return [item for item in self.findings if item.finding.is_instruction_like]
 
     @property
+    def flashes_unjudged(self) -> int:
+        """Text that comes and goes, left when a rendered scan's time for judging how long it shows ran out."""
+        return 0 if self.rendered is None else self.rendered.flashes_unjudged
+
+    @property
     def not_rendered_by_design(self) -> list[CheckedFinding]:
         """Findings in places a page puts text for programs and assistive tools, as Kind.not_rendered_by_design
         says, which are counted with the rest and also apart from them."""
@@ -305,6 +310,7 @@ def _rendering_to_dict(page: PageReport, quote_limit: int) -> dict[str, object] 
         "reached_bottom": rendered.reached_bottom,
         "centre_checks": rendered.centre_checks,
         "frames_checked": rendered.frames_checked,
+        "flashes_unjudged": rendered.flashes_unjudged,
         "notes": list(rendered.notes),
         "revealed_on_scroll": [_text_to_dict(item, quote_limit) for item in rendered.revealed_on_scroll],
         "under_overlay": [_overlaid_to_dict(item, phrases, quote_limit) for item, phrases in page.overlaid],
