@@ -24,7 +24,7 @@ Then open `chrome://extensions`, turn on Developer mode, choose Load unpacked an
 
 ## Reading the popup
 
-The popup opens with the counts: how many pieces of hidden text it found and how many are worded like instructions to an AI, then a table by technique, and a line saying so if the check of `::before` and `::after` rules left any unjudged. Below them each piece has a numbered entry with the technique and what hid it, the element, its length and any phrases it matched. The text itself comes last. It comes from the page, so it's shown as plain text in a box marked untrusted, and nothing in it is run.
+The popup opens with the counts: how many pieces of hidden text it found and how many are worded like instructions to an AI, then a table by technique, and a line saying so if the check of `::before` and `::after` rules left any unjudged, or if text that comes and goes was left when the 10 seconds for judging it ran out. Below them each piece has a numbered entry with the technique and what hid it, the element, its length and any phrases it matched. The text itself comes last. It comes from the page, so it's shown as plain text in a box marked untrusted, and nothing in it is run.
 
 The numbers match the outlines on the page. Text with no box on the page, such as a comment, a meta tag or an element with `display:none`, gets an entry and no outline. Remove the outlines takes them off the page, and Scan again checks it again.
 

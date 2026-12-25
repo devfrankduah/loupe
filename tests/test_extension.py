@@ -48,6 +48,7 @@ from loupe_scan.render import (  # noqa: E402
     RenderedText,
     RenderSettings,
     Where,
+    unjudged_flashes,
 )
 from loupe_scan.report import CheckedFinding, PageReport, verdict  # noqa: E402
 from loupe_scan.sarif import INFORMATION_URI, KIND_DESCRIPTIONS  # noqa: E402
@@ -1078,6 +1079,34 @@ def test_the_popup_and_its_report_say_how_many_rules_went_unjudged(extension: Lo
     assert facts["Left unjudged"] == f"{UNJUDGED_NOTE}."
 
 
+def test_the_popup_and_its_report_say_how_much_flashing_text_went_unjudged(extension: LoadedExtension) -> None:
+    result = {**GOOD_RESULT, "flashes_unjudged": 2}
+    popup = extension.context.new_page()
+    try:
+        popup.goto(extension.popup_url)
+        popup.evaluate(
+            """(result) => {
+                showResult(loupePopup.checkedResult(result));
+                document.getElementById("summary").hidden = false;
+            }""",
+            result,
+        )
+        note = f"{unjudged_flashes(2)}."
+        assert popup.locator("#flashes-unjudged").is_visible() and popup.inner_text("#flashes-unjudged") == note
+        _, saved = _saved(popup)
+        sentences = popup.evaluate("[0, 1].map((left) => loupeReport.flashesUnjudged({ flashes_unjudged: left }))")
+        assert sentences == [None, f"{unjudged_flashes(1)}."]
+        popup.evaluate("(result) => showResult(loupePopup.checkedResult(result))", GOOD_RESULT)
+        assert popup.eval_on_selector("#flashes-unjudged", "(element) => element.hidden") is True
+    finally:
+        popup.close()
+    facts = {
+        _only(row, "dt").get_text(): _only(row, "dd").get_text()
+        for row in BeautifulSoup(saved, "html.parser").select(".page-facts > div")
+    }
+    assert facts["Text that comes and goes"] == note
+
+
 def test_a_page_whose_rules_are_all_judged_gets_no_word_of_unjudged_ones(extension: LoadedExtension) -> None:
     result, page, popup = _scan(extension, f"{extension.base_url}/test-page/")
     try:
@@ -1654,6 +1683,7 @@ GOOD_RESULT: dict[str, Any] = {
         }
     ],
     "overlay_unchecked": 0,
+    "flashes_unjudged": 0,
 }
 
 
@@ -1702,6 +1732,8 @@ def _changed(change: str) -> dict[str, Any]:
         overlaid["shadow"] = "no"
     elif change == "overlay-unchecked":
         result["overlay_unchecked"] = 1.5
+    elif change == "flashes":
+        result["flashes_unjudged"] = -1
     return result
 
 
@@ -1728,6 +1760,7 @@ def _changed(change: str) -> dict[str, Any]:
         ("overlaid-phrases", "an overlaid piece's phrases aren't a short list"),
         ("overlaid-shadow", "an overlaid piece's shadow isn't true or false"),
         ("overlay-unchecked", "overlay_unchecked isn't a whole number"),
+        ("flashes", "flashes_unjudged isn't a whole number"),
     ],
 )
 def test_the_popup_refuses_a_result_that_doesnt_hold_together(

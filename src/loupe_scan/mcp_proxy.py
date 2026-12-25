@@ -612,6 +612,7 @@ def audit_record(
         "counts_by_kind": dict(counts),
         "overlaid_instruction_like": sum(len(report.overlaid_instructions) for report in reports),
         "generated_unjudged": sum(report.generated_unjudged for report in reports),
+        "flashes_unjudged": sum(report.flashes_unjudged for report in reports),
         "matching_timed_out": any(report.matching_timed_out for report in reports),
         "stripped": [
             entry

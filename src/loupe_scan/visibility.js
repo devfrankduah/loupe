@@ -1532,17 +1532,44 @@
     ),
   );
 
-  // Which of elements, whose own text is visible now, are in sight too
-  // briefly to read: the animations they depend on are moved to other
-  // moments, all of them at once, each text is looked at there, and the
-  // animations are put back before the page can draw or run anything.
+  // Judging text that comes and goes could take as long as a page likes, so
+  // recordLoad() says how many milliseconds it gets in all.
+  let flashBudget = Infinity;
+  let flashSpent = 0;
+  // How many texts flashingOf() judges before checking the time.
+  const FLASH_BATCH = 100;
+
+  // Which of elements, whose own text is visible now, an animation shows too
+  // briefly to read. Those no check has judged yet go first, and once the
+  // time is gone, one already found too brief stays so and the rest count as
+  // seen, for the looks to judge if they can.
   function flashing(elements, pass) {
+    const animated = elements.filter((element) => pass.animations(element).length > 0);
+    const flashed = new Set(animated.filter((element) => seen.get(element).flashed));
+    const queue = [...animated.filter((element) => !flashed.has(element)), ...flashed];
+    for (let from = 0; from < queue.length && flashSpent < flashBudget; from += FLASH_BATCH) {
+      const started = performance.now();
+      const batch = queue.slice(from, from + FLASH_BATCH);
+      const brief = flashingOf(batch, pass);
+      for (const element of batch) {
+        if (brief.has(element)) flashed.add(element);
+        else flashed.delete(element);
+      }
+      flashSpent += performance.now() - started;
+    }
+    return flashed;
+  }
+
+  // Which of elements, all of them animated, are in sight too briefly to
+  // read: the animations they depend on are moved to other moments, all of
+  // them at once, each text is looked at there, and the animations are put
+  // back before the page can draw or run anything.
+  function flashingOf(elements, pass) {
     const inSight = new Map();
     const couldJudge = new Map();
     const before = new Map();
     for (const element of elements) {
       const animations = pass.animations(element);
-      if (animations.length === 0) continue;
       inSight.set(element, 0);
       // inspect() notes whether it could judge the text's colours, which at another moment isn't what it was now.
       couldJudge.set(element, !unjudged.has(element));
@@ -1585,8 +1612,6 @@
   const MAX_LOOK_GAP_MS = 2 * FLASH_STEP_MS;
   // How far apart watchAgain()'s looks are, with nothing else to do.
   const WATCH_STEP_MS = 20;
-  // Watching could take as long as a page likes, so this is all the time it gets.
-  const FLASH_BUDGET_MS = 10_000;
   // What the looks made of a text: it came and went too fast to read, or they
   // couldn't tell.
   const BRIEF = "brief";
@@ -1602,7 +1627,6 @@
   let lastCheckAt = null;
   let lookTimer = null;
   let lookError = null;
-  let flashSpent = 0;
 
   function scrolledTo() {
     return scrollTarget === null ? 0 : scrollTarget.scrollTop;
@@ -1774,7 +1798,7 @@
     // Text that's hidden all the same, or taken out of the page, isn't waited for.
     const matters = ([element]) => element.isConnected && outcome(seen.get(element)) !== "hidden";
     const unsettled = () => [...glimpsed].filter(matters).map(([, glimpse]) => glimpse);
-    while (unsettled().length > 0 && flashSpent < FLASH_BUDGET_MS) {
+    while (unsettled().length > 0 && flashSpent < flashBudget) {
       const started = performance.now();
       const spent = () => performance.now() - started;
       lookAt([...glimpsed.keys()]);
@@ -1791,7 +1815,7 @@
       }
       scrollPage(place);
       const undecided = ({ here, last }) => here && (spent() < FLASH_WINDOW_MS || last !== null);
-      while (unsettled().some(undecided) && flashSpent + spent() < FLASH_BUDGET_MS) {
+      while (unsettled().some(undecided) && flashSpent + spent() < flashBudget) {
         await delay(WATCH_STEP_MS * (1 + Math.random()));
         lookAt([...glimpsed.keys()]);
         if (spent() < FLASH_WINDOW_MS) continue;
@@ -2279,7 +2303,10 @@
       return { samples: watchSamples, error: watchError };
     },
 
-    recordLoad() {
+    // The first check. budget is how many milliseconds loupe may take to
+    // judge text that comes and goes, over the whole scan.
+    recordLoad(budget) {
+      flashBudget = budget;
       firstCheckAt = performance.now();
       const pass = newPass();
       const { elements, owners } = readTree();
@@ -2758,15 +2785,20 @@
       const unjudged_cover = unsettled.filter((element) => unjudgedCover.has(element)).length;
       // Text that may be covered is counted once, as that.
       const unjudged_contrast = unsettled.filter((element) => unjudged.has(element) && !unjudgedCover.has(element)).length;
-      // Text the looks couldn't settle: it counts as visible, and the notes count it.
-      const untimed = elements.filter(
-        (element) => bucketOf.get(element) !== "hidden" && (seen.get(element).timing === UNTIMED || glimpsed.has(element)),
-      ).length;
+      // Text the looks couldn't settle: it counts as visible, and the notes
+      // count it, apart when it was the time for looking that ran out.
+      const shown = elements.filter((element) => bucketOf.get(element) !== "hidden");
+      const leftOver = shown.filter((element) => glimpsed.has(element)).length;
+      const outOfTime = flashSpent >= flashBudget;
+      const untimed =
+        shown.filter((element) => seen.get(element).timing === UNTIMED && !glimpsed.has(element)).length +
+        (outOfTime ? 0 : leftOver);
       return {
         ...counts,
         viewport,
         fetched_images,
         untimed,
+        flashes_unjudged: outOfTime ? leftOver : 0,
         unjudged_contrast,
         unjudged_cover,
         hidden_units,

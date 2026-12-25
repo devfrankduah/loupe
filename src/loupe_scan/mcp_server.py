@@ -92,7 +92,7 @@ from loupe_scan.local_fetch import (
     NonPublicAddressError,
     RobotsDisallowedError,
 )
-from loupe_scan.render import PLAYWRIGHT_INSTALL_HINT, PageRenderer, open_renderer
+from loupe_scan.render import PLAYWRIGHT_INSTALL_HINT, PageRenderer, open_renderer, unjudged_flashes
 from loupe_scan.report import (
     DEFAULT_QUOTE_CHARACTERS,
     CheckedFinding,
@@ -522,6 +522,8 @@ def page_text_and_outcome(
     unjudged = report.generated_unjudged
     if unjudged:
         lines.append(f"unjudged: {unjudged_generated_rules(unjudged)}")
+    if report.flashes_unjudged:
+        lines.append(f"unjudged: {unjudged_flashes(report.flashes_unjudged)}")
     if report.matching_timed_out:
         lines.append(f"styles: the stylesheet check {TIMED_OUT_MATCHING}")
     reached = sum(item.in_markdown is True for item in report.findings)
@@ -551,6 +553,13 @@ def page_text_and_outcome(
         lines.append(
             "markdown: withheld, because loupe left some of the page's ::before and ::after rules unjudged, and "
             "they could hide text worded like instructions to an AI"
+        )
+        body = None
+        outcome = Outcome.WITHHELD
+    elif settings.mode is Mode.BLOCK and report.flashes_unjudged:
+        lines.append(
+            "markdown: withheld, because loupe didn't judge whether some text that comes and goes shows long enough "
+            "to read, and it could hide text worded like instructions to an AI"
         )
         body = None
         outcome = Outcome.WITHHELD
@@ -876,6 +885,7 @@ def audit_record(
         # Left in the markdown, so the model got them: the verdict and the counts above leave them out.
         "overlaid_instruction_like": overlaid_left_in,
         "generated_unjudged": 0 if report is None or not scanned else report.generated_unjudged,
+        "flashes_unjudged": 0 if report is None or not scanned else report.flashes_unjudged,
         "matching_timed_out": report is not None and scanned and report.matching_timed_out,
         "stripped": stripped,
         "error": error,

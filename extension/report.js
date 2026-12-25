@@ -79,6 +79,14 @@
     return `${left} with words went unjudged, past the most loupe judges on a page.`;
   }
 
+  // Text that comes and goes that the scan had no time to judge, in loupe_scan.render.unjudged_flashes's words, or null
+  // when it judged it all.
+  function flashesUnjudged(result) {
+    if (result.flashes_unjudged === 0) return null;
+    const left = count(result.flashes_unjudged, "text element that comes and goes", "text elements that come and go");
+    return `${left} went unjudged, past the most time loupe takes to judge how long text shows.`;
+  }
+
   // What the overlay check had no room or time left to try, in render.py's words for it, or null when it tried all.
   function overlayUnchecked(result) {
     const left = result.overlay_unchecked;
@@ -205,6 +213,7 @@
     }
 
     const unjudgedRules = unjudged(result);
+    const unjudgedFlashes = flashesUnjudged(result);
     const untried = overlayUnchecked(result);
     // The scanner gives the window's size as [width, height].
     const [width, height] = Array.isArray(result.viewport) ? result.viewport : [];
@@ -220,6 +229,7 @@
         ["Saved", `${savedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`],
         ["Markdown", "Not checked"],
         ...(unjudgedRules === null ? [] : [["Left unjudged", unjudgedRules]]),
+        ...(unjudgedFlashes === null ? [] : [["Text that comes and goes", unjudgedFlashes]]),
         ...(untried === null ? [] : [["Overlay check", untried]]),
       ]),
       ...result.pieces.map(finding),
@@ -296,5 +306,5 @@
     return `<!doctype html>\n${page.documentElement.outerHTML}\n`;
   }
 
-  globalThis.loupeReport = { build, fileName, verdict, visible, unjudged, overlaid, overlayUnchecked, othersSummary };
+  globalThis.loupeReport = { build, fileName, verdict, visible, unjudged, flashesUnjudged, overlaid, overlayUnchecked, othersSummary };
 })();

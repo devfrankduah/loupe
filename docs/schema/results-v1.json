@@ -269,6 +269,10 @@
           "$ref": "#/$defs/count",
           "description": "Frames whose text was checked, the page's own document not counted. Absent from files written before it was added."
         },
+        "flashes_unjudged": {
+          "$ref": "#/$defs/count",
+          "description": "Text that comes and goes, left when the time for judging how long it shows ran out. It counts as visible. Absent from files written before it was added."
+        },
         "notes": { "type": "array", "items": { "type": "string" } },
         "revealed_on_scroll": {
           "type": "array",
