@@ -8,8 +8,8 @@ Report a security problem privately through GitHub: [open a private report](http
 
 | Version | Gets security fixes |
 | --- | --- |
-| 0.12.x | Yes |
-| 0.11 and older | No. Upgrade to the latest release. |
+| The [latest release](https://github.com/devfrankduah/loupe/releases/latest) | Yes |
+| Any before it | No. Upgrade to the latest release. |
 
 A fix ships in a new release of the latest version and on `main`. There's no long-term branch for an older version.
 
