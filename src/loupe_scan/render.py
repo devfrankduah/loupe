@@ -154,6 +154,10 @@ class RenderSetupError(SetupError):
     """Rendering can't run at all here: Playwright or Chromium is missing, or the endpoint is malformed."""
 
 
+class BrowserMissingError(RenderSetupError):
+    """Playwright or its Chromium isn't installed, so there was never a browser here for a page to fail in."""
+
+
 class BrowserSource(str, Enum):
     LOCAL = "local-chromium"
     REMOTE = "remote-cdp"
@@ -498,10 +502,6 @@ def _first_line(error: BaseException) -> str:
     return line[:_ERROR_MESSAGE_LIMIT]
 
 
-class _ChromiumMissingError(RenderSetupError):
-    pass
-
-
 def acquire_browser(
     launcher: BrowserLauncher[BrowserT],
     endpoint: str | None,
@@ -523,7 +523,7 @@ def acquire_browser(
         except Exception as error:
             message = _first_line(error)
             if "Executable doesn't exist" in message:
-                raise _ChromiumMissingError(
+                raise BrowserMissingError(
                     f"Chromium for Playwright isn't installed. Run: {CHROMIUM_INSTALL_HINT}"
                 ) from None
             raise RenderSetupError(f"Chromium didn't start: {message}") from None
@@ -2013,7 +2013,7 @@ class Renderer(Generic[BrowserT]):
         if self._try_sandbox:
             try:
                 return acquire_browser(self._launcher, None, self._settings, proxy), []
-            except _ChromiumMissingError:
+            except BrowserMissingError:
                 raise
             except RenderSetupError:
                 pass
@@ -2031,7 +2031,7 @@ def _start_playwright() -> Playwright:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        raise RenderSetupError(f"Rendered scans need Playwright: {PLAYWRIGHT_INSTALL_HINT}") from None
+        raise BrowserMissingError(f"Rendered scans need Playwright: {PLAYWRIGHT_INSTALL_HINT}") from None
     try:
         return sync_playwright().start()
     except Exception as error:
@@ -2063,7 +2063,7 @@ def probe_local_chromium() -> tuple[LocalChromium, str | None]:
         try:
             browser = acquire_browser(playwright.chromium, None, settings)
             state, why = LocalChromium.SANDBOXED, None
-        except _ChromiumMissingError as error:
+        except BrowserMissingError as error:
             return LocalChromium.NOT_INSTALLED, str(error)
         except RenderSetupError as error:
             try:
@@ -2518,7 +2518,7 @@ def open_renderer(
     try:
         import playwright.sync_api  # noqa: F401
     except ImportError:
-        raise RenderSetupError(f"Rendered scans need Playwright: {PLAYWRIGHT_INSTALL_HINT}") from None
+        raise BrowserMissingError(f"Rendered scans need Playwright: {PLAYWRIGHT_INSTALL_HINT}") from None
     renderer = IsolatedRenderer(
         _RendererOptions(endpoint, settings, public_only, admit, use_environment_proxy, True),
         on_note,

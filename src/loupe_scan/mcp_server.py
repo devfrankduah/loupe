@@ -92,7 +92,14 @@ from loupe_scan.local_fetch import (
     NonPublicAddressError,
     RobotsDisallowedError,
 )
-from loupe_scan.render import PLAYWRIGHT_INSTALL_HINT, PageRenderer, open_renderer, unjudged_flashes
+from loupe_scan.render import (
+    PLAYWRIGHT_INSTALL_HINT,
+    BrowserMissingError,
+    PageRenderer,
+    RenderError,
+    open_renderer,
+    unjudged_flashes,
+)
 from loupe_scan.report import (
     DEFAULT_QUOTE_CHARACTERS,
     CheckedFinding,
@@ -179,26 +186,33 @@ class ServerSettings:
             raise ValueError(FLAG_KEEPS_THE_MARKDOWN)
 
 
+class Fallback(str, Enum):
+    """Why auto mode left a page that needs a browser to the markup scan."""
+
+    # Playwright or its Chromium isn't installed, which nothing on a page can bring about.
+    NO_BROWSER = "no-browser"
+    # Chromium didn't start, or the page didn't load in it, crashed it, or outran its limits, as a page can on purpose.
+    BROWSER_FAILED = "browser-failed"
+
+
 @dataclass(frozen=True)
 class ScanDecision:
     """Which scan ran on a page and why, in loupe's own words."""
 
     rendered: bool
     why: str
-    # Whether auto mode left a page that needs a browser to the markup scan, as Chromium wasn't available or the page
-    # wouldn't load in it.
-    fell_back: bool = False
+    fell_back: Fallback | None = None
 
 
 # What a markup scan leaves unchecked that a rendered one would check.
 _UNCHECKED: Final[str] = "covered text, shadow DOM, frames and what scripts do weren't checked"
 
 
-def _auto_without_browser(signals: tuple[Signal, ...], reason: str, *, browser_missing: bool) -> ScanDecision:
+def _auto_without_browser(signals: tuple[Signal, ...], reason: str, fallback: Fallback) -> ScanDecision:
     why = f"auto, markup only, though the page has {describe(signals)}: {reason}, so {_UNCHECKED}"
-    if browser_missing:
+    if fallback is Fallback.NO_BROWSER:
         why += f". To check them, install the render extra: {PLAYWRIGHT_INSTALL_HINT}"
-    return ScanDecision(False, why, fell_back=True)
+    return ScanDecision(False, why, fallback)
 
 
 def _not_judged(report: PageReport, otherwise: str) -> str:
@@ -486,6 +500,18 @@ def page_text(report: PageReport, settings: ServerSettings, decision: ScanDecisi
     return page_text_and_outcome(report, settings, decision)[0]
 
 
+def _unfinished(report: PageReport, decision: ScanDecision | None) -> str | None:
+    """Why loupe can't say what report's page hides, in its own words, where it gave up part way and a page could have
+    made it, or None when it finished."""
+    if report.styles_unjudged:
+        # A page can use the limit up on rules that match nothing, ahead of the one that hides its instruction.
+        return "loupe stopped matching the page's style rules at its limit, and the rest could hide text it didn't find"
+    if decision is not None and decision.fell_back is Fallback.BROWSER_FAILED:
+        # A page can hang or crash the browser to be read from its markup alone.
+        return "the page has something only a browser can judge, and it failed in the browser loupe opened"
+    return None
+
+
 def page_text_and_outcome(
     report: PageReport,
     settings: ServerSettings,
@@ -565,12 +591,8 @@ def page_text_and_outcome(
         )
         body = None
         outcome = Outcome.WITHHELD
-    elif settings.mode is not Mode.FLAG and report.styles_unjudged:
-        # A page can use the limit up on rules that match nothing, ahead of the one that hides its instruction.
-        lines.append(
-            "markdown: withheld, because loupe stopped matching the page's style rules at its limit, and the rest "
-            "could hide text it didn't find"
-        )
+    elif settings.mode is not Mode.FLAG and (unfinished := _unfinished(report, decision)) is not None:
+        lines.append(f"markdown: withheld, because {unfinished}")
         body = None
         outcome = Outcome.WITHHELD
     elif settings.mode is Mode.FLAG:
@@ -730,8 +752,8 @@ class PageScanner:
         if render_first:
             try:
                 report = self._rendered(html, url, address, headers)
-            except SetupError as error:
-                # loupe's own message, about Playwright or Chromium.
+            except (SetupError, RenderError) as error:
+                # loupe's own message, about Playwright or Chromium: a page that fails has its error in its report.
                 raise ToolError(f"loupe can't render pages here: {error}") from None
             why = (
                 "as this server was started with --scan render"
@@ -795,7 +817,8 @@ class PageScanner:
 def _auto_scanned(report: PageReport, render: Callable[[], PageReport]) -> FetchedPage:
     """What auto mode makes of report, a markup scan loupe judged: report itself when nothing on the page needs a
     browser, or else render's report on the page in Chromium, falling back to report, and saying what wasn't
-    checked, when Chromium isn't available or the page won't load in it."""
+    checked, when Chromium isn't available or the page won't load in it. Strip and block modes withhold the page then
+    unless there's no browser here at all."""
     signals = report.needs_browser
     if not signals:
         return FetchedPage(
@@ -803,18 +826,16 @@ def _auto_scanned(report: PageReport, render: Callable[[], PageReport]) -> Fetch
         )
     try:
         rendered = render()
-    except SetupError:
+    except BrowserMissingError:
         return FetchedPage(
-            report, None, _auto_without_browser(signals, "Chromium isn't available here", browser_missing=True)
+            report, None, _auto_without_browser(signals, "Chromium isn't available here", Fallback.NO_BROWSER)
         )
+    except (SetupError, RenderError) as error:
+        # loupe's own message, about Playwright or Chromium: no page was loaded yet.
+        return FetchedPage(report, None, _auto_without_browser(signals, str(error), Fallback.BROWSER_FAILED))
     if rendered.html_error is not None:
-        return FetchedPage(
-            report,
-            None,
-            _auto_without_browser(
-                signals, _not_judged(rendered, "the page couldn't be loaded in the browser"), browser_missing=False
-            ),
-        )
+        reason = _not_judged(rendered, "the page couldn't be loaded in the browser")
+        return FetchedPage(report, None, _auto_without_browser(signals, reason, Fallback.BROWSER_FAILED))
     return FetchedPage(rendered, None, ScanDecision(True, f"auto, rendered, as the page has {describe(signals)}"))
 
 

@@ -247,7 +247,7 @@ def test_the_probe_tries_the_sandbox_first_then_without_it_as_a_render_does(
         tried.append(sandbox)
         failure = sandboxed if sandbox else unsandboxed
         if failure == "missing":
-            raise render._ChromiumMissingError(
+            raise render.BrowserMissingError(
                 "Chromium for Playwright isn't installed. Run: playwright install chromium"
             )
         if failure is not None:
