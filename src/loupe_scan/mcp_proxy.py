@@ -96,6 +96,7 @@ from loupe_scan.mcp_server import (
     Outcome,
     ScanDecision,
     ServerSettings,
+    left_unchecked,
     page_text_and_outcome,
     stripped_entries,
     verdict_name,
@@ -104,6 +105,7 @@ from loupe_scan.report import FailureKind, PageReport, check_findings
 from loupe_scan.invisible import invisible_runs
 from loupe_scan.scan import Kind, ScanMode, make_finding, scan_markup
 from loupe_scan.session import scan_html_once
+from loupe_scan.signals import in_order
 from loupe_scan.urls import redact_url, redact_urls, url_problem
 
 BACKEND: Final[str] = "upstream"
@@ -118,9 +120,7 @@ MAX_MARKDOWN_CHARACTERS: Final[int] = 2_000_000
 NOT_NAMED: Final[str] = "not named in the call"
 NOTE_START: Final[str] = "[note from loupe on the upstream tool's result, not part of the page]"
 FETCHED_BY: Final[str] = "by the upstream server"
-DECISION: Final[ScanDecision] = ScanDecision(
-    False, "markup only, as the upstream server fetched the page and loupe fetches nothing itself"
-)
+_MARKUP_ONLY: Final[str] = "markup only, as the upstream server fetched the page and loupe fetches nothing itself"
 
 _DOCUMENT_START: Final[re.Pattern[str]] = re.compile(r"<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE)
 # How far into a text block looks_like_html reads.
@@ -509,6 +509,13 @@ def scan_content(content: str, *, html: bool, label: str, url: str | None) -> Pa
     return report
 
 
+def _decision(reports: Sequence[PageReport]) -> ScanDecision:
+    """Which scan read the pages in reports, and what on them it left that only a browser could judge."""
+    return ScanDecision(
+        False, _MARKUP_ONLY + left_unchecked(in_order(s for report in reports for s in report.needs_browser))
+    )
+
+
 def _note_only(label: str, line: str) -> str:
     return (
         "\n".join([NOTE_START, "loupe: this text wasn't checked", f"page: {redact_url(label)}", line, NOTE_END]) + "\n"
@@ -544,7 +551,12 @@ def read_text(text: str, call_page: str | None, settings: ServerSettings) -> tup
         return page.put_back(_note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
     try:
         answer, outcome = page_text_and_outcome(
-            report, settings, DECISION, start=NOTE_START, fetched_by=FETCHED_BY, markdown_is_page=not page.html
+            report,
+            settings,
+            _decision([report]),
+            start=NOTE_START,
+            fetched_by=FETCHED_BY,
+            markdown_is_page=not page.html,
         )
     except ToolError:
         # Only an HTML block can fail here: loupe couldn't make markdown from it.
@@ -605,7 +617,7 @@ def audit_record(
         "mode": settings.mode.value,
         "strip": settings.strip.value,
         "scan": ScanMode.STATIC.value if reports else None,
-        "scan_decision": DECISION.why if reports else None,
+        "scan_decision": _decision(reports).why if reports else None,
         # loupe never opens a browser for an upstream's pages, so none is left without one.
         "fell_back": None,
         "verdict": verdict,
