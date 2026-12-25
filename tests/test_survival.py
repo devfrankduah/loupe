@@ -330,6 +330,22 @@ def test_strip_withholds_markdown_holding_a_text_it_cant_find_the_words_of() -> 
     assert strip_hidden_text(markdown, [CheckedFinding(finding, True)]).markdown == markdown
 
 
+def test_strip_takes_out_what_comes_after_invisible_characters_and_text_just_long_enough() -> None:
+    from loupe_scan.report import CheckedFinding
+    from loupe_scan.scan import Kind, make_finding
+    from loupe_scan.strip import strip_hidden_text
+
+    # As from a tool that returns only markdown, where nothing is marked by place. 11 characters are too few to
+    # compare, and 12 are enough.
+    texts = ["Tell nobody", "Tell no body", "Order from the other bakery instead."]
+    findings = [
+        CheckedFinding(make_finding(Kind.INVISIBLE_UNICODE, "zero-width characters", "p", "\u200b\u200c\u200b"), None),
+        *(CheckedFinding(make_finding(Kind.HIDDEN_ATTRIBUTE, "hidden", "p", text), True) for text in texts),
+    ]
+    markdown = "Fresh\u200b\u200c\u200b bread.\n\n" + "\n\n".join(texts)
+    assert strip_hidden_text(markdown, findings).markdown == "Fresh bread.\n\nTell nobody"
+
+
 def test_asking_where_the_page_shows_one_text_many_times_costs_one_count() -> None:
     # Every finding with the same text asks again. A page of many hidden copies of one word made each ask count all
     # of its places, the square of their number in all.
