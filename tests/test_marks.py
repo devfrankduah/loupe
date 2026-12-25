@@ -179,6 +179,28 @@ def test_text_a_script_took_out_is_hidden_and_text_it_cut_up_isnt() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "between",
+    ['<img src="/a.png" alt="x">', "<span>*</span>", "<!-- x -->", "<script>1</script>", '<b title="x"></b>'],
+    ids=["a picture", "a star", "a comment", "a script", "a title"],
+)
+def test_text_a_script_took_out_is_hidden_whatever_nobody_reads_between_its_words(between: str) -> None:
+    tree = _tree(f"<p>First</p><p>{between.join(f'<i>{word}</i>' for word in WORDS)}</p><p>Last</p>")
+    hidden = _hidden(tree, [("First", Seen.SHOWN), ("Last", Seen.SHOWN)], gone=True)
+    assert [text for text in hidden if text in WORDS] == WORDS
+
+
+def test_text_a_script_took_out_is_hidden_with_words_the_page_has_elsewhere_between_its_own() -> None:
+    tree = _tree(f"<p>Beds</p><p>{'<b>Beds</b>'.join(f'<i>{word}</i>' for word in WORDS)}</p><p>Last</p>")
+    hidden = _hidden(tree, [("Beds", Seen.SHOWN), ("Last", Seen.SHOWN)], gone=True)
+    assert [text for text in hidden if text in WORDS] == WORDS
+
+
+def test_short_texts_a_script_changed_stay_when_a_reader_sees_text_between_them() -> None:
+    tree = _tree("<p>Open</p><p>Water tomatoes</p><p>Shut</p>")
+    assert _hidden(tree, [("Water tomatoes", Seen.SHOWN), ("Now open", Seen.SHOWN)], gone=True) == []
+
+
 def test_text_the_browser_never_reached_is_as_the_markup_has_it() -> None:
     tree = _tree("<p>A long line of text about beans.</p>")
     assert _hidden(tree, [], gone=True, to_the_end=False) == []

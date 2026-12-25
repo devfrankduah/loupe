@@ -159,13 +159,14 @@ class PageTree:
             for index in run:
                 hidden[index] = verdict
 
-    @staticmethod
-    def _runs_unmatched(hidden: Sequence[bool | None]) -> Iterator[list[int]]:
+    def _runs_unmatched(self, hidden: Sequence[bool | None]) -> Iterator[list[int]]:
+        """The places nothing drawn was matched to, with no text a reader sees between them, a run at a time. A picture
+        or a star between two words of a sentence leaves it one run, as each word alone is too short to judge."""
         run: list[int] = []
         for index, value in enumerate(hidden):
             if value is None:
                 run.append(index)
-            elif run:
+            elif value is False and self.places[index].letters and run:
                 yield run
                 run = []
         if run:

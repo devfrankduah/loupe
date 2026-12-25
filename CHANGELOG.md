@@ -27,6 +27,7 @@
 - A page `loupe mcp` opens in a browser takes about half a second less. The proxy that keeps the browser to public addresses looked for the signal to close only twice a second, and each page waited for it.
 - `loupe mcp`'s auto mode opens a browser for text whose `font` or `overflow` comes from a custom property loupe can't settle, and for words drawn together by a negative `word-spacing`. A page could shrink an instruction, clip it or pile its words up that way, and the markup scan handed it over as text in sight.
 - Auto mode opens a browser for text in places a browser draws by rules of its own: in a formula but outside the elements that hold its letters, in an `<option>` that's in no list, in a page's second `<title>`, and in a few new elements that Chromium draws a button or nothing for. Browsers show none of the first three, and the markup scan took all of it for text in sight.
+- Strip mode takes out text a script removed when something else is between its words, such as a picture, a hidden word or a word that's elsewhere on the page. loupe took each piece for a text of its own, too short to compare with the page, so an order cut up that way reached the agent.
 
 ## 0.17.3 (25 December 2026)
 
