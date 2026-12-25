@@ -1,6 +1,7 @@
 # Every Tuesday, every check for what's newly known to be unsafe, then one verdict on them all: zizmor over the
 # workflows, gitleaks over every branch's history, pip-audit and OSV-Scanner over every lock, gitleaks and Trivy
-# over the latest release's files and images, all from tests.yml, and CodeQL's analysis, from codeql.yml. The
+# over the latest release's files and images, all from tests.yml, CodeQL's analysis, from codeql.yml, and ten minutes
+# of ClusterFuzzLite over the code that reads HTML and CSS and the code that strips text, from .clusterfuzzlite/. The
 # summary job fails when any of them didn't pass, which fails the run, so GitHub emails whoever last changed this
 # schedule, and the run's summary names each check with its result. docs/security-review.md describes it.
 name: security
@@ -38,10 +39,42 @@ jobs:
       security-events: write # the analysis uploads its results to code scanning
     uses: $/.github/workflows/codeql.yml
 
+  fuzz:
+    name: Fuzzing of the HTML, CSS and strip code
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      actions: read # the inputs the last run saved
+      contents: read
+    steps:
+      # The two actions are pinned here, and run Google's images at their v1 tag, which nothing here can pin.
+      - name: Build the targets in fuzz/
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: python
+          sanitizer: address
+          github-token: ${{ github.token }}
+      - name: Fuzz them for ten minutes in all
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: python
+          sanitizer: address
+          github-token: ${{ github.token }}
+          mode: batch
+          fuzz-seconds: 600
+      - name: Keep only the inputs that reach something new
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: python
+          sanitizer: address
+          github-token: ${{ github.token }}
+          mode: prune
+          fuzz-seconds: 300
+
   summary:
     name: Weekly security verdict
     if: always()
-    needs: [checks, codeql]
+    needs: [checks, codeql, fuzz]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

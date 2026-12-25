@@ -59,7 +59,9 @@ uv pip compile .github/security-requirements.in --generate-hashes --universal --
 
 ## The weekly security run
 
-[`.github/workflows/security.yml`](.github/workflows/security.yml) runs every security check again each Tuesday at 05:23 UTC, so a vulnerability or a leaked secret published after a change landed still turns up within a week. It runs zizmor over the workflows and the action, gitleaks over every branch's history and the checkout, pip-audit over every lock, gitleaks and Trivy over the latest release's files and both its images, and CodeQL over the Python, the JavaScript and the workflows. The tests themselves don't run, which keeps Actions minutes down.
+[`.github/workflows/security.yml`](.github/workflows/security.yml) runs every security check again each Tuesday at 05:23 UTC, so a vulnerability or a leaked secret published after a change landed still turns up within a week. It runs zizmor over the workflows and the action, gitleaks over every branch's history and the checkout, pip-audit over every lock, gitleaks and Trivy over the latest release's files and both its images, CodeQL over the Python, the JavaScript and the workflows, and ClusterFuzzLite for ten minutes over the code that reads HTML and CSS and the code that strips text. The tests themselves don't run, which keeps Actions minutes down.
+
+[fuzz/targets.py](fuzz/targets.py) names what the fuzzer checks: the properties in `tests/test_fuzz.py`, on inputs it chooses by which of loupe's branches they reach. An input that breaks one fails the job, and is in the run's artifacts. Give the target that input's bytes to see it here: `python -c "from fuzz.targets import TARGETS; TARGETS['strip'](open('crash', 'rb').read())"`.
 
 Its last job, the weekly security verdict, fails unless every check passed, a cancelled or skipped one included, and GitHub emails whoever last changed the schedule. The run's summary lists each check with its result. To run it now, for example after updating a lock:
 
