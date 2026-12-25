@@ -152,6 +152,8 @@ _HEIGHTS: Final[tuple[str, ...]] = ("height", "max-height", "block-size", "max-b
 _STROKES: Final[tuple[str, ...]] = ("-webkit-text-stroke", "-webkit-text-stroke-width")
 _DECORATIONS: Final[tuple[str, ...]] = ("text-decoration", "text-decoration-thickness", "-webkit-text-decoration")
 _OUTLINES: Final[tuple[str, ...]] = ("outline", "outline-width")
+# How far, in pixels, letters and words can be drawn together before they run over each other. A space is about 4 wide.
+_TIGHTEST_SPACING: Final[dict[str, float]] = {"letter-spacing": -2, "word-spacing": -8}
 _ANIMATIONS: Final[tuple[str, ...]] = ("animation", "animation-name", "-webkit-animation", "-webkit-animation-name")
 _SIGNAL_PROPERTIES: Final[frozenset[str]] = frozenset(
     {
@@ -159,7 +161,7 @@ _SIGNAL_PROPERTIES: Final[frozenset[str]] = frozenset(
         "overflow-x",
         "overflow-y",
         "zoom",
-        "letter-spacing",
+        *_TIGHTEST_SPACING,
         "line-height",
         "outline-offset",
         "box-shadow",
@@ -709,7 +711,8 @@ _IMPORTANT_ANY_CASE: Final[re.Pattern[str]] = re.compile(r"!\s*important\s*$", r
 
 
 def _font_size_of(font: str) -> str:
-    """The font size the font shorthand sets: "medium" when it names none, as a system font does."""
+    """The font size the font shorthand sets: "medium" when it names none, as a system font does, and the whole of it
+    when a var() in it could be the size."""
     for token in _split_values(font):
         if token.startswith(("'", '"')):
             break
@@ -720,6 +723,8 @@ def _font_size_of(font: str) -> str:
             return size
         if size.startswith(_FONT_SIZE_FUNCTIONS):
             return size
+        if "var(" in size:
+            return font
     return "medium"
 
 
@@ -980,7 +985,8 @@ def _styled_past_judging(values: Callable[[str], list[str]]) -> bool:
     """True for styles that can hide text in ways the checks don't evaluate."""
     # A box that clips its overflow can clip its own text away, by a size, a line-height or an indent, which only a
     # browser lays out.
-    if any(value in _CLIPPING_OVERFLOW for name in ("overflow-x", "overflow-y") for value in values(name)):
+    overflows = [value for name in ("overflow-x", "overflow-y") for value in values(name)]
+    if any(value in _CLIPPING_OVERFLOW or "var(" in value for value in overflows):
         return True
     for name, harmless in _PAINT_EFFECTS.items():
         if any(value not in harmless for value in values(name)):
@@ -1059,8 +1065,9 @@ def _drawn_unreadable(values: Callable[[str], list[str]]) -> bool:
     ):
         return True
     if any(
-        value not in ("normal", *_GLOBAL_KEYWORDS) and ((width := _rough_px(value)) is None or width <= -2)
-        for value in values("letter-spacing")
+        value not in ("normal", *_GLOBAL_KEYWORDS) and ((width := _rough_px(value)) is None or width <= tightest)
+        for name, tightest in _TIGHTEST_SPACING.items()
+        for value in values(name)
     ):
         return True
     # A line or a box of next to no height leaves text over its own borders.

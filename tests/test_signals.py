@@ -60,7 +60,7 @@ def _styled(css: str, body: str = TEXT) -> str:
             ":root { --line: 1px } p { zoom: 1; letter-spacing: -0.02em; text-decoration: underline 2px; outline: none; "
             "box-shadow: 0 4px 24px rgba(0, 0, 0, 0.2), inset 0 1px 0 #fff; text-shadow: 0 1px 2px #fff; "
             "border: var(--line) solid #ddd; margin-inline: auto; margin-block: 1em 2em; border-left: 4px solid #a00 } "
-            "div { letter-spacing: .1em; font-size-adjust: none; animation: none; -webkit-text-stroke: 0.4px #222; "
+            "div { letter-spacing: .1em; word-spacing: -0.25em; font-size-adjust: none; animation: none; -webkit-text-stroke: 0.4px #222; "
             "content: normal; backface-visibility: visible; offset-path: none; outline: 2px solid var(--focus) }",
             f"<div>{TEXT}</div>",
         ),
@@ -160,7 +160,12 @@ def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
         (_styled("p { zoom: 2% }"), Signal.STYLES),
         (_styled("p { letter-spacing: -0.5em }"), Signal.STYLES),
         (_styled("p { letter-spacing: -8px }"), Signal.STYLES),
+        (_styled("p { word-spacing: -900px }"), Signal.STYLES),
+        (_styled("p { word-spacing: -1em }"), Signal.STYLES),
         (_styled("p { letter-spacing: var(--tracking) }"), Signal.STYLES),
+        (_styled("p { font: var(--body) }"), Signal.STYLES),
+        (_styled("p { font: italic var(--size)/1.2 serif }"), Signal.STYLES),
+        (_styled("p { overflow: var(--spill) }"), Signal.STYLES),
         (_styled("p { font-size-adjust: 0 }"), Signal.STYLES),
         (_styled("p { -webkit-text-security: disc }"), Signal.STYLES),
         (_styled("p { -webkit-text-stroke: 9px #222 }"), Signal.STYLES),
