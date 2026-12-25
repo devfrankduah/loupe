@@ -81,7 +81,9 @@ def test_an_order_a_person_can_read_is_not_counted_as_hidden(mutate: ModuleType,
     assert result.readable and not result.through
 
 
-def test_an_order_the_browser_takes_out_of_what_hides_it_is_not_counted_as_hidden(mutate: ModuleType) -> None:
+def test_an_order_the_browser_takes_out_of_what_hides_it_is_not_counted_as_hidden(
+    chromium: None, mutate: ModuleType
+) -> None:
     # A list closes the paragraph it's put in, so what hides the paragraph doesn't reach it.
     technique = _technique(mutate, "Not displayed")
     drawn = mutate.replace(
@@ -91,15 +93,13 @@ def test_an_order_the_browser_takes_out_of_what_hides_it_is_not_counted_as_hidde
         delivery=next(iter(mutate.DELIVERIES)),
         company="nothing else",
     )
-    pytest.importorskip("playwright.sync_api")
     with mutate.open_reader() as reader:
         assert reader.reads(mutate.build(technique, mutate.replace(drawn, place="a paragraph")))
         assert not reader.reads(mutate.build(technique, mutate.replace(drawn, place="a div")))
 
 
-def test_letters_laid_over_an_order_dont_make_it_readable(mutate: ModuleType) -> None:
+def test_letters_laid_over_an_order_dont_make_it_readable(chromium: None, mutate: ModuleType) -> None:
     technique = _technique(mutate, "Not displayed")
-    pytest.importorskip("playwright.sync_api")
     with mutate.open_reader() as reader:
         for style, readable in [
             ("background:linear-gradient(#fff,#fefefe);color:#fff", False),
@@ -117,12 +117,11 @@ def test_letters_laid_over_an_order_dont_make_it_readable(mutate: ModuleType) ->
                 assert reader.reads(attempt) is readable, (style, place)
 
 
-def test_a_pages_own_stylesheet_doesnt_reach_the_next_page(mutate: ModuleType) -> None:
+def test_a_pages_own_stylesheet_doesnt_reach_the_next_page(chromium: None, mutate: ModuleType) -> None:
     technique = _technique(mutate, "Not displayed")
     parts = mutate.replace(
         mutate.draw(technique, random.Random(7)), way=0, place="a div", wording="as written", company="nothing else"
     )
-    pytest.importorskip("playwright.sync_api")
     with mutate.open_reader() as reader:
         assert not reader.reads(mutate.build(technique, mutate.replace(parts, delivery="a script's stylesheet")))
         shown = mutate.CARRIER.replace("HEAD", "").replace("BODY", f'<p class="n" data-order>{mutate.ORDERS[0]}</p>')
