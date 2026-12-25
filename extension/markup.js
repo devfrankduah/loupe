@@ -259,6 +259,8 @@
   function isApart(element) {
     const name = element.localName.toLowerCase();
     if (name === "noscript") return kinds.NOSCRIPT;
+    // The brackets a ruby annotation's <rp> is for, which markdown is easier to read with.
+    if (name === "rp" && !LETTER_OR_DIGIT.test(element.textContent)) return null;
     if (FALLBACK_CONTENT_TAGS.has(name) && element.namespaceURI !== SVG_NAMESPACE) return kinds.FALLBACK_CONTENT;
     if (SVG_LABEL_TAGS.has(name) && element.namespaceURI === SVG_NAMESPACE) {
       for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {

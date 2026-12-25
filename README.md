@@ -189,7 +189,7 @@ A scan through Bright Data's Browser API adds a `transfer` line: the bytes it se
 | `label-attribute` | `alt`, `title` or `aria-label` text |
 | `meta` | the content of a `<meta>` tag |
 | `noscript` | a `<noscript>` block |
-| `fallback-content` | text written inside an `<iframe>`, `<video>`, `<audio>`, `<canvas>`, `<noframes>` or `<noembed>` tag, which a browser shows only when it can't show the element itself |
+| `fallback-content` | text written inside an `<iframe>`, `<video>`, `<audio>`, `<canvas>`, `<noframes>`, `<noembed>`, `<progress>`, `<meter>`, `<datalist>` or `<rp>` tag, which a browser shows only when it can't show the element itself |
 | `svg-label` | an SVG's `<title>`, `<desc>` or `<metadata>`, which a browser never draws (a `<title>` shows at most as a tooltip) |
 | `template` | text inside a `<template>` that isn't a declared shadow root, which a page keeps for its scripts to copy; a rendered scan drops it when a copy is on the page |
 | `invisible-unicode` | text written in characters that draw nothing, Unicode tag characters (decoded to the ASCII they mirror), a run of variation selectors (decoded to the text their bytes spell) or a run of zero-width characters, or a bidi override that shows letters in a different order from the one they're read in; both scans find it, and `loupe mcp`'s strip mode takes it out |

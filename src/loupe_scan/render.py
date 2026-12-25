@@ -65,7 +65,6 @@ from typing import TYPE_CHECKING, Final, Generic, Literal, Protocol, TypeVar
 from urllib.parse import unquote, urlsplit
 
 from bs4 import BeautifulSoup, Tag
-from bs4.element import CData, NavigableString
 
 from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import BlockedError, PageTooLargeError, SetupError
@@ -75,12 +74,14 @@ from loupe_scan.scan import (
     FALLBACK_CONTENT_TAGS,
     MAX_ELEMENTS,
     Finding,
+    TEXT_TYPES,
     Kind,
     ScanMode,
     make_finding,
     normalize_whitespace,
     scan_html,
     without_echoes,
+    strings_in,
 )
 from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, normalize_words
 from loupe_scan.urls import url_problem
@@ -884,12 +885,12 @@ class _PageWords:
 
 
 def _element_words(element: Tag) -> list[str]:
-    return normalize_words(" ".join(element.stripped_strings)).split()
+    return normalize_words(" ".join(strings_in(element))).split()
 
 
 def _own_words(element: Tag) -> list[str]:
     """The words of the text directly in element, not in its children."""
-    own = [str(child) for child in element.children if type(child) in (NavigableString, CData)]
+    own = [str(child) for child in element.children if type(child) in TEXT_TYPES]
     return normalize_words(" ".join(own)).split()
 
 
@@ -935,7 +936,7 @@ def removed_by_scripts(html: str, page_text: str, check_time: Callable[[], None]
             and (not own or page.gone(own))
             and all(page.gone(child_words) for child_words in map(_element_words, children) if _comparable(child_words))
         ):
-            text = normalize_whitespace(" ".join(element.stripped_strings))
+            text = normalize_whitespace(" ".join(strings_in(element)))
             findings.append(
                 make_finding(
                     Kind.RENDERED_HIDDEN,

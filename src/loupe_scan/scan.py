@@ -11,13 +11,13 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Final
 
 from bs4 import BeautifulSoup, CData, Comment, Tag
-from bs4.element import NavigableString, PageElement, TemplateString
+from bs4.element import NavigableString, PageElement, RubyParenthesisString, RubyTextString, TemplateString
 
 from loupe_scan.errors import PageTooLargeError
 from loupe_scan.invisible import invisible_runs
@@ -32,21 +32,31 @@ from loupe_scan.stylesheets import (
     pseudo_hiding,
     read_page_styles,
 )
-from loupe_scan.survival import PageWords, PageWordsBuilder
+from loupe_scan.survival import PageWords, PageWordsBuilder, normalize_words
 
 _LABEL_ATTRIBUTES: Final[tuple[str, ...]] = ("alt", "title", "aria-label")
 _META_KEY_ATTRIBUTES: Final[tuple[str, ...]] = ("name", "property", "http-equiv", "itemprop")
 _NON_CONTENT_TAGS: Final[frozenset[str]] = frozenset({"script", "style", "template"})
 # Elements whose content a browser shows only when it can't show the element
-# itself: a frame, a plugin, a canvas, a video or a sound. Every current
-# browser can, so a reader never sees it, though converters keep it. A canvas
-# also shows it with scripts turned off.
-FALLBACK_CONTENT_TAGS: Final[frozenset[str]] = frozenset({"iframe", "noframes", "noembed", "canvas", "video", "audio"})
+# itself: a frame, a plugin, a canvas, a video, a sound, a progress bar, a
+# meter, a field's suggestions or the brackets round a ruby annotation. Every
+# current browser can, so a reader never sees it, though converters keep it. A
+# canvas also shows it with scripts turned off.
+FALLBACK_CONTENT_TAGS: Final[frozenset[str]] = frozenset(
+    {"iframe", "noframes", "noembed", "canvas", "video", "audio", "progress", "meter", "datalist", "rp"}
+)
 # An SVG's own labels and data, which a browser never draws: a <title> shows at most as a tooltip.
 SVG_LABEL_TAGS: Final[frozenset[str]] = frozenset({"title", "desc", "metadata"})
 _WHITESPACE: Final[re.Pattern[str]] = re.compile(r"\s+")
-# Text, not comments, scripts or styles. Beautiful Soup makes all the text inside a template a TemplateString.
-_TEXT_TYPES: Final[tuple[type[NavigableString], ...]] = (NavigableString, CData, TemplateString)
+# Text, not comments, scripts or styles. Beautiful Soup makes all the text inside a template a TemplateString, and gives
+# a ruby annotation's text and brackets types of their own, which its get_text() and strings leave out.
+TEXT_TYPES: Final[tuple[type[NavigableString], ...]] = (
+    NavigableString,
+    CData,
+    TemplateString,
+    RubyTextString,
+    RubyParenthesisString,
+)
 # Added to the detail of a finding inside a shadow root declared in the HTML, as a rendered scan's are.
 IN_SHADOW_ROOT: Final[str] = " (in a shadow root)"
 # Elements that hold a document of their own.
@@ -253,11 +263,21 @@ def _apart_kind(element: Tag) -> Kind | None:
     name = element.name.lower()
     if name == "noscript":
         return Kind.NOSCRIPT
+    if name == "rp" and not any(normalize_words(text) for text in strings_in(element)):
+        # The brackets it's for, which markdown is easier to read with.
+        return None
     if name in FALLBACK_CONTENT_TAGS:
         return Kind.FALLBACK_CONTENT
     if name in SVG_LABEL_TAGS and _in_svg(element):
         return Kind.SVG_LABEL
     return None
+
+
+def strings_in(element: Tag) -> Iterator[str]:
+    """Each piece of text in element, a script's or a style's aside, without the white space around it."""
+    for node in element.descendants:
+        if type(node) in TEXT_TYPES and (text := str(node).strip()):
+            yield text
 
 
 def _apart_detail(element: Tag, kind: Kind) -> str:
@@ -277,7 +297,7 @@ def _text_of(element: Tag, styles: PageStyles, *, leave_out_apart: bool = False)
                 continue
             if not (leave_out_apart and _apart_kind(node) is not None):
                 pending.extend(reversed(node.contents))
-        elif isinstance(node, NavigableString) and type(node) in _TEXT_TYPES:
+        elif isinstance(node, NavigableString) and type(node) in TEXT_TYPES:
             text = node.strip()
             if text:
                 parts.append(text)
@@ -286,8 +306,7 @@ def _text_of(element: Tag, styles: PageStyles, *, leave_out_apart: bool = False)
 
 def _has_own_text(element: Tag) -> bool:
     return any(
-        isinstance(child, NavigableString) and type(child) in _TEXT_TYPES and child.strip()
-        for child in element.contents
+        isinstance(child, NavigableString) and type(child) in TEXT_TYPES and child.strip() for child in element.contents
     )
 
 
@@ -599,8 +618,8 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         limits.check_time()
         while titled_links and not _inside_link(node, titled_links[-1]):
             page_text.add_place(titled_links.pop()[1])
-        # A script's or a style's text is a string type of its own, which _TEXT_TYPES leaves out.
-        if type(node) in _TEXT_TYPES:
+        # A script's or a style's text is a string type of its own, which TEXT_TYPES leaves out.
+        if type(node) in TEXT_TYPES:
             holder = node.parent
             if isinstance(holder, Tag):
                 findings.extend(_invisible_findings(str(node), holder, "", styles, limits.check_time))
@@ -684,7 +703,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         if tag_name == "template" and not styles.is_shadow_root(node):
             templates.add(node)
             # Its content never shows, wherever the template is, and no other finding holds its text.
-            text = normalize_whitespace(" ".join(node.stripped_strings))
+            text = normalize_whitespace(" ".join(strings_in(node)))
             if text:
                 findings.append(
                     make_finding(
