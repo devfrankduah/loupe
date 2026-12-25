@@ -22,6 +22,7 @@ from mcp.types import CallToolResult, ListToolsResult, TextContent  # noqa: E402
 from loupe_scan import mcp_proxy, mcp_server, scan_html  # noqa: E402
 from loupe_scan._loaders import LoaderSettings, scanned_pages  # noqa: E402
 from loupe_scan.audit import AuditLog  # noqa: E402
+from loupe_scan.local_fetch import FetchLimits  # noqa: E402
 from loupe_scan.mcp_proxy import build_proxy_server, read_text  # noqa: E402
 from loupe_scan.mcp_server import Mode, Outcome, PageScanner, ScanChoice, ServerSettings  # noqa: E402
 
@@ -376,3 +377,64 @@ def test_flag_mode_cant_require_a_browser_since_it_withholds_nothing(capsys: pyt
         ServerSettings(mode=Mode.FLAG, require_browser=True)
     assert mcp_server.main(["--mode", "flag", "--require-browser"]) == mcp_server.EXIT_SETUP_FAILED
     assert capsys.readouterr().err == f"loupe mcp: {said}\n"
+
+
+# The page can't be fetched, or not all of it
+
+
+def _cut_off(page: str) -> Route:
+    """The whole page, from a server that promised more of it and then closed the connection."""
+    headers = {"content-type": "text/html; charset=utf-8", "content-length": str(len(page) + 5_000)}
+    return Route(body=page.encode(), headers=headers, declare_length=False)
+
+
+@GUARDED
+@pytest.mark.parametrize(
+    ("route", "limits", "said"),
+    [
+        (
+            Route(body=HIDDEN_PAGE.encode(), delay_seconds=1.0),
+            FetchLimits(read_timeout_seconds=0.2),
+            "the site sent nothing for 0.2 s",
+        ),
+        (
+            Route(body=HIDDEN_PAGE.encode(), drip_bytes=20, drip_seconds=0.1),
+            FetchLimits(total_seconds=0.5),
+            "it took more than 0.5 s",
+        ),
+        (_cut_off(HIDDEN_PAGE), FetchLimits(), "the connection broke while reading it"),
+        (html_route(HIDDEN_PAGE), FetchLimits(max_page_bytes=100), "it's larger than 0.0001 MB"),
+        (html_route(HIDDEN_PAGE, status=500), FetchLimits(), "HTTP 500"),
+        (
+            html_route(HIDDEN_PAGE, headers={"content-type": "text/html", "content-encoding": "gzip"}),
+            FetchLimits(),
+            "the connection broke while reading it",
+        ),
+        (html_route(HIDDEN_PAGE, status=302, headers={"location": "/bakery"}), FetchLimits(), "more than 5 redirects"),
+    ],
+    ids=["no-answer", "too-slow", "cut-off", "too-large", "server-error", "bad-gzip", "redirect-loop"],
+)
+def test_a_page_that_cant_be_fetched_whole_is_an_error_with_none_of_it(
+    mode: Mode, route: Route, limits: FetchLimits, said: str
+) -> None:
+    scanner = PageScanner(
+        ServerSettings(mode=mode, allow_private_addresses=True),
+        environment={},
+        on_note=lambda note: None,
+        limits=limits,
+    )
+    with serve_routes({"/robots.txt": Route(status=404), "/bakery": route}) as site:
+        result = _call(scanner, "fetch_page", {"url": site.url("/bakery")})
+    assert result.is_error
+    problem = f"loupe couldn't scan {site.url('/bakery')}: the page couldn't be fetched ({said})"
+    assert _text(result) == f"Error executing tool fetch_page: {problem}"
+
+
+@GUARDED
+def test_a_page_loupe_cant_make_markdown_from_is_an_error_with_none_of_it(
+    monkeypatch: pytest.MonkeyPatch, mode: Mode
+) -> None:
+    monkeypatch.setattr("loupe_scan.session.html_to_markdown", _crash)
+    with serve_routes({"/robots.txt": Route(status=404), "/bakery": html_route(HIDDEN_PAGE)}) as site:
+        result = _call(_scanner(mode=mode), "fetch_page", {"url": site.url("/bakery")})
+    assert result.is_error and _text(result) == "Error executing tool fetch_page"
