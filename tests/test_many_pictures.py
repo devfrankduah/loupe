@@ -59,6 +59,11 @@ def test_letters_that_reach_a_hidden_text_beside_them_dont_vouch_for_it(renderer
     assert ORDER in hidden(scan(renderer, "<br><br><br>" + order + on_picture(text, style) + after))
 
 
+def test_a_few_dark_dots_behind_a_hidden_text_dont_make_it_readable(renderer: PageRenderer) -> None:
+    piled = on_picture("Row\u0323\u0331\u0324\u0330\u0323\u0331\u0324\u0330 by row", "margin: 0")
+    assert hidden(scan(renderer, piled + on_picture(ORDER, f"{WHITE}; margin: 0"))) == [ORDER]
+
+
 def test_a_bar_taken_away_for_one_text_stays_behind_the_others(renderer: PageRenderer) -> None:
     bar = '<div style="position: fixed; inset: 0 0 auto; height: 90px; background: #111"></div>'
     under = on_picture("Row 1: tie the beans to their canes.", "margin: 0")

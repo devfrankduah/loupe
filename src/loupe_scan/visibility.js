@@ -1625,6 +1625,29 @@
     return boxes;
   }
 
+  // Where some of the letters of element's own text are, or the boxes of its
+  // text where the browser doesn't say, as for a <select>'s options.
+  function letterBoxes(element) {
+    const places = [];
+    for (const node of ownTextNodes(element)) {
+      for (const letter of node.data.matchAll(/\S/gu)) {
+        if (places.length >= MAX_LETTERS_FROM) break;
+        places.push([node, letter.index, letter.index + letter[0].length]);
+      }
+    }
+    const step = Math.ceil(places.length / MAX_LETTERS);
+    const range = document.createRange();
+    const boxes = [];
+    for (let index = 0; index < places.length; index += step) {
+      const [node, start, end] = places[index];
+      range.setStart(node, start);
+      range.setEnd(node, end);
+      const rect = range.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) boxes.push(rect);
+    }
+    return boxes.length > 0 ? boxes : ownTextBoxes(element);
+  }
+
   function anyOnScreen(rects) {
     return rects.some(
       (rect) => rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight,
@@ -1633,13 +1656,20 @@
 
   // Text the styles can't judge, on or under a picture, is judged from its
   // pixels: render.py takes a screenshot of the text's boxes, inkOff() takes
-  // the text's ink away, render.py takes another, and inkCompare() looks for
-  // a pixel the ink changed enough to see. Texts on screen together whose ink
+  // the text's ink away, render.py takes another, and inkCompare() looks at
+  // each letter's place for a pixel the ink changed enough to see. Text with
+  // few letters that show can't be read: a dark spot behind white letters
+  // brings out the corner of one. Texts on screen together whose ink
   // can't reach each other share one pair of screenshots, which settles those
   // that show. The rest are looked at again one by one, and text whose ink
   // changes nothing a reader could see is hidden, for one of these reasons.
   const INK_COVER_REASON = "covered by an image";
   const INK_CONTRAST_REASON = "coloured like the image behind it";
+  // The least part of a text's letters that has to show, out of at most this
+  // many of them, spread evenly over this many at its start.
+  const MIN_LETTERS_SHOWN = 0.25;
+  const MAX_LETTERS = 60;
+  const MAX_LETTERS_FROM = 400;
   // The most pixels one screenshot may have: a few lines of text.
   const MAX_INK_PIXELS = 400000;
   // Everything that paints a text's glyphs, and transitions, which would
@@ -2026,6 +2056,14 @@
     } finally {
       bitmap.close();
     }
+  }
+
+  // Whether enough of a text's letters, in areas of the screenshots, show in
+  // the first and not in the second for someone to read it.
+  function lettersShow(before, after, areas, ratios) {
+    const inside = areas.filter((area) => area.right > area.left && area.bottom > area.top);
+    const shown = inside.filter((area) => inkShows(before, after, area, ratios)).length;
+    return shown > 0 && shown >= inside.length * MIN_LETTERS_SHOWN;
   }
 
   // Whether some pixel in area differs between the two screenshots by at
@@ -3190,11 +3228,11 @@
       // Hit testing puts back the style attributes it changed, which would take the opacity away again.
       endHitTesting();
       if (together.length > 1) {
-        inkGroup = together.map((one) => ({ element: one.element, rects: one.rects, gone: false }));
+        inkGroup = together.map((one) => ({ element: one.element, letters: letterBoxes(one.element), gone: false }));
         // Any of them that doesn't show in these is looked at by itself.
         const chosen = new Set(inkGroup.map((one) => one.element));
         for (const waiting of inkQueue) waiting.alone ||= chosen.has(waiting.element);
-        const all = inkGroup.flatMap((one) => one.rects);
+        const all = together.flatMap((one) => one.rects);
         const x = Math.floor(Math.min(...all.map((rect) => rect.left)));
         const y = Math.floor(Math.min(...all.map((rect) => rect.top)));
         const right = Math.ceil(Math.max(...all.map((rect) => rect.right)));
@@ -3202,7 +3240,7 @@
         inkArea = { x, y, width: right - x, height: bottom - y };
       } else {
         inkQueue.shift();
-        inkGroup = [{ element, rects, gone: false }];
+        inkGroup = [{ element, letters: letterBoxes(element), gone: false }];
       }
       const dialogs = modals.filter((dialog) => !isFlatAncestor(dialog, element));
       for (const dialog of dialogs) markForInk(dialog, INK_CLEAR_ATTRIBUTE);
@@ -3273,13 +3311,11 @@
       }
       if (one.width !== other.width || one.height !== other.height) return false;
       const ratios = new Map();
-      const whole = { left: 0, top: 0, right: one.width, bottom: one.height };
-      const single = inkGroup.length === 1;
-      for (const { element, rects, gone } of inkGroup) {
+      for (const { element, letters, gone } of inkGroup) {
         if (!gone) continue;
-        const areas = single ? [whole] : rects.map((rect) => inScreenshot(rect, one));
-        if (areas.some((area) => inkShows(one, other, area, ratios))) inkJudged.add(element);
-        else if (single) {
+        const areas = letters.map((rect) => inScreenshot(rect, one));
+        if (lettersShow(one, other, areas, ratios)) inkJudged.add(element);
+        else if (inkGroup.length === 1) {
           inkJudged.add(element);
           seen.get(element).inkHidden = unjudgedCover.get(element) ?? INK_CONTRAST_REASON;
         }

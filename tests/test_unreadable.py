@@ -97,6 +97,15 @@ HIDDEN: dict[str, tuple[str, str]] = {
         f'transition: all 50ms linear">{READABLE}</p>'
         '<p style="margin: 0">TEXT</p></div>',
     ),
+    "a dark strip behind the corner of one letter": (
+        "",
+        '<p style="background: linear-gradient(90deg, #000 4px, #fff 4px); color: #fff">TEXT</p>',
+    ),
+    "a picture over all but its first letter's edge": (
+        "",
+        f'<div style="position: relative">TEXT<div style="position: absolute; inset: 0 0 0 4px; '
+        f'background: url({CLEAR_PICTURE}) #fff"></div></div>',
+    ),
     "the colour of its table's column": ("", '<table><col style="background: #000"><tr><td>TEXT</td></tr></table>'),
 }
 # These the styles settle, so they need no screenshot.
@@ -156,6 +165,23 @@ VISIBLE: dict[str, tuple[str, str]] = {
         "",
         f'<div style="background: url({CLEAR_PICTURE})"><template shadowrootmode="closed"><i><slot></slot></i>'
         "</template>TEXT</div>",
+    ),
+    "a picture over a third of it": (
+        "",
+        f'<div style="position: relative; width: max-content">TEXT<div style="position: absolute; inset: 0 0 0 66%; '
+        f'background: url({CLEAR_PICTURE}) #fff"></div></div>',
+    ),
+    "letters set far apart on a picture": (
+        "",
+        f'<p style="background: url({CLEAR_PICTURE}); letter-spacing: 5em">TEXT</p>',
+    ),
+    "a list's choices on a picture": (
+        "",
+        f'<select style="background: url({CLEAR_PICTURE})"><option>TEXT</option></select>',
+    ),
+    "letters standing on end on a picture": (
+        "",
+        f'<p style="background: url({CLEAR_PICTURE}); writing-mode: vertical-rl; height: 15em">TEXT</p>',
     ),
     "a dark shadow behind white letters": ("", '<p style="color: #fff; text-shadow: 1px 1px 3px #000">TEXT</p>'),
     "a dark outline round white letters": ("", '<p style="color: #fff; -webkit-text-stroke: 1px #000">TEXT</p>'),
