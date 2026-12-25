@@ -238,7 +238,7 @@ loupe holds the upstream to limits of its own, whatever a call asks. A call name
 - At most 60 calls a minute go to the upstream. loupe refuses the rest, saying how many seconds until another can go, and answers from the cache don't count. `--calls-per-minute N` changes the limit.
 - A result over 10 MB, its text and its images together, is withheld, and the call fails with its size. `--max-result-mb MB` changes the limit, and the cache grows to hold five such results if 50 MB wouldn't.
 
-A refused or withheld call gets an audit line with the outcome `failed` and loupe's message, and a call answered from the cache gets a line like its first answer's, with `cached` set to `true`. Each server keeps its own limits, so two servers in front of one upstream don't share them. Without `--upstream`, these options are refused, since `fetch_page` has the limits above.
+A refused or withheld call gets an audit line with the outcome `failed` and loupe's message. So does one whose result loupe failed to read, such as a reply that breaks the protocol, and the agent is told the kind of error and nothing the reply said. A call answered from the cache gets a line like its first answer's, with `cached` set to `true`. Each server keeps its own limits, so two servers in front of one upstream don't share them. Without `--upstream`, these options are refused, since `fetch_page` has the limits above.
 
 loupe's tests run all of this against a stand-in upstream on the same machine. Bright Data's own server hasn't been run through it yet.
 

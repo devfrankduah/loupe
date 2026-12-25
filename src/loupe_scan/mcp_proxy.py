@@ -86,7 +86,7 @@ from mcp.types import (
 from loupe_scan._version import __version__
 from loupe_scan.audit import AUDIT_SUMMARY_URI, AuditLog, AuditLogError, logged_url, summary_resource
 from loupe_scan.backend import Backend
-from loupe_scan.errors import PageTooLargeError, SetupError
+from loupe_scan.errors import PageTooLargeError, SetupError, crash_place
 from loupe_scan.local_fetch import FetchLimits
 from loupe_scan.mcp_server import (
     AUDIT_SUMMARY_DESCRIPTION,
@@ -705,6 +705,13 @@ def build_proxy_server(
         calls += 1
         try:
             return await answer(params.name, arguments, url)
+        except Exception as crash:
+            # An upstream's reply that breaks the protocol, or a fault of loupe's own. The SDK would send the client
+            # the error's message, which can quote the page, so the agent gets the kind of error alone.
+            on_note(f"reading a result of {params.name} failed: {crash_place(crash)}")
+            problem = f"reading it failed ({type(crash).__name__})"
+            await log_failure(params.name, url, problem)
+            return _failure(f"loupe withheld {params.name}'s result: {problem}")
         finally:
             calls -= 1
 

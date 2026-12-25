@@ -902,6 +902,12 @@ def audit_record(
     }
 
 
+def _logged_error(error: Exception) -> str:
+    """error as the audit log gives it: a ToolError's message, which is loupe's own, or the kind of any other, whose
+    message could quote the page. The SDK keeps that one's message from the model too."""
+    return str(error) if isinstance(error, ToolError) else f"reading the page failed ({type(error).__name__})"
+
+
 def fetch_page_with_decision(scanner: PageScanner, url: str, *, render: bool) -> tuple[str, ScanDecision | None]:
     """What the fetch_page tool returns for url, and which scan ran and why. Raises ToolError, with loupe's own
     message, for a page it couldn't scan, or when the audit log can't be written."""
@@ -909,8 +915,8 @@ def fetch_page_with_decision(scanner: PageScanner, url: str, *, render: bool) ->
     try:
         fetched = scanner.scan(url, render=render)
         text, outcome = page_text_and_outcome(_scanned(fetched), scanner.settings, fetched.decision)
-    except ToolError as error:
-        scanner.record("fetch_page", url, fetched=fetched, outcome=FAILED, error=str(error))
+    except Exception as error:
+        scanner.record("fetch_page", url, fetched=fetched, outcome=FAILED, error=_logged_error(error))
         raise
     scanner.record("fetch_page", url, fetched=fetched, outcome=outcome.value)
     return text, fetched.decision
@@ -958,8 +964,8 @@ def scan_page_report(
         report = describe_page(
             _scanned(fetched), quote_with=quote_with, decision=fetched.decision, scan=scanner.settings.scan
         )
-    except ToolError as error:
-        scanner.record("scan_page", url, fetched=fetched, outcome=FAILED, error=str(error))
+    except Exception as error:
+        scanner.record("scan_page", url, fetched=fetched, outcome=FAILED, error=_logged_error(error))
         raise
     scanner.record("scan_page", url, fetched=fetched, outcome=REPORTED)
     return report
@@ -998,8 +1004,8 @@ def scan_html_report(
             raise ToolError(f"loupe couldn't scan the HTML: {fetched.problem}")
         fetched = FetchedPage(report, None, SUPPLIED_DECISION)
         described = describe_page(report, quote_with=quote_with, decision=SUPPLIED_DECISION, unrun=_SUPPLIED_UNRUN)
-    except ToolError as error:
-        scanner.record("scan_html", label, fetched=fetched, outcome=FAILED, error=str(error))
+    except Exception as error:
+        scanner.record("scan_html", label, fetched=fetched, outcome=FAILED, error=_logged_error(error))
         raise
     scanner.record("scan_html", label, fetched=fetched, outcome=REPORTED)
     return described
