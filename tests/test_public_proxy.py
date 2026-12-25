@@ -186,6 +186,15 @@ def test_a_name_that_answers_differently_after_the_check_is_connected_to_where_i
     assert site.requests == []
 
 
+def test_a_host_is_reached_at_its_next_address_when_one_wont_connect(site: RouteSite) -> None:
+    # The site listens on 127.0.0.1 only, so the first address refuses.
+    def two_addresses(host: str, port: int) -> Sequence[str]:
+        return ["::1", "127.0.0.1"]
+
+    with PublicOnlyProxy(two_addresses) as proxy:
+        assert _through(proxy, f"http://{ALLOWED}:{_port(site)}/ok").text == "<p>ok</p>"
+
+
 def test_an_oversized_head_gets_no_answer() -> None:
     with PublicOnlyProxy(_admit) as proxy:
         connection, reply = _raw(proxy, b"GET http://allowed.test/ HTTP/1.1\r\nx: " + b"a" * 70_000)
@@ -352,6 +361,8 @@ class _UpstreamHandler(socketserver.BaseRequestHandler):
         self.server.heads.append(head)
         if head.startswith("CONNECT "):
             connection.sendall(self.server.connect_answer)
+            if not self.server.connect_answer.startswith(b"HTTP/1.1 200"):
+                return
             echoed = connection.recv(4096)
             connection.sendall(echoed)
         else:
@@ -401,15 +412,51 @@ def test_a_tunnel_is_asked_of_the_proxy_and_carries_the_browsers_bytes(upstream:
             client.sendall(b"hello through the tunnel")
             assert client.recv(4096) == b"hello through the tunnel"
     (head,) = upstream.heads
-    assert head.split("\r\n")[:2] == ["CONNECT bakery.test:443 HTTP/1.1", "host: bakery.test:443"]
+    assert head.split("\r\n") == [
+        "CONNECT bakery.test:443 HTTP/1.1",
+        "host: bakery.test:443",
+        "proxy-authorization: Basic dXNlcjpwQHNz",
+    ]
 
 
-def test_a_tunnel_the_proxy_refuses_fails_rather_than_carry_the_refusal(upstream: _Upstream) -> None:
-    upstream.connect_answer = b"HTTP/1.1 407 Proxy Authentication Required\r\ncontent-length: 0\r\n\r\n"
+def test_a_proxy_with_no_credentials_is_sent_none(upstream: _Upstream, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{upstream.server_address[1]}")
+    with PublicOnlyProxy(_public_name, use_environment_proxy=True) as proxy:
+        client, reply = _raw(proxy, b"CONNECT bakery.test:443 HTTP/1.1\r\n\r\n")
+        client.close()
+    assert reply.startswith(b"HTTP/1.1 200")
+    assert upstream.heads == ["CONNECT bakery.test:443 HTTP/1.1\r\nhost: bakery.test:443"]
+
+
+def test_a_tunnel_to_port_80_goes_by_the_proxy_for_http(upstream: _Upstream, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A browser asks for one for a plain websocket. HTTPS_PROXY names a proxy that would refuse it.
+    monkeypatch.setenv("HTTPS_PROXY", "socks5://127.0.0.1:1")
+    with PublicOnlyProxy(_public_name, use_environment_proxy=True) as proxy:
+        client, reply = _raw(proxy, b"CONNECT bakery.test:80 HTTP/1.1\r\n\r\n")
+        client.close()
+    assert reply.startswith(b"HTTP/1.1 200")
+    assert upstream.heads[0].startswith("CONNECT bakery.test:80 ")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(b"HTTP/1.1 407 Proxy Authentication Required\r\ncontent-length: 0\r\n\r\n", id="refused"),
+        pytest.param(b"", id="closed without a word"),
+        pytest.param(b"HTTP/1.1\r\n\r\n", id="no status"),
+        pytest.param(b"HTTP/1.1 200 OK\r\n\r\nbytes the site never sent", id="more than an answer"),
+    ],
+)
+def test_a_tunnel_the_proxy_doesnt_open_fails_and_carries_nothing(upstream: _Upstream, answer: bytes) -> None:
+    upstream.connect_answer = answer
     with PublicOnlyProxy(_public_name, use_environment_proxy=True) as proxy:
         with socket.create_connection(("127.0.0.1", proxy.port), timeout=10) as client:
             client.sendall(b"CONNECT bakery.test:443 HTTP/1.1\r\nhost: bakery.test:443\r\n\r\n")
-            assert client.recv(4096).startswith(b"HTTP/1.1 502")
+            received = b""
+            while chunk := client.recv(4096):
+                received += chunk
+    head, _, body = received.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 502") and body == b""
 
 
 def test_a_private_host_is_refused_before_the_proxy_hears_of_it(upstream: _Upstream, site: RouteSite) -> None:
