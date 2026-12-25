@@ -284,24 +284,26 @@ def test_every_weekly_check_runs_from_one_workflow_whose_summary_fails_unless_al
     assert _triggers(text) == {"schedule", "workflow_dispatch"}
     assert re.search(r'^  schedule:\n    - cron: "\d+ \d+ \* \* \d"$', text, re.MULTILINE)
     jobs = {job: "\n".join(lines) for job, lines in _jobs(text).items()}
-    assert set(jobs) == {"checks", "codeql", "summary"}
+    assert set(jobs) == {"checks", "codeql", "fuzz", "summary"}
     assert "    uses: $/.github/workflows/tests.yml\n    with:\n      audit: true\n      weekly: true" in jobs["checks"]
     assert "    uses: $/.github/workflows/codeql.yml" in jobs["codeql"]
-    assert "    if: always()\n    needs: [checks, codeql]" in jobs["summary"]
-    # The summary's script, run on each result it can get: it passes only when both passed.
+    assert "    if: always()\n    needs: [checks, codeql, fuzz]" in jobs["summary"]
+    assert "          mode: batch\n          fuzz-seconds: 600\n" in jobs["fuzz"]
+    # The summary's script, run on each result it can get: it passes only when all of them passed.
     script = jobs["summary"].split("        run: |\n", 1)[1]
     script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
-    for checks, codeql, passes in (
-        ("success", "success", True),
-        ("failure", "success", False),
-        ("success", "cancelled", False),
-        ("skipped", "success", False),
+    for checks, codeql, fuzz, passes in (
+        ("success", "success", "success", True),
+        ("failure", "success", "success", False),
+        ("success", "cancelled", "success", False),
+        ("skipped", "success", "success", False),
+        ("success", "success", "failure", False),
     ):
         summary = tmp_path / "summary.md"
-        results = json.dumps({"checks": {"result": checks}, "codeql": {"result": codeql}})
+        results = json.dumps({"checks": {"result": checks}, "codeql": {"result": codeql}, "fuzz": {"result": fuzz}})
         environment = {"PATH": os.environ["PATH"], "RESULTS": results, "GITHUB_STEP_SUMMARY": str(summary)}
         ran = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=environment, capture_output=True, text=True)
-        assert (ran.returncode == 0) is passes, (checks, codeql, ran.stderr)
+        assert (ran.returncode == 0) is passes, (checks, codeql, fuzz, ran.stderr)
         assert f"| checks | {checks} |" in summary.read_text(encoding="utf-8")
         if not passes:
             assert "::error title=Weekly security checks failed::Not passed: " in ran.stdout

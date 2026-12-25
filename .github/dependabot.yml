@@ -17,8 +17,10 @@ updates:
     directory: /
     schedule:
       interval: monthly
-  # The Dockerfile's base image, pinned by digest, so the images get Debian's and Python's fixes.
+  # The Dockerfile's base image, pinned by digest, so the images get Debian's and Python's fixes, and the fuzzer's.
   - package-ecosystem: docker
-    directory: /
+    directories:
+      - /
+      - /.clusterfuzzlite
     schedule:
       interval: monthly
