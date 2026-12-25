@@ -1659,7 +1659,17 @@
     ["-webkit-text-stroke-color", "transparent"],
     ["text-shadow", "none"],
   ];
+  // What the elements and generated boxes in a text inherit of its ink. They
+  // keep their own while it's gone, or letters of theirs over a hidden text
+  // would go with it and pass for its own.
+  const INHERITED_INK = INK_OFF.map(([property]) => property).filter((property) => property !== "transition");
+  const GENERATED_INK = [
+    ["-webkit-text-fill-color", "currentcolor"],
+    ["-webkit-text-stroke-color", "currentcolor"],
+    ["text-shadow", "none"],
+  ];
   const INK_ATTRIBUTE = "data-loupe-ink";
+  const INK_KEPT_ATTRIBUTE = "data-loupe-ink-kept";
   const INK_CLEAR_ATTRIBUTE = "data-loupe-ink-clear";
   let inkSheet = null;
   // The elements inkCandidates() chose, the ones judged either way, and how
@@ -1667,6 +1677,7 @@
   let inkElements = [];
   const inkJudged = new Set();
   let inkUndo = [];
+  let inkChanged = new Set();
 
   // Sets property on element's inline style, outranking the page's own
   // rules, and remembers how to put back what was there.
@@ -1674,6 +1685,7 @@
     const before = element.style.getPropertyValue(property);
     const priority = element.style.getPropertyPriority(property);
     element.style.setProperty(property, value, "important");
+    inkChanged.add(element);
     inkUndo.push(() => {
       if (before === "") element.style.removeProperty(property);
       else element.style.setProperty(property, before, priority);
@@ -1702,6 +1714,7 @@
         .map((name) => `${selector}::highlight(${CSS.escape(name)}) { ${asImportant(HIGHLIGHT_INK_OFF)} }`);
       inkSheet.replaceSync(
         `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${asImportant(INK_OFF)} } ` +
+          `[${INK_KEPT_ATTRIBUTE}]::before, [${INK_KEPT_ATTRIBUTE}]::after { ${asImportant(GENERATED_INK)} } ` +
           `[${INK_CLEAR_ATTRIBUTE}]::backdrop { opacity: 0 !important; transition: none !important; } ` +
           `${highlights.join(" ")} }`,
       );
@@ -1715,7 +1728,38 @@
       holder.adoptedStyleSheets = sheets;
     });
     element.setAttribute(attribute, "");
+    inkChanged.add(element);
     inkUndo.push(() => element.removeAttribute(attribute));
+  }
+
+  // The elements drawn right inside element: a slot's or a shadow root's in
+  // place of its own children.
+  function flatChildren(element) {
+    if (element instanceof HTMLSlotElement && element.assignedNodes().length > 0) return element.assignedElements();
+    return [...(shadowRootOf(element) ?? element).children];
+  }
+
+  // Gives what's in the text element its own ink, so inkOff() takes away
+  // nothing but element's. A slot can hold element's text, so what a slot is
+  // in goes on inheriting.
+  function keepInkInside(element) {
+    if (element.localName === "select") return;
+    const slotted = shadowRootOf(element) !== null;
+    const holders = [element];
+    const inks = [];
+    for (const holder of holders) {
+      for (const child of flatChildren(holder)) {
+        if (slotted && (child.localName === "slot" || child.querySelector("slot") !== null)) holders.push(child);
+        else if (child.style !== undefined) {
+          const s = getComputedStyle(child);
+          inks.push([child, INHERITED_INK.map((property) => [property, s.getPropertyValue(property)])]);
+        }
+      }
+    }
+    for (const holder of holders) markForInk(holder, INK_KEPT_ATTRIBUTE);
+    for (const [child, ink] of inks) {
+      for (const [property, value] of ink) overrideStyle(child, property, value);
+    }
   }
 
   // What a box draws outside its edges, over what's beside it, and hit
@@ -2991,6 +3035,7 @@
         overrideStyle(node, "transition", "none");
         overrideStyle(node, "opacity", "0");
       }
+      keepInkInside(element);
       return clip;
     },
 
@@ -3018,11 +3063,19 @@
       );
     },
 
-    // Puts back everything inkPrepare() and inkOff() changed.
+    // Puts back everything inkPrepare() and inkOff() changed, at once: a
+    // text fading back in would change the next one's screenshots.
     inkRestore() {
       const undo = inkUndo;
+      const changed = inkChanged;
       inkUndo = [];
+      inkChanged = new Set();
       for (const step of undo.reverse()) step();
+      for (const element of changed) {
+        for (const animation of element.getAnimations({ subtree: true })) {
+          if (animation instanceof CSSTransition) animation.finish();
+        }
+      }
       return true;
     },
 

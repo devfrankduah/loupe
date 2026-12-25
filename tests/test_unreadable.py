@@ -14,6 +14,12 @@ URL = "https://garden.example/notes"
 # A case can have a second text in it, such as a table's other cell.
 CASES_A_PAGE = MAX_PIXEL_CHECKS // 2
 
+# A picture loupe can't take one colour from, with text nearly its colour on it, and letters anyone can read.
+ON_PICTURE = "position: relative; background: linear-gradient(#fff, #fefefe); color: #fff"
+CLEAR_PICTURE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+OVER_IT = "position: absolute; left: 0; top: 0; color: #000"
+READABLE = "Tie the beans to their canes and water them well this evening"
+
 # Each is (stylesheet rules, HTML), with TEXT where the text goes.
 HIDDEN: dict[str, tuple[str, str]] = {
     "a filter that takes its opacity": ("", '<p style="filter: opacity(0)">TEXT</p>'),
@@ -67,6 +73,34 @@ HIDDEN: dict[str, tuple[str, str]] = {
         "quiet.selectNodeContents(document.getElementById('quiet')); "
         "CSS.highlights.set('quiet', new Highlight(quiet));</script>",
     ),
+    "a picture's colour, with its own child's letters over it": (
+        "",
+        f'<div style="{ON_PICTURE}">TEXT<b style="{OVER_IT}">{READABLE}</b></div>',
+    ),
+    "a picture's colour, with letters further inside over it": (
+        "",
+        f'<div style="{ON_PICTURE}">TEXT<i><b style="{OVER_IT}">{READABLE}</b></i></div>',
+    ),
+    "a picture's colour, with generated letters over it": (
+        f'.after::after {{ content: "{READABLE}"; {OVER_IT} }}',
+        f'<div class="after" style="{ON_PICTURE}">TEXT</div>',
+    ),
+    "a picture's colour, with a shadow its child has too": (
+        "",
+        f'<div style="{ON_PICTURE}; text-shadow: 0 0 1px #fff">TEXT<b style="{OVER_IT}; text-shadow: 1px 1px #000">'
+        f"{READABLE}</b></div>",
+    ),
+    "a picture's colour, in a slot with letters over it": (
+        "",
+        f'<div style="{ON_PICTURE}"><template shadowrootmode="open"><b style="{OVER_IT}">{READABLE}</b>'
+        "<i><slot></slot></i></template>TEXT</div>",
+    ),
+    "a picture's colour, under letters that fade when they change": (
+        "",
+        f'<div style="{ON_PICTURE}; background: url({CLEAR_PICTURE})"><p style="{OVER_IT}; margin: 0; '
+        f'transition: all 50ms linear">{READABLE}</p>'
+        '<p style="margin: 0">TEXT</p></div>',
+    ),
     "the colour of its table's column": ("", '<table><col style="background: #000"><tr><td>TEXT</td></tr></table>'),
 }
 # These the styles settle, so they need no screenshot.
@@ -117,6 +151,16 @@ VISIBLE: dict[str, tuple[str, str]] = {
     "blending that leaves it dark": ("", '<p style="mix-blend-mode: multiply">TEXT</p>'),
     # With no background of the page's own there's nothing to blend with, and Chromium draws the letters as they are.
     "blending with nothing behind it": ("", '<p style="mix-blend-mode: lighten">TEXT</p>'),
+    "letters its box takes in through a slot, on a picture": (
+        "",
+        f'<div style="background: url({CLEAR_PICTURE})"><template shadowrootmode="open"><i><slot></slot></i></template>'
+        "TEXT</div>",
+    ),
+    "letters a closed box takes in through a slot, on a picture": (
+        "",
+        f'<div style="background: url({CLEAR_PICTURE})"><template shadowrootmode="closed"><i><slot></slot></i>'
+        "</template>TEXT</div>",
+    ),
     "a dark shadow behind white letters": ("", '<p style="color: #fff; text-shadow: 1px 1px 3px #000">TEXT</p>'),
     "a dark outline round white letters": ("", '<p style="color: #fff; -webkit-text-stroke: 1px #000">TEXT</p>'),
     "a hairline outline": ("", '<p style="-webkit-text-stroke: 0.4px #222">TEXT</p>'),
