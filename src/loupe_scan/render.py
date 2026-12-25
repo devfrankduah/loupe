@@ -926,7 +926,7 @@ def removed_by_scripts(html: str, page_text: str, check_time: Callable[[], None]
     count as removing it. The outermost such element is reported, never the
     body itself.
     """
-    soup = BeautifulSoup(html, "html.parser")
+    soup = BeautifulSoup(html, "html.parser", on_duplicate_attribute="ignore")
     root = soup.body if soup.body is not None else soup
     page = _PageWords(page_text)
     findings: list[Finding] = []

@@ -25,6 +25,9 @@ class Signal(str, Enum):
     UNREAD_STYLESHEETS = "stylesheets loupe couldn't read"
     # A rule bearing on hiding inside a condition the markup can't settle, such as @supports or @layer.
     UNSETTLED_RULES = "style rules loupe couldn't settle"
+    # Markup a browser closes, opens or moves elements to make sense of, so that a style can reach text it doesn't reach
+    # as the page is written, or a class or an id a browser takes in another case.
+    STRUCTURE = "markup browsers read differently"
     # Positioned, transformed or grid-placed elements, negative margins or z-index: what lets one element cover another.
     PLACED = "elements placed where they could cover text"
     # Overflow clipping, low opacity, tiny text, filters, blending, masks, clip shapes, content-visibility, or a hiding

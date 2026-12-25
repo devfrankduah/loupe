@@ -43,8 +43,6 @@ def _styled(css: str, body: str = TEXT) -> str:
         # Opacity that leaves text readable, a size without clipping, and a relative box that doesn't move.
         _styled("p { opacity: 0.9; width: 40rem } .box { position: relative }", f'<div class="box">{TEXT}</div>'),
         f"<details open><summary>Hours</summary>{TEXT}</details><dialog open>{TEXT}</dialog>",
-        # A browser reads these as text, so nothing written in them is an element or runs.
-        f'{TEXT}<xmp><iframe src="/x"></iframe><script>go()</script><b onclick="go()">b</b></xmp>',
         f'{TEXT}<video><iframe src="/x"></iframe></video>',
         _styled(
             "p { position: relative; top: 0; left: auto } div { overflow: visible } b { margin: -0px }",
@@ -92,7 +90,6 @@ def _styled(css: str, body: str = TEXT) -> str:
         "font-size-math",
         "harmless-styles",
         "open",
-        "raw-text",
         "fallback-frame",
         "no-move",
         "values-it-reads",
@@ -106,6 +103,12 @@ def _styled(css: str, body: str = TEXT) -> str:
 )
 def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
     assert _signals(html) == set()
+
+
+def test_nothing_written_where_a_browser_reads_text_runs_or_is_a_frame() -> None:
+    raw = '<xmp><iframe src="/x"></iframe><script>go()</script><b onclick="go()">b</b></xmp>'
+    # Newer versions of Python read it as a browser does, and with older ones the markup differs.
+    assert _signals(TEXT + raw) <= {Signal.STRUCTURE}
 
 
 @pytest.mark.parametrize(
@@ -129,7 +132,7 @@ def test_a_page_the_markup_can_judge_needs_no_browser(html: str) -> None:
         (_styled("p { position: relative; top: 2px }"), Signal.PLACED),
         (_styled("p { position: relative; z-index: -1 }"), Signal.PLACED),
         (_styled("p { position: relative; z-index: 2 }"), Signal.PLACED),
-        (_styled(".a { z-index: -1 }", f'<p class="a">{TEXT}</p>'), Signal.PLACED),
+        (_styled(".a { z-index: -1 }", f'<div class="a">{TEXT}</div>'), Signal.PLACED),
         (_styled("p { transform: translateY(-40px) }"), Signal.PLACED),
         (_styled("p { translate: 0 -40px }"), Signal.PLACED),
         (_styled("p { margin: 0 0 -3rem }"), Signal.PLACED),

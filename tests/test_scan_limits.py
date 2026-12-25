@@ -58,11 +58,12 @@ def test_markup_nested_deeper_than_a_browsers_parser_builds_is_too_large_to_judg
 
 
 def test_a_scan_still_walking_the_page_when_its_time_is_up_stops(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A clock that moves on a second each time it's read: once when the scan starts, then once for each node.
+    # A clock that moves on a second each time it's read: once when the scan starts, once for each tag as the scan checks
+    # how a browser nests them, then once for each node.
     readings = iter(range(1_000_000))
     monkeypatch.setattr(SCAN_MODULE, "time", SimpleNamespace(monotonic=lambda: next(readings)))
-    monkeypatch.setattr(SCAN_MODULE, "MAX_SCAN_SECONDS", 30.0)
-    # Each paragraph and its text are two nodes, so the 31st node is the first read past 30 s.
+    monkeypatch.setattr(SCAN_MODULE, "MAX_SCAN_SECONDS", 45.0)
+    # Each paragraph is a tag and, with its text, two nodes, so a 16th is read past 45 s.
     assert len(_hidden_texts("<p>Fresh bread.</p>" * 14 + HIDDEN)) == 1
     with pytest.raises(PageTooLargeError) as raised:
         scan_markup("<p>Fresh bread.</p>" * 15 + HIDDEN)
@@ -70,21 +71,21 @@ def test_a_scan_still_walking_the_page_when_its_time_is_up_stops(monkeypatch: py
 
 
 @pytest.mark.parametrize(
-    "page",
+    ("page", "tags"),
     [
-        "<style>{rule}</style><p>Fresh bread.</p>",
-        '<div><template shadowrootmode="open"><style>{rule}</style><p>Fresh bread.</p></template></div>',
+        ("<style>{rule}</style><p>Fresh bread.</p>", 2),
+        ('<div><template shadowrootmode="open"><style>{rule}</style><p>Fresh bread.</p></template></div>', 4),
     ],
     ids=["page", "shadow root"],
 )
 def test_a_scan_still_reading_the_pages_stylesheets_when_its_time_is_up_stops(
-    monkeypatch: pytest.MonkeyPatch, page: str
+    monkeypatch: pytest.MonkeyPatch, page: str, tags: int
 ) -> None:
-    # The same clock, read once when the scan starts and then before each selector: one rule's thousand selectors
-    # stop at the 31st, before the walk of the page starts.
+    # The same clock, read once when the scan starts, once for each tag and then before each selector: one rule's
+    # thousand selectors stop at the 31st, before the walk of the page starts.
     readings = iter(range(1_000_000))
     monkeypatch.setattr(SCAN_MODULE, "time", SimpleNamespace(monotonic=lambda: next(readings)))
-    monkeypatch.setattr(SCAN_MODULE, "MAX_SCAN_SECONDS", 30.0)
+    monkeypatch.setattr(SCAN_MODULE, "MAX_SCAN_SECONDS", 30.0 + tags)
     read: list[str] = []
 
     def counted(selector: str) -> Specificity:

@@ -52,7 +52,7 @@ def _parent(element: Tag) -> Tag | None:
     return None if parent is None or parent.name == "[document]" else parent
 
 
-def _names_of(element: Tag) -> _NameSet:
+def names_of(element: Tag) -> _NameSet:
     """element's tag, classes and id, as soupsieve reads them."""
     given, identifier = element.get("class"), element.get("id")
     classes = _WORDS.findall(given) if isinstance(given, str) else given or ()
@@ -81,7 +81,7 @@ class ElementNames:
         found: tuple[_NameSet, int] = (frozenset(), 0) if parent is None else self._read[id(parent)]
         for node in reversed(unread):
             names, above = found
-            found = _names_of(node), above | _mask(names)
+            found = names_of(node), above | _mask(names)
             found = self._read[id(node)] = self._kept.setdefault(found, found)
         return found
 

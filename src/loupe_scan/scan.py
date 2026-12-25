@@ -34,6 +34,7 @@ from loupe_scan.stylesheets import (
 )
 from loupe_scan.marks import PageTree, Place
 from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, PageWords, PageWordsBuilder, normalize_words
+from loupe_scan.tree_check import applies_otherwise, read_browser_tree
 
 _LABEL_ATTRIBUTES: Final[tuple[str, ...]] = ("alt", "title", "aria-label")
 _META_KEY_ATTRIBUTES: Final[tuple[str, ...]] = ("name", "property", "http-equiv", "itemprop")
@@ -580,7 +581,8 @@ class _LimitedSoup(BeautifulSoup):
     def __init__(self, html: str, limits: _ScanLimits) -> None:
         # Set first: building the tree starts inside Beautiful Soup's own __init__.
         self._limits = limits
-        super().__init__(html, "html.parser")
+        # A browser keeps the first of an attribute given twice.
+        super().__init__(html, "html.parser", on_duplicate_attribute="ignore")
 
     def pushTag(self, tag: Tag) -> None:
         # Beautiful Soup calls this for each element it opens, the document itself first.
@@ -628,6 +630,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     """
     limits = _ScanLimits()
     soup = _LimitedSoup(html, limits)
+    tree = read_browser_tree(html, limits.check_time)
     styles = read_page_styles(soup, page_url, stylesheets, limits.check_time)
     findings: list[Finding] = []
     hidden_containers = _Group()
@@ -843,6 +846,8 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         signals.add(Signal.STYLES)
     if styles.hides_first_line:
         signals.add(Signal.STYLES)
+    if tree.differs or applies_otherwise(styles.selectors, tree, soup):
+        signals.add(Signal.STRUCTURE)
     if check.shadow_roots:
         signals.add(Signal.SHADOW_ROOTS)
     if check.linked_not_read:

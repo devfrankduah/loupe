@@ -522,7 +522,8 @@ UPSTREAM_FETCHED = "markup only, as the upstream server fetched the page and lou
     ("head", "unchecked"),
     [
         ("<style>@supports (display: block) { .x { display: none } }</style>", "style rules loupe couldn't settle"),
-        ("<script>go()</script><iframe src='/a'></iframe>", "frames and scripts"),
+        # A browser opens the body at the frame, which the markup has in the head.
+        ("<script>go()</script><iframe src='/a'></iframe>", "frames, scripts and markup browsers read differently"),
         ('<link rel="stylesheet" href="https://cdn.example/a.css">', "stylesheets loupe couldn't read"),
         ("", None),
     ],

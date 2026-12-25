@@ -2467,7 +2467,12 @@ class StyleCascade:
         if Signal.PLACED not in skip and _placed(read):
             found.add(Signal.PLACED)
         if Signal.STYLES not in skip and (
-            _styled_past_judging(values) or _drawn_unreadable(read) or self._animated(read) or self._faded(element)
+            _styled_past_judging(values)
+            or _drawn_unreadable(read)
+            or self._animated(read)
+            or self._faded(element)
+            # hiding leaves a stylesheet hiding the whole page to a browser, since a script often shows it again.
+            or (element.name.lower() in _WHOLE_PAGE_ELEMENTS and _decide(resolved.winners, {}) is not None)
         ):
             found.add(Signal.STYLES)
         if Signal.COLOURS not in skip and (
@@ -2859,6 +2864,8 @@ class PageStyles:
     pseudo_rules: tuple[PseudoRule, ...] = ()
     # Whether any rule on the page draws an element's first line or letter in a way that could hide it.
     hides_first_line: bool = False
+    # The selector of each rule read, the page's own and its shadow roots'.
+    selectors: frozenset[str] = frozenset()
 
     def hiding(self, element: Tag) -> StyleHiding | None:
         """How element's styles hide it, from the rules of the tree it's in, or None. Content that never shows isn't
@@ -2995,6 +3002,7 @@ def read_page_styles(
         budget,
         tuple(page_rules.pseudo_rules),
         any(rules.hides_first_line for rules in rule_lists),
+        frozenset(rule.selector for rules in rule_lists for rule in rules.rules),
     )
 
 
