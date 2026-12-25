@@ -15,7 +15,16 @@ from loupe_scan.convert import MarkdownSource
 from loupe_scan.intent import Intent, label_finding
 from loupe_scan.invisible import invisible_runs
 from loupe_scan.phrases import find_instruction_phrases
-from loupe_scan.render import BrowserSource, Landing, RenderedPage, RenderedText, StaticComparison, Where
+from loupe_scan.render import (
+    LEFT_FOR_ANOTHER,
+    REMOVED_TEXT_UNJUDGED,
+    BrowserSource,
+    Landing,
+    RenderedPage,
+    RenderedText,
+    StaticComparison,
+    Where,
+)
 from loupe_scan.scan import Finding, Kind, ScanMode
 from loupe_scan.signals import Signal
 from loupe_scan.stylesheets import StylesheetCheck
@@ -131,6 +140,9 @@ class PageReport:
     # True when that check stopped matching selectors at its limit, whether the count or the time:
     # StylesheetCheck.matching_stopped.
     matching_stopped: bool = False
+    # True when a rendered scan's page had more text than loupe reads, so nothing says which of the served text its
+    # scripts took out.
+    removed_text_unjudged: bool = False
     # Findings the settings file's ignore rules took out of findings.
     ignored_findings: int = 0
     # Findings a --baseline file already held, taken out of findings so only new ones count.
@@ -153,6 +165,31 @@ class PageReport:
     def flashes_unjudged(self) -> int:
         """Text that comes and goes, left when a rendered scan's time for judging how long it shows ran out."""
         return 0 if self.rendered is None else self.rendered.flashes_unjudged
+
+    @property
+    def left_for_another(self) -> bool:
+        """Whether the page sent the browser to another document while loupe judged it. loupe holds the browser on the
+        page, where a person's would go on, and the browser may have stopped reading the HTML there."""
+        return self.rendered is not None and self.rendered.stopped_navigations > 0
+
+    @property
+    def unjudged_reason(self) -> str | None:
+        """Why the page's markdown could hold hidden text loupe didn't find, in loupe's own words, where it stopped
+        part way through judging the page, or None when it judged it all. A page can bring each of these about on
+        purpose, so what hands an agent only what a reader sees gives it none of such a page."""
+        if self.styles_unjudged:
+            return (
+                "loupe stopped matching the page's style rules at its limit, and the rest could hide text it didn't "
+                "find"
+            )
+        if self.flashes_unjudged:
+            return (
+                "loupe didn't judge whether some text that comes and goes shows long enough to read, so some could be "
+                "hidden"
+            )
+        if self.left_for_another:
+            return LEFT_FOR_ANOTHER
+        return REMOVED_TEXT_UNJUDGED if self.removed_text_unjudged else None
 
     @property
     def not_rendered_by_design(self) -> list[CheckedFinding]:
@@ -475,7 +512,9 @@ def verdict(page: PageReport) -> str:
 def _hidden_verdict(page: PageReport) -> str:
     left_out = _left_out(page)
     if not page.findings:
-        return f"No hidden text found, apart from {' and '.join(left_out)}." if left_out else "No hidden text found."
+        apart = f", apart from {' and '.join(left_out)}" if left_out else ""
+        unjudged = ", but loupe couldn't judge all of the page" if page.unjudged_reason is not None else ""
+        return f"No hidden text found{apart}{unjudged}."
     characters = sum(len(item.finding.text) for item in page.findings)
     total = (
         f"{_count(len(page.findings), 'piece', 'pieces')} of hidden text in all, "

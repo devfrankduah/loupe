@@ -1165,6 +1165,14 @@ class _DocumentCheck:
     overlay_unchecked: int = 0
 
 
+# What a report says of a page whose text ran past PAGE_TEXT_LIMIT.
+REMOVED_TEXT_UNJUDGED: Final[str] = (
+    f"the page's text is longer than {PAGE_TEXT_LIMIT:,} characters, so it wasn't checked for text its scripts removed"
+)
+# And of one that sent the browser to another document, which loupe didn't let it load.
+LEFT_FOR_ANOTHER: Final[str] = "the page tried to load another document, which is what a person's browser would show"
+
+
 def unjudged_flashes(count: int) -> str:
     """How a report words count texts that come and go, left when the time for judging them ran out."""
     return (
@@ -1827,10 +1835,7 @@ def _scan_with_session(
         notes.append(unjudged_flashes(flashes_unjudged))
     page_text = _page_text(world.call("pageText", PAGE_TEXT_LIMIT))
     if page_text is None:
-        notes.append(
-            f"the page's text is longer than {PAGE_TEXT_LIMIT:,} characters, so it wasn't checked for text its "
-            "scripts removed"
-        )
+        notes.append(REMOVED_TEXT_UNJUDGED)
     notes.extend(watch_notes(parse_watch_status(world.call("watchStatus")), len(candidates)))
 
     transfer = traffic.transfer_bytes() if settings.measure_transfer else None
