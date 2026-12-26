@@ -1217,10 +1217,25 @@
       }
       const background = parseColor(s.backgroundColor);
       if (background === null) return null;
-      if (background[3] > 0) layers.push(background);
+      if (background[3] > 0) {
+        if (inFollowedLink(node)) return null;
+        layers.push(background);
+      }
       if (layers.length > 0 && layers[layers.length - 1][3] >= 1) break;
     }
     return layers.reduceRight((below, layer) => blend(layer, below), WHITE);
+  }
+
+  // Whether element is in a link with an empty address, which a browser always
+  // draws in the colours the page gives links that have been followed. It
+  // tells scripts the colours of links that haven't.
+  function inFollowedLink(element) {
+    for (let node = element; node !== null; node = flatParent(node)) {
+      if (node.localName !== "a") continue;
+      const address = node.getAttribute("href") ?? node.getAttribute("xlink:href");
+      if (address !== null) return address === "";
+    }
+    return false;
   }
 
   // The shadows of a computed box-shadow or text-shadow, each with its
@@ -1325,7 +1340,7 @@
     const fill = parseColor(s.webkitTextFillColor || s.color);
     const lit = pass.highlighted();
     const recoloured = lit.size > 0 && ownTextNodes(element).some((node) => lit.has(node));
-    if (recoloured || pass.repainted(element) || (pass.paintsLetters(element) !== null && (fill === null || fill[3] < 1))) {
+    if (recoloured || inFollowedLink(element) || pass.repainted(element) || (pass.paintsLetters(element) !== null && (fill === null || fill[3] < 1))) {
       unjudged.add(element);
       return null;
     }

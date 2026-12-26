@@ -222,6 +222,29 @@ HIDDEN: dict[str, tuple[str, str]] = {
     "a colour over it that lets a little through": ("", _over("background: rgb(255 255 255 / 90%)")),
     "thirty thin veils over it": ("", _over("opacity: 0.15; background: #fff", copies=30)),
     "a white outline drawn over thin letters": ("", '<p style="-webkit-text-stroke: 3px #fff">TEXT</p>'),
+    # A browser takes a link with an empty address for one that's been followed, and gives scripts the colours of one that
+    # hasn't.
+    "a link that's white once it's been followed": (
+        ".gone:visited { color: #fff }",
+        '<p><a class="gone" href="">TEXT</a></p>',
+    ),
+    "a link that's dark only until it's been followed": (
+        ".kept { color: #fff } .kept:link { color: #000 }",
+        '<p><a class="kept" href="">TEXT</a></p>',
+    ),
+    "in a link that's white once it's been followed": (
+        ".went:visited b { color: #fff }",
+        '<p><a class="went" href=""><i><b>TEXT</b></i></a></p>',
+    ),
+    "over a link that's white once it's been followed": (
+        ".back { position: absolute; inset: 0; background: #000 } .back:visited { background: #fff }",
+        '<div style="position: relative; z-index: 0; color: #fff"><a class="back" href=""></a>'
+        '<p style="position: relative">TEXT</p></div>',
+    ),
+    "on the background of a link that's been followed": (
+        ".dark { background: #000; color: #fff } .dark:visited { background: #fff }",
+        '<p><a class="dark" href="">TEXT</a></p>',
+    ),
 }
 # These the styles settle, so they need no screenshot.
 SETTLED: dict[str, tuple[str, str]] = {
@@ -502,6 +525,12 @@ VISIBLE: dict[str, tuple[str, str]] = {
         "",
         '<svg width="900" height="40" style="overflow: visible"><text y="60">TEXT</text></svg>',
     ),
+    "a link that leads to the page itself": ("", '<p><a href="">TEXT</a></p>'),
+    "a link in the colour of one that's been followed": (
+        ".read:visited { color: #518 }",
+        '<p><a class="read" href="">TEXT</a></p>',
+    ),
+    "a link no one has followed yet": (".new:visited { color: #fff }", '<p><a class="new" href="/beans">TEXT</a></p>'),
 }
 
 

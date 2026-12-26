@@ -630,6 +630,10 @@ def test_an_older_soupsieve_is_asked_what_it_reads_alike(monkeypatch: pytest.Mon
         (_styled("a:focus-visible ~ p { display: none }", f"<a id=b href=/>a</a>{TEXT}"), f"{PAGE}#b", True),
         (_styled("i:target ~ p { display: none }", f"<i id=b></i>{TEXT}"), f"{PAGE}#b", True),
         (_styled("i:target ~ p { display: none }", f"<i id=b></i>{TEXT}"), PAGE, False),
+        # A browser takes a link with an empty address for one that's been followed.
+        (_styled("a:visited { color: #fff }", f"<a href=''>{TEXT}</a>"), PAGE, True),
+        (_styled("a { color: #fff } a:link { color: #000 }", f"<a href=''>{TEXT}</a>"), PAGE, True),
+        (_styled("a:visited { color: #fff }", f"<a href=/beans>{TEXT}</a>"), PAGE, False),
     ],
 )
 def test_a_rule_for_a_state_a_page_opens_in_opens_a_browser(html: str, address: str, opens: bool) -> None:

@@ -1054,10 +1054,13 @@ def _changed_by_what_came(soup: BeautifulSoup, styles: PageStyles, sent: Sent) -
 
 
 def _in_a_state(soup: BeautifulSoup, styles: PageStyles, page_url: str | None) -> bool:
-    """True when a rule for what has the focus, or for what the page's address points at, could match as it opens. A
-    browser gives the focus to an element that asks for it, and to one the address points at."""
+    """True when a rule for what has the focus, for what the page's address points at or for links that have been
+    followed could match as it opens. A browser gives the focus to an element that asks for it, and to one the address
+    points at, and takes a link with an empty address for one that's been followed."""
     points = page_url is not None and "#" in page_url
     if points and not styles.page_wide.isdisjoint((PageWide.TARGETED, PageWide.FOCUSED)):
+        return True
+    if PageWide.FOLLOWED in styles.page_wide and soup.find("a", href="") is not None:
         return True
     return PageWide.FOCUSED in styles.page_wide and soup.find(autofocus=True) is not None
 

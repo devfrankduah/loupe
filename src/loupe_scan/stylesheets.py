@@ -1340,6 +1340,8 @@ class PageWide(Enum):
     FOCUSED = "focused"
     # A rule for the element the page's address points at.
     TARGETED = "targeted"
+    # A rule for links that have been followed, or that haven't. A browser takes any with an empty address for followed.
+    FOLLOWED = "followed"
     # A rule for text in a language, which the page's own headers can say.
     LANGUAGE = "language"
 
@@ -1508,6 +1510,8 @@ _PAGE_STATES: Final[Mapping[str, PageWide]] = {
     "focus-visible": PageWide.FOCUSED,
     "focus-within": PageWide.FOCUSED,
     "target": PageWide.TARGETED,
+    "link": PageWide.FOLLOWED,
+    "visited": PageWide.FOLLOWED,
     "lang": PageWide.LANGUAGE,
 }
 _QUOTED: Final[re.Pattern[str]] = re.compile(
