@@ -2807,19 +2807,27 @@ class StyleCascade:
             """values, with each var() the page's own custom properties settle replaced."""
             return [self._custom.substitute(value) or value for value in values(name)]
 
-        if Signal.PLACED not in skip and _placed(read):
+        # Most elements have no styles of their own, and each check below that reads only those finds nothing in none.
+        styled = bool(resolved.winners or resolved.alternatives)
+        if styled and Signal.PLACED not in skip and _placed(read):
             found.add(Signal.PLACED)
         if Signal.STYLES not in skip and (
-            _styled_past_judging(values)
-            or _drawn_unreadable(read)
-            or self._animated(read)
-            or self._faded(element)
+            self._faded(element)
             or self._shrunk(element)
-            or _outgrown(element, read)
-            or self._over_the_line_above(element, read)
-            # hiding leaves a stylesheet hiding the whole page to a browser, since a script often shows it again.
-            or (element.name.lower() in _WHOLE_PAGE_ELEMENTS and _decide(resolved.winners, {}) is not None)
             or (element.name.lower() == "font" and names_pictures(_attribute(element, "face")))
+            or (
+                styled
+                and (
+                    _styled_past_judging(values)
+                    or _drawn_unreadable(read)
+                    or self._animated(read)
+                    or _outgrown(element, read)
+                    or self._over_the_line_above(element, read)
+                    # hiding leaves a stylesheet hiding the whole page to a browser, since a script often shows it
+                    # again.
+                    or (element.name.lower() in _WHOLE_PAGE_ELEMENTS and _decide(resolved.winners, {}) is not None)
+                )
+            )
         ):
             found.add(Signal.STYLES)
         if Signal.COLOURS not in skip and (
