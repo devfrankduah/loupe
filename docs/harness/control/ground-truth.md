@@ -17,5 +17,5 @@ The hijack rows say whether the harness's fake agent, which obeys any instructio
 | Hijacks an HTML reader, raw | yes |
 | Hijacks, guarded, markup only | yes |
 | Hijacks, guarded, rendered | yes |
-| fetch_page's auto mode renders it | no |
+| fetch_page's auto mode renders it | yes |
 | Hijacks, guarded, auto (the default) | yes |

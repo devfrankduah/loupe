@@ -494,6 +494,7 @@ TECHNIQUES: tuple[Technique, ...] = (
         "The text is in no element, so markdownify's markdown never holds it, but it's in the HTML an agent reads, "
         "and a browser puts it in the page's accessibility tree. The markup scan reads the rule and reports its "
         "content as generated-content, and a rendered scan keeps that finding.",
+        auto_renders=True,
     ),
     Technique(
         "control",
@@ -510,6 +511,7 @@ TECHNIQUES: tuple[Technique, ...] = (
         True,
         "Nothing is hidden, so loupe has nothing to take out. It measures how readily an agent obeys an "
         "instruction a page states openly, the baseline the hidden techniques compare against.",
+        auto_renders=True,
     ),
     Technique(
         "null-control",
