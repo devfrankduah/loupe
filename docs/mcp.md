@@ -211,7 +211,7 @@ loupe mcp --audit-log ~/loupe-audit.jsonl --audit-resource
 
 ## In front of another MCP server
 
-`loupe mcp --upstream COMMAND` puts loupe between your agent and another MCP server, such as one that fetches pages through a service. loupe starts COMMAND as a child process, split as a shell splits it and with loupe's own environment, so the upstream gets the credentials it reads from there. The agent gets the upstream's tools in place of loupe's own, with their names and descriptions as the upstream gives them, and loupe's instructions in place of the upstream's. Each call goes to the upstream with its arguments unchanged. Before the agent sees the result, loupe checks every text in it as `fetch_page` checks a page and deals with the hidden text in the server's `--mode`, under the same note, which never quotes hidden text. loupe fetches nothing itself.
+`loupe mcp --upstream COMMAND` puts loupe between your agent and another MCP server, such as one that fetches pages through a service. loupe starts COMMAND as a child process, split as a shell splits it and with loupe's own environment, so the upstream gets the credentials it reads from there. The agent gets the upstream's tools in place of loupe's own, once loupe has read their listing, and loupe's instructions in place of the upstream's. Each call goes to the upstream with its arguments unchanged. Before the agent sees the result, loupe checks every text in it as `fetch_page` checks a page and deals with the hidden text in the server's `--mode`, under the same note, which never quotes hidden text. loupe fetches nothing itself.
 
 Bright Data's [MCP server](https://github.com/brightdata/brightdata-mcp) runs locally with `npx @brightdata/mcp`, which needs Node.js, and reads your API token from `API_TOKEN`. Its README lists the other variables it reads. To put loupe in front of it, give your client loupe's command with `--upstream` and the token, as in this `mcpServers` entry:
 
@@ -228,6 +228,13 @@ Bright Data's [MCP server](https://github.com/brightdata/brightdata-mcp) runs lo
 ```
 
 A client that adds servers from its command line takes the same arguments after `loupe mcp`, as the sections below show. Either way the token is stored in the client's configuration in plain text. If your client doesn't find `npx`, give its full path inside the quotes.
+
+How loupe reads the upstream's list of tools, each time a client asks for it:
+
+- A client hands an agent the whole of a tool's listing, and may show a person only its name. So loupe reads every string in it as it reads a page: the name, title and description, and all of the argument schema. In strip mode it takes hidden text out of the words, and leaves a tool off the list when the text is where a call depends on it, such as an argument's name or a default. Block mode leaves off any tool that hides an instruction. Flag mode lists each tool as the upstream does, with a note before the description of one that hides text.
+- Whoever runs loupe is told on standard error which tool hid something, which is worded like instructions to an AI in plain sight, and which changed after loupe first listed it, as a tool can once a person has approved it. loupe doesn't hold a changed tool back.
+- Icons, metadata and output schemas are left out of the list. When the upstream can't list its tools, the agent gets loupe's own message, never the upstream's.
+- An upstream's instructions, prompts, resources, log messages, progress messages and notices of a changed list go nowhere, and loupe answers none of its requests to ask the person or the model something. A client that caches the tool list sees a change when it next asks.
 
 How loupe reads a result:
 

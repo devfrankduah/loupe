@@ -2,9 +2,10 @@
 
 loupe starts the upstream server as a child process, with loupe's own
 environment so the upstream gets its credentials, and talks MCP to it over
-stdio. It lists the upstream's tools to the agent as they are, without any
-output schema, and passes each call through with its arguments. loupe itself
-fetches nothing.
+stdio. It reads the upstream's list of tools as it reads a page, since a
+client hands an agent all of a tool's listing and may show a person only its
+name, and passes each call through with its arguments. loupe itself fetches
+nothing.
 
 Each text block in a result, and each text resource, is page content to
 loupe. A block that starts as an HTML document is read as HTML, and comes
@@ -38,6 +39,7 @@ refused, and a result larger than a set size, images included, is withheld.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import math
 import re
@@ -85,6 +87,7 @@ from mcp.types import (
     ResourceLink,
     TextContent,
     TextResourceContents,
+    Tool,
 )
 
 from loupe_scan._version import __version__
@@ -108,7 +111,7 @@ from loupe_scan.mcp_server import (
 )
 from loupe_scan.report import FailureKind, PageReport, check_findings
 from loupe_scan.invisible import invisible_runs
-from loupe_scan.phrases import find_phrases_in_letters
+from loupe_scan.phrases import find_instruction_phrases, find_phrases_in_letters
 from loupe_scan.scan import Kind, ScanMode, make_finding, scan_markup
 from loupe_scan.session import scan_html_once
 from loupe_scan.signals import in_order
@@ -126,6 +129,8 @@ MAX_TEXT_CHARACTERS: Final[int] = FetchLimits().max_page_bytes
 MAX_MARKDOWN_CHARACTERS: Final[int] = 2_000_000
 # The most strings of one JSON text loupe reads that hold markup or invisible characters. Each is a scan of its own.
 MAX_JSON_TEXTS: Final[int] = 10_000
+# The most tools loupe keeps the last listing of, to say when one changes.
+MAX_TOOLS_KEPT: Final[int] = 10_000
 NOT_NAMED: Final[str] = "not named in the call"
 NOTE_START: Final[str] = "[note from loupe on the upstream tool's result, not part of the page]"
 OTHER_FIELDS_NOTE_START: Final[str] = (
@@ -970,6 +975,142 @@ def read_result(
     return CallToolResult(content=content, is_error=result.is_error), blocks
 
 
+# The tool list
+
+FLAGGED_TOOL_NOTE: Final[str] = (
+    "[note from loupe: the upstream server's listing of this tool hides text a person wouldn't see. Its own "
+    "description follows]\n\n"
+)
+# What in a tool's schema is only words about it. A call depends on the rest, such as an argument's name or a choice.
+_SCHEMA_WORDS: Final[frozenset[str]] = frozenset({"title", "description", "$comment"})
+
+
+def _strings(value: object) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for each in value:
+            yield from _strings(each)
+    elif isinstance(value, dict):
+        for name, each in value.items():
+            yield str(name)
+            yield from _strings(each)
+
+
+def _without_words(schema: object) -> object:
+    if isinstance(schema, list):
+        return [_without_words(each) for each in schema]
+    if isinstance(schema, dict):
+        return {
+            name: _without_words(each)
+            for name, each in schema.items()
+            if not (name in _SCHEMA_WORDS and isinstance(each, str))
+        }
+    return schema
+
+
+def _offered(tool: Tool) -> Tool:
+    """tool without what a client gives no agent: its icons and metadata. Its output schema goes too, as a result loupe
+    has read no longer matches one, and so does running it as a task, which loupe doesn't pass on."""
+    return Tool(
+        name=tool.name,
+        title=tool.title,
+        description=tool.description,
+        input_schema=tool.input_schema,
+        annotations=tool.annotations,
+    )
+
+
+def read_tool(tool: Tool, settings: ServerSettings) -> tuple[Tool | None, str | None]:
+    """tool as the agent gets it, or None when loupe leaves it off the list, and what to tell whoever runs loupe of it.
+    A client hands an agent all of a tool's listing and may show a person only its name, so every string in it is read,
+    in its schema too."""
+    texts = _JsonTexts(NOT_NAMED, None, settings.strip)
+    hints = tool.annotations
+    try:
+        name = texts.text(tool.name)
+        title, description, hinted = (
+            None if text is None else texts.text(text)
+            for text in (tool.title, tool.description, None if hints is None else hints.title)
+        )
+        schema = texts.value(tool.input_schema)
+    except (PageTooLargeError, RecursionError):
+        return None, "holds more than loupe reads, so it's left off the list"
+    report = texts.report
+    number = len(report.findings)
+    pieces = f"{number} piece{'' if number == 1 else 's'} of hidden text"
+    unjudged = report.generated_unjudged > 0 or report.unjudged_reason is not None
+    if not number and not unjudged:
+        words = " ".join(
+            text for text in (tool.title, tool.description, None if hints is None else hints.title) if text
+        )
+        if find_instruction_phrases(" ".join([words, *_strings(tool.input_schema)])):
+            return tool, "is worded like instructions to an AI. The agent reads it, and a client may not show it to you"
+        return tool, None
+    if settings.mode is Mode.FLAG:
+        flagged = FLAGGED_TOOL_NOTE + (tool.description or "")
+        return tool.model_copy(update={"description": flagged}), f"hides text: {pieces}, left in and pointed out"
+    if (
+        texts.stuck
+        or unjudged
+        or (settings.mode is Mode.BLOCK and report.instruction_like)
+        or name != tool.name
+        or not isinstance(schema, dict)
+        or _without_words(schema) != _without_words(tool.input_schema)
+    ):
+        return None, f"hides text: {pieces}. The tool is left off the list" if number else (
+            "holds styles loupe couldn't judge all of, so it's left off the list"
+        )
+    left = Tool(
+        name=name,
+        title=title,
+        description=description,
+        input_schema=schema,
+        annotations=None if hints is None else hints.model_copy(update={"title": hinted}),
+    )
+    return left, f"hides text: {pieces} taken out"
+
+
+class _ToolList:
+    """Reads each tool list the upstream sends, and keeps how each tool was last listed, so one that changes while loupe
+    runs, as a tool a person has approved can, is pointed out."""
+
+    def __init__(self, settings: ServerSettings, limits: ProxyLimits) -> None:
+        self._settings = settings
+        self._limits = limits
+        self._last: dict[str, str] = {}
+
+    def read(self, listing: ListToolsResult) -> tuple[ListToolsResult, list[str]]:
+        """listing as the agent gets it, and what to tell whoever runs loupe. Raises PageTooLargeError over the limit
+        on a result's size."""
+        offered = [_offered(tool) for tool in listing.tools]
+        written = [tool.model_dump_json() for tool in offered]
+        size = _utf8(*written)
+        if size > self._limits.max_result_bytes:
+            raise PageTooLargeError(
+                f"its list is {size:,} bytes, over loupe's limit of {self._limits.max_result_bytes:,}"
+            )
+        tools: list[Tool] = []
+        notes: list[str] = []
+        for tool, text in zip(offered, written, strict=True):
+            left, said = read_tool(tool, self._settings)
+            if left is not None:
+                tools.append(left)
+            digest = hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
+            before = self._last.get(tool.name)
+            if before == digest:
+                continue
+            named = f"the upstream server's listing of its tool {ascii(tool.name)[:80]}"
+            if before is not None:
+                notes.append(f"{named} changed since it was last read")
+            if said is not None:
+                notes.append(f"{named} {said}")
+            if len(self._last) >= MAX_TOOLS_KEPT:
+                self._last.clear()
+            self._last[tool.name] = digest
+        return ListToolsResult(tools=tools, next_cursor=listing.next_cursor), notes
+
+
 def audit_record(
     tool: str,
     url: str | None,
@@ -1040,6 +1181,15 @@ def _instructions(settings: ServerSettings) -> str:
     )
 
 
+def _no_answer(error: MCPError) -> str | None:
+    """How the upstream didn't answer, or None when error is an answer of its own."""
+    if error.code == REQUEST_TIMEOUT:
+        return f"it didn't answer within {UPSTREAM_TIMEOUT_SECONDS:.0f} seconds"
+    if error.code == CONNECTION_CLOSED:
+        return "it stopped answering"
+    return None
+
+
 def build_proxy_server(
     upstream: Upstream,
     settings: ServerSettings,
@@ -1054,6 +1204,7 @@ def build_proxy_server(
     """An MCP server offering upstream's tools, with every text they hand back read by loupe first, and the upstream
     held to limits. With audit_summary, the path of the audit log, it offers the log's summary as a resource too."""
     gate = CallGate(limits, clock)
+    tool_list = _ToolList(settings, limits)
 
     def record(
         tool: str,
@@ -1081,10 +1232,22 @@ def build_proxy_server(
     async def list_tools(
         context: ServerRequestContext[Any, Any], params: PaginatedRequestParams | None
     ) -> ListToolsResult:
-        listing = await upstream.list_tools(cursor=None if params is None else params.cursor)
-        # A result loupe has read no longer matches any output schema, and loupe drops structured content.
-        tools = [tool.model_copy(update={"output_schema": None}) for tool in listing.tools]
-        return ListToolsResult(tools=tools, next_cursor=listing.next_cursor)
+        try:
+            listing = await upstream.list_tools(cursor=None if params is None else params.cursor)
+            offered, notes = await anyio.to_thread.run_sync(lambda: tool_list.read(listing))
+        except Exception as failure:
+            # The upstream's own message, or one of the SDK's or loupe's that quotes the list, is text nobody has read.
+            if isinstance(failure, PageTooLargeError):
+                problem = str(failure)
+            elif isinstance(failure, MCPError):
+                problem = _no_answer(failure) or f"it refused, with error {failure.code}"
+            else:
+                on_note(f"reading the upstream server's list of tools failed: {crash_place(failure)}")
+                problem = f"reading its list failed ({type(failure).__name__})"
+            raise MCPError(INTERNAL_ERROR, f"loupe couldn't list the upstream server's tools: {problem}") from None
+        for note in notes:
+            on_note(note)
+        return offered
 
     calls = 0
 
@@ -1143,10 +1306,9 @@ def build_proxy_server(
             try:
                 result = await upstream.call_tool(tool, arguments)
             except MCPError as refusal:
-                if refusal.code == REQUEST_TIMEOUT:
-                    failure = f"the upstream server didn't answer within {UPSTREAM_TIMEOUT_SECONDS:.0f} seconds"
-                elif refusal.code == CONNECTION_CLOSED:
-                    failure = "the upstream server stopped answering"
+                silence = _no_answer(refusal)
+                if silence is not None:
+                    failure = f"the upstream server {silence.removeprefix('it ')}"
                 else:
                     # The upstream's own message, which loupe reads like any other text it hands back.
                     result = _failure(refusal.message)

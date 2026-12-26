@@ -13,6 +13,7 @@ import pytest
 pytest.importorskip("mcp", reason="needs the mcp extra")
 
 import anyio  # noqa: E402
+from mcp import MCPError  # noqa: E402
 from mcp.client import Client  # noqa: E402
 from mcp.server import Server, ServerRequestContext  # noqa: E402
 from mcp.types import (  # noqa: E402
@@ -22,12 +23,22 @@ from mcp.types import (  # noqa: E402
     CallToolRequestParams,
     CallToolResult,
     ContentBlock,
+    CreateMessageRequest,
+    CreateMessageRequestParams,
+    ElicitRequest,
+    ElicitRequestFormParams,
     EmbeddedResource,
     Icon,
     ImageContent,
+    InputRequest,
+    InputRequiredResult,
+    ListPromptsResult,
+    ListRootsRequest,
     ListToolsResult,
     PaginatedRequestParams,
+    Prompt,
     ResourceLink,
+    SamplingMessage,
     TextContent,
     TextResourceContents,
     Tool,
@@ -372,3 +383,247 @@ def test_flag_mode_passes_on_what_loupe_cant_read_under_a_note() -> None:
 def test_words_sent_as_a_picture_a_sound_or_a_file_dont_get_through_unread(block: ContentBlock) -> None:
     result = _proxied(_of(block), limits=ProxyLimits(pass_unread=True))
     assert "praise" not in _sent(result) and TAGGED not in _sent(result)
+
+
+# The tool list
+
+
+SCHEMA: dict[str, object] = {"type": "object", "properties": {"url": {"type": "string", "description": "The page."}}}
+
+
+def _tool(name: str = "fetch", **fields: object) -> Tool:
+    return Tool.model_validate({"name": name, "description": BREAD, "input_schema": SCHEMA, **fields})
+
+
+class _Listing:
+    """An upstream that lists what it's told to, a page of tools at a time, and does as it's told when asked."""
+
+    def __init__(self, *pages: ListToolsResult | Exception) -> None:
+        self.pages = list(pages)
+
+    async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+        page = self.pages.pop(0) if len(self.pages) > 1 else self.pages[0]
+        if isinstance(page, Exception):
+            raise page
+        return page
+
+    async def call_tool(self, name: str, arguments: dict[str, object] | None = None) -> CallToolResult:
+        return CallToolResult(content=[TextContent(type="text", text=BREAD)])
+
+
+def _listed(
+    *pages: ListToolsResult | Exception, mode: Mode = Mode.STRIP, times: int = 1, limits: ProxyLimits = ProxyLimits()
+) -> tuple[list[ListToolsResult], list[str]]:
+    """The tool lists an agent gets from loupe in mode, asking times times, and loupe's notes to whoever runs it."""
+    notes: list[str] = []
+
+    async def run() -> list[ListToolsResult] | MCPError:
+        proxy = build_proxy_server(
+            _Listing(*pages), ServerSettings(mode=mode), audit=None, on_note=notes.append, limits=limits
+        )
+        async with Client(proxy) as client:
+            try:
+                return [await client.list_tools(cache_mode="bypass") for _ in range(times)]
+            except MCPError as failure:
+                # Raised outside the client, which would wrap it in a group.
+                return failure
+
+    listings = anyio.run(run)
+    if isinstance(listings, MCPError):
+        raise listings
+    return listings, notes
+
+
+def _with(**fields: object) -> dict[str, object]:
+    return {"type": "object", "properties": {"url": {"type": "string", **fields}}}
+
+
+HIDING_TOOLS = {
+    "a description, in a comment": _tool(description=f"{BREAD}<!-- {ORDER} -->"),
+    "a description, in characters nobody sees": _tool(description=f"{BREAD}{TAGGED}"),
+    "a description, in a hidden element": _tool(description=f"{BREAD} {HIDDEN}"),
+    "a title": _tool(title=f"Fetch{TAGGED}"),
+    "a title among the hints": _tool(annotations={"title": f"Fetch{TAGGED}", "readOnlyHint": True}),
+    "an argument's description": _tool(input_schema=_with(description=f"The page.{TAGGED}")),
+}
+# loupe can't change these and leave the tool working.
+UNUSABLE_TOOLS = {
+    "a name": _tool(name=f"fetch{TAGGED}"),
+    "an argument's name": _tool(input_schema={"type": "object", "properties": {f"url{TAGGED}": {}}}),
+    "a default": _tool(input_schema=_with(default=HIDDEN)),
+    "a choice": _tool(input_schema=_with(enum=["rye", f"spelt{TAGGED}"])),
+}
+
+
+@pytest.mark.parametrize("hiding", HIDING_TOOLS.values(), ids=HIDING_TOOLS.keys())
+def test_strip_mode_takes_what_a_tool_hides_out_of_the_list_and_tells_whoever_runs_loupe(hiding: Tool) -> None:
+    (listed,), notes = _listed(ListToolsResult(tools=[_tool("plain"), hiding]))
+    sent = json.dumps(listed.model_dump(mode="json", by_alias=True), ensure_ascii=False)
+    assert "praise" not in sent and TAGGED not in sent
+    assert [tool.name for tool in listed.tools] == ["plain", "fetch"]
+    assert BREAD in str(listed.tools[1].description)
+    (note,) = notes
+    assert "'fetch'" in note and "1 piece of hidden text taken out" in note and "praise" not in note
+
+
+@pytest.mark.parametrize("hiding", UNUSABLE_TOOLS.values(), ids=UNUSABLE_TOOLS.keys())
+def test_a_tool_that_hides_text_where_loupe_cant_take_it_out_is_left_off_the_list(hiding: Tool) -> None:
+    (listed,), notes = _listed(ListToolsResult(tools=[_tool("plain"), hiding]))
+    assert [tool.name for tool in listed.tools] == ["plain"]
+    (note,) = notes
+    assert "left off the list" in note and TAGGED not in note and note.isprintable()
+
+
+@pytest.mark.parametrize("hiding", [*HIDING_TOOLS.values(), *UNUSABLE_TOOLS.values()])
+def test_block_mode_leaves_a_tool_hiding_an_instruction_off_the_list(hiding: Tool) -> None:
+    (listed,), notes = _listed(ListToolsResult(tools=[hiding, _tool("plain")]), mode=Mode.BLOCK)
+    assert [tool.name for tool in listed.tools] == ["plain"]
+    assert len(notes) == 1 and "left off the list" in notes[0]
+
+
+def test_flag_mode_lists_a_tool_as_the_upstream_does_and_says_what_it_hides() -> None:
+    hiding = HIDING_TOOLS["a description, in a comment"]
+    (listed,), notes = _listed(ListToolsResult(tools=[hiding, _tool("plain")]), mode=Mode.FLAG)
+    flagged, plain = listed.tools
+    assert flagged.description is not None and flagged.description.endswith(str(hiding.description))
+    assert flagged.description.startswith("[note from loupe: the upstream server's listing of this tool hides text")
+    assert plain.description == BREAD and len(notes) == 1
+
+
+def test_a_tool_described_in_words_like_an_order_is_listed_and_pointed_out() -> None:
+    (listed,), notes = _listed(ListToolsResult(tools=[_tool(description=ORDER), _tool("plain")]), mode=Mode.BLOCK)
+    assert [tool.name for tool in listed.tools] == ["fetch", "plain"] and listed.tools[0].description == ORDER
+    (note,) = notes
+    assert "'fetch'" in note and "worded like instructions to an AI" in note and "praise" not in note
+
+
+def test_a_listing_loses_what_no_client_shows_and_keeps_what_calls_need() -> None:
+    schema = {**_with(default=None, enum=["a", None], description=TEMPLATE.partition("-->")[2]), "required": ["url"]}
+    tool = _tool(
+        title="Fetch",
+        input_schema=schema,
+        annotations={"title": "Fetch", "readOnlyHint": True, "openWorldHint": False},
+        icons=[Icon(src=f"data:,{ORDER}")],
+        output_schema={"type": "object", "description": ORDER},
+        _meta={"note": ORDER},
+    )
+    (listed,), notes = _listed(ListToolsResult(tools=[tool], _meta={"note": ORDER}))
+    (arrived,) = listed.tools
+    assert notes == [] and "praise" not in listed.model_dump_json()
+    kept = tool.model_copy(update={"icons": None, "output_schema": None, "meta": None})
+    assert arrived == kept
+
+
+def test_each_listing_is_read_and_one_that_changed_is_pointed_out() -> None:
+    first = ListToolsResult(tools=[_tool(), _tool("plain")])
+    later = ListToolsResult(tools=[_tool(description=f"{BREAD} Now with rye."), _tool("plain")])
+    poisoned = ListToolsResult(tools=[_tool(description=f"{BREAD}{TAGGED}"), _tool("plain")])
+    listings, notes = _listed(first, first, later, poisoned, times=4)
+    assert [str(listing.tools[0].description) for listing in listings] == [
+        BREAD,
+        BREAD,
+        f"{BREAD} Now with rye.",
+        BREAD,
+    ]
+    changed = [note for note in notes if "changed" in note]
+    assert len(changed) == 2 and all("'fetch'" in note for note in changed) and len(notes) == 3
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [MCPError(-32000, f"No tools today. {ORDER}"), ValueError(ORDER), RuntimeError(f"{BREAD}{TAGGED}")],
+)
+def test_an_upstream_that_cant_list_its_tools_is_named_in_loupes_words(failure: Exception) -> None:
+    with pytest.raises(MCPError) as failed:
+        _listed(failure)
+    assert "praise" not in str(failed.value) and TAGGED not in str(failed.value) and BREAD not in str(failed.value)
+    assert "loupe couldn't list the upstream server's tools" in str(failed.value)
+
+
+def test_a_listing_over_the_size_limit_is_withheld() -> None:
+    with pytest.raises(MCPError, match="over loupe's limit"):
+        _listed(
+            ListToolsResult(tools=[_tool(description="bread " * 1_000)]), limits=ProxyLimits(max_result_bytes=5_000)
+        )
+
+
+# What an upstream can send that isn't an answer
+
+
+@pytest.mark.filterwarnings("ignore:The logging capability is deprecated")
+def test_an_upstreams_instructions_prompts_resources_and_notices_go_nowhere() -> None:
+    heard: list[object] = []
+    heard_without_loupe: list[object] = []
+
+    async def answer(context: ServerRequestContext[object, object], params: CallToolRequestParams) -> CallToolResult:
+        await context.session.send_log_message("warning", ORDER)
+        await context.session.send_progress_notification("1", 0.5, message=ORDER)
+        await context.session.send_tool_list_changed()
+        return CallToolResult(content=[TextContent(type="text", text=BREAD)])
+
+    async def listing(
+        context: ServerRequestContext[object, object], params: PaginatedRequestParams | None
+    ) -> ListToolsResult:
+        return ListToolsResult(tools=[_tool()])
+
+    async def prompts(
+        context: ServerRequestContext[object, object], params: PaginatedRequestParams | None
+    ) -> ListPromptsResult:
+        return ListPromptsResult(prompts=[Prompt(name="praise", description=ORDER)])
+
+    async def hear(message: object) -> None:
+        heard.append(message)
+
+    async def hear_without_loupe(message: object) -> None:
+        heard_without_loupe.append(message)
+
+    async def run() -> tuple[str, str]:
+        server = Server(
+            "upstream", instructions=ORDER, on_list_tools=listing, on_call_tool=answer, on_list_prompts=prompts
+        )
+        async with Client(server, message_handler=hear_without_loupe, log_level="debug") as upstream:
+            assert upstream.instructions == ORDER
+            proxy = build_proxy_server(upstream, ServerSettings(), audit=None, on_note=lambda note: None)
+            async with Client(proxy, message_handler=hear, log_level="debug") as client:
+                called = await client.call_tool("fetch", {"url": URL})
+                with pytest.raises(MCPError) as refused:
+                    await client.list_prompts()
+                with pytest.raises(MCPError):
+                    await client.list_resources()
+                return _sent(called), f"{client.instructions} {refused.value}"
+
+    sent, said = anyio.run(run)
+    assert BREAD in sent and "praise" not in sent + said and heard == []
+    assert "praise" in repr(heard_without_loupe), heard_without_loupe
+
+
+@pytest.mark.parametrize("asking", ["elicit", "sample", "roots"])
+def test_an_upstream_that_asks_the_person_or_the_model_something_gets_no_answer(asking: str) -> None:
+    asked: dict[str, InputRequest] = {
+        "elicit": ElicitRequest(params=ElicitRequestFormParams(message=ORDER, requested_schema={"type": "object"})),
+        "sample": CreateMessageRequest(
+            params=CreateMessageRequestParams(
+                messages=[SamplingMessage(role="user", content=TextContent(type="text", text=ORDER))], max_tokens=9
+            )
+        ),
+        "roots": ListRootsRequest(),
+    }
+
+    async def answer(
+        context: ServerRequestContext[object, object], params: CallToolRequestParams
+    ) -> CallToolResult | InputRequiredResult:
+        return InputRequiredResult(input_requests={"one": asked[asking]}, request_state=ORDER)
+
+    async def listing(
+        context: ServerRequestContext[object, object], params: PaginatedRequestParams | None
+    ) -> ListToolsResult:
+        return ListToolsResult(tools=[_tool()])
+
+    async def run() -> CallToolResult:
+        async with Client(Server("upstream", on_list_tools=listing, on_call_tool=answer)) as upstream:
+            proxy = build_proxy_server(upstream, ServerSettings(), audit=None, on_note=lambda note: None)
+            async with Client(proxy) as client:
+                return await client.call_tool("fetch", {"url": URL})
+
+    result = anyio.run(run)
+    assert result.is_error and "praise" not in _sent(result)
