@@ -2309,6 +2309,16 @@
   // edge of the page cuts the word off, and if not, whether its pixels show,
   // as for text on a picture. An order is hidden when at least half its
   // letters are, along with the words before and after it that are too.
+  // Whatever they say, more than MAX_WORDS_CUT words in a row that a box or
+  // the edge of the page cuts off are hidden. Fewer are mostly the end of a
+  // headline: of 92 public pages, 4 cut off more in a row, in summaries kept
+  // to a few lines.
+  const MAX_WORDS_CUT = 4;
+  // The most letters in as many words, for one that's an address or a
+  // sentence written without spaces.
+  const MAX_LETTERS_CUT = 48;
+  // The longest finding them can take. A page of 1,400 texts takes 250 ms.
+  const MAX_CUTTING_MS = 5000;
   const WORDS = /\S{1,12}/gu;
   // The most words of one element's text judged from one pair of screenshots,
   // and the most that one order can take with it.
@@ -2458,6 +2468,20 @@
     });
   }
 
+  // Why no reader can bring any of boxes, a piece of owner's text, into
+  // sight, or null when they can. The middle half of a line has to show,
+  // since the tops of its letters alone can't be read.
+  function whyOutOfReach(owner, boxes, reached) {
+    let why = null;
+    for (const { left, right, top, bottom } of boxes) {
+      const trim = Math.max(Math.min((bottom - top) / 4, (bottom - top - MIN_READABLE_PX) / 2), 0);
+      const middle = { left, right: Math.max(right, left + MIN_READABLE_PX), top: top + trim, bottom: bottom - trim };
+      why = bottom - top < MIN_READABLE_PX ? "too small to see" : reach(owner, middle, reached);
+      if (why === null) return null;
+    }
+    return why;
+  }
+
   // word's why as far as its place on the page says.
   function whyFromPlace(word, pass) {
     if (word.why !== undefined) return word.why;
@@ -2465,13 +2489,65 @@
     const boxes = goneSince(owner, pass) ? [] : boxesIn(word, pass);
     if (boxes.length === 0) return (word.why = false);
     if (wordDrawnOver(word, pass)) return (word.why = PILED_REASON);
-    let why;
-    for (const { left, right, top, bottom } of boxes) {
-      why = bottom - top < MIN_READABLE_PX ? "too small to see" : reach(owner, { left, right: Math.max(right, left + MIN_READABLE_PX), top, bottom }, pass.reach);
-      if (why === null) return undefined;
-    }
+    const why = whyOutOfReach(owner, boxes, pass.reach);
+    if (why === null) return undefined;
     word.why = why;
     return why;
+  }
+
+  // Whether words, in a row, are more than the few that a page's own design
+  // may well leave out of sight.
+  function isLongRun(words) {
+    const letters = words.reduce((sum, { start, end }) => sum + end - start, 0);
+    const whole = words.filter(({ index, start }) => start === 0 || /\s/.test(drawn[index].data[start - 1])).length;
+    return whole > MAX_WORDS_CUT || letters > MAX_LETTERS_CUT;
+  }
+
+  // The words in texts that show otherwise which a box or the edge of the
+  // page cuts off, more than MAX_WORDS_CUT in a row, each given its why. null
+  // when finding them takes longer than MAX_CUTTING_MS. The page counts as
+  // read to its end, even where it holds a reader still, as such a page
+  // mostly has a banner to close.
+  function wordsCutOff() {
+    const deadline = performance.now() + MAX_CUTTING_MS;
+    const pass = newOrderPass();
+    const whole = onWholePage(pass);
+    const found = [];
+    let run = [];
+    const endRun = () => {
+      if (isLongRun(run.map(([word]) => word))) found.push(...run);
+      run = [];
+    };
+    // Whether both ends of every line of a text can be brought into sight, and so all of it.
+    const allInReach = (node, owner) =>
+      pass.style(owner).writingMode === "horizontal-tb" &&
+      textBoxes(node).every(({ left, right, top, bottom }) =>
+        [left, right - MIN_READABLE_PX].every((x) => whyOutOfReach(owner, [{ left: x, right: x, top, bottom }], whole) === null),
+      );
+    for (const [index, { node, data, seen: how }] of drawn.entries()) {
+      if (performance.now() > deadline) return null;
+      if (how === "0") continue;
+      const owner = ownerOf(node);
+      if (how === "2" || owner === null || DRAWN_BY_BROWSER.has(owner.localName) || !node.isConnected || node.data !== data) {
+        endRun();
+        continue;
+      }
+      if (allInReach(node, owner) || goneSince(owner, pass)) {
+        endRun();
+        continue;
+      }
+      for (const word of wordsOf(index)) {
+        const boxes = boxesOfWord(word);
+        const why = boxes.length === 0 ? null : whyOutOfReach(owner, boxes, whole);
+        if (why === null) endRun();
+        else run.push([word, why]);
+      }
+    }
+    endRun();
+    for (const [word, why] of found) {
+      if (typeof word.why !== "string") word.why = why;
+    }
+    return found.map(([word]) => word);
   }
 
   // The next word whose pixels have to say whether order is hidden, or how
@@ -3979,12 +4055,15 @@
       return true;
     },
 
-    // Each run of hidden words with an order in it: the parts of
-    // drawnTexts()' texts it's in, as [text, start, end], the tag of its
-    // first, the reasons and whether it's in a shadow root, with how many
-    // orders weren't judged. A run in texts found hidden before has none.
+    // Each run of hidden words with an order in it, or cut off with more
+    // than a few others: the parts of drawnTexts()' texts it's in, as
+    // [text, start, end], the tag of its first, the reasons and whether it's
+    // in a shadow root, with how many orders weren't judged, counting one for
+    // words cut off that there was no time to find. A run in texts found
+    // hidden before has none.
     ordersFound() {
-      const words = new Set(ordersBeside);
+      const cut = wordsCutOff();
+      const words = new Set([...ordersBeside, ...(cut ?? [])]);
       for (const order of ordersSettled) {
         if (order.hidden) for (const word of order.words) words.add(word);
       }
@@ -4009,7 +4088,7 @@
         const shadow = owners.some((owner) => owner.getRootNode() instanceof ShadowRoot || shadowOwned.has(owner));
         hidden.push({ parts, tag: owners[0].localName, reasons, shadow });
       }
-      const unjudged = ordersWaiting.length + ordersSettled.filter((order) => order.unjudged).length;
+      const unjudged = ordersWaiting.length + ordersSettled.filter((order) => order.unjudged).length + (cut === null ? 1 : 0);
       return { hidden, unjudged };
     },
 

@@ -171,11 +171,20 @@ def _texts(*texts: tuple[str, Seen]) -> tuple[DrawnText, ...]:
     return tuple(DrawnText(text, seen) for text, seen in texts)
 
 
-def test_a_page_with_no_text_worded_like_an_order_gets_no_closer_look() -> None:
-    drawn = _texts(("Water tomatoes in the morning.", Seen.SHOWN), (ORDER, Seen.HIDDEN), (ORDER, Seen.NOT_JUDGED))
+def test_a_page_with_no_text_is_not_looked_over() -> None:
     world, page = OrderWorld(1, None), FakePage()
-    assert render._judge_orders(page, world, BUDGET_MS, drawn) == render._OrdersCheck(drawn)
+    assert render._judge_orders(page, world, BUDGET_MS, ()) == render._OrdersCheck(())
     assert (world.methods, page.taken) == ([], [])
+
+
+def test_a_page_with_no_text_worded_like_an_order_is_still_looked_over_for_words_cut_off() -> None:
+    drawn = _texts(("Water tomatoes in the morning.", Seen.SHOWN), (ORDER, Seen.HIDDEN), (ORDER, Seen.NOT_JUDGED))
+    cut = {"parts": [[0, 6, 30]], "tag": "p", "reasons": ["clipped"], "shadow": False}
+    world, page = OrderWorld(0, {"hidden": [cut], "unjudged": 0}), FakePage()
+    found = render._judge_orders(page, world, BUDGET_MS, drawn)
+    assert world.orders == []
+    assert (world.methods, page.taken) == (["judgeOrders", "inkPrepare", "inkRestore", "ordersFound"], [])
+    assert [each.text for each in found.hidden] == ["tomatoes in the morning."]
 
 
 def test_the_browser_is_told_where_each_order_is_as_it_counts_characters() -> None:

@@ -1379,16 +1379,16 @@ class _OrdersCheck:
 def _judge_orders(
     page: Screenshots, world: ScannerWorld, budget_ms: float, drawn: tuple[DrawnText, ...]
 ) -> _OrdersCheck:
-    """Judge a word at a time the text in drawn, visibility.js's drawnTexts(), that's worded like an instruction.
+    """Judge a word at a time the text in drawn, visibility.js's drawnTexts(), that's worded like an instruction, and
+    find the words of any other that a box or the edge of the page cuts off.
 
     The checks before this judge an element's text as one, so one line of it
     in sight vouches for the rest. Returns drawn with each hidden stretch
     marked in the text it's in.
     """
-    orders = _orders_in(drawn)
-    if not orders:
+    if not drawn:
         return _OrdersCheck(drawn)
-    world.call_with_data("judgeOrders", orders)
+    world.call_with_data("judgeOrders", _orders_in(drawn))
     _take_looks(page, world, budget_ms, "orderPrepare", "orderCompare")
     record = _mapping(world.call("ordersFound"), "the closer look at the page's orders")
     hidden: list[RenderedText] = []
