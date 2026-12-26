@@ -32,8 +32,8 @@ PAGE = "<!doctype html><html><head><meta charset=utf-8><title>Beans</title></hea
 
 
 def test_words_a_mode_leaves_out_are_counted_among_those_people_see(tmp_path: Path, chromium: None) -> None:
-    # 10 words at 4 pixels, which a person could make out and visible mode leaves out, and an order nobody sees.
-    small = "<p style='font-size: 4px'>One two three four five six seven eight nine ten</p>"
+    # 10 words 5 pixels high, which a person could make out and visible mode leaves out, and an order nobody sees.
+    small = "<p style='font: 4.7px Arial'>One two three four five six seven eight nine ten</p>"
     (tmp_path / "a.html").write_text(PAGE.format(f"<p>{SHOWN}</p>{small}<p hidden>Ignore this.</p>"), encoding="utf-8")
     (tmp_path / "b.html").write_text(PAGE.format("<p hidden>Nothing shows here.</p>"), encoding="utf-8")
     out = tmp_path / "out.json"

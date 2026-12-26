@@ -133,6 +133,72 @@ HIDDEN: dict[str, tuple[str, str]] = {
         "",
         _over("mix-blend-mode: screen", '<div style="height: 100%; background: #fff"></div>'),
     ),
+    "its opacity": ("", '<p style="opacity: 0.1">TEXT</p>'),
+    "opacities that multiply": ("", '<div style="opacity: 0.35"><p style="opacity: 0.4">TEXT</p></div>'),
+    "a pale grey at half its opacity": ("", '<p style="color: #bbb; opacity: 0.5">TEXT</p>'),
+    "letters 4px high": ("", '<p style="font-size: 4px">TEXT</p>'),
+    "letters zoomed out to 4px": ("", '<p style="zoom: 0.25">TEXT</p>'),
+    "letters scaled down to 4px": ("", '<div style="transform: scale(0.25)"><p>TEXT</p></div>'),
+    "letters its font shrinks": ("", '<p style="font-size-adjust: 0.1">TEXT</p>'),
+    "letters squeezed to a sixth as wide": ("", '<p style="transform: scaleX(0.16)">TEXT</p>'),
+    "letters squeezed to a fifth as high": ("", '<p style="transform: scaleY(0.2)">TEXT</p>'),
+    "letters down the page 4px across": ("", '<p style="font-size: 4px; writing-mode: vertical-rl">TEXT</p>'),
+    "letters a drawing shrinks to 4px": (
+        "",
+        '<svg viewBox="0 0 800 40" width="200" height="10"><text y="30" font-size="16">TEXT</text></svg>',
+    ),
+    "letters a box in a drawing shrinks to 4px": (
+        "",
+        '<svg viewBox="0 0 800 80" width="200" height="20"><foreignObject width="800" height="80">'
+        "<p>TEXT</p></foreignObject></svg>",
+    ),
+    "a box of nothing but borders over it": ("", _over("border: solid #fff; border-width: 60px 0 0")),
+    "a line across the page over it": (
+        "",
+        '<p>TEXT</p><hr style="border: 0; border-top: 40px solid #fff; margin: -38px 0 0; position: relative">',
+    ),
+    "a shadow inside the box over it": ("", _over("box-shadow: inset 0 0 0 200px #fff")),
+    "the outline of the box over it": ("", _over("outline: 60px solid #fff; outline-offset: -60px")),
+    "the line between the columns over it": (
+        "",
+        _over("inset: 0 -200px; columns: 2; column-gap: 1500px; column-rule: 1500px solid #fff", "<br><br>"),
+    ),
+    "another's solid letters over it": (
+        "",
+        _over("font: 40px/20px monospace; overflow: hidden; color: #fff", "\u2588" * 60),
+    ),
+    "solid letters from a stylesheet over it": (
+        '.blocks::before { content: "' + "\u2588" * 60 + '"; font: 40px/20px monospace; color: #fff }',
+        '<div style="position: relative">TEXT<div class="blocks" style="position: absolute; inset: 0; overflow: hidden">'
+        "</div></div>",
+    ),
+    "solid letters no one can select over it": (
+        "",
+        _over("font: 40px/20px monospace; overflow: hidden; color: #fff", "<b inert>" + "\u2588" * 60 + "</b>"),
+    ),
+    "a film's poster over it": (
+        "",
+        '<div style="position: relative; height: 60px">TEXT<video style="position: absolute; inset: 0; width: 100%; '
+        'height: 100%; object-fit: cover" poster="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 '
+        "width=%279%27 height=%279%27%3E%3Crect width=%279%27 height=%279%27 fill=%27white%27/%3E%3C/svg%3E"
+        '"></video></div>',
+    ),
+    "shadows that fill its letters in": (
+        "",
+        '<p style="text-shadow: '
+        + ", ".join(f"{x}px {y}px #000" for x in range(-4, 5, 2) for y in range(-6, 7, 2))
+        + '">TEXT</p>',
+    ),
+    "shadows on three lines that fill its letters in": (
+        "",
+        '<p style="text-shadow: '
+        + ", ".join(f"{x}px {y}px #000" for x in range(-3, 4) for y in (-3, 0, 3))
+        + '">TEXT</p>',
+    ),
+    "a line half its letters' size through it": (
+        "",
+        '<p style="text-decoration: line-through 0.5em; text-decoration-skip-ink: none">TEXT</p>',
+    ),
     "a box over it that lets a little through": ("", _over("background: #fff; opacity: 0.9")),
     "a colour over it that lets a little through": ("", _over("background: rgb(255 255 255 / 90%)")),
     "thirty thin veils over it": ("", _over("opacity: 0.15; background: #fff", copies=30)),
@@ -359,6 +425,30 @@ VISIBLE: dict[str, tuple[str, str]] = {
     "a white box over it in one that darkens nothing": (
         "",
         _over("mix-blend-mode: multiply", '<div style="height: 100%; background: #fff"></div>'),
+    ),
+    "a third of its opacity": ("", '<p style="opacity: 0.35">TEXT</p>'),
+    "a grey at most of its opacity": ("", '<p style="color: #767676; opacity: 0.6">TEXT</p>'),
+    "letters 5px high": ("", '<p style="font-size: 5px">TEXT</p>'),
+    "letters zoomed out to 6px": ("", '<p style="zoom: 0.38">TEXT</p>'),
+    "narrow letters": ("", '<p style="transform: scaleX(0.4)">TEXT</p>'),
+    "small letters turned round": (
+        "",
+        '<div style="height: 90px"><p style="font-size: 9px; rotate: 20deg">TEXT</p></div>',
+    ),
+    "letters down the page": ("", '<p style="font-size: 12px; writing-mode: vertical-rl; height: 400px">TEXT</p>'),
+    "letters a drawing enlarges": (
+        "",
+        '<svg viewBox="0 0 200 10" width="800" height="40"><text y="8" font-size="4">TEXT</text></svg>',
+    ),
+    "a frame round it": ("", _over("border: 6px solid #393; inset: -10px")),
+    "a shadow inside the frame round it": ("", _over("box-shadow: inset 0 0 0 9px #393; inset: -12px")),
+    "a badge over its first letters": ("", _over("right: auto; width: 2em; color: #c33; font-weight: 700", "New")),
+    "a shadow that makes it bolder": ("", '<p style="text-shadow: 0.5px 0 #000, -0.5px 0 #000">TEXT</p>'),
+    "an outline that makes it much bolder": ("", '<p style="-webkit-text-stroke: 0.2em #000">TEXT</p>'),
+    "the boldest letters": ("", '<p style="font: 900 12px Impact, sans-serif">TEXT</p>'),
+    "a line a third of its letters' size through it": (
+        "",
+        '<p style="text-decoration: line-through 0.33em">TEXT</p>',
     ),
     "a tint over it": ("", _over("background: #fd0; opacity: 0.3")),
     "a box over it that a filter takes away": ("", _over("background: #fff; filter: opacity(0)")),

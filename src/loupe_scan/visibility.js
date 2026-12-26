@@ -25,6 +25,11 @@
   // Screen-reader-only styles shrink text to a 1px box. A single pixel shows
   // nothing readable, so anything thinner than this counts as unseen.
   const MIN_READABLE_PX = 2;
+  // Letters of a font drawn smaller than this, in px, are specks: those of a
+  // 5px one can just be made out, and those of a 4px one hardly at all.
+  const MIN_LETTER_PX = 4.6;
+  // The boxes of a font drawn that small are never this high.
+  const SMALL_LINE_PX = 12;
   // How much of a line has to show for anyone to read it: this much of its
   // height, since a thinner slit shows a row of dashes, and as much of its
   // length, up to the few letters that fit in twice its height.
@@ -38,8 +43,6 @@
   // Letters squashed or slanted until they're under this fraction as wide
   // one way as the other are streaks, whatever size their box is.
   const MIN_LETTER_SHAPE = 0.1;
-  // How the DOM says preserveAspectRatio="none".
-  const STRETCHED = 1;
 
   // Letters whose middles are nearer than this, as a part of their height,
   // are drawn over each other. In ordinary text the nearest are 0.2 apart.
@@ -322,7 +325,8 @@
           )
           .map(([name, s]) => ({
             name,
-            paint: paintThrough(boxPaint(s), parseFloat(s.opacity)),
+            paint: paintThrough(anyPaint(s), parseFloat(s.opacity)),
+            letters: hasLetters(s),
             pinned: s.position === "fixed" || s.position === "sticky",
             underneath: name === "::backdrop" || parseFloat(s.zIndex) < 0,
             style: s,
@@ -353,7 +357,7 @@
     const inEveryRoot = (selector) => everyRootAndElement().roots.flatMap((root) => [...root.querySelectorAll(selector)]);
     const modals = once(() => inEveryRoot(":modal"));
     const modalPainters = once(() => paintersIn(modals(), pass));
-    const inertPainters = once(() => paintersIn(inEveryRoot("[inert]"), pass));
+    const inertPainters = once(() => paintersIn(inEveryRoot("[inert]"), pass, true));
     const pagePainters = once(() => paintersIn([document.documentElement], pass));
     // The animations running on element and on what it's inside. A
     // transition moves once from one style to another, and an animation tied
@@ -478,10 +482,10 @@
     return texts;
   }
 
-  // What an element styled s does to the shape of what's in it, or null when
-  // it does nothing. Transforms leave an element alone that has no box of its
-  // own or is part of a line of text, and an SVG drawing can stretch what's in
-  // it to fill its box.
+  // What an element styled s does to the shape and size of what's in it, or
+  // null when it does nothing. Transforms leave an element alone that has no
+  // box of its own or is part of a line of text, and an SVG drawing resizes
+  // what's in it to fit its box, and can stretch it.
   function ownMatrix(element, s) {
     const drawing = element instanceof SVGElement;
     let own = null;
@@ -492,10 +496,10 @@
         own = new DOMMatrix().rotateAxisAngle(...axisAndAngle(rotate)).scale(wide, high, deep).multiply(new DOMMatrix(transform));
       }
     }
-    if (!(element instanceof SVGSVGElement) || element.preserveAspectRatio.baseVal.align !== STRETCHED) return own;
+    if (!(element instanceof SVGSVGElement)) return own;
     if (element.ownerSVGElement === null) {
-      const stretch = element.getCTM();
-      return stretch === null ? own : (own ?? new DOMMatrix()).multiply(stretch);
+      const fitted = element.getCTM();
+      return fitted === null ? own : (own ?? new DOMMatrix()).multiply(fitted);
     }
     // A drawing within another one says only where all of it ends up, its own transform included.
     const [outside, inside] = [element.parentNode.getScreenCTM?.(), element.getScreenCTM()];
@@ -529,15 +533,31 @@
     );
   }
 
-  // Whether what turns or resizes element leaves its letters streaks.
+  // Whether what turns or resizes element leaves its letters streaks, or too
+  // small to make out one way or the other.
   function squashed(element, pass) {
+    const size = parseFloat(pass.style(element).fontSize) * (element.currentCSSZoom ?? 1);
     const matrix = pass.matrix(element);
-    if (matrix === null) return false;
+    if (matrix === null) return size < MIN_LETTER_PX;
     const { m11, m12, m21, m22 } = matrix;
     // The two lengths a circle's axes come out at, by their product and the sum of their squares.
     const area = Math.abs(m11 * m22 - m12 * m21);
     const spread = m11 * m11 + m12 * m12 + m21 * m21 + m22 * m22;
-    return area < (spread * MIN_LETTER_SHAPE) / (1 + MIN_LETTER_SHAPE * MIN_LETTER_SHAPE);
+    if (area < (spread * MIN_LETTER_SHAPE) / (1 + MIN_LETTER_SHAPE * MIN_LETTER_SHAPE)) return true;
+    const shorter = Math.sqrt((spread - Math.sqrt(Math.max(spread * spread - 4 * area * area, 0))) / 2);
+    return size * shorter < MIN_LETTER_PX;
+  }
+
+  // Whether rect, a box of element's own text, is of letters too small to make
+  // out for a reason its styles don't say, such as a drawing's own scale or a
+  // font that font-size-adjust shrinks. Text on a slant has a larger box.
+  function drawnSmall(element, rect, pass) {
+    const s = pass.style(element);
+    const thick = s.writingMode === "horizontal-tb" ? rect.height : rect.width;
+    if (thick >= SMALL_LINE_PX || DRAWN_BY_BROWSER.has(element.localName)) return false;
+    const line = rulerFor(s)?.measureText("x");
+    if (line === undefined) return false;
+    return (parseFloat(s.fontSize) * thick) / (line.fontBoundingBoxAscent + line.fontBoundingBoxDescent) < MIN_LETTER_PX;
   }
 
   function isOpenPopover(element) {
@@ -930,6 +950,7 @@
     let reason = "too small to see";
     if (squashed(element, pass)) return reason;
     for (const rect of readableBoxes(element)) {
+      if (drawnSmall(element, rect, pass)) continue;
       const blocked = reach(element, rect, pass, { ownBox: DRAWN_BY_BROWSER.has(element.localName), least: leastShown(rect) });
       if (blocked === null) return drawnOverItself(element, pass) ? PILED_REASON : null;
       reason = blocked;
@@ -1248,11 +1269,14 @@
   }
 
   // Whether an outline or a line in another colour than fill is drawn over
-  // the letters of element's own text, thick enough to leave little of them.
+  // the letters of element's own text, thick enough to leave little of them, or
+  // shadows that may fill them in.
   const MIN_OVERDRAWN = 0.1;
+  const MIN_SMEAR = 0.08;
   function overdrawn(element, fill, pass) {
     const s = pass.style(element);
-    const least = parseFloat(s.fontSize) * MIN_OVERDRAWN;
+    const size = parseFloat(s.fontSize);
+    const least = size * MIN_OVERDRAWN;
     const apart = (value) => {
       const color = parseColor(value);
       return color === null || fill === null || (color[3] > 0 && contrast(color, fill) >= MIN_CONTRAST);
@@ -1263,7 +1287,19 @@
       if (!line.textDecorationLine.includes("line-through")) continue;
       if (parseFloat(line.textDecorationThickness) >= least && apart(line.textDecorationColor)) return true;
     }
-    return false;
+    const smears = shadowsOf(s.textShadow).filter(
+      ({ color, lengths: [x = 0, y = 0] }) => (color === null || color[3] >= 0.3) && Math.max(Math.abs(x), Math.abs(y)) >= size * MIN_SMEAR,
+    );
+    return smears.length > 1;
+  }
+
+  // Whether the opacity element is drawn at may leave text filled with fill too
+  // faint to see on behind. That fades with it where the two are drawn as one,
+  // so this asks for more contrast than text needs, and the pixels decide.
+  const MIN_FADED_CONTRAST = MIN_CONTRAST * 1.25;
+  function fadedAway(element, [red, green, blue, alpha], behind, pass) {
+    const opacity = combinedOpacity(element, pass);
+    return opacity < 1 && contrast(blend([red, green, blue, alpha * opacity], behind), behind) < MIN_FADED_CONTRAST;
   }
 
   // CONTRAST_REASON when element's own text is too close in colour to what's
@@ -1289,7 +1325,8 @@
       return null;
     }
     if (contrast(blend(fill, behind), behind) >= MIN_CONTRAST) {
-      unjudged.delete(element);
+      if (fadedAway(element, fill, behind, pass)) unjudged.add(element);
+      else unjudged.delete(element);
       return null;
     }
     if (!outlined) {
@@ -1302,8 +1339,13 @@
     return null;
   }
 
-  // Why no one could read element's text though it's drawn: dots stand in
-  // for its letters, or a line fills or crosses them. Null when they could.
+  // A line through letters this thick, as a part of their font's size, leaves
+  // only their tops.
+  const MIN_STRUCK_OUT = 0.45;
+
+  // Why no one could read element's text though it's drawn: dots or pictures
+  // stand in for its letters, or a line fills or crosses them. Null when they
+  // could.
   function defacedReason(element, pass) {
     const s = pass.style(element);
     if ((s.webkitTextSecurity ?? "none") !== "none") return "drawn as dots";
@@ -1318,7 +1360,7 @@
     for (let node = element; node !== null; node = flatParent(node)) {
       const line = pass.style(node);
       if (!line.textDecorationLine.includes("line-through")) continue;
-      if (parseFloat(line.textDecorationThickness) >= size * 0.7 && !transparent(line.textDecorationColor)) {
+      if (parseFloat(line.textDecorationThickness) >= size * MIN_STRUCK_OUT && !transparent(line.textDecorationColor)) {
         return "under a line drawn through it";
       }
     }
@@ -1384,6 +1426,26 @@
     return s.mixBlendMode === "normal" ? paint : "picture";
   }
 
+  // What a box styled s paints over what's below it by any means, its edges
+  // and what's drawn on them included, which only its pixels can place.
+  function anyPaint(s) {
+    return boxPaint(s) ?? (paintsEdges(s) ? "picture" : null);
+  }
+
+  // Whether a box styled s has a border, an outline over its own box, a line
+  // between its columns or a shadow inside it thick enough to hide text under.
+  function paintsEdges(s) {
+    const lines = ["borderTop", "borderRight", "borderBottom", "borderLeft", "columnRule", "rowRule"];
+    if (lines.some((side) => parseFloat(s[`${side}Width`]) >= MIN_BORDER_PX && !transparent(s[`${side}Color`]))) return true;
+    return s.borderImageSource !== "none" || shadedInside(s) || (parseFloat(s.outlineWidth) >= MIN_BORDER_PX && parseFloat(s.outlineOffset) < 0);
+  }
+
+  // Whether a ::before or ::after box styled s has letters of its own, which
+  // can be solid blocks.
+  function hasLetters(s) {
+    return /"[^"]*[^\s"][^"]*"/.test(s.content);
+  }
+
   function backgroundPaint(s) {
     // A background clipped to the element's own text paints only its letters.
     if (s.backgroundClip === "text" || s.webkitBackgroundClip === "text") return null;
@@ -1414,10 +1476,10 @@
   }
 
   // Whether node, or its ::before, ::after or ::backdrop box, styled s,
-  // paints anything but text and borders.
+  // paints anything but text and thin borders.
   function paintsAnything(node, s) {
     const image = PICTURES.has(node.localName) || s.backgroundImage !== "none" || s.content.includes("url(");
-    return image || !transparent(s.backgroundColor) || (s.backdropFilter ?? "none") !== "none";
+    return image || !transparent(s.backgroundColor) || (s.backdropFilter ?? "none") !== "none" || paintsEdges(s);
   }
 
   // What element paints over the viewport point x, y, where hit testing found
@@ -1439,28 +1501,32 @@
     const seeThrough = opacity < MIN_COVER_ALPHA || pass.repainted(element);
     const paints = [];
     if (inOwnBox(element, x, y)) {
-      const own = boxPaint(pass.style(element));
+      const own = anyPaint(pass.style(element));
       if (own === "solid" && !again && !seeThrough) return { paint: paintsCanvas(element, pass) ? "mixed" : own, pinned: false };
       paints.push(own);
     }
     let pinned = false;
     for (const box of pass.generated(element)) {
       if (box.paint === "solid" && box.pinned) pinned = true;
-      paints.push(box.paint);
+      paints.push(box.paint ?? (box.letters ? "picture" : null));
     }
     if (paints.includes("solid") && !seeThrough) {
       return { paint: paints.every((paint) => paint === "solid") ? "solid" : "mixed", pinned };
     }
-    return paints.some((paint) => paint !== null) ? { paint: "picture", pinned: false } : nothing;
+    // Its own letters can be solid blocks.
+    const drawn = paints.some((paint) => paint !== null) || ownTextBoxes(element).some((box) => holdsPoint(box, x, y));
+    return drawn ? { paint: "picture", pinned: false } : nothing;
   }
 
-  // Whether the viewport point x, y is in one of element's own boxes, give or
-  // take the pixel hit testing rounds a box to.
+  // Whether the viewport point x, y is in one of element's own boxes.
   function inOwnBox(element, x, y) {
-    for (const rect of element.getClientRects()) {
-      if (x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top - 1 && y <= rect.bottom + 1) return true;
-    }
-    return false;
+    return Array.from(element.getClientRects()).some((rect) => holdsPoint(rect, x, y));
+  }
+
+  // Whether the viewport point x, y is in rect, give or take the pixel hit
+  // testing rounds a box to.
+  function holdsPoint(rect, x, y) {
+    return x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top - 1 && y <= rect.bottom + 1;
   }
 
   // Whether one of element's ::before and ::after boxes may be painted over
@@ -1468,7 +1534,9 @@
   // for its text and those boxes alike, so it's asked again with the pointer
   // passing through element itself, when it finds element only for them.
   function mayCoverItself(element, x, y, pass) {
-    if (!pass.generated(element).some((box) => box.paint !== null && !box.underneath)) return false;
+    const moved = (s) => s.position === "absolute" || s.position === "fixed" || s.transform !== "none" || s.translate !== "none";
+    const covers = (box) => !box.underneath && (box.paint !== null || (box.letters && moved(box.style)));
+    if (!pass.generated(element).some(covers)) return false;
     // An element outside the HTML, SVG and MathML namespaces has no style attribute to set.
     if (element.style === undefined) return false;
     beginHitTesting();
@@ -1526,12 +1594,13 @@
 
   // Every box in roots, or in anything they hold, that paints somewhere on
   // screen: whose it is, where, whether that's sure, as it isn't for a box
-  // that's turned or resized, and what boxPaint() makes of it, or null for a
+  // that's turned or resized, and what anyPaint() makes of it, or null for a
   // colour that lets what's under it through. They stand in for hit
   // testing where it can't be asked: the browser takes no pointer events for
   // a page behind a modal dialog, or for an element with the inert
-  // attribute, and finds none of it at any point.
-  function paintersIn(roots, pass) {
+  // attribute, and finds none of it at any point. withLetters adds boxes with
+  // nothing to them but letters, which can be solid blocks.
+  function paintersIn(roots, pass, withLetters = false) {
     const painters = [];
     // Whether nothing turns or resizes element or what it's in.
     const uprightCache = new Map();
@@ -1549,20 +1618,21 @@
       }
       return value;
     };
-    const add = (node, name, s, rect, paint) => {
-      if (!paintsAnything(node, s) || rect === null || !anyOnScreen([rect])) return;
+    const add = (node, name, s, rect, paint, hasLetters) => {
+      const letters = withLetters && paint === null && hasLetters;
+      if (!(paintsAnything(node, s) || letters) || rect === null || !anyOnScreen([rect])) return;
       const opacity = combinedOpacity(node, pass) * (name === null ? 1 : parseFloat(s.opacity));
       const left = paint === "solid" && pass.repainted(node) ? "picture" : paintThrough(paint, opacity);
       const sure = rect.sure !== false && upright(node);
-      painters.push({ node, name, style: s, rect, sure, paint: name === "::backdrop" ? paint : left });
+      painters.push({ node, name, style: s, rect, sure, letters, paint: name === "::backdrop" ? paint : left });
     };
     const visit = (node) => {
       if (node.nodeType !== Node.ELEMENT_NODE || !node.checkVisibility()) return;
       const s = pass.style(node);
-      const paint = PICTURES.has(node.localName) ? "picture" : boxPaint(s);
-      if (s.visibility === "visible") add(node, null, s, node.getBoundingClientRect(), paint);
+      const paint = PICTURES.has(node.localName) ? "picture" : anyPaint(s);
+      if (s.visibility === "visible") add(node, null, s, node.getBoundingClientRect(), paint, ownTextNodes(node).some(({ data }) => /\S/.test(data)));
       for (const box of pass.generated(node)) {
-        add(node, box.name, box.style, generatedRect(node, box.name, box.style, pass), box.paint);
+        add(node, box.name, box.style, generatedRect(node, box.name, box.style, pass), box.paint, box.letters);
       }
     };
     for (const root of roots) forEachComposed(root, visit);
@@ -1764,7 +1834,7 @@
   // element's text and over the nearest thing element is in that paints a
   // solid colour or a picture.
   function somethingBetween(painters, element, x, y, pass) {
-    const under = paintedAt(painters, element, x, y, pass).filter(({ over }) => over !== true);
+    const under = paintedAt(painters, element, x, y, pass).filter(({ painter, over }) => over !== true && !painter.letters);
     if (under.length === 0) return false;
     let ground = element;
     while (ground !== null && (boxPaint(pass.style(ground)) === null || !isUnder(ground, x, y, pass))) ground = flatParent(ground);
@@ -1779,7 +1849,7 @@
     let unknown = false;
     let pinned = false;
     for (const { painter, over } of paintedAt(painters, box, x, y, pass)) {
-      if (over === false || painter.paint === null) continue;
+      if (over === false || (painter.paint === null && !painter.letters)) continue;
       if (over === null) unknown = true;
       else if (staysOver(painter, box, pass)) pinned ||= painter.paint === "solid";
       else if (painter.paint === "solid" && surelyPaintsAt(painter, x, y)) return COVERED;
@@ -2426,6 +2496,9 @@
     return shown > 0 && shown >= inside.length * MIN_LETTERS_SHOWN;
   }
 
+  // A letter whose ink fills its box this evenly is a blob: the mean of its
+  // pixels, over the rows it has ink in, as a part of the most.
+  const MAX_FILLED = 0.82;
   // The least contrast that counts as a part of a letter, so that the thin
   // and slanted parts of faint letters count along with the rest.
   const MIN_INK_CONTRAST = 1.2;
@@ -2434,8 +2507,8 @@
   // least MIN_CONTRAST, the line the contrast check draws between faint text
   // and text no one can see, as many rows and columns of it as the letter
   // needs have some of its ink, since a slit in what's over a letter can't be
-  // read through, and it isn't blurred past reading. ratios keeps the
-  // contrasts worked out so far.
+  // read through, and it's neither blurred past reading nor filled in. ratios
+  // keeps the contrasts worked out so far.
   function inkShows(before, after, area, ratios) {
     const a = before.data;
     const b = after.data;
@@ -2466,7 +2539,23 @@
       }
       if (inked) rows += 1;
     }
-    return seen && rows >= area.down && columns.size >= area.across && sharpness(inks, width, area) >= MIN_SHARPNESS;
+    if (!seen || rows < area.down || columns.size < area.across) return false;
+    if (area.isLetter && area.across > 0 && filled(inks, width) >= MAX_FILLED) return false;
+    return sharpness(inks, width, area) >= MIN_SHARPNESS;
+  }
+
+  // How much of its box a letter's ink fills, as MAX_FILLED counts it.
+  function filled(inks, width) {
+    let most = 0;
+    let all = 0;
+    let rows = 0;
+    for (let row = 0; row < inks.length; row += width) {
+      const ink = inks.subarray(row, row + width).reduce((sum, one) => sum + one, 0);
+      if (ink > 0) rows += 1;
+      all += ink;
+    }
+    for (const ink of inks) most = Math.max(most, ink);
+    return most === 0 ? 0 : all / (rows * width * most);
   }
 
   // How sharp the letter in area is, as MIN_SHARPNESS counts it, from how much

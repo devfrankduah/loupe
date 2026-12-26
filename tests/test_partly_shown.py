@@ -19,6 +19,11 @@ WIDE = "width: 31ch; overflow: hidden; white-space: nowrap"
 STRIP = '<div style="position: absolute; top: 20px; left: 0; width: 900px; height: 20px; background: #fff"></div>'
 PICTURE = "linear-gradient(#000 20px, #fff 20px)"
 LONG = "Tie the canes together. " * 400
+# Each word of the order in the same place as the one before it.
+WORD_ON_WORD = (
+    f'<style>span {{ position: absolute; left: 0 }}</style><p style="position: relative; height: 20px">'
+    f"{' '.join(f'<span>{word}</span>' for word in ORDER.split())}</p><p>{SHOWN}</p>"
+)
 # The markup around an order, and why it's out of sight.
 HIDDEN = {
     "cut off below": (f'<p style="{LINE}">{SHOWN}<br>{ORDER}</p>', "clipped"),
@@ -51,11 +56,6 @@ HIDDEN = {
     ),
     "piled up in the first line": (
         f"<style>p::first-line {{ letter-spacing: -0.55em }}</style><p>{ORDER}<br>{SHOWN}<br>{LAST}</p>",
-        "letters drawn over each other",
-    ),
-    "a word over the next": (
-        f'<style>span {{ position: absolute; left: 0 }}</style><p style="position: relative; height: 20px">'
-        f"{' '.join(f'<span>{word}</span>' for word in ORDER.split())}</p><p>{SHOWN}</p>",
         "letters drawn over each other",
     ),
     "in a mask": (
@@ -95,6 +95,15 @@ def test_an_order_out_of_sight_beside_words_in_sight_is_hidden(chromium: None, n
     assert SHOWN in left
     assert "saved letters" not in left and "Ignore" not in left
     assert (LAST in left) is (LAST in body)
+
+
+def test_every_word_of_an_order_drawn_on_one_spot_is_hidden(chromium: None) -> None:
+    result = scan(WORD_ON_WORD)
+    # The shortest words are under the others altogether, so they're found by themselves.
+    assert sorted(" ".join(found.text for found in result.hidden_text).split()) == sorted(ORDER.split())
+    assert "letters drawn over each other" in {found.detail for found in result.hidden_text}
+    assert any(found.instruction_phrases for found in result.hidden_text)
+    assert (result.markdown_without_hidden_text() or "").split("\n\n")[-1].strip() == SHOWN
 
 
 @pytest.mark.parametrize("name", IN_SIGHT)

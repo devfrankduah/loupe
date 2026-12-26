@@ -502,6 +502,55 @@ def test_a_page_with_anything_not_known_to_be_harmless_opens_a_browser(name: str
     assert _signals(PAST_THE_LIST[name]) & {Signal.STYLES, Signal.PLACED, Signal.COLOURS}
 
 
+# The last value of a property that leaves text readable, and the first past it.
+LIMITS = [
+    ("zoom: 0.5", "zoom: 0.49"),
+    ("zoom: 50%", "zoom: 49%"),
+    ("letter-spacing: -0.49px", "letter-spacing: -0.5px"),
+    ("letter-spacing: 24px", "letter-spacing: 24.1px"),
+    ("letter-spacing: 1.5em", "letter-spacing: 1.6em"),
+    ("word-spacing: -4.9px", "word-spacing: -5px"),
+    ("word-spacing: -30%", "word-spacing: -32%"),
+    ("line-height: 0.9", "line-height: 0.89"),
+    ("border-bottom: 12px solid #222", "border-bottom: 12.1px solid #222"),
+    ("text-decoration: underline 2px", "text-decoration: underline 2.1px"),
+    ("-webkit-text-stroke: 0.5px #222", "-webkit-text-stroke: 0.6px #222"),
+    ("outline: 3px solid #222", "outline: 3.1px solid #222"),
+    ("outline-offset: 3px", "outline-offset: 3.1px"),
+    ("outline-offset: -3px", "outline-offset: -3.1px"),
+    ("box-shadow: 0 0 0 6px #222", "box-shadow: 0 0 0 6.1px #222"),
+    ("box-shadow: 0 6px #222", "box-shadow: 0 -6.1px #222"),
+    ("box-shadow: 0 2px 4px 6px #222", "box-shadow: 0 2px 3.8px 6px #222"),
+    ("box-shadow: inset 0 0 8px #222", "box-shadow: inset 0 0 8.1px #222"),
+    ("text-shadow: 0 0 1px #222, 0 0 2px #222", "text-shadow: 0 0 1px #222, 0 0 2px #222, 0 0 3px #222"),
+    ("z-index: 0", "z-index: -1"),
+    ("text-indent: 0px", "text-indent: -1px"),
+    ("margin: 0 4px", "margin: 0 -4px"),
+    ("position: relative; top: 0px", "position: relative; top: 1px"),
+    ("position: relative; inset-inline: 0px", "position: relative; inset-inline: 1px"),
+    ("position: relative; z-index: auto", "position: relative; z-index: 1"),
+    ("font-size: 5px", "font-size: 4.9px"),
+    ("opacity: 0.3", "opacity: 0.24"),
+    ("color: #8a8a8a; opacity: 0.6", "color: #8a8a8a; opacity: 0.5"),
+    ("color: #fff; background: #888; opacity: 0.6", "color: #fff; background: #888; opacity: 0.4"),
+]
+
+
+@pytest.mark.parametrize(("readable", "past"), LIMITS, ids=[past for _, past in LIMITS])
+def test_a_style_opens_a_browser_only_past_what_leaves_text_readable(readable: str, past: str) -> None:
+    assert _signals(_styled(f"p {{ {readable} }}")) == frozenset()
+    assert _signals(_styled(f"p {{ {past} }}")) != frozenset()
+
+
+@pytest.mark.parametrize("tag", ["video", "canvas", "audio", "progress", "meter"])
+def test_a_box_a_browser_draws_without_its_text_can_be_laid_over_the_pages(tag: str) -> None:
+    assert _signals(f"{TEXT}<{tag}></{tag}>") == frozenset()
+    placed = f'<{tag} style="position: absolute; inset: 0"></{tag}>'
+    assert _signals(TEXT + placed) == {Signal.PLACED}
+    # One in something hidden covers nothing.
+    assert _signals(f'{TEXT}<div style="display: none">{placed}</div>') == frozenset()
+
+
 # Selectors loupe and a browser could each read their own way, on a rule that uncovers hidden text for loupe alone.
 READ_OTHERWISE = {
     "one a browser doesn't know": "p:-soup-contains(bread)",

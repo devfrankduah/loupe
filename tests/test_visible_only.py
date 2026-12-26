@@ -25,7 +25,7 @@ from loupe_scan.scan import ScanMode
 from loupe_scan.strip import StripPolicy
 
 from .test_mcp_server import _call, _error, _fetched, _no_browser, _pages, _scanner
-from .test_partly_shown import CUT_OFF, HIDDEN, IN_SIGHT, LAST, ORDER, SHOWN, UNKNOWN, page
+from .test_partly_shown import CUT_OFF, HIDDEN, IN_SIGHT, LAST, ORDER, SHOWN, UNKNOWN, WORD_ON_WORD, page
 
 URL = "https://garden.example/notes"
 TALL = '<div style="height: 1500px"></div>'
@@ -56,9 +56,9 @@ def test_what_a_page_shows_comes_back_as_it_is_set_out(prover: PageRenderer) -> 
     assert (rendered.proven.left_out, rendered.proven.untried) == (0, 0)
 
 
-@pytest.mark.parametrize("name", HIDDEN)
-def test_an_order_out_of_sight_is_left_out(prover: PageRenderer, name: str) -> None:
-    left = _proven(prover, HIDDEN[name][0])
+@pytest.mark.parametrize("body", [*(body for body, _ in HIDDEN.values()), WORD_ON_WORD], ids=[*HIDDEN, "word on word"])
+def test_an_order_out_of_sight_is_left_out(prover: PageRenderer, body: str) -> None:
+    left = _proven(prover, body)
     assert SHOWN in left
     assert "Ignore" not in left and "saved" not in left and "shop" not in left
 
@@ -163,8 +163,8 @@ def _handed_over(proven: ProvenPage | None) -> tuple[str, Outcome]:
 
 
 def test_the_server_hands_over_only_what_shows_and_says_so(chromium: None) -> None:
-    # Letters 3 pixels high are ones the other checks take for shown.
-    body = f'<p>{SHOWN}</p><p style="font-size: 3px">{UNKNOWN}</p><p hidden>{ORDER}</p>'
+    # Letters 5 pixels high are ones the other checks take for shown.
+    body = f'<p>{SHOWN}</p><p style="font: 4.7px Arial">{UNKNOWN}</p><p hidden>{ORDER}</p>'
     with _pages(garden=page(body)) as site:
         header, markdown = _fetched(_scanner(mode=Mode.VISIBLE), site.url("/garden"))
     assert markdown.strip() == SHOWN

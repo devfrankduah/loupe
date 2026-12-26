@@ -910,6 +910,9 @@ def scan_markup(
 
         drawn_apart = apart_kind(node)
         if drawn_apart is not None:
+            if drawn_apart is Kind.FALLBACK_CONTENT and not unseen.holds(node):
+                # A film's poster or a canvas can be laid over the page's text.
+                _add_concerns(node, styles, signals)
             if not apart.holds(node):
                 apart.add(node)
                 hidden_containers.add(node)

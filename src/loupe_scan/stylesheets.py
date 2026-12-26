@@ -942,6 +942,8 @@ _BLACK: Final[Colour] = (0.0, 0.0, 0.0, 1.0)
 # Opacity multiplies down the tree, and the rendered scan calls text under 0.05 hidden. Under this, a browser
 # should settle it.
 _FADED_BELOW: Final[float] = 0.25
+# A browser settles faded text with less contrast than this too, since what's behind text can fade along with it.
+_MIN_FADED_CONTRAST: Final[float] = MIN_CONTRAST * 1.25
 _NOT_PLACED: Final[frozenset[str]] = frozenset({"static", "initial", "unset", "inherit", "revert", "revert-layer"})
 _NO_OFFSET: Final[frozenset[str]] = frozenset({"auto", "initial", "unset", "inherit", "revert", "revert-layer"})
 _GLOBAL_KEYWORDS: Final[frozenset[str]] = frozenset({"initial", "unset", "inherit", "revert", "revert-layer"})
@@ -999,8 +1001,8 @@ def _decides(declaration: Declaration) -> bool:
 
 # Boxes that keep to the page's one column, each below the last.
 _STACKED: Final[frozenset[str]] = frozenset({"none", "block", "inline", "list-item", "contents", "flow-root"})
-# Text this small or smaller, in px, can't be read; the rendered scan calls under 2px hidden.
-_TINY_TEXT_PX: Final[float] = 4.0
+# Text smaller than this, in px, can't be read; the rendered scan calls under 4.6px hidden.
+_TINY_TEXT_PX: Final[float] = 5.0
 
 
 def _opacity(value: str) -> float | None:
@@ -2881,8 +2883,8 @@ class StyleCascade:
             lowest = min(lowest, number)
         return lowest
 
-    def _faded(self, element: Tag) -> bool:
-        """True when the opacities of element and its ancestors multiply to under 0.25, or one can't be read."""
+    def _drawn_opacity(self, element: Tag) -> float | None:
+        """The opacities of element and its ancestors, multiplied, at their lowest, or None when one can't be read."""
         climbed: list[tuple[Tag, float]] = []
         product: float | None = 1.0
         node: Tag | None = element
@@ -2901,7 +2903,12 @@ class StyleCascade:
             if product is not None:
                 product *= lowest
             self._opacities[id(each)] = product
-        return product is None or product < _FADED_BELOW
+        return product
+
+    def _faded(self, element: Tag) -> bool:
+        """True when element is drawn at an opacity under 0.25, or at one that can't be read."""
+        opacity = self._drawn_opacity(element)
+        return opacity is None or opacity < _FADED_BELOW
 
     def _colours_unjudged(self, element: Tag) -> bool:
         """True when element's text colour or what's behind it is set in a way the colour check can't read, or when
@@ -2918,8 +2925,17 @@ class StyleCascade:
         # Text on a picture or a gradient of several colours too: a browser judges it from its pixels.
         if behind.unjudged is not None:
             return True
+        drawn = _BLACK if text is None else text
         # With both declared, the colour check judged this itself, and text it found hidden isn't asked about.
-        return contrast_ratio(_BLACK if text is None else text, behind.colour) < MIN_CONTRAST
+        if contrast_ratio(drawn, behind.colour) < MIN_CONTRAST:
+            return True
+        opacity = self._drawn_opacity(element)
+        # _faded finds text drawn at an opacity that can't be read.
+        if opacity is None or not _FADED_BELOW <= opacity < 1:
+            return False
+        red, green, blue, alpha = drawn
+        faded = _blend((red, green, blue, alpha * opacity), behind.colour)
+        return contrast_ratio(faded, behind.colour) < _MIN_FADED_CONTRAST
 
 
 class _Unsettled:
