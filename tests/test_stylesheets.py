@@ -243,7 +243,7 @@ def test_other_math_in_a_font_size_is_left_to_a_browser(value: str) -> None:
     ],
 )
 def test_a_font_size_the_check_works_out_needs_no_browser(css: str) -> None:
-    body = f"<h1>Bakery</h1><p>{SECRET}</p>"
+    body = "<h1>Bakery</h1><p>Open until five, and until noon on Sundays.</p>"
     assert _hidden(css, body) == []
     assert scan_markup(_page(css, body)).needs_browser == ()
 
