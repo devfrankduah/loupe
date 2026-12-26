@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 import re
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -254,7 +254,7 @@ class _FailingBrowser:
     def __init__(self, error: Exception | None) -> None:
         self._error = error
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         if self._error is not None:
             raise self._error
         # More of the page than loupe's own fetch was served, past the most elements it judges.
@@ -394,7 +394,7 @@ class _Browser:
     def __init__(self, left: dict[str, Any]) -> None:
         self._left = left
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         text = f"Fresh bread every morning. {INSTRUCTION}"
         drawn = (DrawnText(text, Seen.SHOWN),)
         whole = RenderedPage(url, html, (), (), 2, 0, True, (), page_text=text, drawn_texts=drawn)

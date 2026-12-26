@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -186,7 +186,7 @@ class FakeRenderer:
             raise self.failure
         return RENDERED_PAGE
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         raise AssertionError("the command line scans fetched pages through render()")
 
     def redact(self, text: str) -> str:

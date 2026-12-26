@@ -58,7 +58,7 @@ Without `render`, the URL only names the page, and nothing is fetched: the marku
 
 A page loaded this way can behave differently from a live load:
 
-- Response headers aren't replayed. loupe serves the HTML with a plain `text/html; charset=utf-8` header, so a Content-Security-Policy or any other header the site sent doesn't apply, though one set in a `<meta>` tag does.
+- `scan_html()` doesn't know the response headers. loupe serves the HTML with a plain `text/html; charset=utf-8` header, so a Content-Security-Policy or any other header the site sent doesn't apply, though one set in a `<meta>` tag does. A page can hide text from people that way and not from you, with a policy that turns one of its stylesheets off, say. When loupe fetches a page itself, as `scan()` and `loupe mcp` do, its browser gets the headers that change what shows.
 - Its scripts run against the live site without the cookies or storage your agent's fetch had, and a token written into the HTML, such as a CSRF token or nonce, may have expired. A script that fetches more content can get a different answer, or none.
 - The site can serve the browser different stylesheets or scripts from the ones a live load would get.
 - The page can't navigate away. A script, meta refresh or form that tries to load another document gets an empty 204 answer, which keeps the browser on the HTML given, and a rendering note says so. A script that navigates while the page loads stops the browser reading the HTML at that point, so loupe then keeps the markup checks' findings, except where the browser reported the same text, and `markdown_without_hidden_text()` gives None.

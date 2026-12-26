@@ -25,6 +25,7 @@ from loupe_scan.render import (
     Renderer,
     RenderSettings,
     RenderSetupError,
+    SuppliedPage,
     WatchStatus,
     _overlay_unchecked,
     Where,
@@ -277,7 +278,7 @@ class RecordingRender:
     browsers: list[FakeBrowser] = field(default_factory=list)
     redactors: list[Callable[[str], str]] = field(default_factory=list)
 
-    html: list[str | None] = field(default_factory=list)
+    given: list[SuppliedPage | None] = field(default_factory=list)
 
     def __call__(
         self,
@@ -285,10 +286,10 @@ class RecordingRender:
         url: str,
         settings: RenderSettings,
         redact: Callable[[str], str],
-        html: str | None,
+        given: SuppliedPage | None,
     ) -> RenderedPage:
         self.browsers.append(browser)
-        self.html.append(html)
+        self.given.append(given)
         self.redactors.append(redact)
         if self.failure is not None:
             raise self.failure
@@ -319,9 +320,10 @@ def test_the_browser_is_closed_when_rendering_fails() -> None:
 def test_the_renderer_passes_supplied_html_through_and_none_for_a_live_load() -> None:
     render = RecordingRender()
     renderer = Renderer(FakeLauncher(), None, RenderSettings(), render)
-    renderer.render_html("https://a.test/", "<p>Given.</p>")
+    headers = (("Content-Language", "en"),)
+    renderer.render_html("https://a.test/", "<p>Given.</p>", headers)
     renderer.render("https://a.test/")
-    assert render.html == ["<p>Given.</p>", None]
+    assert render.given == [SuppliedPage("<p>Given.</p>", headers), None]
 
 
 def test_supplied_html_is_never_sent_to_a_remote_browser() -> None:
@@ -329,7 +331,7 @@ def test_supplied_html_is_never_sent_to_a_remote_browser() -> None:
     render = RecordingRender()
     with pytest.raises(RenderSetupError, match="local Chromium only"):
         Renderer(launcher, ENDPOINT, RenderSettings(), render).render_html("https://a.test/", "<p>Given.</p>")
-    assert launcher.calls == [] and render.html == []
+    assert launcher.calls == [] and render.given == []
 
 
 def test_the_renderer_refuses_a_non_http_url_before_starting_a_browser() -> None:

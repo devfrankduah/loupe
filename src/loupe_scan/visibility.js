@@ -1004,7 +1004,7 @@
   }
 
   // Elements that draw pictures, not a colour a style can say.
-  const PICTURES = new Set(["IMG", "VIDEO", "CANVAS", "PICTURE", "IFRAME", "EMBED", "OBJECT", "svg"]);
+  const PICTURES = new Set(["img", "video", "canvas", "picture", "iframe", "embed", "object", "svg"]);
 
   // Hit testing skips an element with pointer-events:none or
   // interactivity:inert, so a box painted over text could set it to stay out
@@ -1137,7 +1137,7 @@
     const below = paintedBelow(element, pass);
     if (below === null) return null;
     for (const node of below) {
-      if (node !== element && PICTURES.has(node.nodeName)) return null;
+      if (node !== element && PICTURES.has(node.localName)) return null;
       const s = pass.style(node);
       if (s.borderImageSource !== "none" || shadedInside(s) || onBorder(element, node, s)) return null;
       // Which of a table's columns text is over takes more than styles to say.
@@ -1342,7 +1342,7 @@
   // Whether node, or its ::before, ::after or ::backdrop box, styled s,
   // paints anything but text and borders.
   function paintsAnything(node, s) {
-    const image = PICTURES.has(node.nodeName) || s.backgroundImage !== "none" || s.content.includes("url(");
+    const image = PICTURES.has(node.localName) || s.backgroundImage !== "none" || s.content.includes("url(");
     return image || !transparent(s.backgroundColor);
   }
 
@@ -1359,7 +1359,7 @@
   function coverPaint(element, x, y, again, pass) {
     const nothing = { paint: null, pinned: false };
     if (combinedOpacity(element, pass) < MIN_COVER_ALPHA) return nothing;
-    if (PICTURES.has(element.nodeName)) return { paint: "picture", pinned: false };
+    if (PICTURES.has(element.localName)) return { paint: "picture", pinned: false };
     const paints = [];
     if (inOwnBox(element, x, y)) {
       const own = boxPaint(pass.style(element));
@@ -1479,7 +1479,7 @@
     const visit = (node) => {
       if (node.nodeType !== Node.ELEMENT_NODE || !node.checkVisibility()) return;
       const s = pass.style(node);
-      const paint = PICTURES.has(node.nodeName) ? "picture" : boxPaint(s);
+      const paint = PICTURES.has(node.localName) ? "picture" : boxPaint(s);
       if (s.visibility === "visible") add(node, null, s, node.getBoundingClientRect(), paint);
       for (const box of pass.generated(node)) {
         add(node, box.name, box.style, generatedRect(node, box.name, box.style, pass), box.paint);
@@ -1579,7 +1579,7 @@
       if (s.position !== "static") positioned = { at, turn: TURN_POSITIONED, z: 0 };
       else if (asOne === null) {
         if (s.float !== "none" && !item) asOne = { at, turn: TURN_FLOAT, z: 0 };
-        else if (item || s.display.startsWith("inline-") || PICTURES.has(node.nodeName)) asOne = { at, turn: TURN_LINE, z: 0 };
+        else if (item || s.display.startsWith("inline-") || PICTURES.has(node.localName)) asOne = { at, turn: TURN_LINE, z: 0 };
       }
     }
     if (positioned !== null) return positioned;

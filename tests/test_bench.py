@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import functools
 import hashlib
 import importlib.util
@@ -106,7 +108,7 @@ class NoBrowser:
     def render(self, url: str) -> RenderedPage:
         raise BrowserMissingError("this test has no browser")
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         raise BrowserMissingError("this test has no browser")
 
     def redact(self, text: str) -> str:
@@ -116,7 +118,7 @@ class NoBrowser:
 class CrashingBrowser(NoBrowser):
     """A browser every page crashes, as a page can on purpose."""
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         raise RenderError("the renderer's process stopped before it answered")
 
 

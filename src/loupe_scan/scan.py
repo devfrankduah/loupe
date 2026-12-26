@@ -21,6 +21,7 @@ from bs4.element import NavigableString, PageElement, RubyParenthesisString, Rub
 
 from loupe_scan.errors import PageTooLargeError
 from loupe_scan.invisible import invisible_runs
+from loupe_scan.page_headers import PageHeaders, moves_on
 from loupe_scan.phrases import find_instruction_phrases, find_phrases_in_letters, without_format_characters
 from loupe_scan.signals import Signal, in_order
 from loupe_scan.stylesheets import (
@@ -354,18 +355,9 @@ def _runs(script: Tag) -> bool:
     return kind in _SCRIPT_TYPES and bool(_attribute_text(script, "src") or script.get_text().strip())
 
 
-# A refresh's delay, in seconds, and the address after it. One that names no address loads the same page again.
-_REFRESH: Final[re.Pattern[str]] = re.compile(r"([0-9]*)(?:\.[0-9.]*)?\s*[;,\s]\s*\S")
-# A page that moves on later than this has been read by the time it does.
-_MAX_REFRESH_SECONDS: Final[int] = 5
-
-
 def _moves_on(meta: Tag) -> bool:
     """True for a <meta http-equiv="refresh"> that sends a browser to an address before a reader is done."""
-    if _attribute_text(meta, "http-equiv").lower() != "refresh":
-        return False
-    match = _REFRESH.match(_attribute_text(meta, "content"))
-    return match is not None and int(match.group(1)[:9] or 0) <= _MAX_REFRESH_SECONDS
+    return _attribute_text(meta, "http-equiv").lower() == "refresh" and moves_on(_attribute_text(meta, "content"))
 
 
 def _is_json_ld(script: Tag) -> bool:
@@ -698,12 +690,20 @@ def scan_html(html: str) -> list[Finding]:
     return scan_markup(html).findings
 
 
-def scan_markup(html: str, *, page_url: str | None = None, stylesheets: StylesheetSource | None = None) -> MarkupScan:
+def scan_markup(
+    html: str,
+    *,
+    page_url: str | None = None,
+    stylesheets: StylesheetSource | None = None,
+    headers: Iterable[tuple[str, str]] = (),
+) -> MarkupScan:
     """Return findings in document order, and what the stylesheet check read. Findings with no text are dropped.
 
     page_url is where the HTML came from, after any redirects. With it and
     stylesheets, up to MAX_LINKED_STYLESHEETS stylesheets linked from the
-    same host are fetched from stylesheets and applied too.
+    same host are fetched from stylesheets and applied too. headers are the
+    HTTP headers it came with, when known: what they'd change for a browser is
+    named in what needs one.
 
     Text inside a hidden element is reported once, on the outermost hidden
     element, so nested hiding doesn't inflate the counts. Text a rendered scan
@@ -973,6 +973,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         signals.add(Signal.UNREAD_STYLESHEETS)
     if check.uncertain_rules:
         signals.add(Signal.UNSETTLED_RULES)
+    signals.update(_changed_by_headers(soup, styles, PageHeaders(headers)))
     if not signals and (_laid_out_past_judging(soup, styles) or _in_a_state(soup, styles, page_url)):
         signals.add(Signal.STYLES)
     if not signals and _worded_like_an_order([place.text for place in places if place.shown], limits.check_time):
@@ -1025,6 +1026,18 @@ def _laid_out_past_judging(soup: BeautifulSoup, styles: PageStyles) -> bool:
         for node in soup.find_all("meta", attrs={"name": True})
         if _attribute_text(node, "name").lower() == "color-scheme"
     )
+
+
+def _changed_by_headers(soup: BeautifulSoup, styles: PageStyles, headers: PageHeaders) -> Iterator[Signal]:
+    """What the headers a page came with leave for a browser to judge."""
+    if headers.xhtml:
+        yield Signal.STRUCTURE
+    if headers.moves_on:
+        yield Signal.REFRESH
+    if headers.has_policy and soup.select_one("style, link[rel~=stylesheet i], [style]") is not None:
+        yield Signal.STYLES
+    if headers.has_language and PageWide.LANGUAGE in styles.page_wide:
+        yield Signal.STYLES
 
 
 def _in_a_state(soup: BeautifulSoup, styles: PageStyles, page_url: str | None) -> bool:

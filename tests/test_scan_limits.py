@@ -9,7 +9,7 @@ import json
 import math
 import time
 import tracemalloc
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -195,7 +195,7 @@ class _Renderer:
     def render(self, url: str) -> RenderedPage:
         return self.render_html(url, "")
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         if self._error is not None:
             raise self._error
         return RenderedPage(url, self._served, (), (), 0, 0, True, (), page_text="")
@@ -317,7 +317,7 @@ class _Hands:
     def render(self, url: str) -> RenderedPage:
         return self._page
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         return self._page
 
     def redact(self, text: str) -> str:

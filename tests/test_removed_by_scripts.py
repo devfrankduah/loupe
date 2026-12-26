@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import pytest
 
 from loupe_scan.backend import Backend
@@ -134,7 +136,7 @@ def test_given_html_the_browser_stopped_reading_isnt_checked_for_removed_text() 
         def render(self, url: str) -> RenderedPage:
             raise AssertionError("given HTML is rendered through render_html")
 
-        def render_html(self, url: str, html: str) -> RenderedPage:
+        def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
             return RenderedPage(
                 final_url=url,
                 html=html,

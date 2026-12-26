@@ -185,7 +185,7 @@ def scan_page(
     html = fetched.html
     page.html_characters = len(html)
     try:
-        scanned = scan_markup(html, page_url=fetched.final_url, stylesheets=stylesheets)
+        scanned = scan_markup(html, page_url=fetched.final_url, stylesheets=stylesheets, headers=fetched.headers)
     except PageTooLargeError as error:
         record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
         return page
@@ -408,7 +408,8 @@ def scan_html_once(
     of it makes, which a rendered scan uses rather than convert the page
     again: the browser is given html, and its result's html is that same
     string. headers are the HTTP headers html came with, when known, for
-    the header check.
+    the header check, and for the browser, which is given those that change
+    what it shows.
     """
     maker = local_markdown() if markdown else None
     page_url = url if address is None else address
@@ -416,7 +417,7 @@ def scan_html_once(
         page = PageReport(url=url, backend=backend, supplied_html=supplied)
         page.html_characters = len(html)
         try:
-            scanned = scan_markup(html, page_url=page_url, stylesheets=stylesheets)
+            scanned = scan_markup(html, page_url=page_url, stylesheets=stylesheets, headers=headers)
         except PageTooLargeError as error:
             record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
             return page
@@ -435,7 +436,7 @@ def scan_html_once(
         return page
     page = PageReport(url=url, backend=backend, mode=ScanMode.RENDERED, browser=renderer.source, supplied_html=supplied)
     try:
-        rendered = renderer.render_html(page_url, html)
+        rendered = renderer.render_html(page_url, html, headers)
     except (RenderError, PageTooLargeError) as error:
         record_failure(page, error, otherwise=FailureKind.RENDER)
         return page

@@ -72,6 +72,7 @@ from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import BlockedError, PageTooLargeError, SetupError
 from loupe_scan.fetch import MAX_BODY_BYTES
 from loupe_scan.marks import DrawnText, Seen
+from loupe_scan.page_headers import PageHeaders
 from loupe_scan.phrases import phrase_places
 from loupe_scan.public_proxy import REFUSED_MESSAGE, Admit, PublicOnlyProxy
 from loupe_scan.scan import (
@@ -391,8 +392,9 @@ class PageRenderer(Protocol):
 
     def render(self, url: str) -> RenderedPage: ...
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
-        """Load html in the browser as the page at url, without fetching url itself."""
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
+        """Load html in the browser as the page at url, without fetching url itself. headers are those it came with,
+        when known, and the browser gets the ones that change what it shows."""
         ...
 
     def redact(self, text: str) -> str:
@@ -695,6 +697,14 @@ class _IsolatedWorld:
         return self.evaluate(f"{_SCANNER}.{method}({json.dumps(data)})")
 
 
+@dataclass(frozen=True)
+class SuppliedPage:
+    """A page's HTML, and the headers it came with when they're known, for a browser that doesn't fetch it."""
+
+    html: str
+    headers: Sequence[tuple[str, str]] = ()
+
+
 class _SuppliedDocument:
     """Serves the page's first navigation from HTML the caller already has, and holds the page on it.
 
@@ -704,9 +714,10 @@ class _SuppliedDocument:
     Subresources load from the network as usual.
     """
 
-    def __init__(self, page: Page, html: str) -> None:
+    def __init__(self, page: Page, supplied: SuppliedPage) -> None:
         # Encoded once, replacing any lone surrogate a Python string can carry but UTF-8 can't.
-        self._body = html.encode("utf-8", errors="replace")
+        self._body = supplied.html.encode("utf-8", errors="replace")
+        self._headers = PageHeaders(supplied.headers).for_browser()
         self.served = False
         self.stopped_navigations = 0
         page.route("**/*", self._route)
@@ -717,7 +728,7 @@ class _SuppliedDocument:
             route.fallback()
         elif not self.served:
             self.served = True
-            route.fulfill(status=200, headers={"content-type": "text/html; charset=utf-8"}, body=self._body)
+            route.fulfill(status=200, headers=self._headers, body=self._body)
         else:
             self.stopped_navigations += 1
             route.fulfill(status=204)
@@ -1839,7 +1850,7 @@ def _scan_loaded_page(
     url: str,
     settings: RenderSettings,
     browser_version: str,
-    supplied_html: str | None,
+    given: SuppliedPage | None,
     crashed: Sequence[Page] = (),
 ) -> RenderedPage:
     """Scan page, which has loaded nothing yet. crashed holds the page once its tab has crashed."""
@@ -1847,11 +1858,19 @@ def _scan_loaded_page(
     # transfer count cover every request, also hosts the isolated world.
     session = page.context.new_cdp_session(page)
     try:
-        return _scan_with_session(page, session, url, settings, browser_version, supplied_html)
+        return _scan_with_session(page, session, url, settings, browser_version, given)
     finally:
         # Detaching from a tab that crashed never returns, and nothing is left attached to it.
         if not crashed:
             _detach_quietly(session)
+
+
+def _require_checks_run(headers: Iterable[tuple[str, str]]) -> None:
+    """Raise RenderError for a page whose headers keep loupe's checks from running, which would only time out."""
+    if PageHeaders(headers).runs_no_scripts:
+        raise RenderError(
+            "the site's Content-Security-Policy is a sandbox that runs no scripts, loupe's own checks included"
+        )
 
 
 def _served_html(page: Page, url: str, settings: RenderSettings) -> tuple[str, str, tuple[tuple[str, str], ...]]:
@@ -1883,16 +1902,19 @@ def _scan_with_session(
     url: str,
     settings: RenderSettings,
     browser_version: str,
-    supplied_html: str | None,
+    given: SuppliedPage | None,
 ) -> RenderedPage:
     traffic = _PageTraffic(page, settings)
+    if given is not None:
+        _require_checks_run(given.headers)
     # Registered after the traffic route, so it sees each request first.
-    supplied = None if supplied_html is None else _SuppliedDocument(page, supplied_html)
+    supplied = None if given is None else _SuppliedDocument(page, given)
 
     notes: list[str] = []
     served_headers: tuple[tuple[str, str], ...] = ()
-    if supplied_html is None:
+    if given is None:
         html, served_url, served_headers = _served_html(page, url, settings)
+        _require_checks_run(served_headers)
     else:
         # A page that starts another navigation while it loads never fires
         # its load event, even once that navigation is stopped, and Playwright
@@ -1904,7 +1926,7 @@ def _scan_with_session(
         )
         # The markup checks read exactly the HTML given, and it isn't checked
         # for a challenge page, just as a markup-only scan of it isn't.
-        html = supplied_html
+        html = given.html
         served_url = url
     candidates = static_candidates(html)
     # Watching starts before the page has finished loading, because text a
@@ -2089,9 +2111,9 @@ def render_page(
     url: str,
     settings: RenderSettings,
     redact: Callable[[str], str] = EndpointRedactor(None),
-    supplied_html: str | None = None,
+    given: SuppliedPage | None = None,
 ) -> RenderedPage:
-    """Load url in a new tab and scan it. With supplied_html, the tab is given that HTML as the page at url instead."""
+    """Load url in a new tab and scan it. With given, the tab gets that HTML as the page at url instead."""
     from playwright.sync_api import Error as PlaywrightError
 
     _require_http_url(url)
@@ -2110,7 +2132,7 @@ def render_page(
 
     page.on("crash", on_crash)
     try:
-        return _scan_loaded_page(page, url, settings, browser.version, supplied_html, crashed)
+        return _scan_loaded_page(page, url, settings, browser.version, given, crashed)
     except PageBlockedError as error:
         raise PageBlockedError(redact(f"Rendering {url} failed: {_first_line(error)}")) from None
     except (PlaywrightError, RenderError) as error:
@@ -2143,7 +2165,7 @@ class Renderer(Generic[BrowserT]):
         launcher: BrowserLauncher[BrowserT],
         endpoint: str | None,
         settings: RenderSettings,
-        render_in: Callable[[BrowserT, str, RenderSettings, Callable[[str], str], str | None], RenderedPage],
+        render_in: Callable[[BrowserT, str, RenderSettings, Callable[[str], str], SuppliedPage | None], RenderedPage],
         guard: PublicOnlyProxy | None = None,
         on_note: Callable[[str], None] = lambda message: None,
         *,
@@ -2173,14 +2195,14 @@ class Renderer(Generic[BrowserT]):
     def render(self, url: str) -> RenderedPage:
         return self._render(url, None)
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         if self._endpoint is not None:
             # Serving a page from here needs request interception, which
             # hasn't been tried against a remote browser.
             raise RenderSetupError("HTML loupe is given renders in local Chromium only")
-        return self._render(url, html)
+        return self._render(url, SuppliedPage(html, headers))
 
-    def _render(self, url: str, html: str | None) -> RenderedPage:
+    def _render(self, url: str, given: SuppliedPage | None) -> RenderedPage:
         _require_http_url(url)
         # A fresh browser per page keeps one site's state from reaching the
         # next, and doesn't rely on a remote session allowing more than one
@@ -2193,7 +2215,7 @@ class Renderer(Generic[BrowserT]):
             refused_before = self._guard.refused
         browser, notes = self._browser(proxy)
         try:
-            rendered = self._render_in(browser, url, self._settings, self._redact, html)
+            rendered = self._render_in(browser, url, self._settings, self._redact, given)
         finally:
             _close_quietly(browser)
         if self._guard is not None and self._guard.refused != refused_before:
@@ -2380,11 +2402,13 @@ def _serve_renders(connection: Connection, options: _RendererOptions) -> None:
                 request: object = connection.recv()
                 if not isinstance(request, tuple) or len(request) != 2:
                     return
-                url, html = request
-                if not isinstance(url, str) or not (html is None or isinstance(html, str)):
+                url, given = request
+                if not isinstance(url, str) or not (given is None or isinstance(given, SuppliedPage)):
                     return
                 try:
-                    page = renderer.render(url) if html is None else renderer.render_html(url, html)
+                    page = (
+                        renderer.render(url) if given is None else renderer.render_html(url, given.html, given.headers)
+                    )
                 except Exception as error:
                     fail(error)
                 else:
@@ -2574,8 +2598,8 @@ class IsolatedRenderer:
     def render(self, url: str) -> RenderedPage:
         return self._render(url, None)
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
-        return self._render(url, html)
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
+        return self._render(url, SuppliedPage(html, headers))
 
     def start(self) -> None:
         """Start the renderer's process and wait for it to be ready. Raises its RenderSetupError, if it has one."""
@@ -2603,14 +2627,14 @@ class IsolatedRenderer:
         process.join(timeout=10)
         self._stop()
 
-    def _render(self, url: str, html: str | None) -> RenderedPage:
+    def _render(self, url: str, given: SuppliedPage | None) -> RenderedPage:
         if self._connection is None:
             self.start()
         connection = self._connection
         if connection is None:
             raise RenderError("the renderer's process didn't start")
         try:
-            connection.send((url, html))
+            connection.send((url, given))
         except (OSError, ValueError):
             self._stop()
             raise RenderError("the renderer's process had stopped") from None

@@ -509,6 +509,17 @@ _SITEMAP_MEDIA_TYPES: Final[frozenset[str]] = frozenset({"", "application/xml", 
 _Body = TypeVar("_Body", str, bytes)
 
 
+# The successful answers that leave a browser on the page it was on, whatever comes with them.
+_SHOWS_NOTHING: Final[frozenset[int]] = frozenset({204, 205})
+_TOKEN: Final[re.Pattern[str]] = re.compile(r"[\w!#$%&'*+.^`|~-]+", re.ASCII)
+
+
+def _is_download(disposition: str) -> bool:
+    """True for a Content-Disposition that has a browser save the page, as it does for a kind it doesn't know."""
+    kind = disposition.partition(";")[0].strip()
+    return _TOKEN.fullmatch(kind) is not None and kind.lower() != "inline"
+
+
 def _is_html(content_type: str) -> bool:
     return _media_type(content_type) in _HTML_MEDIA_TYPES
 
@@ -742,6 +753,10 @@ class LocalFetcher:
             raise BlockedError(f"Fetching {url} failed: the site turned loupe away ({blocked})")
         if response.status_code >= 300:
             raise FetchError(f"Fetching {url} failed: HTTP {response.status_code}")
+        if response.status_code in _SHOWS_NOTHING:
+            raise FetchError(f"Fetching {url} failed: HTTP {response.status_code}, for which a browser shows nothing")
+        if _is_download(response.headers.get("content-disposition", "")):
+            raise FetchError(f"Fetching {url} failed: it's sent as a file to save, not a page to show")
         content_type = response.headers.get("content-type", "")
         if not _is_html(content_type):
             media_type = content_type.split(";", 1)[0].strip()

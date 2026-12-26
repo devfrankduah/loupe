@@ -6,7 +6,7 @@ import importlib
 import json
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -1157,7 +1157,7 @@ def test_auto_without_chromium_says_what_wasnt_checked_and_how_to_check_it(monke
 class _BrokenRenderer:
     source = BrowserSource.LOCAL
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         raise RenderError(f"Loading {url} failed: the browser crashed")
 
 
@@ -1171,7 +1171,7 @@ class _GrowingRenderer:
 
     source = BrowserSource.LOCAL
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         return RenderedPage(url, html + "<i></i>" * 10, (), (), 0, 0, True, (), page_text="")
 
 
@@ -1378,7 +1378,7 @@ class _Replay:
     def render(self, url: str) -> RenderedPage:
         raise AssertionError("only given HTML is rendered here")
 
-    def render_html(self, url: str, html: str) -> RenderedPage:
+    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
         return self.rendered
 
     def redact(self, text: str) -> str:
