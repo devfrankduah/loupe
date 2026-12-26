@@ -213,7 +213,7 @@ PERCENT_RUN: Final[re.Pattern[str]] = re.compile(r"(?:%[0-9a-fA-F]{2})+")
 _URL_SAFE: Final[dict[int, int]] = str.maketrans("-_", "+/")
 
 
-def _without_format_characters(text: str) -> str:
+def without_format_characters(text: str) -> str:
     if text.isascii():
         return text
     return "".join(character for character in text if unicodedata.category(character) != "Cf")
@@ -279,13 +279,13 @@ def readings(text: str) -> list[str]:
 def _readings(text: str) -> Iterator[str]:
     """The readings readings() describes, made one decoding at a time, so a long text's 17 needn't all be held
     at once."""
-    joined = _without_format_characters(text)
+    joined = without_format_characters(text)
     yield text
     if joined != text:
         yield joined
     for once in _decoded_once(joined):
         yield once
-        inner = _without_format_characters(once)
+        inner = without_format_characters(once)
         if inner != once:
             yield inner
         yield from (twice for twice in _decoded_once(inner) if twice != inner)

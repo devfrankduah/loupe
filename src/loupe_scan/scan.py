@@ -21,7 +21,7 @@ from bs4.element import NavigableString, PageElement, RubyParenthesisString, Rub
 
 from loupe_scan.errors import PageTooLargeError
 from loupe_scan.invisible import invisible_runs
-from loupe_scan.phrases import find_instruction_phrases
+from loupe_scan.phrases import find_instruction_phrases, find_phrases_in_letters, without_format_characters
 from loupe_scan.signals import Signal, in_order
 from loupe_scan.stylesheets import (
     PageStyles,
@@ -970,6 +970,8 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         signals.add(Signal.UNREAD_STYLESHEETS)
     if check.uncertain_rules:
         signals.add(Signal.UNSETTLED_RULES)
+    if not signals and _worded_like_an_order([place.text for place in places if place.shown], limits.check_time):
+        signals.add(Signal.INSTRUCTIONS)
     while titled_links:
         page_text.add_place(titled_links.pop()[1])
     generated, unjudged = _generated_findings(soup, styles, unseen.ids, limits.check_time)
@@ -977,6 +979,13 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     if unjudged:
         check = replace(check, generated_unjudged=unjudged)
     return MarkupScan(findings, check, in_order(signals), page_text.build(), PageTree(soup, places))
+
+
+def _worded_like_an_order(texts: list[str], check_time: Callable[[], None]) -> bool:
+    """True when texts, a page's in order, hold an instruction phrase, even one cut into pieces mid-word. One written in
+    characters nobody sees is a finding of its own already."""
+    written = without_format_characters("\n".join(texts))
+    return bool(find_phrases_in_letters("".join(written.split())) or find_instruction_phrases(written, check_time))
 
 
 # How many elements a rule styling a ::before or ::after box is matched on, past which only its own declarations judge

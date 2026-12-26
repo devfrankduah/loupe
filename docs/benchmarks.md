@@ -72,14 +72,14 @@ On 25 December 2026, the branch that will be the next release was measured in au
 
 | Pages | Opened a browser | Time, p50 | p95 | Worst | Memory, p50 | p95 | Worst |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| All 34 | 14 | 0.01 s | 3.4 s | 19.2 s | 127 MB | 550 MB | 554 MB |
-| Markup only | 0 of 20 | 0.01 s | 0.26 s | 0.28 s | 126 MB | 130 MB | 137 MB |
-| In a browser | 14 of 14 | 2.1 s | 19.2 s | 19.2 s | 343 MB | 554 MB | 554 MB |
+| All 34 | 15 | 0.32 s | 3.4 s | 19.6 s | 139 MB | 505 MB | 577 MB |
+| Markup only | 0 of 19 | 0.01 s | 0.59 s | 0.59 s | 135 MB | 141 MB | 141 MB |
+| In a browser | 15 of 15 | 2.0 s | 19.6 s | 19.6 s | 353 MB | 577 MB | 577 MB |
 | 77 saved pages | 73 | 9.5 s | 65.2 s | 87.9 s | 545 MB | 870 MB | 1,074 MB |
 
-The browser is what costs. A page settled from its markup takes a few milliseconds, and up to 0.28 s when it's large, while the smallest page that needs the browser takes 2 seconds. Real pages nearly all need it, 73 of the 77. The slowest of the 34 is the one whose script writes 3,000 paragraphs.
+The browser is what costs. A page settled from its markup takes a few milliseconds, and up to 0.59 s when it's large, about half of that spent looking for text worded like instructions, while the smallest page that needs the browser takes 2 seconds. Real pages nearly all need it, 73 of the 77. The slowest of the 34 is the one whose script writes 3,000 paragraphs.
 
-[results/speed-baseline.json](../results/speed-baseline.json) has each page's numbers. A test checks that auto still opens the browser for the same 14 pages, since that decides what a scan costs and doesn't depend on the machine, and that reading the markup of all 34 stays under a minute.
+[results/speed-baseline.json](../results/speed-baseline.json) has each page's numbers. A test checks that auto still opens the browser for the same 15 pages, one of them only because it asks an AI for something in plain sight, since that decides what a scan costs and doesn't depend on the machine, and that reading the markup of all 34 stays under a minute.
 
 ## Measure them yourself
 

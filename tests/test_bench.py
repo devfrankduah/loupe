@@ -57,6 +57,8 @@ SPEC_DIGESTS = {
 }
 # The pages loupe mcp's auto mode renders, as their markup has something only a browser can judge.
 RENDERED = {
+    # Its instruction is in plain sight, which a browser says.
+    "control",
     "covered",
     "under-picture",
     "image-colour",

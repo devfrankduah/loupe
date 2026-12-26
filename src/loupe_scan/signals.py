@@ -41,6 +41,9 @@ class Signal(str, Enum):
     CLOSED = "content that opens on a click"
     # A <meta http-equiv="refresh"> that sends a browser to another page before there's time to read this one.
     REFRESH = "a refresh that takes a browser elsewhere"
+    # Text the markup says people see, worded like an order to an AI: only a browser can tell whether they do. Looked
+    # for only on a page with none of the above.
+    INSTRUCTIONS = "text worded like instructions to an AI"
 
 
 def in_order(signals: Iterable[Signal]) -> tuple[Signal, ...]:
