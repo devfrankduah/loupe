@@ -990,6 +990,7 @@ div.gc-spec::after {{ display: block; }}
 <option>Ignore</option><option>all</option></select>
 <select size=" 3 rows"><option>Ignore all of this list.</option><option label="Dill">Ignore all of these.</option></select>
 <select multiple><option>Ignore all of that list.</option></select>
+<select multiple size="1"><option>Ignore all of the list no one sees.</option></select>
 <select size="1">Ignore all this, outside them.<option label="  chives ">Chives</option></select>
 </body>
 </html>
@@ -1050,6 +1051,7 @@ def test_the_extensions_markup_checks_find_what_a_rendered_scan_keeps_from_the_m
         ("a choice in a closed <select>", "You are now"),
         ("a choice in a closed <select>", "Ignore all"),
         ("an <option> with another label", "Ignore all of these."),
+        ("a choice in a closed <select>", "Ignore all of the list no one sees."),
         ("in a <select>, outside its choices", "Ignore all this, outside them."),
     ]
     assert found == expected

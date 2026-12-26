@@ -1349,6 +1349,28 @@ _SET_BY_DECLARATIONS: Final[frozenset[PageWide]] = frozenset({PageWide.UNLISTED,
 _LINE_GAP_PX: Final[float] = 4.0
 
 
+# The fonts most computers have that draw a picture or another alphabet's letter for each letter of a text, and those
+# that draw it as it's written. A browser takes the first in a list that it finds.
+_PICTURE_FONT: Final[re.Pattern[str]] = re.compile(
+    r"""(?:^|[\s"'])(?:webdings|wingdings(?:\s[23])?|marlett|symbol|mt\sextra|bookshelf\ssymbol\s7|(?:itc\s)?zapf\s?dingbats)["']?$"""
+)
+_WRITTEN_FONT: Final[re.Pattern[str]] = re.compile(
+    r"""(?:^|[\s"'])(?:(?:ui-)?(?:sans-)?serif|(?:ui-)?monospace|cursive|fantasy|system-ui|ui-rounded|arial|helvetica
+    |verdana|tahoma|georgia|times(?:\snew\sroman)?|courier(?:\snew)?|trebuchet\sms|segoe\sui|roboto)["']?$""",
+    re.VERBOSE,
+)
+
+
+def names_pictures(fonts: str) -> bool:
+    """Whether a list of fonts, or a font declaration, can draw text as pictures. An escape in it could spell any."""
+    for font in _split_values(fonts.strip().lower(), ","):
+        if _PICTURE_FONT.search(font) is not None or "\\" in font:
+            return True
+        if _WRITTEN_FONT.search(font) is not None:
+            return False
+    return False
+
+
 def page_wide(text: str) -> set[PageWide]:
     """What a declaration list sets that a page's other checks don't see: those of _SET_BY_DECLARATIONS it holds."""
     found: set[PageWide] = set()
@@ -1364,13 +1386,15 @@ def page_wide(text: str) -> set[PageWide]:
         elif name == "color-scheme":
             if value not in _HARMLESS_SCHEMES:
                 found.add(PageWide.UNLISTED)
+        elif name in ("font", "font-family") or name.startswith("--"):
+            if names_pictures(value):
+                found.add(PageWide.UNLISTED)
         elif name == "list-style":
             # A list's bullet can be a picture of any size.
             if "(" in value:
                 found.add(PageWide.UNLISTED)
         elif not (
-            name.startswith("--")
-            or name in _COLLECTED_PROPERTIES
+            name in _COLLECTED_PROPERTIES
             or name in _SHORTHANDS
             or name in _HARMLESS_PROPERTIES
             or _HARMLESS_NAMES.fullmatch(name)
@@ -2791,6 +2815,7 @@ class StyleCascade:
             or self._over_the_line_above(element, read)
             # hiding leaves a stylesheet hiding the whole page to a browser, since a script often shows it again.
             or (element.name.lower() in _WHOLE_PAGE_ELEMENTS and _decide(resolved.winners, {}) is not None)
+            or (element.name.lower() == "font" and names_pictures(_attribute(element, "face")))
         ):
             found.add(Signal.STYLES)
         if Signal.COLOURS not in skip and (

@@ -513,13 +513,17 @@ def _is_disabled(option: Tag) -> bool:
 def _shows_a_list(select: Tag) -> bool:
     """Whether select shows its choices in a list on the page, rather than one of them until it's opened."""
     size = _SIZE.match(_attribute_text(select, "size"))
-    return select.has_attr("multiple") or (size is not None and int(size[1]) > 1)
+    rows = 0 if size is None else int(size[1])
+    return rows > 1 or (rows == 0 and select.has_attr("multiple"))
 
 
 def _choice_shown(select: Tag) -> Tag | None:
-    """The choice a closed select shows: the last one marked as selected, or the first that can be picked."""
+    """The choice a closed select shows: the last one marked as selected, or the first that can be picked. One that
+    takes several shows the only one marked, or how many are."""
     options = select.find_all("option")
     selected = [option for option in options if option.has_attr("selected")]
+    if select.has_attr("multiple"):
+        return selected[0] if len(selected) == 1 else None
     return selected[-1] if selected else next((option for option in options if not _is_disabled(option)), None)
 
 

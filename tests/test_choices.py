@@ -36,6 +36,12 @@ def _found(html: str) -> list[tuple[str, str]]:
         ),
         ("<select size=1><option>Basil</option><optgroup><option>{}</option></optgroup></select>", UNSEEN_CHOICE),
         ("<select size=none><option>Basil</option><option>{}</option></select>", UNSEEN_CHOICE),
+        # Chromium shows how many are picked, not the first of them.
+        ("<select multiple size=1><option>{}</option><option>Basil</option></select>", UNSEEN_CHOICE),
+        (
+            "<select multiple size=' 1.5'><option selected>{}</option><option selected>Basil</option></select>",
+            UNSEEN_CHOICE,
+        ),
         ('<select><option label="Basil">{}</option></select>', RELABELLED),
         ('<select multiple><option label="Basil">{}</option></select>', RELABELLED),
         ("<select>{}<option>Basil</option></select>", OUTSIDE),
@@ -56,6 +62,8 @@ def test_an_order_in_a_drop_down_no_one_has_opened_is_found(select: str, detail:
         '<select><option label="{}">{}</option></select>',
         "<select multiple><option>Basil</option><option>{}</option></select>",
         "<select size=4><option>Basil</option><option>{}</option></select>",
+        "<select multiple size=0><option>Basil</option><option>{}</option></select>",
+        "<select multiple size=1><option>Basil</option><option selected>{}</option></select>",
     ],
 )
 def test_a_choice_people_see_is_left_alone(select: str) -> None:

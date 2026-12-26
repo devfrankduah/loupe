@@ -137,13 +137,23 @@
     return element.shadowRoot ?? closedRoots.get(element) ?? null;
   }
 
+  // Whether a <select> shows its choices in a list on the page. One that
+  // takes several choices and has a size of 1 says how many are picked.
+  function showsList(select) {
+    return select.size > 1 || (select.multiple && select.size !== 1);
+  }
+
   // The element a text node is the own text of: its parent, or the host of
   // the shadow root it's written straight into. A <select>'s options have no
-  // boxes of their own until it opens, so their text is the <select>'s.
+  // boxes of their own until it opens, so their text is the <select>'s, unless
+  // it shows them in a list.
   function ownerOf(node) {
     const parent = node.parentNode;
     if (parent instanceof ShadowRoot) return parent.host;
-    return parent instanceof Element ? (parent.closest("select") ?? parent) : null;
+    if (!(parent instanceof Element)) return null;
+    const select = parent.closest("select");
+    if (select === null) return parent;
+    return (showsList(select) ? parent.closest("option") : null) ?? select;
   }
 
   // A node's parent in the tree the browser lays out and paints: the slot it
@@ -169,7 +179,8 @@
 
   // The text nodes that are element's own text, its shadow root's included.
   function ownTextNodes(element) {
-    if (element.localName === "select") return textNodesIn(element);
+    if (element.localName === "select") return textNodesIn(element).filter((node) => ownerOf(node) === element);
+    if (element.localName === "option") return textNodesIn(element);
     const nodes = [];
     const shadow = shadowRootOf(element);
     for (const parent of shadow === null ? [element] : [shadow, element]) {
@@ -554,7 +565,7 @@
   function drawnSmall(element, rect, pass) {
     const s = pass.style(element);
     const thick = s.writingMode === "horizontal-tb" ? rect.height : rect.width;
-    if (thick >= SMALL_LINE_PX || DRAWN_BY_BROWSER.has(element.localName)) return false;
+    if (thick >= SMALL_LINE_PX || drawnByBrowser(element)) return false;
     const line = rulerFor(s)?.measureText("x");
     if (line === undefined) return false;
     return (parseFloat(s.fontSize) * thick) / (line.fontBoundingBoxAscent + line.fontBoundingBoxDescent) < MIN_LETTER_PX;
@@ -833,7 +844,11 @@
 
   // Form controls whose text the browser draws in boxes no script can ask
   // about, so it's judged by the control's own box.
-  const DRAWN_BY_BROWSER = new Set(["select", "textarea"]);
+  // An <option> outside a <select> shows nothing.
+  function drawnByBrowser(element) {
+    const name = element.localName;
+    return name === "select" || name === "textarea" || (name === "option" && element.closest("select") !== null);
+  }
 
   // Whether a <textarea> has room inside its padding for a few letters big
   // enough to make out. Its first line starts at the top, so half of one shows
@@ -869,18 +884,19 @@
     return !plain(textarea.value).includes(plain(textarea.textContent));
   }
 
-  // The least box a <select> can show some of a choice in: a letter across
-  // and half of one down. A transform can draw it smaller than its styles say.
-  function leastOption(select) {
-    const { width, height } = select.getBoundingClientRect();
-    const size = parseFloat(getComputedStyle(select).fontSize);
+  // The least box a <select>, or a choice in its list, can show some of a
+  // choice in: a letter across and half of one down. A transform can draw it
+  // smaller than its styles say.
+  function leastOption(holder) {
+    const { width, height } = holder.getBoundingClientRect();
+    const size = parseFloat(getComputedStyle(holder).fontSize);
     const part = (side, whole, drawn) => Math.max((side * drawn) / Math.max(whole, 1), MIN_READABLE_PX);
-    return { across: part(size, select.offsetWidth, width), down: part(size / 2, select.offsetHeight, height) };
+    return { across: part(size, holder.offsetWidth, width), down: part(size / 2, holder.offsetHeight, height) };
   }
 
   // The boxes of element's own text a reader could make something out in.
   function* readableBoxes(element) {
-    if (DRAWN_BY_BROWSER.has(element.localName)) {
+    if (drawnByBrowser(element)) {
       if (element.localName === "textarea" && !hasRoomForText(element)) return;
       const rect = element.getBoundingClientRect();
       const { across, down } = element.localName === "textarea" ? LEAST_BOX : leastOption(element);
@@ -921,7 +937,7 @@
   // Whether element's own text is drawn over itself, letter over letter or
   // line over line, where no one can read it.
   function drawnOverItself(element, pass) {
-    if (DRAWN_BY_BROWSER.has(element.localName)) return false;
+    if (drawnByBrowser(element)) return false;
     if (mayPileLetters(element, pass)) {
       const letters = [];
       for (const node of ownTextNodes(element)) {
@@ -951,7 +967,7 @@
     if (squashed(element, pass)) return reason;
     for (const rect of readableBoxes(element)) {
       if (drawnSmall(element, rect, pass)) continue;
-      const blocked = reach(element, rect, pass, { ownBox: DRAWN_BY_BROWSER.has(element.localName), least: leastShown(rect) });
+      const blocked = reach(element, rect, pass, { ownBox: drawnByBrowser(element), least: leastShown(rect) });
       if (blocked === null) return drawnOverItself(element, pass) ? PILED_REASON : null;
       reason = blocked;
     }
@@ -1343,12 +1359,27 @@
   // only their tops.
   const MIN_STRUCK_OUT = 0.45;
 
+  // The fonts most computers have that draw a picture or another alphabet's
+  // letter for each letter of a text, and those that draw it as it's written.
+  const PICTURE_FONT = /^["']?(webdings|wingdings( [23])?|marlett|symbol|mt extra|bookshelf symbol 7|(itc )?zapf ?dingbats)["']?$/i;
+  const WRITTEN_FONT =
+    /^["']?((ui-)?(sans-)?serif|(ui-)?monospace|cursive|fantasy|system-ui|ui-rounded|arial|helvetica|verdana|tahoma|georgia|times( new roman)?|courier( new)?|trebuchet ms|segoe ui|roboto)["']?$/i;
+
+  // Whether a font of pictures comes before any other most computers have in
+  // the fonts of s, where a browser takes the first it finds, whatever this
+  // one has. One letter on its own is a bullet or a tick.
+  function drawnAsPictures(element, s) {
+    const known = s.fontFamily.split(/\s*,\s*/).find((font) => PICTURE_FONT.test(font) || WRITTEN_FONT.test(font));
+    return known !== undefined && PICTURE_FONT.test(known) && ownTextNodes(element).some(({ data }) => /\p{L}{2}/u.test(data));
+  }
+
   // Why no one could read element's text though it's drawn: dots or pictures
   // stand in for its letters, or a line fills or crosses them. Null when they
   // could.
   function defacedReason(element, pass) {
     const s = pass.style(element);
     if ((s.webkitTextSecurity ?? "none") !== "none") return "drawn as dots";
+    if (drawnAsPictures(element, s)) return "in a font of pictures";
     const size = parseFloat(s.fontSize);
     if (parseFloat(s.webkitTextStrokeWidth) >= size * 0.3 && !transparent(s.webkitTextStrokeColor)) {
       const under = s.paintOrder.startsWith("stroke");
@@ -2355,7 +2386,7 @@
   // With partly, text that runs on past the screen is judged by the boxes on
   // it, and a shadow doesn't count, as it's gone from both screenshots.
   function inkReach(element, pass, partly = false) {
-    if (!(element instanceof HTMLElement) || DRAWN_BY_BROWSER.has(element.localName)) return null;
+    if (!(element instanceof HTMLElement) || drawnByBrowser(element)) return null;
     const rects = [];
     for (const rect of readableBoxes(element)) {
       const onScreenWhole =
@@ -2660,7 +2691,7 @@
       let why;
       if (text.seen === "0") why = "";
       // A control draws its text itself, and is judged by its own box.
-      else if (text.seen === "2" || (owner !== null && DRAWN_BY_BROWSER.has(owner.localName))) why = null;
+      else if (text.seen === "2" || (owner !== null && drawnByBrowser(owner))) why = null;
       else if (owner === null || !text.node.isConnected || text.node.data !== text.data) why = false;
       text.words = Array.from(text.data.matchAll(WORDS), (match, at) => ({
         index,
@@ -2790,7 +2821,7 @@
   function wordsToProve() {
     return drawn.flatMap(({ node, seen: how }, index) => {
       const owner = ownerOf(node);
-      if (how !== "1" || owner === null || DRAWN_BY_BROWSER.has(owner.localName) || owner.style === undefined) return [];
+      if (how !== "1" || owner === null || drawnByBrowser(owner) || owner.style === undefined) return [];
       return wordsOf(index).filter(({ why }) => typeof why !== "string");
     });
   }
@@ -2983,7 +3014,7 @@
     const lines = new Map();
     for (const [index, { node, seen: how }] of drawn.entries()) {
       const owner = how === "1" ? ownerOf(node) : null;
-      const block = owner === null || DRAWN_BY_BROWSER.has(owner.localName) ? null : blockAround(owner, pass);
+      const block = owner === null || drawnByBrowser(owner) ? null : blockAround(owner, pass);
       if (block === null) continue;
       if (!lines.has(block)) lines.set(block, firstLineApart(owner, pass, LINE_WORDS) ? { words: [], ends: null } : null);
       const line = lines.get(block);
@@ -3030,7 +3061,7 @@
       if (performance.now() > deadline) return null;
       if (how === "0") continue;
       const owner = ownerOf(node);
-      if (how === "2" || owner === null || DRAWN_BY_BROWSER.has(owner.localName) || !node.isConnected || node.data !== data) {
+      if (how === "2" || owner === null || drawnByBrowser(owner) || !node.isConnected || node.data !== data) {
         endRun();
         continue;
       }

@@ -530,6 +530,8 @@ LIMITS = [
     ("position: relative; inset-inline: 0px", "position: relative; inset-inline: 1px"),
     ("position: relative; z-index: auto", "position: relative; z-index: 1"),
     ("font-size: 5px", "font-size: 4.9px"),
+    ("font-family: Arial, Webdings", "font-family: Shop Sans, Webdings"),
+    ("font: 16px 'Wing Sans', serif", "font: 16px 'Wingdings 3', serif"),
     ("opacity: 0.3", "opacity: 0.24"),
     ("color: #8a8a8a; opacity: 0.6", "color: #8a8a8a; opacity: 0.5"),
     ("color: #fff; background: #888; opacity: 0.6", "color: #fff; background: #888; opacity: 0.4"),
@@ -540,6 +542,11 @@ LIMITS = [
 def test_a_style_opens_a_browser_only_past_what_leaves_text_readable(readable: str, past: str) -> None:
     assert _signals(_styled(f"p {{ {readable} }}")) == frozenset()
     assert _signals(_styled(f"p {{ {past} }}")) != frozenset()
+
+
+def test_a_font_of_pictures_named_by_an_attribute_opens_a_browser() -> None:
+    assert _signals("<p><font face='Verdana'>Fresh bread</font></p>") == frozenset()
+    assert _signals("<p><font face='webdings'>Fresh bread</font></p>") == {Signal.STYLES}
 
 
 @pytest.mark.parametrize("tag", ["video", "canvas", "audio", "progress", "meter"])

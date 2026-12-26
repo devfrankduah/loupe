@@ -195,6 +195,25 @@ HIDDEN: dict[str, tuple[str, str]] = {
         + ", ".join(f"{x}px {y}px #000" for x in range(-3, 4) for y in (-3, 0, 3))
         + '">TEXT</p>',
     ),
+    "a font of pictures": ("", '<p style="font-family: Webdings">TEXT</p>'),
+    "a font of pictures after one no one has": ("", "<p style=\"font: 16px/1.4 Nope, 'Wingdings 2', serif\">TEXT</p>"),
+    "a font of pictures from an attribute": ("", '<font face="Wingdings">TEXT</font>'),
+    "the colour of the list it's a choice in": (
+        "",
+        '<select size="3"><option>Basil</option><option style="color: #fff">TEXT</option></select>',
+    ),
+    "a list that leaves it out": (
+        ".left-out { display: none }",
+        '<select multiple><option>Basil</option><option class="left-out">TEXT</option></select>',
+    ),
+    "a list too short to show it": (
+        "",
+        '<select multiple size="1"><option>Basil</option><option>TEXT</option></select>',
+    ),
+    "a list of 4px letters": (
+        "",
+        '<select size="3" style="font-size: 4px"><option>Basil</option><option>TEXT</option></select>',
+    ),
     "a line half its letters' size through it": (
         "",
         '<p style="text-decoration: line-through 0.5em; text-decoration-skip-ink: none">TEXT</p>',
@@ -445,6 +464,21 @@ VISIBLE: dict[str, tuple[str, str]] = {
     "a badge over its first letters": ("", _over("right: auto; width: 2em; color: #c33; font-weight: 700", "New")),
     "a shadow that makes it bolder": ("", '<p style="text-shadow: 0.5px 0 #000, -0.5px 0 #000">TEXT</p>'),
     "an outline that makes it much bolder": ("", '<p style="-webkit-text-stroke: 0.2em #000">TEXT</p>'),
+    "a font of pictures after one everyone has": ("", '<p style="font-family: Arial, Webdings">TEXT</p>'),
+    "a list it's a choice in": ("", '<select size="3"><option>Basil</option><option>TEXT</option></select>'),
+    "a list it can't be picked from": (
+        "",
+        '<select multiple><option>Basil</option><optgroup label="Herbs"><option disabled>TEXT</option></optgroup></select>',
+    ),
+    "a list it's picked in": ("", '<select size="3"><option>Basil</option><option selected>TEXT</option></select>'),
+    "a list that scrolls to it": (
+        "",
+        f'<select size="3">{"<option>Basil</option>" * 9}<option>TEXT</option></select>',
+    ),
+    "a list of several with one picked": (
+        "",
+        '<select multiple size="1"><option>Basil</option><option selected>TEXT</option></select>',
+    ),
     "the boldest letters": ("", '<p style="font: 900 12px Impact, sans-serif">TEXT</p>'),
     "a line a third of its letters' size through it": (
         "",

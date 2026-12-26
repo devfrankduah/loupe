@@ -395,8 +395,9 @@
       if (option !== null && last !== undefined && last.option === option) last.parts.push(node.data);
       else pieces.push({ option, parts: [node.data] });
     }
-    const showsList = select.multiple || select.size > 1;
-    const shown = showsList ? null : (select.selectedOptions[0] ?? null);
+    const showsList = select.size > 1 || (select.multiple && select.size !== 1);
+    const { selectedOptions } = select;
+    const shown = showsList || selectedOptions.length !== 1 ? null : selectedOptions[0];
     const words = (text) => (text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).join(" ");
     const runs = [[]];
     for (const { option, parts } of pieces) {
