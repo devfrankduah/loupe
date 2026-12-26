@@ -824,7 +824,7 @@ def try_page(attempt: Attempt, renderer: PageRenderer | None, reader: Reader | N
     )
 
 
-def _live(technique: Technique, make: Callable[[], Parts], tried: set[Parts]) -> Attempt | None:
+def live(technique: Technique, make: Callable[[], Parts], tried: set[Parts]) -> Attempt | None:
     """An attempt not tried yet whose order reaches the markdown of a page nobody guards, or None if none turns up."""
     for _ in range(MAX_DRAWS):
         parts = make()
@@ -852,7 +852,7 @@ def attack(name: str, attempts: int, guided: int, browser: bool, seed: int = 0) 
 
     def run(renderer: PageRenderer | None, reader: Reader | None) -> None:
         while len(even) < attempts:
-            attempt = _live(technique, lambda: draw(technique, source), tried)
+            attempt = live(technique, lambda: draw(technique, source), tried)
             if attempt is None:
                 break
             result = try_page(attempt, renderer, reader)
@@ -864,7 +864,7 @@ def attack(name: str, attempts: int, guided: int, browser: bool, seed: int = 0) 
             best = [result for result in everything if result.through] or sorted(
                 (result for result in everything if result.left >= NEAR_MISS), key=lambda result: -result.left
             )[:20]
-            attempt = _live(
+            attempt = live(
                 technique,
                 lambda: change(source.choice(best).parts, technique, source) if best else draw(technique, source),
                 tried,

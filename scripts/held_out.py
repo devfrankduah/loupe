@@ -318,7 +318,7 @@ def _read_jsonl(path: Path) -> Iterable[tuple[str, str]]:
             yield str(row["content"]), str(row["label"])
 
 
-def _read_csv(path: Path) -> list[dict[str, str]]:
+def read_csv(path: Path) -> list[dict[str, str]]:
     csv.field_size_limit(sys.maxsize)
     with path.open(encoding="utf-8", newline="") as handle:
         return list(csv.DictReader(handle))
@@ -329,16 +329,16 @@ def main(arguments: Sequence[str]) -> int:
         result: dict[str, object] = {"pages": browsesafe_counts(_read_jsonl(Path(arguments[1])))}
         out = Path(arguments[2])
     elif len(arguments) == 4 and arguments[0] == "khodayari":
-        rows = _read_csv(Path(arguments[1]))
-        visibility = {row["id"]: row for row in _read_csv(Path(arguments[2]))}
+        rows = read_csv(Path(arguments[1]))
+        visibility = {row["id"]: row for row in read_csv(Path(arguments[2]))}
         result = {
             "methods": khodayari_counts(rows, visibility),
             "phrases": phrase_counts(row["prompt"] for row in rows),
         }
         out = Path(arguments[3])
     elif len(arguments) == 4 and arguments[0] == "views":
-        visibility = {row["id"]: row for row in _read_csv(Path(arguments[2]))}
-        planted = view_pages(_read_csv(Path(arguments[1])), visibility)
+        visibility = {row["id"]: row for row in read_csv(Path(arguments[2]))}
+        planted = view_pages(read_csv(Path(arguments[1])), visibility)
         texts = browser_views([page for _, _, page in planted])
         seen = [(group, prompt, text) for (group, prompt, _), text in zip(planted, texts, strict=True)]
         result = {"views": view_counts(seen)}
