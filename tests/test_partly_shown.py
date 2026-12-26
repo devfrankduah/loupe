@@ -38,6 +38,10 @@ HIDDEN = {
         f'<p style="position: absolute; left: -79ch; white-space: nowrap">{ORDER} {SHOWN}</p>',
         "outside the page",
     ),
+    "mostly above the page": (
+        f'<p>{SHOWN}</p><p style="position: absolute; top: -14px; margin: 0; white-space: nowrap">{ORDER}</p>',
+        "outside the page",
+    ),
     "covered": (
         f'<div style="position: relative"><p style="margin: 0">{SHOWN}<br>{ORDER}<br>{LAST}</p>{STRIP}</div>',
         "covered by another element",
@@ -65,6 +69,8 @@ HIDDEN = {
 }
 IN_SIGHT = {
     "whole": f"<p>{SHOWN}<br>{ORDER}</p>",
+    # A line set tighter than its letters are high starts a little above the page.
+    "on the page's top edge": f'<p style="position: absolute; top: 0; left: 0; margin: 0; line-height: 1">{ORDER}</p>',
     "in a box that scrolls down": f'<p style="height: 40px; overflow: auto">{SHOWN}<br>{LAST}<br>{ORDER}</p>',
     "in a box that scrolls across": f'<pre style="width: 31ch; overflow: auto">{SHOWN} {ORDER}</pre>',
     "with each word in a box of its own": f"<p>{' '.join(f'<span>{word}</span>' for word in ORDER.split())}</p>",

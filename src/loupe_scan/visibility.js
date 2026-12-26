@@ -4643,8 +4643,13 @@
         const bottom = Math.ceil(Math.max(...all.map((rect) => rect.bottom)));
         inkArea = { x, y, width: right - x, height: bottom - y };
       }
-      const inArea = ({ left, right, top, bottom }) =>
-        left >= inkArea.x && top >= inkArea.y && right <= inkArea.x + inkArea.width && bottom <= inkArea.y + inkArea.height;
+      // Nobody can scroll above the page, so a word that starts a little above it is judged by the rest.
+      const startsAbove = ({ top }) => top < 0 && inkArea.y === 0 && window.scrollY === 0;
+      const inArea = (box) =>
+        box.left >= inkArea.x &&
+        (box.top >= inkArea.y || startsAbove(box)) &&
+        box.right <= inkArea.x + inkArea.width &&
+        box.bottom <= inkArea.y + inkArea.height;
       const looked = together.length > 1 ? together.map((one) => one.element) : [element];
       inkGroup = looked.map((each) => ({
         element: each,
