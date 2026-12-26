@@ -73,7 +73,7 @@ from loupe_scan._version import __version__
 from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import BlockedError, PageFetchError
 from loupe_scan.scan import without_echoes
-from loupe_scan.urls import DomainPolicy
+from loupe_scan.urls import DomainPolicy, hosts_in
 
 REPOSITORY_URL: Final[str] = "https://github.com/devfrankduah/loupe"
 USER_AGENT: Final[str] = f"loupe/{__version__} (+{REPOSITORY_URL})"
@@ -429,6 +429,9 @@ def _require_http_url(url: str) -> None:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise FetchError(f"not an http(s) URL: {url!r}")
+    if len(hosts_in(url)) != 1:
+        # requests could connect to another host than the one loupe checks.
+        raise FetchError(f"Not fetching {url}: not every client reads its host the same way")
 
 
 def _codec(name: str | None) -> str | None:

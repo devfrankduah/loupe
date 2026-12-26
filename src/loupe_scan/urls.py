@@ -4,9 +4,10 @@ is written out with its secrets taken out."""
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Final
-from urllib.parse import unquote_plus, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 # RFC 9110 asks every sender and recipient to handle URLs of at least 8000 octets, so a site may refuse a longer one
 # and none has to take it.
@@ -40,6 +41,11 @@ def url_problem(url: str) -> str | None:
         return f"{redact_url(url)!r} isn't a valid URL"
     if parts.scheme not in ("http", "https") or not parts.hostname:
         return f"{redact_url(url)!r} isn't an http(s) URL with a host"
+    if len(hosts_in(url)) != 1:
+        return (
+            f"{redact_url(url)!r} has a host that not every client reads the same way: write it in ASCII, "
+            "without a backslash or a percent sign"
+        )
     return None
 
 
@@ -151,6 +157,12 @@ _DOMAIN: Final[re.Pattern[str]] = re.compile(
 )
 
 
+# What a host's name can hold, which is more than a domain's: some have an underscore.
+_HOST: Final[re.Pattern[str]] = re.compile(r"[a-z0-9._-]+")
+# DNS takes no longer name, and writing one in ASCII takes time in step with the square of its length.
+_LONGEST_HOST: Final[int] = 253
+
+
 def _ascii_host(name: str) -> str | None:
     """name in lower case and ASCII, as IDNA writes a name in another script, without a trailing dot, or None when
     it can't be written so."""
@@ -158,6 +170,41 @@ def _ascii_host(name: str) -> str | None:
         return name.strip().lower().rstrip(".").encode("idna").decode("ascii")
     except UnicodeError:
         return None
+
+
+def _browser_host(name: str) -> str:
+    """name as _ascii_host gives it, by the standard browsers and requests go by. It keeps letters the older one, which
+    Python's codec follows, writes as others, such as "\u00df" as "ss", and knows the characters added to Unicode since."""
+    # A letter at a time, as str.lower gives a Greek name's last sigma another form.
+    lowered = "".join(letter.lower() for letter in unicodedata.normalize("NFKC", name))
+    labels = re.split("[.\u3002]", unicodedata.normalize("NFC", lowered).rstrip("."))
+    return ".".join(label if label.isascii() else f"xn--{label.encode('punycode').decode('ascii')}" for label in labels)
+
+
+# An address as a browser reads one: any slashes after the scheme, either way round, then a host that a backslash ends
+# as a slash does.
+_BROWSER_AUTHORITY: Final[re.Pattern[str]] = re.compile(r"[a-z][a-z0-9+.-]*:[\\/]*([^\\/?#]*)", re.IGNORECASE)
+
+
+def hosts_in(url: str) -> frozenset[str]:
+    """Every host a client could take url to name, in ASCII: one for a URL written plainly, and none for one without.
+
+    Clients differ on a backslash, which ends the host in a browser and is part of a user name to urllib.parse, on a
+    %-encoded letter, and on names in other scripts. A rule about hosts has to hold for each of them, as loupe can't
+    tell which reading the one that connects goes by."""
+    names: list[str] = []
+    try:
+        names.append(urlsplit(url).hostname or "")
+    except ValueError:
+        pass
+    browser = _BROWSER_AUTHORITY.match(url)
+    if browser is not None:
+        host = re.sub(r":[0-9]*\Z", "", browser[1].rpartition("@")[2])
+        names.append(host.strip("[]") if host.startswith("[") else unquote(host))
+    hosts: set[str | None] = set()
+    for name in names:
+        hosts |= {name.lower()} if len(name) > _LONGEST_HOST else {_ascii_host(name), _browser_host(name)}
+    return frozenset(host for host in hosts if host)
 
 
 def domain_name(value: str) -> str:
@@ -187,16 +234,18 @@ class DomainPolicy:
         """Why url's host isn't one to fetch, naming the option that says so, or None when it is."""
         if not self.allowed and not self.denied:
             return None
-        try:
-            hostname = urlsplit(url).hostname
-        except ValueError:
-            hostname = None
-        host = None if hostname is None else _ascii_host(hostname)
-        if host is not None and any(_under(host, domain) for domain in self.denied):
+        hosts = hosts_in(url)
+        if any(len(host) > _LONGEST_HOST for host in hosts):
+            return "its host is longer than a host's name can be"
+        if any(_under(host, domain) for host in hosts for domain in self.denied):
             return "its host is under a domain this server was told not to fetch (--deny-domain)"
-        if self.allowed and (host is None or not any(_under(host, domain) for domain in self.allowed)):
+        if self.allowed and not (hosts and all(self._allows(host) for host in hosts)):
             return "its host isn't under a domain this server was told to fetch (--allow-domain)"
         return None
+
+    def _allows(self, host: str) -> bool:
+        # A character no host holds, such as an encoded slash, could end the host sooner for some client.
+        return _HOST.fullmatch(host) is not None and any(_under(host, domain) for domain in self.allowed)
 
 
 def _under(host: str, domain: str) -> bool:

@@ -42,7 +42,7 @@ import re
 import shlex
 import time
 from collections import Counter, OrderedDict, deque
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -313,6 +313,46 @@ def call_url(arguments: Mapping[str, object]) -> str | None:
         if isinstance(value, str) and url_problem(value) is None:
             return value
     return None
+
+
+# How an address starts: a web scheme, which browsers take without its slashes too, or any other with them.
+_ADDRESS: Final[re.Pattern[str]] = re.compile(r"(?:https?:|[a-z][a-z0-9+.-]*:[\\/]{2})", re.IGNORECASE)
+# An argument named for the address it holds, which a tool may take without a scheme.
+_ADDRESS_NAME: Final[re.Pattern[str]] = re.compile(r"(?:url|uri|link|href|host|domain|site)s?\Z", re.IGNORECASE)
+# What starts like a host, or like a scheme with no slashes such as data:, before any slash.
+_BARE_HOST: Final[re.Pattern[str]] = re.compile(r"(?:[\\/]{2,})?[^\s\\/?#.:]+[.:]")
+# What can stand between two addresses in one argument.
+_BETWEEN_ADDRESSES: Final[re.Pattern[str]] = re.compile(r"""[\s,;|"'<>()\[\]{}]+""")
+# A browser leaves these out wherever they are in an address.
+_LEFT_OUT: Final[dict[int, None]] = dict.fromkeys(map(ord, "\t\r\n"))
+
+
+def named_addresses(arguments: Mapping[str, object]) -> Iterator[str]:
+    """Every address a call names, at any depth in its arguments and however it's written, for the domains to judge.
+
+    An address among other words, as in the text of a message, isn't one the call names, unless the argument is named
+    for one, such as url. loupe can't know an address a tool makes from other arguments, such as a page's number."""
+    waiting: list[tuple[str, object]] = list(arguments.items())
+    while waiting:
+        name, value = waiting.pop()
+        if isinstance(value, Mapping):
+            waiting += [(str(key), each) for key, each in value.items()]
+        elif isinstance(value, list):
+            waiting += [(name, each) for each in value]
+        elif isinstance(value, str):
+            yield from _addresses_in(value.strip(), _ADDRESS_NAME.search(name) is not None)
+
+
+def _addresses_in(text: str, named_for_one: bool) -> list[str]:
+    joined = text.translate(_LEFT_OUT)
+    if not named_for_one and _ADDRESS.match(joined) is None:
+        return []
+    # Cut at commas and quotes too, and whole, as a comma can also be part of an address.
+    words = dict.fromkeys([*joined.split(), *text.split(), *_BETWEEN_ADDRESSES.split(text)])
+    found = [word for word in words if _ADDRESS.match(word) is not None]
+    if not found and _BARE_HOST.match(joined) is not None:
+        return ["http://" + joined.lstrip("\\/")]
+    return found
 
 
 def looks_like_html(text: str) -> bool:
@@ -693,7 +733,12 @@ def build_proxy_server(
         arguments: dict[str, Any] = dict(params.arguments or {})
         url = call_url(arguments)
         # A call naming no page can't be held to the domains, and goes on.
-        refusal = None if url is None else settings.domains.refusal(url)
+        refusal: str | None = None
+        for address in named_addresses(arguments):
+            refusal = settings.domains.refusal(address)
+            if refusal is not None:
+                url = address
+                break
         if refusal is None and calls >= settings.calls_at_once:
             limit = settings.calls_at_once
             refusal = f"it's already handling {limit} call{'s' if limit > 1 else ''}, as many as it takes at once"

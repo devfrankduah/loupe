@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import random
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from loupe_scan import FailureKind, ScanError, cli, scan, scan_html
-from loupe_scan.urls import MAX_URL_CHARACTERS, url_problem
+from loupe_scan.urls import MAX_URL_CHARACTERS, DomainPolicy, hosts_in, redact_url, url_problem
 
 from .route_site import Route, RouteSite, html_route, serve_routes
 
@@ -24,6 +28,11 @@ SPACE = "it has a space or a control character in it. Write a space in a path as
         "https://bücher.example/kuchen",
         "https://example.com/opening%20hours",
         "HTTPS://EXAMPLE.COM/",
+        "http://ann:a%40b@example.com./",
+        "http://[::1]:8080/",
+        "http://[fe80::1%25en0]/",
+        "https://my_site.example/a\\b?c=%20",
+        "https://\u4f8b\u3048.example/",
     ],
 )
 def test_an_http_url_with_a_host_is_fine(url: str) -> None:
@@ -63,6 +72,58 @@ def test_a_space_or_a_control_character_makes_a_url_invalid(url: str) -> None:
 )
 def test_other_urls_it_cant_fetch_say_why(url: str, problem: str) -> None:
     assert url_problem(url) == f"{url!r} {problem}"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://bakery.example\\@cafe.example/",
+        "http://bakery.example\\menu",
+        "http://b%61kery.example/",
+        "http://pre\u00df.example/",
+    ],
+    ids=["two-hosts", "backslash", "percent", "two-standards"],
+)
+def test_a_host_that_clients_read_differently_is_refused(url: str) -> None:
+    # requests, a browser and urllib.parse each go by their own reading, so a check of one says nothing of the others.
+    assert url_problem(url) == (
+        f"{redact_url(url)!r} has a host that not every client reads the same way: write it in ASCII, "
+        "without a backslash or a percent sign"
+    )
+
+
+def test_the_host_requests_would_connect_to_is_among_a_urls_hosts() -> None:
+    idna = pytest.importorskip("idna")
+    source = random.Random(20261225)
+    scripts = [(0xC0, 0x250), (0x370, 0x530), (0x3041, 0x30FF), (0x4E00, 0x4F00), (0x1F130, 0x1F14A), (0xFF21, 0xFF5B)]
+    letters = [chr(number) for first, last in scripts for number in range(first, last)]
+    compared = 0
+    for _ in range(4_000):
+        name = "".join(source.choice([source.choice(letters), "e", "s"]) for _ in range(source.randint(1, 6)))
+        try:
+            wanted = idna.encode(f"{name}.example", uts46=True).decode("ascii")
+        except idna.IDNAError:
+            continue
+        compared += 1
+        assert wanted in hosts_in(f"https://{name}.example/"), name
+    # Enough of them to mean something.
+    assert compared > 1_000
+
+
+@given(st.text(max_size=40))
+def test_reading_a_urls_hosts_never_fails(name: str) -> None:
+    assert all(hosts_in(f"https://{name}/")) and all(hosts_in(name))
+
+
+def test_a_host_too_long_to_be_one_is_refused_at_once() -> None:
+    # Python takes 15 seconds to write this one in ASCII. The soft hyphens are ones a browser leaves out of a host.
+    long = "".join(chr(0x4E00 + number) for number in range(7_900))
+    started = time.monotonic()
+    for host in (long, "bad.example" + "\u00ad" * 300, "a" * 300):
+        for domains in (DomainPolicy(allowed=("good.example",)), DomainPolicy(denied=("bad.example",))):
+            assert domains.refusal(f"https://{host}/") == "its host is longer than a host's name can be"
+        url_problem(f"https://{host}/")
+    assert time.monotonic() - started < 2
 
 
 def test_a_url_longer_than_loupe_takes_is_refused_without_being_repeated() -> None:

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `--allow-domain` and `--deny-domain` hold for every address an `--upstream` call names. loupe judged a call by one well-formed URL, its `url` or else the first it found, and took a call without one to name no page. So a space before the address, a line break in it, no `https://`, a list of addresses or a second one in another argument went past both options, and an agent following a hidden order could have sent data to a site its operator had ruled out. Loose spellings of a host got past them too. In `http://bad.example\@good.example/`, some clients go to the first name, and loupe judged the second. With `--upstream` or `--allow-private-addresses`, that call went through. The domains now have to allow every way a client could read the host, and loupe itself refuses a URL whose host reads two ways. 0.14.0, the first release with the options, to 0.17.2 have both gaps. Without either of those two flags, loupe's own fetcher connects only to a host whose address it checked, so neither spelling got anywhere. The Bright Data backend was given the URL as written, so where it went was up to how Bright Data reads it, which hasn't been tested.
+
 ## 0.17.2 (24 December 2026)
 
 0.17.2 fixes three false alarms and stops two ways of getting text past a rendered scan and the extension. A card's text no longer counts as covered when a button stretches its clickable area over the card, and neither does text placed behind the body. A header that only repeats the User-Agent loupe sent is no longer reported. Text under a `::before` or `::after` box that paints over it is now caught, and so is text an animation shows only for an instant. Upgrading: a page with a card, text or a header like those has fewer findings than in 0.17.1, and one that hides text in either of those two ways has more.

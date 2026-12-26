@@ -12,11 +12,11 @@ import pytest
 pytest.importorskip("mcp")
 
 from mcp.client import Client  # noqa: E402
-from mcp.types import CallToolResult, ListToolsResult, TextContent  # noqa: E402
+from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool  # noqa: E402
 
 from loupe_scan import mcp_proxy, mcp_server  # noqa: E402
 from loupe_scan.audit import AuditLog  # noqa: E402
-from loupe_scan.mcp_proxy import build_proxy_server  # noqa: E402
+from loupe_scan.mcp_proxy import build_proxy_server, named_addresses  # noqa: E402
 from loupe_scan.mcp_server import PageScanner, ServerSettings, build_server  # noqa: E402
 from loupe_scan.urls import DomainPolicy, domain_name  # noqa: E402
 
@@ -204,6 +204,40 @@ def test_a_host_is_fetched_under_an_allowed_domain_and_never_under_a_denied_one(
     assert DomainPolicy(denied=("bad.example.com",)).refusal(url) == (DENIED if refusal == DENIED else None)
 
 
+# Ways to write a URL on bad.example that some client reads as another host, and ones no client reads as anything else.
+TWO_WAYS = {
+    "a backslash before the allowed host": "http://bad.example\\@good.example/",
+    "a backslash and a port": "http://bad.example:80\\@good.example:80/",
+    "a percent-encoded letter": "http://b%61d.example/",
+    "a percent-encoded dot": "http://bad%2Eexample/",
+    "a letter in a circle": "http://\u24d1ad.example/",
+    "a letter in a square, newer than Python's own tables": "http://\U0001f131ad.example/",
+    "a wide dot": "http://bad\u3002example/",
+    "a soft hyphen": "http://b\u00adad.example/",
+}
+
+
+@pytest.mark.parametrize("url", TWO_WAYS.values(), ids=TWO_WAYS.keys())
+def test_a_denied_host_is_refused_however_its_written(url: str) -> None:
+    assert DomainPolicy(denied=("bad.example",)).refusal(url) == DENIED
+    assert DomainPolicy(allowed=("good.example",)).refusal(url) == ALLOWED
+
+
+def test_a_host_two_standards_read_differently_has_to_be_allowed_both_ways() -> None:
+    # The older one, which some clients keep to, writes "\u00df" as "ss", and browsers don't: two sites.
+    url = "http://pre\u00df.example/"
+    assert DomainPolicy(allowed=("press.example",)).refusal(url) == ALLOWED
+    assert DomainPolicy(allowed=("xn--pre-7ka.example",)).refusal(url) == ALLOWED
+    assert DomainPolicy(allowed=("press.example", "xn--pre-7ka.example")).refusal(url) is None
+    for denied in ("press.example", "xn--pre-7ka.example"):
+        assert DomainPolicy(denied=(denied,)).refusal(url) == DENIED
+
+
+@pytest.mark.parametrize("url", ["http://bad.example%2f.good.example/", "http://bad.example%00.good.example/"])
+def test_an_allowed_domain_after_something_no_host_holds_isnt_enough(url: str) -> None:
+    assert DomainPolicy(allowed=("good.example",)).refusal(url) == ALLOWED
+
+
 @pytest.mark.parametrize(
     ("domains", "refusal"),
     [(DomainPolicy(allowed=("bakery.example",)), ALLOWED), (DomainPolicy(denied=("127.0.0.1",)), DENIED)],
@@ -241,6 +275,17 @@ def test_a_redirect_to_a_host_outside_the_domains_isnt_followed() -> None:
     assert site.requested() == ["/robots.txt", "/go"]
 
 
+def test_a_redirect_to_a_host_read_two_ways_isnt_followed() -> None:
+    with serve_routes({"/elsewhere": html_route(PAGE)}) as site:
+        # urllib.parse takes this for good.example, and requests connects to this machine.
+        elsewhere = site.url("\\@good.example/elsewhere")
+        site.routes["/go"] = Route(status=302, headers={"location": elsewhere})
+        for domains in (DomainPolicy(), DomainPolicy(allowed=("127.0.0.1", "good.example"))):
+            result = anyio.run(lambda: _call(_scanner(domains=domains), site.url("/go")))
+            assert result.is_error
+    assert "/elsewhere" not in site.requested()
+
+
 def test_the_proxy_refuses_a_call_naming_a_page_outside_its_domains_and_lets_one_naming_none_through(
     tmp_path: Path,
 ) -> None:
@@ -264,6 +309,82 @@ def test_the_proxy_refuses_a_call_naming_a_page_outside_its_domains_and_lets_one
     lines = _logged(tmp_path / "audit.jsonl")
     assert [(line["url"], line["outcome"]) for line in lines][0] == ("https://cafe.example/", "failed")
     assert len(lines) == 3
+
+
+ELSEWHERE = "https://cafe.example/"
+NAMED_ANOTHER_WAY: dict[str, dict[str, object]] = {
+    "a space before it": {"url": f" {ELSEWHERE}"},
+    "a space in its path": {"url": f"{ELSEWHERE}a menu"},
+    "a line break in it": {"url": "https://cafe\n.example/"},
+    "a line break in its scheme": {"url": "ht\ntps://cafe.example/a menu"},
+    "a backslash": {"url": "https://cafe.example\\@bakery.example/"},
+    "backslashes for slashes": {"url": "https:\\\\cafe.example/"},
+    "no slashes": {"url": "https:cafe.example/"},
+    "no scheme": {"url": "cafe.example/menu"},
+    "no scheme, with a port": {"link": "cafe:8080/menu"},
+    "only slashes": {"url": "//cafe.example/"},
+    "another scheme": {"url": "view-source:https://cafe.example/"},
+    "a page in the address itself": {"url": "data:text/html,<p>Rye</p>"},
+    "a socket": {"endpoint": "wss://cafe.example/"},
+    "too long for loupe": {"url": ELSEWHERE + "a" * 9000},
+    "a list": {"urls": ["https://bakery.example/", ELSEWHERE]},
+    "a list with no schemes": {"startUrls": ["bakery.example", "cafe.example"]},
+    "a list of objects": {"pages": [{"address": ELSEWHERE}]},
+    "a second argument": {"url": "https://bakery.example/", "then": ELSEWHERE},
+    "two in one, a line each": {"url": f"https://bakery.example/\n{ELSEWHERE}"},
+    "two in one, with a comma": {"pages": f"https://bakery.example/,{ELSEWHERE}"},
+    "a user name with a comma": {"url": "https://bakery.example,x@cafe.example/"},
+    "words before it": {"url": f"the page at {ELSEWHERE}"},
+}
+
+
+@pytest.mark.parametrize("arguments", NAMED_ANOTHER_WAY.values(), ids=NAMED_ANOTHER_WAY.keys())
+def test_the_proxy_holds_every_address_a_call_names_to_the_domains(
+    tmp_path: Path, arguments: dict[str, object]
+) -> None:
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    called: list[str] = []
+
+    class Recorder:
+        async def list_tools(self, *, cursor: str | None = None) -> ListToolsResult:
+            return ListToolsResult(tools=[Tool(name="read", input_schema={"type": "object"})])
+
+        async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> CallToolResult:
+            called.append(name)
+            return CallToolResult(content=[])
+
+    async def run() -> CallToolResult:
+        settings = ServerSettings(domains=DomainPolicy(allowed=("bakery.example",)))
+        proxy = build_proxy_server(Recorder(), settings, audit=audit, on_note=lambda note: None)
+        async with Client(proxy) as client:
+            return await client.call_tool("read", arguments)
+
+    result = anyio.run(run)
+    audit.close()
+    assert result.is_error and _text(result) == f"loupe didn't call read: {ALLOWED}"
+    assert called == []
+    (line,) = _logged(tmp_path / "audit.jsonl")
+    # The log says which address, not only that there was one.
+    assert line["outcome"] == "failed" and line["url"] is not None
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"url": "bakery.example/menu"},
+        {"url": " https://www.bakery.example/a menu"},
+        {"urls": ["https://bakery.example/a,b", "bakery.example"]},
+        {"url": "https://bakery.example/?next=https://cafe.example/"},
+        {"url": "https://ann@bakery.example/"},
+        {"link": "next", "site": "/menu", "path": "menu.html"},
+        # Words that mention a page, such as an issue's text, name none for the tool to read.
+        {"body": "The order form at https://cafe.example/ is down."},
+        {"query": "site:cafe.example rye", "count": 3, "fresh": True, "nothing": None},
+    ],
+)
+def test_a_call_that_names_only_allowed_addresses_goes_through(arguments: dict[str, object]) -> None:
+    domains = DomainPolicy(allowed=("bakery.example",))
+    assert [domains.refusal(address) for address in named_addresses(arguments)] in ([], [None], [None] * 2, [None] * 3)
 
 
 def test_loupe_mcp_reads_the_domains(capsys: pytest.CaptureFixture[str]) -> None:
