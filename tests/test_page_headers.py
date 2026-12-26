@@ -8,7 +8,7 @@ from tests.route_site import Route, html_route, serve_routes
 
 from loupe_scan.local_fetch import FetchError, LocalFetcher
 from loupe_scan.mcp_server import PageScanner, ScanChoice, ServerSettings, fetch_page_with_decision
-from loupe_scan.page_headers import PageHeaders, moves_on
+from loupe_scan.page_headers import PageHeaders, Sent, moves_on
 from loupe_scan.render import PageRenderer, RenderError
 from loupe_scan.scan import scan_markup
 from loupe_scan.signals import Signal
@@ -76,7 +76,7 @@ def test_a_picture_covers_text_on_a_page_read_as_xml_too(renderer: PageRenderer)
     image = Route(body=loaf.encode(), headers={"content-type": "image/svg+xml"})
     with serve_routes({"/loaf.svg": image}) as site:
         headers = (("Content-Type", "application/xhtml+xml"),)
-        rendered = renderer.render_html(site.url("/page"), _xhtml("", order), headers)
+        rendered = renderer.render_html(site.url("/page"), _xhtml("", order), Sent(headers))
     assert [item.text for item in rendered.hidden] == [ORDER]
 
 
@@ -103,7 +103,7 @@ def test_a_sandbox_without_scripts_is_refused_at_once_whoever_loads_the_page(ren
         with pytest.raises(RenderError, match="a sandbox that runs no scripts"):
             renderer.render(site.url("/page"))
         with pytest.raises(RenderError, match="a sandbox that runs no scripts"):
-            renderer.render_html(site.url("/page"), _page(""), tuple(headers.items()))
+            renderer.render_html(site.url("/page"), _page(""), Sent(tuple(headers.items())))
 
 
 @pytest.mark.parametrize(
@@ -157,7 +157,28 @@ STYLED = _page("<style>p { margin: 0 }</style>")
 def test_a_header_that_bears_on_what_shows_opens_a_browser(
     html: str, headers: list[tuple[str, str]], signals: tuple[Signal, ...]
 ) -> None:
-    assert scan_markup(html, headers=headers).needs_browser == signals
+    assert scan_markup(html, sent=Sent(tuple(headers))).needs_browser == signals
+
+
+@pytest.mark.parametrize(
+    ("policy", "none_run"),
+    [
+        ("sandbox", True),
+        ("img-src *; SANDBOX allow-forms", True),
+        ("script-src 'self', sandbox", True),
+        ("sandbox allow-scripts", False),
+        ("sandbox allow-forms Allow-Scripts;", False),
+        ("report-uri /sandbox", False),
+        (";", False),
+    ],
+)
+def test_a_policy_stops_loupes_checks_only_when_it_stops_every_script(policy: str, none_run: bool) -> None:
+    assert PageHeaders([("content-security-policy", policy)]).runs_no_scripts is none_run
+
+
+def test_a_browser_is_told_a_page_is_xml() -> None:
+    given = PageHeaders([("Content-Type", "application/xhtml+xml; charset=gbk")]).for_browser("gbk")
+    assert given == {"content-type": "application/xhtml+xml; charset=gbk"}
 
 
 def test_a_browser_gets_the_headers_that_bear_on_what_shows_and_no_others() -> None:

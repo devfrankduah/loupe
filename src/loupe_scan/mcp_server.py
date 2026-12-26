@@ -73,6 +73,7 @@ from mcp.server.mcpserver.exceptions import ResourceError, ToolError, Unexpected
 from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
 from pydantic import AnyUrl, Field, ValidationError
 
+from loupe_scan.page_headers import Sent
 from loupe_scan._version import __version__
 from loupe_scan.audit import (
     AUDIT_SUMMARY_URI,
@@ -288,6 +289,11 @@ _SAFE_REASONS: Final[tuple[re.Pattern[str], ...]] = tuple(
         r"the page is empty",
         r"the connection broke while reading it",
         r"it's compressed in a way loupe doesn't read",
+        r"it's sent as a file to save, not a page to show",
+        r"it doesn't say what encoding it's in, and browsers would guess",
+        r"it isn't clear what encoding it's in, and browsers could read it another way than loupe",
+        r"it's in [\w-]+, and browsers would read some of its bytes another way than loupe",
+        r"it's in the encoding [\w-]+, which loupe doesn't read",
     )
 )
 _LEADING_STATUS: Final[re.Pattern[str]] = re.compile(r"^HTTP (\d{3})\b")
@@ -810,10 +816,10 @@ class PageScanner:
             fetched = fetch_with_address(self._source, url)
         except PageFetchError as error:
             return FetchedPage(PageReport(url=url, backend=self.backend, mode=mode), _fetch_problem(error))
-        html, address, headers = fetched.html, fetched.final_url, fetched.headers
+        html, address, sent = fetched.html, fetched.final_url, fetched.sent
         if render_first:
             try:
-                report = self._rendered(html, url, address, headers)
+                report = self._rendered(html, url, address, sent)
             except (SetupError, RenderError) as error:
                 # loupe's own message, about Playwright or Chromium: a page that fails has its error in its report.
                 raise ToolError(f"loupe can't render pages here: {error}") from None
@@ -826,14 +832,14 @@ class PageScanner:
             if report.html_error is not None:
                 return FetchedPage(report, _not_judged(report, "the page couldn't be loaded in the browser"), decision)
             return FetchedPage(report, None, decision)
-        report = self._markup(html, url, address, headers)
+        report = self._markup(html, url, address, sent)
         if report.html_error is not None:
             return FetchedPage(report, _not_judged(report, "the page couldn't be scanned"))
         if choice is ScanChoice.MARKUP:
             return FetchedPage(report, None, _forced_markup(report.needs_browser, render))
-        return _auto_scanned(report, lambda: self._rendered(html, url, address, headers, made_markdown=report.markdown))
+        return _auto_scanned(report, lambda: self._rendered(html, url, address, sent, made_markdown=report.markdown))
 
-    def _markup(self, html: str, url: str, address: str, headers: Sequence[tuple[str, str]]) -> PageReport:
+    def _markup(self, html: str, url: str, address: str, sent: Sent) -> PageReport:
         return scan_html_once(
             html,
             url,
@@ -843,7 +849,7 @@ class PageScanner:
             keep_markdown=True,
             stylesheets=self._source if isinstance(self._source, LocalFetcher) else None,
             address=address,
-            headers=headers,
+            sent=sent,
         )
 
     def _rendered(
@@ -851,7 +857,7 @@ class PageScanner:
         html: str,
         url: str,
         address: str,
-        headers: Sequence[tuple[str, str]],
+        sent: Sent,
         *,
         made_markdown: str | None = None,
     ) -> PageReport:
@@ -872,7 +878,7 @@ class PageScanner:
                 address=address,
                 stylesheets=self._source if isinstance(self._source, LocalFetcher) else None,
                 made_markdown=made_markdown,
-                headers=headers,
+                sent=sent,
             )
 
 

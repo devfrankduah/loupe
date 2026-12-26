@@ -6,7 +6,7 @@ import importlib
 import json
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -22,6 +22,7 @@ from mcp.client.stdio import StdioServerParameters  # noqa: E402
 from mcp.types import CallToolResult, TextContent  # noqa: E402
 
 from loupe_scan import cli, mcp_server, scan_html  # noqa: E402
+from loupe_scan.page_headers import NOTHING_SENT, Sent
 from loupe_scan.backend import Backend  # noqa: E402
 from loupe_scan.convert import html_to_markdown  # noqa: E402
 from loupe_scan.errors import SetupError  # noqa: E402
@@ -841,6 +842,19 @@ def test_markdown_past_the_server_limit_is_cut_and_says_so() -> None:
             Route(body=b"\x1b\x13\x00\xf8", headers={"content-type": "text/html", "content-encoding": "br"}),
             "the page couldn't be fetched (it's compressed in a way loupe doesn't read)",
         ),
+        (
+            Route(body=b"caf\xe9", headers={"content-type": "text/html"}),
+            "the page couldn't be fetched (it doesn't say what encoding it's in, and browsers would guess)",
+        ),
+        (
+            Route(body=b"\xff", headers={"content-type": "text/html; charset=GB2312"}),
+            "the page couldn't be fetched (it's in gbk, and browsers would read some of its bytes another way than "
+            "loupe)",
+        ),
+        (
+            Route(body=b"a", headers={"content-type": "text/html", "content-disposition": "attachment"}),
+            "the page couldn't be fetched (it's sent as a file to save, not a page to show)",
+        ),
     ],
 )
 def test_errors_are_in_loupes_words_never_the_sites(route: Route, said: str) -> None:
@@ -1157,7 +1171,7 @@ def test_auto_without_chromium_says_what_wasnt_checked_and_how_to_check_it(monke
 class _BrokenRenderer:
     source = BrowserSource.LOCAL
 
-    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
+    def render_html(self, url: str, html: str, sent: Sent = NOTHING_SENT) -> RenderedPage:
         raise RenderError(f"Loading {url} failed: the browser crashed")
 
 
@@ -1171,7 +1185,7 @@ class _GrowingRenderer:
 
     source = BrowserSource.LOCAL
 
-    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
+    def render_html(self, url: str, html: str, sent: Sent = NOTHING_SENT) -> RenderedPage:
         return RenderedPage(url, html + "<i></i>" * 10, (), (), 0, 0, True, (), page_text="")
 
 
@@ -1378,7 +1392,7 @@ class _Replay:
     def render(self, url: str) -> RenderedPage:
         raise AssertionError("only given HTML is rendered here")
 
-    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
+    def render_html(self, url: str, html: str, sent: Sent = NOTHING_SENT) -> RenderedPage:
         return self.rendered
 
     def redact(self, text: str) -> str:

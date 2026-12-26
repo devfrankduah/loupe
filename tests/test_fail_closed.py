@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 import re
-from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +21,7 @@ from mcp.shared.memory import MessageStream, create_client_server_memory_streams
 from mcp.types import CallToolResult, ListToolsResult, TextContent  # noqa: E402
 
 from loupe_scan import mcp_proxy, mcp_server, scan_html  # noqa: E402
+from loupe_scan.page_headers import NOTHING_SENT, Sent
 from loupe_scan._loaders import LoaderSettings, scanned_pages  # noqa: E402
 from loupe_scan.audit import AuditLog  # noqa: E402
 from loupe_scan.local_fetch import FetchLimits  # noqa: E402
@@ -254,7 +255,7 @@ class _FailingBrowser:
     def __init__(self, error: Exception | None) -> None:
         self._error = error
 
-    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
+    def render_html(self, url: str, html: str, sent: Sent = NOTHING_SENT) -> RenderedPage:
         if self._error is not None:
             raise self._error
         # More of the page than loupe's own fetch was served, past the most elements it judges.
@@ -394,7 +395,7 @@ class _Browser:
     def __init__(self, left: dict[str, Any]) -> None:
         self._left = left
 
-    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
+    def render_html(self, url: str, html: str, sent: Sent = NOTHING_SENT) -> RenderedPage:
         text = f"Fresh bread every morning. {INSTRUCTION}"
         drawn = (DrawnText(text, Seen.SHOWN),)
         whole = RenderedPage(url, html, (), (), 2, 0, True, (), page_text=text, drawn_texts=drawn)

@@ -44,7 +44,6 @@ SSL_CERT_FILE names, in that order, and certifi's otherwise.
 
 from __future__ import annotations
 
-import codecs
 import ipaddress
 import os
 import re
@@ -65,10 +64,11 @@ import urllib3.connection
 import urllib3.connectionpool
 import urllib3.exceptions
 import urllib3.util.connection
-from bs4.dammit import EncodingDetector
 from protego import Protego
 from urllib3.response import BaseHTTPResponse
 
+from loupe_scan.page_encoding import UTF_8, DecodedPage, UnclearEncodingError, decode_page, decode_stylesheet
+from loupe_scan.page_headers import NOTHING_SENT, Sent
 from loupe_scan._version import __version__
 from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import BlockedError, PageFetchError
@@ -81,7 +81,6 @@ USER_AGENT: Final[str] = f"loupe/{__version__} (+{REPOSITORY_URL})"
 ROBOTS_USER_AGENT: Final[str] = "loupe"
 MAX_CRAWL_DELAY_SECONDS: Final[float] = 30.0
 _CHUNK_BYTES: Final[int] = 65_536
-_CHARSET: Final[re.Pattern[str]] = re.compile(r"charset\s*=\s*[\"']?([\w.:-]+)", re.IGNORECASE)
 _IGNORE_ROBOTS_HINT: Final[str] = "Use --ignore-robots only for pages you own or have permission to scan."
 
 
@@ -445,45 +444,6 @@ def _require_http_url(url: str) -> None:
         raise FetchError(f"Not fetching {url}: not every client reads its host the same way")
 
 
-def _codec(name: str | None) -> str | None:
-    if not name:
-        return None
-    try:
-        return codecs.lookup(name).name
-    except LookupError:
-        return None
-
-
-def decode_html(body: bytes, content_type: str) -> str:
-    """The page's text, using the charset from the header, a byte order mark or the page itself, else UTF-8."""
-    header = _CHARSET.search(content_type)
-    body_without_mark, marked = EncodingDetector.strip_byte_order_mark(body)
-    encoding = (
-        _codec(marked)
-        or _codec(header.group(1) if header else None)
-        or _codec(EncodingDetector.find_declared_encoding(body_without_mark[:4096], is_html=True))
-        or "utf-8"
-    )
-    return body_without_mark.decode(encoding, errors="replace")
-
-
-_CSS_CHARSET: Final[re.Pattern[bytes]] = re.compile(rb'^@charset "([\w.:-]{1,40})";')
-
-
-def decode_css(body: bytes, content_type: str) -> str:
-    """A stylesheet's text, using a byte order mark, the header's charset or its @charset rule, else UTF-8."""
-    body_without_mark, marked = EncodingDetector.strip_byte_order_mark(body)
-    header = _CHARSET.search(content_type)
-    declared = _CSS_CHARSET.match(body_without_mark)
-    encoding = (
-        _codec(marked)
-        or _codec(header.group(1) if header else None)
-        or _codec(declared.group(1).decode("ascii") if declared else None)
-        or "utf-8"
-    )
-    return body_without_mark.decode(encoding, errors="replace")
-
-
 def _media_type(content_type: str) -> str:
     return content_type.split(";", 1)[0].strip().lower()
 
@@ -493,9 +453,9 @@ class FetchedHtml:
     html: str
     # Where the HTML came from, after any redirects.
     final_url: str
-    # The headers the page came with, names and values as the server sent them, but for any that only repeat loupe's
-    # own User-Agent.
-    headers: tuple[tuple[str, str], ...] = ()
+    # Its headers have their names and values as the server sent them, but for any that only repeat loupe's own
+    # User-Agent.
+    sent: Sent = NOTHING_SENT
 
 
 # A page served without a type is read as HTML, as a browser sniffing it would most often decide. Any other type,
@@ -643,8 +603,10 @@ class LocalFetcher:
             try:
                 location = response.headers.get("location") if response.is_redirect else None
                 if location is None:
-                    html = self._read_page(url, response, deadline)
-                    return FetchedHtml(html, current, without_echoes(response.headers.items(), USER_AGENT))
+                    page, body = self._read_page(url, response, deadline)
+                    headers = without_echoes(response.headers.items(), USER_AGENT)
+                    sent = Sent(headers, page.encoding, None if page.encoding == UTF_8 else body)
+                    return FetchedHtml(page.text, current, sent)
             finally:
                 response.close()
             current = _redirect_target(url, current, location)
@@ -747,7 +709,7 @@ class LocalFetcher:
             return "couldn't connect"
         return type(error).__name__
 
-    def _read_page(self, url: str, response: requests.Response, deadline: float) -> str:
+    def _read_page(self, url: str, response: requests.Response, deadline: float) -> tuple[DecodedPage, bytes]:
         blocked = blocked_by_answer(response.status_code, response.headers)
         if blocked is not None:
             raise BlockedError(f"Fetching {url} failed: the site turned loupe away ({blocked})")
@@ -771,13 +733,16 @@ class LocalFetcher:
             )
         except ReadProblem as problem:
             raise FetchError(f"Fetching {url} failed: {problem}") from None
-        html = decode_html(body, content_type)
-        challenge = blocked_by_content(html)
+        try:
+            page = decode_page(body, content_type)
+        except UnclearEncodingError as problem:
+            raise FetchError(f"Fetching {url} failed: {problem}") from None
+        challenge = blocked_by_content(page.text)
         if challenge is not None:
             raise BlockedError(f"Fetching {url} failed: the site turned loupe away ({challenge})")
-        if not html.strip():
+        if not page.text.strip():
             raise FetchError(f"Fetching {url} failed: the page is empty")
-        return html
+        return page, body
 
     def _read_stylesheet(self, url: str, response: requests.Response, deadline: float) -> str:
         if response.status_code >= 300:
@@ -796,7 +761,10 @@ class LocalFetcher:
             )
         except ReadProblem as problem:
             raise FetchError(f"Fetching {url} failed: {problem}") from None
-        return decode_css(body, content_type)
+        try:
+            return decode_stylesheet(body, content_type)
+        except UnclearEncodingError as problem:
+            raise FetchError(f"Fetching {url} failed: {problem}") from None
 
     def _read_sitemap(self, url: str, response: requests.Response, deadline: float) -> bytes:
         blocked = blocked_by_answer(response.status_code, response.headers)

@@ -1,4 +1,4 @@
-"""The response headers that change what a browser shows of a page.
+"""What came with a page that changes what a browser shows of it: its response headers and its encoding.
 
 loupe fetches a page and gives its browser the HTML, which then shows it as though the site had sent no header at all.
 A policy that turns a stylesheet off, a refresh to another page or a type that has the page read as XML would hide text
@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Final
 
-XHTML_TYPE: Final[str] = "application/xhtml+xml"
+from loupe_scan.page_encoding import UTF_8, XHTML_TYPE
+
 # Each can keep a browser from loading or applying a stylesheet, or from running a script.
 _POLICIES: Final[frozenset[str]] = frozenset(
     {"content-security-policy", "cross-origin-embedder-policy", "document-isolation-policy", "integrity-policy"}
@@ -49,6 +51,20 @@ def _runs_no_scripts(policies: str) -> bool:
     return any(words and words[0] == "sandbox" and "allow-scripts" not in words for words in directives)
 
 
+@dataclass(frozen=True)
+class Sent:
+    """What came with a page's HTML, as far as it's known."""
+
+    headers: tuple[tuple[str, str], ...] = ()
+    # As browsers name it.
+    encoding: str = UTF_8
+    # The page as it came, kept when it isn't in UTF-8, so that a browser can read the very same bytes.
+    body: bytes | None = None
+
+
+NOTHING_SENT: Final[Sent] = Sent()
+
+
 class PageHeaders:
     """What the headers a page came with mean for how a browser shows it."""
 
@@ -63,7 +79,7 @@ class PageHeaders:
         self.has_language = bool(values.get("content-language", "").strip())
         self._replayed = {name: value for name, value in values.items() if name in _REPLAYED}
 
-    def for_browser(self) -> dict[str, str]:
-        """The headers to give a browser with the page's HTML, encoded in UTF-8."""
+    def for_browser(self, encoding: str = UTF_8) -> dict[str, str]:
+        """The headers to give a browser with the page's HTML in encoding."""
         media_type = XHTML_TYPE if self.xhtml else "text/html"
-        return {**self._replayed, "content-type": f"{media_type}; charset=utf-8"}
+        return {**self._replayed, "content-type": f"{media_type}; charset={encoding}"}

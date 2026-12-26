@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 
 from dataclasses import replace
 
 import pytest
 
+from loupe_scan.page_headers import NOTHING_SENT, Sent
 from loupe_scan.backend import Backend
 from loupe_scan.local_fetch import LocalFetcher
 from loupe_scan.render import BrowserSource, RenderedPage
@@ -27,7 +27,7 @@ class _Renderer:
     def render(self, url: str) -> RenderedPage:
         return replace(self.render_html(url, HTML), final_url="https://other.example/", served_url=SERVED)
 
-    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
+    def render_html(self, url: str, html: str, sent: Sent = NOTHING_SENT) -> RenderedPage:
         return RenderedPage(url, html, (), (), 1, 1, True, ())
 
     def redact(self, text: str) -> str:

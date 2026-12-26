@@ -19,7 +19,6 @@ from loupe_scan.local_fetch import (
     LocalFetcher,
     RobotsDisallowedError,
     _redirect_target,
-    decode_html,
 )
 
 from .route_site import Route, RouteSite, html_route, serve_routes
@@ -42,20 +41,6 @@ def test_a_page_is_fetched_with_a_user_agent_naming_loupe_and_its_repository() -
     assert page_headers["user-agent"] == USER_AGENT
     assert USER_AGENT.startswith("loupe/") and "https://github.com/devfrankduah/loupe" in USER_AGENT
     assert "text/html" in page_headers["accept"]
-
-
-@pytest.mark.parametrize(
-    ("body", "content_type", "expected"),
-    [
-        ("café".encode("latin-1"), "text/html; charset=ISO-8859-1", "café"),
-        (b'<meta charset="windows-1252"><p>caf\xe9</p>', "text/html", '<meta charset="windows-1252"><p>café</p>'),
-        (b"\xef\xbb\xbf<p>caf\xc3\xa9</p>", "text/html; charset=latin-1", "<p>café</p>"),
-        ("<p>café</p>".encode("utf-8"), "text/html", "<p>café</p>"),
-        (b"<p>caf\xff</p>", "text/html; charset=no-such-charset", "<p>caf�</p>"),
-    ],
-)
-def test_html_is_decoded_from_its_mark_header_or_declaration(body: bytes, content_type: str, expected: str) -> None:
-    assert decode_html(body, content_type) == expected
 
 
 def test_a_path_robots_txt_disallows_is_never_requested() -> None:

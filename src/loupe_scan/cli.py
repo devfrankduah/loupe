@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
+from loupe_scan.page_encoding import decode_saved_page
 from loupe_scan._version import __version__
 from loupe_scan.audit import log_main
 from loupe_scan.backend import Backend
@@ -22,7 +23,6 @@ from loupe_scan.baseline import Baseline, BaselineError, apply_baseline, baselin
 from loupe_scan.config import Config, ConfigError, apply_ignore_rules, load_config
 from loupe_scan.errors import PageFetchError, SetupError
 from loupe_scan.fetch import DEFAULT_UNLOCKER_ZONE, TOKEN_ENVIRONMENT_VARIABLE
-from loupe_scan.local_fetch import decode_html
 from loupe_scan.output_files import write_text_file
 from loupe_scan.render import BROWSER_ENDPOINT_VARIABLE, open_renderer
 from loupe_scan.html_report import render_html_report
@@ -409,7 +409,7 @@ def _read_html_file(name: str) -> str | None:
         _note(f"could not read {name}: {error.strerror or error}")
         return None
     # A saved page has no Content-Type header, so its charset comes from a byte order mark or the page itself.
-    return decode_html(body, "")
+    return decode_saved_page(body)
 
 
 def _scan_html_file(html: str, url: str, arguments: argparse.Namespace) -> PageReport:

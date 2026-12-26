@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import Final, Protocol
 
+from loupe_scan.page_headers import NOTHING_SENT, Sent
 from loupe_scan.backend import Backend, choose_backend
 from loupe_scan.convert import (
     BRIGHT_DATA_MARKDOWN,
@@ -185,7 +186,7 @@ def scan_page(
     html = fetched.html
     page.html_characters = len(html)
     try:
-        scanned = scan_markup(html, page_url=fetched.final_url, stylesheets=stylesheets, headers=fetched.headers)
+        scanned = scan_markup(html, page_url=fetched.final_url, stylesheets=stylesheets, sent=fetched.sent)
     except PageTooLargeError as error:
         record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
         return page
@@ -196,7 +197,7 @@ def scan_page(
     page.matching_stopped = scanned.stylesheets.matching_stopped
     page.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
     page.findings = check_findings(
-        [*scanned.findings, *header_findings(fetched.headers)],
+        [*scanned.findings, *header_findings(fetched.sent.headers)],
         _markdown_for(markdown, url, html, page, keep=keep_markdown),
         scanned.text.on_page,
     )
@@ -275,9 +276,9 @@ def _check_rendered(
     stylesheets: StylesheetSource | None,
     keep_markdown: bool = False,
     made_markdown: str | None = None,
-    headers: Sequence[tuple[str, str]] = (),
+    sent: Sent = NOTHING_SENT,
 ) -> PageReport:
-    """headers are those the page came with when loupe fetched it before giving it to the browser, and the browser's
+    """sent is what the page came with when loupe fetched it before giving it to the browser, and the browser's
     own when it loaded the page itself."""
     page.html_characters = len(rendered.html)
     # First, so a page too large to judge costs no markdown and no other check.
@@ -327,7 +328,7 @@ def _check_rendered(
         for finding in served.findings
         if finding.kind not in SUPERSEDED_BY_RENDERING or (judged is not None and finding.text not in judged)
     ]
-    markup_findings.extend(header_findings(headers or rendered.served_headers))
+    markup_findings.extend(header_findings(sent.headers or rendered.served_headers))
     # A template a script copied into the page shows through the copy, which the browser judged above.
     if left is not None:
         markup_findings = [
@@ -389,7 +390,7 @@ def scan_html_once(
     stylesheets: StylesheetSource | None = None,
     address: str | None = None,
     made_markdown: str | None = None,
-    headers: Sequence[tuple[str, str]] = (),
+    sent: Sent = NOTHING_SENT,
 ) -> PageReport:
     """Scan html as the page at url without fetching url, whoever fetched the HTML.
 
@@ -407,9 +408,9 @@ def scan_html_once(
     made_markdown is markdown already made from this html, as a markup scan
     of it makes, which a rendered scan uses rather than convert the page
     again: the browser is given html, and its result's html is that same
-    string. headers are the HTTP headers html came with, when known, for
-    the header check, and for the browser, which is given those that change
-    what it shows.
+    string. sent is what html came with, when known: its HTTP headers, for
+    the header check and for the browser, which is given those that change
+    what it shows, and its encoding.
     """
     maker = local_markdown() if markdown else None
     page_url = url if address is None else address
@@ -417,7 +418,7 @@ def scan_html_once(
         page = PageReport(url=url, backend=backend, supplied_html=supplied)
         page.html_characters = len(html)
         try:
-            scanned = scan_markup(html, page_url=page_url, stylesheets=stylesheets, headers=headers)
+            scanned = scan_markup(html, page_url=page_url, stylesheets=stylesheets, sent=sent)
         except PageTooLargeError as error:
             record_failure(page, error, otherwise=FailureKind.TOO_LARGE)
             return page
@@ -428,7 +429,7 @@ def scan_html_once(
         page.matching_stopped = scanned.stylesheets.matching_stopped
         page.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
         page.findings = check_findings(
-            [*scanned.findings, *header_findings(headers)],
+            [*scanned.findings, *header_findings(sent.headers)],
             _markdown_for(maker, url, html, page, keep=keep_markdown),
             scanned.text.on_page,
         )
@@ -436,7 +437,7 @@ def scan_html_once(
         return page
     page = PageReport(url=url, backend=backend, mode=ScanMode.RENDERED, browser=renderer.source, supplied_html=supplied)
     try:
-        rendered = renderer.render_html(page_url, html, headers)
+        rendered = renderer.render_html(page_url, html, sent)
     except (RenderError, PageTooLargeError) as error:
         record_failure(page, error, otherwise=FailureKind.RENDER)
         return page
@@ -448,7 +449,7 @@ def scan_html_once(
         stylesheets=stylesheets,
         keep_markdown=keep_markdown,
         made_markdown=made_markdown,
-        headers=headers,
+        sent=sent,
     )
 
 

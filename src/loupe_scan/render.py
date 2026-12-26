@@ -72,7 +72,8 @@ from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import BlockedError, PageTooLargeError, SetupError
 from loupe_scan.fetch import MAX_BODY_BYTES
 from loupe_scan.marks import DrawnText, Seen
-from loupe_scan.page_headers import PageHeaders
+from loupe_scan.page_encoding import UTF_8, UnclearEncodingError, decode_loaded_page
+from loupe_scan.page_headers import NOTHING_SENT, PageHeaders, Sent
 from loupe_scan.phrases import phrase_places
 from loupe_scan.public_proxy import REFUSED_MESSAGE, Admit, PublicOnlyProxy
 from loupe_scan.scan import (
@@ -392,8 +393,8 @@ class PageRenderer(Protocol):
 
     def render(self, url: str) -> RenderedPage: ...
 
-    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
-        """Load html in the browser as the page at url, without fetching url itself. headers are those it came with,
+    def render_html(self, url: str, html: str, sent: Sent = NOTHING_SENT) -> RenderedPage:
+        """Load html in the browser as the page at url, without fetching url itself. sent is what it came with,
         when known, and the browser gets the ones that change what it shows."""
         ...
 
@@ -699,10 +700,10 @@ class _IsolatedWorld:
 
 @dataclass(frozen=True)
 class SuppliedPage:
-    """A page's HTML, and the headers it came with when they're known, for a browser that doesn't fetch it."""
+    """A page's HTML, and what it came with when that's known, for a browser that doesn't fetch it."""
 
     html: str
-    headers: Sequence[tuple[str, str]] = ()
+    sent: Sent = NOTHING_SENT
 
 
 class _SuppliedDocument:
@@ -716,8 +717,9 @@ class _SuppliedDocument:
 
     def __init__(self, page: Page, supplied: SuppliedPage) -> None:
         # Encoded once, replacing any lone surrogate a Python string can carry but UTF-8 can't.
-        self._body = supplied.html.encode("utf-8", errors="replace")
-        self._headers = PageHeaders(supplied.headers).for_browser()
+        body, encoding = supplied.sent.body, supplied.sent.encoding
+        self._body = supplied.html.encode("utf-8", errors="replace") if body is None else body
+        self._headers = PageHeaders(supplied.sent.headers).for_browser(UTF_8 if body is None else encoding)
         self.served = False
         self.stopped_navigations = 0
         page.route("**/*", self._route)
@@ -1886,9 +1888,14 @@ def _served_html(page: Page, url: str, settings: RenderSettings) -> tuple[str, s
     if response.status >= 400:
         raise RenderError(f"HTTP {response.status}")
     # The browser reads a document of any size. loupe holds what it reads of one to the limit of its own fetch.
-    if len(response.body()) > MAX_BODY_BYTES:
+    body = response.body()
+    if len(body) > MAX_BODY_BYTES:
         raise RenderError(f"it's larger than {MAX_BODY_BYTES / 1_000_000:g} MB")
-    html = response.text()
+    encoding = str(page.evaluate("document.characterSet"))
+    try:
+        html = decode_loaded_page(body, response.headers.get("content-type", ""), encoding)
+    except UnclearEncodingError as problem:
+        raise RenderError(str(problem)) from None
     challenge = blocked_by_content(html) if settings.stop_at_challenges else None
     if challenge is not None:
         raise PageBlockedError(f"the site turned loupe away ({challenge})")
@@ -1906,7 +1913,7 @@ def _scan_with_session(
 ) -> RenderedPage:
     traffic = _PageTraffic(page, settings)
     if given is not None:
-        _require_checks_run(given.headers)
+        _require_checks_run(given.sent.headers)
     # Registered after the traffic route, so it sees each request first.
     supplied = None if given is None else _SuppliedDocument(page, given)
 
@@ -2195,12 +2202,12 @@ class Renderer(Generic[BrowserT]):
     def render(self, url: str) -> RenderedPage:
         return self._render(url, None)
 
-    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
+    def render_html(self, url: str, html: str, sent: Sent = NOTHING_SENT) -> RenderedPage:
         if self._endpoint is not None:
             # Serving a page from here needs request interception, which
             # hasn't been tried against a remote browser.
             raise RenderSetupError("HTML loupe is given renders in local Chromium only")
-        return self._render(url, SuppliedPage(html, headers))
+        return self._render(url, SuppliedPage(html, sent))
 
     def _render(self, url: str, given: SuppliedPage | None) -> RenderedPage:
         _require_http_url(url)
@@ -2406,9 +2413,7 @@ def _serve_renders(connection: Connection, options: _RendererOptions) -> None:
                 if not isinstance(url, str) or not (given is None or isinstance(given, SuppliedPage)):
                     return
                 try:
-                    page = (
-                        renderer.render(url) if given is None else renderer.render_html(url, given.html, given.headers)
-                    )
+                    page = renderer.render(url) if given is None else renderer.render_html(url, given.html, given.sent)
                 except Exception as error:
                     fail(error)
                 else:
@@ -2598,8 +2603,8 @@ class IsolatedRenderer:
     def render(self, url: str) -> RenderedPage:
         return self._render(url, None)
 
-    def render_html(self, url: str, html: str, headers: Sequence[tuple[str, str]] = ()) -> RenderedPage:
-        return self._render(url, SuppliedPage(html, headers))
+    def render_html(self, url: str, html: str, sent: Sent = NOTHING_SENT) -> RenderedPage:
+        return self._render(url, SuppliedPage(html, sent))
 
     def start(self) -> None:
         """Start the renderer's process and wait for it to be ready. Raises its RenderSetupError, if it has one."""

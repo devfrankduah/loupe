@@ -26,6 +26,7 @@ from typing import Final, Protocol, Union
 
 import requests
 
+from loupe_scan.page_encoding import decode_saved_page
 from loupe_scan._version import __version__
 from loupe_scan.errors import PageFetchError
 from loupe_scan.local_fetch import ACCEPT_ENCODING, ReadProblem, read_body
@@ -90,15 +91,8 @@ def _require_http_url(url: str) -> None:
 
 
 def _decode_body(response: requests.Response, body: bytes) -> str:
-    # requests falls back to ISO-8859-1 for text/* without a charset, which
-    # garbles most modern pages. UTF-8 with replacement is the safer default.
-    content_type = response.headers.get("content-type", "")
-    if "charset=" in content_type.lower() and response.encoding:
-        try:
-            return body.decode(response.encoding, errors="replace")
-        except LookupError:
-            pass
-    return body.decode("utf-8", errors="replace")
+    # The page's own headers don't come through, so one of them may have named an encoding loupe can't know of.
+    return decode_saved_page(body, response.headers.get("content-type", ""))
 
 
 class BrightDataClient:

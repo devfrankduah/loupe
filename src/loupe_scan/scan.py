@@ -21,7 +21,8 @@ from bs4.element import NavigableString, PageElement, RubyParenthesisString, Rub
 
 from loupe_scan.errors import PageTooLargeError
 from loupe_scan.invisible import invisible_runs
-from loupe_scan.page_headers import PageHeaders, moves_on
+from loupe_scan.page_encoding import UTF_8
+from loupe_scan.page_headers import NOTHING_SENT, PageHeaders, Sent, moves_on
 from loupe_scan.phrases import find_instruction_phrases, find_phrases_in_letters, without_format_characters
 from loupe_scan.signals import Signal, in_order
 from loupe_scan.stylesheets import (
@@ -695,7 +696,7 @@ def scan_markup(
     *,
     page_url: str | None = None,
     stylesheets: StylesheetSource | None = None,
-    headers: Iterable[tuple[str, str]] = (),
+    sent: Sent = NOTHING_SENT,
 ) -> MarkupScan:
     """Return findings in document order, and what the stylesheet check read. Findings with no text are dropped.
 
@@ -973,7 +974,7 @@ def scan_markup(
         signals.add(Signal.UNREAD_STYLESHEETS)
     if check.uncertain_rules:
         signals.add(Signal.UNSETTLED_RULES)
-    signals.update(_changed_by_headers(soup, styles, PageHeaders(headers)))
+    signals.update(_changed_by_what_came(soup, styles, sent))
     if not signals and (_laid_out_past_judging(soup, styles) or _in_a_state(soup, styles, page_url)):
         signals.add(Signal.STYLES)
     if not signals and _worded_like_an_order([place.text for place in places if place.shown], limits.check_time):
@@ -1028,8 +1029,9 @@ def _laid_out_past_judging(soup: BeautifulSoup, styles: PageStyles) -> bool:
     )
 
 
-def _changed_by_headers(soup: BeautifulSoup, styles: PageStyles, headers: PageHeaders) -> Iterator[Signal]:
-    """What the headers a page came with leave for a browser to judge."""
+def _changed_by_what_came(soup: BeautifulSoup, styles: PageStyles, sent: Sent) -> Iterator[Signal]:
+    """What a page's headers and its encoding leave for a browser to judge."""
+    headers = PageHeaders(sent.headers)
     if headers.xhtml:
         yield Signal.STRUCTURE
     if headers.moves_on:
@@ -1037,6 +1039,10 @@ def _changed_by_headers(soup: BeautifulSoup, styles: PageStyles, headers: PageHe
     if headers.has_policy and soup.select_one("style, link[rel~=stylesheet i], [style]") is not None:
         yield Signal.STYLES
     if headers.has_language and PageWide.LANGUAGE in styles.page_wide:
+        yield Signal.STYLES
+    # A stylesheet that doesn't name its encoding is read in its link's, or else the page's. loupe takes it for UTF-8.
+    linked = "link[rel~=stylesheet i]" if sent.encoding != UTF_8 else "link[rel~=stylesheet i][charset]"
+    if soup.select_one(linked) is not None:
         yield Signal.STYLES
 
 

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from loupe_scan.public_proxy import PublicOnlyProxy
+from loupe_scan.page_headers import Sent
 from loupe_scan.render import (
     CHROMIUM_INSTALL_HINT,
     PLAYWRIGHT_INSTALL_HINT,
@@ -320,10 +321,10 @@ def test_the_browser_is_closed_when_rendering_fails() -> None:
 def test_the_renderer_passes_supplied_html_through_and_none_for_a_live_load() -> None:
     render = RecordingRender()
     renderer = Renderer(FakeLauncher(), None, RenderSettings(), render)
-    headers = (("Content-Language", "en"),)
-    renderer.render_html("https://a.test/", "<p>Given.</p>", headers)
+    sent = Sent((("Content-Language", "en"),))
+    renderer.render_html("https://a.test/", "<p>Given.</p>", sent)
     renderer.render("https://a.test/")
-    assert render.given == [SuppliedPage("<p>Given.</p>", headers), None]
+    assert render.given == [SuppliedPage("<p>Given.</p>", sent), None]
 
 
 def test_supplied_html_is_never_sent_to_a_remote_browser() -> None:

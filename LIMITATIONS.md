@@ -54,6 +54,7 @@ A rendered scan still misses some things, or counts them as hidden when a reader
 - "In markdown" means the text appears somewhere in the markdown. It may have come from visible text: many link titles repeat the link's visible text, so they'd match either way.
 - The local backend is turned away wherever a site blocks bots, and it skips pages robots.txt rules out unless you pass `--ignore-robots`.
 - HTTP headers are read on the local backend and in a rendered scan. Through Bright Data's Web Unlocker loupe gets the page without them, and the browser extension never sees them. Only headers whose name is addressed to AI, crawlers or robots, or whose value reads like an instruction, are reported.
+- loupe refuses a page whose encoding it can't be sure of, though a person's browser would show it: one that isn't in UTF-8 and doesn't name its encoding, one that names it only after the page's text has begun, and one in an East Asian encoding with bytes that encoding has no character for. ISO-2022-JP isn't read at all. A page in UTF-8 that never says so comes through garbled, as browsers in Western Europe and the Americas show it, and one set up for Japanese, say, may show it otherwise.
 
 ## What the intent labels can't tell
 
