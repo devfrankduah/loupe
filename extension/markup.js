@@ -161,8 +161,14 @@
 
   function instructionPhrases(text) {
     if (!text) return [];
-    const keys = readings(text).map(matchingForm);
+    const keys = readings(text).map((reading) => wordsParted(matchingForm(reading)));
     return PHRASES.filter(([, pattern]) => keys.some((key) => pattern.test(key))).map(([phrase]) => phrase);
+  }
+
+  // A space for each hyphen, underscore, plus or slash that joins two words, as phrases._words_parted.
+  const JOINT = new RegExp(rules.joint, "gu");
+  function wordsParted(text) {
+    return text.replace(JOINT, " ");
   }
 
   const invisible = rules.invisible;

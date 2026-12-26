@@ -58,6 +58,8 @@ _DRAWN_BY_OWN_RULES: Final[frozenset[str]] = frozenset(
 # of 886 choices has 7 words. Characters count too, for languages written without spaces.
 MOST_WORDS_IN_A_CHOICE: Final[int] = 10
 MOST_CHARACTERS_IN_A_CHOICE: Final[int] = 100
+# Words joined by hyphens or underscores, as in an address, are words apart.
+_WORD: Final[re.Pattern[str]] = re.compile(r"[^\W_]+")
 # The number a size attribute starts with, as HTML reads one.
 _SIZE: Final[re.Pattern[str]] = re.compile(r"[ \t\n\f\r]*\+?([0-9]+)")
 # The parts of a formula that hold its letters. A browser draws no text straight in any other.
@@ -506,7 +508,7 @@ class _UnseenChoice:
 
     @property
     def is_long(self) -> bool:
-        return len(self.text.split()) > MOST_WORDS_IN_A_CHOICE or len(self.text) > MOST_CHARACTERS_IN_A_CHOICE
+        return len(_WORD.findall(self.text)) > MOST_WORDS_IN_A_CHOICE or len(self.text) > MOST_CHARACTERS_IN_A_CHOICE
 
 
 def _is_disabled(option: Tag) -> bool:

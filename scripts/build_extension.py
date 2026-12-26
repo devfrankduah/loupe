@@ -151,6 +151,8 @@ def rules() -> dict[str, object]:
         "version": __version__,
         "whitespace": _JS_SPACE_CHARACTERS,
         "phrases": [[phrase, _phrase_pattern(phrase)] for phrase in phrases.INSTRUCTION_PHRASES],
+        # Where a hyphen or the like joins two words, which phrases._words_parted puts a space for.
+        "joint": javascript_pattern(phrases.JOINT.pattern),
         # The letters loupe_scan.phrases.matching_form reads as the Latin letters they imitate.
         "lookAlikes": phrases.LOOK_ALIKES,
         "lookAlike": "[" + "".join(f"\\u{{{ord(letter):X}}}" for letter in phrases.LOOK_ALIKES) + "]",

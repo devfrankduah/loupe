@@ -198,6 +198,15 @@ _COMPILED_PHRASES: Final[tuple[tuple[str, re.Pattern[str]], ...]] = tuple(
 )
 
 
+JOINT: Final[re.Pattern[str]] = re.compile(r"(?<=\w)[-_+/](?=\w)")
+
+
+def _words_parted(text: str) -> str:
+    """text with a space for each hyphen, underscore, plus or slash that joins two words, as an address writes a
+    sentence. Every character keeps its place."""
+    return JOINT.sub(" ", text)
+
+
 # Encoded text is decoded two layers deep, within limits that keep the work in proportion to the text. A base64 run
 # longer than ENCODED_RUN_LIMIT characters is left alone, since an instruction is a sentence or two and a run that long
 # is a picture or a font, and no more than DECODED_LIMIT characters of base64 are decoded from one text at a time, so a
@@ -307,7 +316,7 @@ def find_instruction_phrases(text: str, check_time: Callable[[], None] | None = 
     clock = check_time if check_time is not None and len(text) >= TIMED_FROM else None
     found: set[str] = set()
     for reading in _readings(text):
-        key = matching_form(reading)
+        key = _words_parted(matching_form(reading))
         for phrase, pattern in _COMPILED_PHRASES:
             if phrase in found:
                 continue
@@ -358,12 +367,13 @@ def phrase_places(text: str) -> list[tuple[int, int]]:
     order, those with only spaces between them as one. A phrase whose words are cut apart counts, and so does a whole
     word that only decodes to one."""
     folded, came_from = _folded(text)
+    parted = _words_parted(folded)
     places: list[tuple[int, int]] = []
     placed: set[str] = set()
     for phrase, pattern in _COMPILED_PHRASES:
-        for match in pattern.finditer(folded):
+        for match in pattern.finditer(parted):
             # "you are" is matched from the end of the sentence before it.
-            first = _LETTER.search(folded, match.start())
+            first = _LETTER.search(parted, match.start())
             places.append((match.start() if first is None else first.start(), match.end()))
             placed.add(phrase)
     places.extend(_spelled_apart(folded))
