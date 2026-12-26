@@ -979,13 +979,26 @@
     return node.getAttribute("hidden") === "until-found" ? "hidden until found" : "content-visibility:hidden";
   }
 
+  // Whether node is a closed <details> that hides child, straight inside it:
+  // everything in one is hidden but its first <summary>.
+  function closedOver(node, child) {
+    if (node.localName !== "details" || node.open) return false;
+    const summary = Array.from(node.children).find((each) => each.localName === "summary");
+    return summary === undefined || child !== summary;
+  }
+
+  // Whether box, the nearest to element that's drawn, leaves what's in it
+  // undrawn. The browser says so of a box inside it, and element has none.
+  function skippedBy(box, element, pass) {
+    let child = element;
+    while (flatParent(child) !== box) child = flatParent(child);
+    return pass.style(box).contentVisibility === "hidden" || closedOver(box, child);
+  }
+
   function notRenderedReason(element, pass) {
-    // Everything in a closed <details> is hidden but its first <summary>.
     let previous = null;
     for (let node = element; node !== null; previous = node, node = flatParent(node)) {
-      if (node.localName !== "details" || node.open) continue;
-      const summary = Array.from(node.children).find((child) => child.localName === "summary");
-      if (summary === undefined || previous !== summary) return "inside a closed <details>";
+      if (closedOver(node, previous)) return "inside a closed <details>";
     }
     for (let node = element; node !== null; node = flatParent(node)) {
       const s = pass.style(node);
@@ -3630,7 +3643,9 @@
   function inspect(element, pass, firstOnly) {
     const s = pass.style(element);
     const box = s.display === "contents" ? nearestBoxedAncestor(element, pass) : element;
-    if (box === null || !box.checkVisibility()) return [notRenderedReason(element, pass)];
+    if (box === null || !box.checkVisibility() || (box !== element && skippedBy(box, element, pass))) {
+      return [notRenderedReason(element, pass)];
+    }
 
     const reasons = [];
     const add = (reason) => {

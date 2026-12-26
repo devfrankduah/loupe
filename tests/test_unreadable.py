@@ -631,3 +631,23 @@ def test_a_logos_name_squeezed_and_clipped_is_clipped(renderer: PageRenderer) ->
     label = f'<a style="display: block; height: 0; overflow: hidden; letter-spacing: -0.35em">{READABLE}</a>'
     (found,) = renderer.render_html(URL, f"<!doctype html><title>Garden</title><p>Beans.</p>{label}").hidden
     assert (found.detail, found.text) == ("clipped", READABLE)
+
+
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [
+        ('<div class="kept"><div class="boxless">TEXT</div></div>', "content-visibility:hidden"),
+        ('<div class="kept"><div class="boxless"><b class="boxless">TEXT</b></div></div>', "content-visibility:hidden"),
+        ('<details><summary>Beds</summary><div class="boxless">TEXT</div></details>', "inside a closed <details>"),
+        ('<details><summary class="boxless">TEXT</summary>Beds</details>', None),
+        ('<details open><summary>Beds</summary><div class="boxless">TEXT</div></details>', None),
+    ],
+    ids=["kept back", "two deep", "closed details", "its summary", "open details"],
+)
+def test_text_with_no_box_of_its_own_goes_with_the_box_its_in(
+    renderer: PageRenderer, body: str, why: str | None
+) -> None:
+    rules = "<style>.kept { content-visibility: hidden } .boxless { display: contents }</style>"
+    page = f"<!doctype html><title>Garden</title>{rules}<p>Water the beans.</p>{body.replace('TEXT', READABLE)}"
+    found = [item.detail for item in renderer.render_html(URL, page).hidden if item.text == READABLE]
+    assert found == ([] if why is None else [why])
