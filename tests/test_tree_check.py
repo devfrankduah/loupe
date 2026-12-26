@@ -283,7 +283,6 @@ def test_a_page_with_an_old_doctype_and_no_names_in_its_selectors_asks_for_no_br
         _page('<p class="a\xa0b">Beans.</p>'),
         _page("<p>Be\0ans.</p>"),
         _page("<p>Beans.</p><![CDATA[ x > y ]]>"),
-        _page("<!--> <p>Beans.</p> -->"),
         _page("<svg><title><b>x</b></title></svg><svg><style>&lt;</style></svg>"),
         _page("<frameset><frame></frameset>"),
         _page("<plaintext>Beans.</p>"),
@@ -292,6 +291,13 @@ def test_a_page_with_an_old_doctype_and_no_names_in_its_selectors_asks_for_no_br
 )
 def test_what_the_two_parsers_read_differently_by_the_letter_counts(html: str) -> None:
     assert read_browser_tree(html, _no_limit).differs
+
+
+def test_a_comment_closed_as_it_opens_counts_where_python_reads_past_it() -> None:
+    # Browsers end the comment at once, as newer releases of Python do. Older ones take what follows for the comment.
+    html = _page("<!--> <p>Peas.</p> -->")
+    read_past = "Peas." not in BeautifulSoup(html, "html.parser").get_text()
+    assert read_browser_tree(html, _no_limit).differs is read_past
 
 
 def test_the_check_stops_when_its_time_is_up() -> None:

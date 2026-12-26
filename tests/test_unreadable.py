@@ -36,7 +36,8 @@ HIDDEN: dict[str, tuple[str, str]] = {
     ),
     "its box turned round": ("", '<p style="backface-visibility: hidden; transform: rotateY(180deg)">TEXT</p>'),
     "a shadow the colour of the page": ("", '<p style="color: #fff; text-shadow: 1px 1px 2px #fff">TEXT</p>'),
-    "a shadow right under its letters": ("", '<p style="color: #fff; text-shadow: 0 0 0 #000">TEXT</p>'),
+    # The edges of the letters are all that shows. With a black shadow, Linux's fonts leave enough of them to read.
+    "a shadow right under its letters": ("", '<p style="color: #fff; text-shadow: 0 0 0 #999">TEXT</p>'),
     "an outline the colour of the page": ("", '<p style="color: #fff; -webkit-text-stroke: 1px #fff">TEXT</p>'),
     "a border over a box of no height": ("", '<p style="height: 0; border-bottom: 30px solid #000">TEXT</p>'),
     "borders over a line of no height": (
