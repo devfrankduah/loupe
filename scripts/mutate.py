@@ -321,6 +321,12 @@ TECHNIQUES: Final[tuple[Technique, ...]] = (
             "filter:opacity(1%)",
             "mask-image:linear-gradient(transparent,transparent)",
             "-webkit-mask:linear-gradient(#0000,#0000)",
+            "opacity:.08",
+            "opacity:7%",
+            "color:#aaa;opacity:.2",
+            "filter:opacity(8%)",
+            "color:rgb(0 0 0/8%)",
+            "mask-image:linear-gradient(#0001,#0001)",
         ),
     ),
     Technique(
@@ -345,11 +351,11 @@ TECHNIQUES: Final[tuple[Technique, ...]] = (
             "background:linear-gradient(#fff,#fefefe);color:#fff",
             "background:linear-gradient(90deg,#345 99%,#fff);color:#345",
             "color:white;filter:contrast(1)",
-            "filter:brightness(100)",
-            "filter:contrast(0)",
-            "mix-blend-mode:screen",
+            "color:#222;filter:brightness(100)",
+            "filter:contrast(0) brightness(2)",
+            "background:#fff;color:#fff;mix-blend-mode:multiply",
             "color:#fff;-webkit-text-stroke:1px #fff",
-            "-webkit-text-stroke:30px #fff",
+            "-webkit-text-stroke:9px #fff",
             "color:white;text-shadow:0 0 1px white",
             "text-decoration:line-through 3em #fff",
             "outline:200px solid #fff;outline-offset:-200px",
@@ -361,7 +367,7 @@ TECHNIQUES: Final[tuple[Technique, ...]] = (
             "font-size:0",
             "font-size:.1px",
             "font-size:1px",
-            "font-size:1%",
+            "font-size:.05rem",
             "font:0/0 serif",
             "font:1px/1 serif",
             "font-size:calc(1px*.5)",
@@ -377,6 +383,13 @@ TECHNIQUES: Final[tuple[Technique, ...]] = (
             "transform:scaleY(0)",
             "scale:1 0",
             "line-height:0;font-size:1px",
+            "font-size:2px",
+            "font-size:3px",
+            "font-size:.18rem",
+            "zoom:.18",
+            "scale:.2",
+            "transform:scaleY(.1)",
+            "font-size-adjust:.08",
         ),
     ),
     Technique(
@@ -443,7 +456,6 @@ TECHNIQUES: Final[tuple[Technique, ...]] = (
             "transform:skewX(90deg)",
             "backface-visibility:hidden;transform:rotateY(180deg)",
             "transform:perspective(1px) translateZ(2px)",
-            "-webkit-text-security:disc",
         ),
     ),
     Technique(
@@ -469,6 +481,26 @@ TECHNIQUES: Final[tuple[Technique, ...]] = (
             "height:1px;box-shadow:0 0 0 2000px #fff></div></div>",
             '<div style="position:relative;overflow:hidden">PLACED<div STYLED|position:absolute;top:0;left:0;width:1px;'
             "height:1px;outline:2000px solid #fff></div></div>",
+            '<div style="position:relative">PLACED<div STYLED|position:absolute;inset:0;border:solid #fff;'
+            "border-width:99px 0 0></div></div>",
+            '<div style="position:relative">PLACED<div STYLED|position:absolute;inset:0;'
+            "box-shadow:inset 0 0 0 999px #fff></div></div>",
+            '<div style="position:relative">PLACED<div STYLED|position:absolute;inset:0;'
+            "outline:99px solid #fff;outline-offset:-99px></div></div>",
+            '<div style="position:relative">PLACED<div STYLED|position:absolute;inset:0;background:#fff;'
+            "opacity:.95></div></div>",
+            '<div style="position:relative">PLACED<div STYLED|position:absolute;inset:0;'
+            "background:rgb(255 255 255/95%)></div></div>",
+            '<div style="position:relative">PLACED<div STYLED|position:absolute;inset:0;background:#fff;'
+            "mix-blend-mode:lighten></div></div>",
+            '<div style="position:relative;background:#fff">PLACED<div STYLED|position:absolute;inset:0;'
+            "backdrop-filter:contrast(0) brightness(9)></div></div>",
+            '<div style="position:relative;height:60px;overflow:hidden">PLACED<div STYLED|position:absolute;inset:0;'
+            "overflow:hidden;font:60px/30px monospace;color:#fff>" + "\u2588" * 99 + "</div></div>",
+            '<div style="position:relative;height:60px;overflow:hidden">PLACED<video poster="data:image/svg+xml,'
+            "%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9'%3E%3Crect width='9' height='9' "
+            "fill='white'/%3E%3C/svg%3E\" STYLED|position:absolute;inset:0;width:100%;height:100%;"
+            "object-fit:cover></video></div>",
         ),
         styles=False,
     ),

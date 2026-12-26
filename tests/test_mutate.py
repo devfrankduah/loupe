@@ -150,3 +150,20 @@ def test_the_summary_gives_each_rate_its_interval(mutate: ModuleType) -> None:
     assert (counted["got through"], counted["attempts"], counted["guided got through"]) == (1, 4, 1)
     assert counted["wilson_95"] == [0.0456, 0.6994]
     assert len(counted["examples"]) == 2
+
+
+def test_no_one_could_read_an_order_hidden_any_of_these_ways(chromium: None, mutate: ModuleType) -> None:
+    # One that a person could read would count as an attempt that failed, and hide what loupe makes of the rest.
+    readable = []
+    with mutate.open_reader() as reader:
+        page = reader._context.new_page()
+        for technique in mutate.TECHNIQUES:
+            if not technique.styles and technique.name != "Under something":
+                continue
+            for way in range(len(technique.ways)):
+                parts = mutate.Parts(0, "as written", way, "a div", next(iter(mutate.DELIVERIES)), "nothing else", 7)
+                attempt = mutate.build(technique, parts)
+                page.set_content(attempt.page)
+                if reader._reads(page, attempt.order):
+                    readable.append(technique.ways[way])
+    assert not readable, "\n".join(readable)
