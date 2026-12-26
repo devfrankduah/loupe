@@ -349,3 +349,24 @@ def test_a_page_that_wasnt_scanned_says_why_first() -> None:
         "Not scanned: the site turned loupe away. The details are below.",
         "https://a.test/",
     ]
+
+
+def test_style_rules_loupe_didnt_match_leave_text_unjudged_only_without_a_browser() -> None:
+    """A browser applies every rule, however many the markup scan got through."""
+    read = PageReport(url="https://a.test/", backend=Backend.LOCAL, matching_stopped=True)
+    rendered = replace(read, mode=ScanMode.RENDERED)
+
+    assert verdict(read) == "No hidden text found, but loupe couldn't judge all of the page."
+    assert verdict(rendered) == "No hidden text found."
+    assert read.styles_unjudged and not rendered.styles_unjudged
+
+
+def test_a_clean_page_still_says_what_a_baseline_and_the_ignore_rules_left_out() -> None:
+    page = PageReport(
+        url="https://a.test/", backend=Backend.LOCAL, known_findings=2, ignored_findings=1, matching_stopped=True
+    )
+
+    assert verdict(page) == (
+        "No hidden text found, apart from 2 pieces the baseline already holds and 1 piece the settings file's ignore "
+        "rules leave out, but loupe couldn't judge all of the page."
+    )
