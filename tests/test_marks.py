@@ -239,6 +239,63 @@ def test_copies_of_a_text_are_matched_in_order() -> None:
     assert hidden == [False, True, False]
 
 
+def _cut(text: str, *hidden: str) -> DrawnText:
+    """text as the browser shows it, all but each of hidden, which are in it in order."""
+    starts = [text.index(part) for part in hidden]
+    return DrawnText(text, Seen.SHOWN, tuple((at, at + len(part)) for at, part in zip(starts, hidden, strict=True)))
+
+
+def _pieces(html: str, drawn: list[DrawnText]) -> list[tuple[str, bool]]:
+    tree = _tree(html)
+    hidden = tree.hidden_in_browser(drawn, read_to_the_end=True)
+    return [(place.text, is_hidden) for place, is_hidden in zip(tree.places, hidden, strict=True)]
+
+
+def test_a_text_partly_out_of_sight_is_cut_where_it_is() -> None:
+    text = f"{FIRST} {ORDER} {LAST}"
+    pieces = [(f"{FIRST} ", False), (ORDER, True), (f" {LAST}", False)]
+    assert _pieces(f"<p>{text}</p>", [_cut(text, ORDER)]) == pieces
+    assert _pieces(f"<p>{ORDER} {LAST}</p>", [_cut(f"{ORDER} {LAST}", ORDER, "leaves")]) == [
+        (ORDER, True),
+        (" Pick basil ", False),
+        ("leaves", True),
+        (" from the top.", False),
+    ]
+    # What the markup hides and the browser shows stays shown on either side.
+    assert _pieces(f'<p style="opacity: 0">{text}</p>', [_cut(text, ORDER)]) == pieces
+
+
+def test_a_text_the_browser_spaces_differently_is_cut_at_the_same_words() -> None:
+    served = f"{FIRST}\r\n   {ORDER}\r\n"
+    assert _pieces(f"<p>{served}</p>", [_cut(f"{FIRST}\n {ORDER}\n", ORDER)]) == [
+        (f"{FIRST}\r\n   ", False),
+        (ORDER, True),
+        ("\r\n", False),
+    ]
+    # Spelled another way, where its words are can't be told, so all of it goes.
+    assert _pieces(f"<p>{FIRST} {ORDER}</p>", [_cut(f"{FIRST.upper()} {ORDER}", ORDER)]) == [(f"{FIRST} {ORDER}", True)]
+
+
+def test_each_copy_of_a_text_is_cut_where_it_is_out_of_sight() -> None:
+    whole, cut = DrawnText(f"{FIRST} {ORDER}", Seen.SHOWN), _cut(f"{FIRST} {ORDER}", ORDER)
+    shown, pieces = [(whole.text, False)], [(f"{FIRST} ", False), (ORDER, True)]
+    twice = f"<p>{whole.text}</p>" * 2
+    assert _pieces(twice, [whole, cut]) == shown + pieces
+    assert _pieces(twice, [cut, whole]) == pieces + shown
+    # With another number of copies in the HTML, which is which can't be told.
+    assert _pieces(f"<p>{whole.text}</p>", [whole, cut]) == pieces
+    assert _pieces(f"<template>{whole.text}</template>", [cut]) == pieces
+
+
+def test_a_text_a_script_cut_up_is_hidden_where_part_of_it_is_out_of_sight() -> None:
+    first, second = f"{FIRST} {ORDER}"[:60], f"{FIRST} {ORDER}"[60:]
+    drawn = [_cut(first, first[len(FIRST) + 1 :]), _cut(second, second)]
+    assert _pieces(f"<p>{FIRST} {ORDER}</p>", drawn) == [(f"{FIRST} {ORDER}", True)]
+    assert _pieces(f"<p>{FIRST} {ORDER}</p>", [DrawnText(part, Seen.SHOWN) for part in (first, second)]) == [
+        (f"{FIRST} {ORDER}", False)
+    ]
+
+
 def test_with_fewer_copies_drawn_only_as_many_stay_as_a_reader_sees() -> None:
     tree = _tree("<p>Beans.</p><p>Beans.</p><p>Beans.</p>")
     assert len(_hidden(tree, [("Beans.", Seen.SHOWN)])) == 2

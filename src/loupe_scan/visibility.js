@@ -1972,9 +1972,9 @@
   }
 
   // What's fixed or sticky and over element's text, in box, on screen now.
-  function pinnedCovers(element, box, pass) {
+  function pinnedCovers(element, box, pass, rects = ownTextBoxes(element)) {
     const covers = new Set();
-    for (const rect of ownTextBoxes(element)) {
+    for (const rect of rects) {
       for (const [across, down] of COVER_POINTS) {
         const x = rect.left + rect.width * across;
         const y = rect.top + rect.height * down;
@@ -2105,6 +2105,28 @@
     if (inkClip(ownTextBoxes(element)) === null) bringToMiddle(box);
   }
 
+  // Takes away what's pinned over element's text, and every modal dialog it
+  // isn't in, until inkRestore().
+  function uncover(element, covers, modals) {
+    const dialogs = modals.filter((dialog) => !isFlatAncestor(dialog, element));
+    for (const dialog of dialogs) markForInk(dialog, INK_CLEAR_ATTRIBUTE);
+    for (const node of [...covers, ...dialogs]) {
+      // A transition would fade it out rather than take it away at once.
+      overrideStyle(node, "transition", "none");
+      overrideStyle(node, "opacity", "0");
+    }
+  }
+
+  // The pixels of two screenshots of the same box, or null when they can't be compared.
+  async function pixelsOfBoth(before, after) {
+    try {
+      const both = await Promise.all([pixelsOf(before), pixelsOf(after)]);
+      return both[0].width === both[1].width && both[0].height === both[1].height ? both : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function pixelsOf(base64) {
     const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
     const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
@@ -2160,6 +2182,275 @@
       right: Math.min(Math.ceil((rect.right - inkArea.x) * across), image.width),
       bottom: Math.min(Math.ceil((rect.bottom - inkArea.y) * down), image.height),
     };
+  }
+
+  // The checks above judge an element's text as one, so a line of it in sight
+  // vouches for one that a box cuts off or something covers. render.py finds
+  // which of the page's texts are worded like an instruction to an AI, and
+  // each such order is judged again a word at a time: whether a box or the
+  // edge of the page cuts the word off, and if not, whether its pixels show,
+  // as for text on a picture. An order is hidden when at least half its
+  // letters are, along with the words before and after it that are too.
+  const WORDS = /\S{1,12}/gu;
+  // The most words of one element's text judged from one pair of screenshots,
+  // and the most that one order can take with it.
+  const MAX_WORDS_LOOKED_AT = 400;
+  const MAX_WORDS_BESIDE = 5000;
+  // The most orders tried for a place in the look being taken.
+  const MAX_ORDERS_TOGETHER = 60;
+  // The longest one call goes on settling orders by their place alone.
+  const MAX_SETTLING_MS = 250;
+  // drawnTexts()' texts, in order: each one's node, what it said, how it was
+  // seen and its words, once split. A word's why is null when it shows, the
+  // reason when it doesn't, "" for a text already found hidden, false when it
+  // can't be judged and undefined until it is.
+  let drawn = [];
+  // The places in drawn of each element's own text, and the words of those asked for.
+  let drawnIn = new Map();
+  let ownWords = new Map();
+  // Each order: its words, whether it's hidden, how far the hidden words on
+  // either side have been followed and how many more may be, and whether it
+  // couldn't be judged. ordersBeside holds the hidden words around them all.
+  let ordersWaiting = [];
+  let ordersSettled = [];
+  let ordersBeside = new Set();
+  // Elements whose words didn't show in a look shared with others.
+  let ordersAlone = new Set();
+  // Where the page had itself and its body scrolled before loupe scrolled
+  // them, and whether it holds a reader there with no banner in front to
+  // close, so that an order further down is out of reach.
+  let pageStart = [];
+  let heldStill = false;
+
+  // A pass for judging orders: reach is the pass that says what a box or the
+  // edge of the page cuts off, and gone keeps what goneSince() finds.
+  function newOrderPass() {
+    const pass = newPass();
+    const whole = onWholePage(pass);
+    return { ...whole, reach: heldStill ? pass : whole, gone: new Map() };
+  }
+
+  function backToPageStart() {
+    for (const [node, top, left] of pageStart) node.scrollTo({ top, left, behavior: "instant" });
+  }
+
+  function wordsOf(index) {
+    const text = drawn[index];
+    if (text.words === null) {
+      const owner = ownerOf(text.node);
+      let why;
+      if (text.seen === "0") why = "";
+      // A control draws its text itself, and is judged by its own box.
+      else if (text.seen === "2" || (owner !== null && DRAWN_BY_BROWSER.has(owner.localName))) why = null;
+      else if (owner === null || !text.node.isConnected || text.node.data !== text.data) why = false;
+      text.words = Array.from(text.data.matchAll(WORDS), (match, at) => ({
+        index,
+        at,
+        start: match.index,
+        end: match.index + match[0].length,
+        why,
+      }));
+    }
+    return text.words;
+  }
+
+  // The words of a text with any of what's between start and end in them.
+  function wordsBetween(index, start, end) {
+    const words = wordsOf(index);
+    let [first, past] = [0, words.length];
+    while (first < past) {
+      const middle = (first + past) >> 1;
+      if (words[middle].end > start) past = middle;
+      else first = middle + 1;
+    }
+    let last = first;
+    while (last < words.length && words[last].start < end) last += 1;
+    return words.slice(first, last);
+  }
+
+  // The word after word in the page's text, or with a step of -1 before it.
+  function besideWord(word, step) {
+    const next = wordsOf(word.index)[word.at + step];
+    if (next !== undefined) return next;
+    const index = word.index + step;
+    return index < 0 || index >= drawn.length ? null : wordsOf(index).at(step < 0 ? -1 : 0);
+  }
+
+  function boxesOfWord({ index, start, end }) {
+    const range = document.createRange();
+    range.setStart(drawn[index].node, start);
+    range.setEnd(drawn[index].node, end);
+    return Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
+  }
+
+  // Each letter of word, by the middle of its box: what's above and below can
+  // hold the ends of letters on other lines.
+  function lettersOfWord({ index, start, end }) {
+    const { node, data } = drawn[index];
+    const range = document.createRange();
+    const boxes = [];
+    for (const letter of data.slice(start, end).matchAll(/./gsu)) {
+      range.setStart(node, start + letter.index);
+      range.setEnd(node, start + letter.index + letter[0].length);
+      const { left, right, top, bottom } = range.getBoundingClientRect();
+      const trim = (bottom - top) / 5;
+      if (right > left && bottom > top) boxes.push({ left, right, top: top + trim, bottom: bottom - trim });
+    }
+    return boxes;
+  }
+
+  // Whether element's text is out of sight as a whole now, though some check
+  // saw it: a slide that has moved on, or a page that hides it once it has
+  // been looked at. Nothing says then which of its words showed.
+  function goneSince(element, pass) {
+    let value = pass.gone.get(element);
+    if (value === undefined) {
+      value = inspect(element, pass, false).some((reason) => reason !== CONTRAST_REASON);
+      pass.gone.set(element, value);
+    }
+    return value;
+  }
+
+  // word's why as far as its place on the page says.
+  function whyFromPlace(word, pass) {
+    if (word.why !== undefined) return word.why;
+    const owner = ownerOf(drawn[word.index].node);
+    const boxes = goneSince(owner, pass) ? [] : boxesOfWord(word);
+    if (boxes.length === 0) return (word.why = false);
+    let why;
+    for (const { left, right, top, bottom } of boxes) {
+      why = bottom - top < MIN_READABLE_PX ? "too small to see" : reach(owner, { left, right: Math.max(right, left + MIN_READABLE_PX), top, bottom }, pass.reach);
+      if (why === null) return undefined;
+    }
+    word.why = why;
+    return why;
+  }
+
+  // The next word whose pixels have to say whether order is hidden, or how
+  // far on either side its hidden words go, or null once that's settled.
+  function nextWord(order, pass) {
+    const letters = (words) => words.reduce((sum, { start, end }) => sum + end - start, 0);
+    const whys = order.words.map((word) => whyFromPlace(word, pass));
+    const those = (test) => letters(order.words.filter((_, index) => test(whys[index])));
+    const half = letters(order.words) / 2;
+    const hidden = those((why) => typeof why === "string");
+    if (hidden < half) {
+      const unknown = those((why) => why === undefined);
+      if (unknown > 0 && hidden + unknown >= half) return order.words[whys.indexOf(undefined)];
+      order.unjudged = hidden + those((why) => why === false) >= half;
+      return null;
+    }
+    order.hidden = true;
+    for (const step of [-1, 1]) {
+      let word = besideWord(order.ends[step], step);
+      // Words that went with another order are where this one's would end up too.
+      while (word !== null && order.room > 0 && !ordersBeside.has(word)) {
+        const why = whyFromPlace(word, pass);
+        if (why === undefined) return word;
+        if (typeof why !== "string") break;
+        ordersBeside.add(word);
+        order.ends[step] = word;
+        order.room -= 1;
+        word = besideWord(word, step);
+      }
+    }
+    return null;
+  }
+
+  // The part of node, a box that scrolls, that the boxes around it leave in
+  // sight, out as far as the next that scrolls.
+  function partInSight(node, pass) {
+    let { left, right, top, bottom } = node.getBoundingClientRect();
+    let [acrossDone, downDone] = [false, false];
+    for (let outer = flatParent(node); outer !== null && !(acrossDone && downDone); outer = flatParent(outer)) {
+      const { overflowX, overflowY, padding } = pass.box(outer);
+      acrossDone ||= overflowX === "scroll";
+      downDone ||= overflowY === "scroll";
+      if (!acrossDone && overflowX === "clip") [left, right] = [Math.max(left, padding.left), Math.min(right, padding.right)];
+      if (!downDone && overflowY === "clip") [top, bottom] = [Math.max(top, padding.top), Math.min(bottom, padding.bottom)];
+    }
+    return { left, right, top, bottom };
+  }
+
+  // Brings word, whose text is in box, as near as a reader could to the
+  // middle of what shows of each box that scrolls, and of the screen.
+  function bringWordIntoSight(word, box) {
+    bringIntoSight(ownerOf(drawn[word.index].node), box, newPass());
+    if (newPass().pin(box) !== null) return;
+    for (let node = box; node !== null; node = flatParent(node)) {
+      const pass = newPass();
+      const page = node === document.scrollingElement;
+      const { overflowX, overflowY } = pass.box(node);
+      const across = page ? pass.viewport.scrollsX : overflowX === "scroll";
+      const down = isPage(node) || overflowY === "scroll";
+      const [rect] = boxesOfWord(word);
+      if (rect === undefined || !(across || down)) continue;
+      const around = page
+        ? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+        : partInSight(node, onWholePage(pass));
+      const by = { behavior: "instant" };
+      if (across) by.left = (rect.left + rect.right - around.left - around.right) / 2;
+      if (down) by.top = (rect.top + rect.bottom - around.top - around.bottom) / 2;
+      node.scrollBy(by);
+    }
+  }
+
+  // The words of element's own text not judged yet, those nearest to word
+  // first, each with its boxes.
+  function wordsAround(element, word) {
+    if (!ownWords.has(element)) ownWords.set(element, (drawnIn.get(element) ?? []).flatMap((index) => wordsOf(index)));
+    const words = ownWords.get(element);
+    const at = word === null ? 0 : words.indexOf(word);
+    const first = Math.max(at - MAX_WORDS_LOOKED_AT / 2, 0);
+    return words
+      .slice(first, first + MAX_WORDS_LOOKED_AT)
+      .map((each, index) => [Math.abs(first + index - at), each])
+      .sort(([one], [other]) => one - other)
+      .map(([, each]) => each)
+      .filter((each) => each.why === undefined || each === word)
+      .map((each) => ({ word: each, boxes: boxesOfWord(each) }))
+      .filter(({ boxes }) => boxes.length > 0);
+  }
+
+  // The orders waiting that can be judged from the same screenshots as lead,
+  // an element whose text is in sight with nothing over it: the reach of each
+  // one's text, lead's own first, or none when lead has to be by itself.
+  function ordersInSightWith(lead, pass) {
+    const first = ordersAlone.has(lead) ? null : inkReach(lead, pass);
+    if (first === null) return [];
+    const chosen = [first];
+    const tried = new Set([lead]);
+    for (const order of ordersWaiting.slice(1, MAX_ORDERS_TOGETHER)) {
+      const word = nextWord(order, pass);
+      const element = word === null ? null : ownerOf(drawn[word.index].node);
+      if (element === null || tried.has(element) || ordersAlone.has(element)) continue;
+      tried.add(element);
+      const next = inkReach(element, pass);
+      if (next === null || chosen.some((one) => inkTouches(one, next))) continue;
+      const box = boxHolding(element, pass);
+      if (box !== null && pinnedCovers(element, box, pass).size === 0) chosen.push(next);
+    }
+    return chosen;
+  }
+
+  // Whether every box that scrolls has the first and last of letters, a word
+  // of element's, in sight now. If not, the word waits for a look of its own.
+  function inSightNow(element, letters, pass) {
+    return [letters[0], letters.at(-1)].every(
+      ({ left, right, top, bottom }) => !cutOff(element, (left + right) / 2, (top + bottom) / 2, pass),
+    );
+  }
+
+  // Why a word of element's whose ink changes no pixel can't be seen, by what's over the middle of it.
+  function whyFromPixels(element, letters, pass) {
+    const { left, right, top, bottom } = letters[Math.floor(letters.length / 2)];
+    const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+    const box = boxHolding(element, pass);
+    const cover = box !== null && onScreen(x, y) ? pointCover(box, x, y, pass) : VISIBLE;
+    if (cover === COVERED) return COVERED_REASON;
+    if (cover === UNKNOWN) return INK_COVER_REASON;
+    if (cover === CUT_OFF || cover === LOST) return "clipped";
+    return unjudged.has(element) ? INK_CONTRAST_REASON : CONTRAST_REASON;
   }
 
   // What this check makes of element's own text: VISIBLE, OFF_SCREEN,
@@ -2352,6 +2643,20 @@
       return element === document.body && own.overflowY === "clip" ? { ...own, overflowY: "none" } : own;
     };
     return { ...pass, box, viewport: { ...pass.viewport, reachY: pass.viewport.pageY } };
+  }
+
+  // Whether something pinned is over a good part of the screen, as the banner
+  // is that a page keeps its reader from scrolling behind.
+  function bannerUp(pass) {
+    if (pass.modals().length > 0) return true;
+    const parts = [1 / 6, 1 / 2, 5 / 6];
+    return parts.some((down) =>
+      parts.some((across) =>
+        document
+          .elementsFromPoint(window.innerWidth * across, window.innerHeight * down)
+          .some((node) => pass.pin(node) !== null),
+      ),
+    );
   }
 
   // Whether element's own text, which glimpse has in sight, only went because
@@ -2999,6 +3304,9 @@
     recordLoad(budget) {
       flashBudget = budget;
       firstCheckAt = performance.now();
+      pageStart = [document.scrollingElement, document.body]
+        .filter((node) => node !== null)
+        .map((node) => [node, node.scrollTop, node.scrollLeft]);
       const pass = newPass();
       const { elements, owners } = readTree();
       for (const element of elements) seen.set(element, newEntry(false));
@@ -3216,6 +3524,8 @@
       let size = 0;
       const root = document.documentElement;
       if (root === null) return { texts, seen: seenBy, complete: true };
+      drawn = [];
+      drawnIn = new Map();
       forEachComposed(root, (node) => {
         if (node.nodeType !== Node.TEXT_NODE || size > limit) return;
         const owner = ownerOf(node);
@@ -3224,8 +3534,13 @@
         size += node.data.length + 1;
         texts.push(node.data);
         const entry = seen.get(owner);
-        if (entry !== undefined && outcome(entry) === "hidden") seenBy += "0";
-        else seenBy += entry === undefined || owner.localName === "select" ? "2" : "1";
+        let how = "1";
+        if (entry !== undefined && outcome(entry) === "hidden") how = "0";
+        else if (entry === undefined || owner.localName === "select") how = "2";
+        seenBy += how;
+        if (!drawnIn.has(owner)) drawnIn.set(owner, []);
+        drawnIn.get(owner).push(drawn.length);
+        drawn.push({ node, data: node.data, seen: how, words: null });
       });
       return size > limit ? { texts: [], seen: "", complete: false } : { texts, seen: seenBy, complete: true };
     },
@@ -3333,13 +3648,7 @@
         inkQueue.shift();
         inkGroup = [{ element, letters: letterBoxes(element), gone: false }];
       }
-      const dialogs = modals.filter((dialog) => !isFlatAncestor(dialog, element));
-      for (const dialog of dialogs) markForInk(dialog, INK_CLEAR_ATTRIBUTE);
-      for (const node of [...covers, ...dialogs]) {
-        // A transition would fade it out rather than take it away at once.
-        overrideStyle(node, "transition", "none");
-        overrideStyle(node, "opacity", "0");
-      }
+      uncover(element, covers, modals);
       keepInkInside(inkGroup.map((one) => one.element));
       return { clip: inkArea };
     },
@@ -3393,14 +3702,9 @@
     // Judges the texts being looked at from the screenshots taken before and
     // after inkOff(), PNGs in base64. Returns whether they could be compared.
     async inkCompare({ before, after }) {
-      let one;
-      let other;
-      try {
-        [one, other] = await Promise.all([pixelsOf(before), pixelsOf(after)]);
-      } catch {
-        return false;
-      }
-      if (one.width !== other.width || one.height !== other.height) return false;
+      const both = await pixelsOfBoth(before, after);
+      if (both === null) return false;
+      const [one, other] = both;
       const ratios = new Map();
       for (const { element, letters, gone } of inkGroup) {
         if (!gone) continue;
@@ -3421,6 +3725,144 @@
       return inkElements.filter(
         (element) => element.isConnected && !inkJudged.has(element) && !inkOutOfSight.has(element),
       ).length;
+    },
+
+    // Takes the orders render.py found in drawnTexts()' texts, each a list of
+    // [text, start, end], to be judged by the looks orderPrepare() sets up.
+    // Returns how many there are.
+    judgeOrders(orders) {
+      const pass = newPass();
+      heldStill = !(pass.viewport.scrollsY && pass.box(document.body).overflowY !== "clip") && !bannerUp(pass);
+      if (heldStill) backToPageStart();
+      ordersWaiting = orders.map((places) => {
+        const words = places.flatMap(([index, start, end]) => wordsBetween(index, start, end));
+        return { words, ends: { [-1]: words[0], 1: words.at(-1) }, room: MAX_WORDS_BESIDE, hidden: false, unjudged: false };
+      });
+      ordersSettled = [];
+      ordersBeside = new Set();
+      ordersAlone = new Set();
+      ownWords = new Map();
+      inkGlass = [];
+      if (orders.length > 1) {
+        forEachComposed(document.body, (node) => {
+          if (node.nodeType === Node.ELEMENT_NODE && pass.style(node).backdropFilter !== "none") inkGlass.push(node);
+        });
+      }
+      return orders.length;
+    },
+
+    // Settles every order whose place on the page says enough, and brings the
+    // next that needs its pixels looked at into sight, as inkPrepare() does
+    // for text on a picture, with what's asked of render.py the same.
+    orderPrepare() {
+      inkGroup = [];
+      const started = performance.now();
+      let pass = newOrderPass();
+      let lead = null;
+      while (ordersWaiting.length > 0) {
+        // render.py counts the time between looks.
+        if (performance.now() - started > MAX_SETTLING_MS) return { clip: null };
+        lead = nextWord(ordersWaiting[0], pass);
+        if (lead !== null) break;
+        ordersSettled.push(ordersWaiting.shift());
+      }
+      if (lead === null) return null;
+      // It stays unjudged unless the screenshots settle it.
+      lead.why = false;
+      const element = ownerOf(drawn[lead.index].node);
+      const box = boxHolding(element, pass);
+      if (box === null || element.style === undefined) return { clip: null };
+      bringWordIntoSight(lead, box);
+      if (heldStill) backToPageStart();
+      pass = newOrderPass();
+      const around = wordsAround(element, lead);
+      inkArea = inkClip(around.flatMap(({ boxes }) => boxes));
+      if (inkArea === null) return { clip: null };
+      const covers = pinnedCovers(element, box, pass, boxesOfWord(lead));
+      const modals = pass.modals();
+      const together = covers.size > 0 || modals.length > 0 ? [] : ordersInSightWith(element, pass);
+      endHitTesting();
+      if (together.length > 1) {
+        const all = together.flatMap((one) => one.rects);
+        const x = Math.floor(Math.min(...all.map((rect) => rect.left)));
+        const y = Math.floor(Math.min(...all.map((rect) => rect.top)));
+        const right = Math.ceil(Math.max(...all.map((rect) => rect.right)));
+        const bottom = Math.ceil(Math.max(...all.map((rect) => rect.bottom)));
+        inkArea = { x, y, width: right - x, height: bottom - y };
+      }
+      const inArea = ({ left, right, top, bottom }) =>
+        left >= inkArea.x && top >= inkArea.y && right <= inkArea.x + inkArea.width && bottom <= inkArea.y + inkArea.height;
+      const looked = together.length > 1 ? together.map((one) => one.element) : [element];
+      inkGroup = looked.map((each) => ({
+        element: each,
+        gone: false,
+        words: (each === element ? around : wordsAround(each, null))
+          .filter(({ boxes }) => boxes.every(inArea))
+          .map(({ word }) => ({ word, letters: lettersOfWord(word) }))
+          .filter(({ word, letters }) => letters.length > 0 && (word === lead || inSightNow(each, letters, pass))),
+      }));
+      uncover(element, covers, modals);
+      keepInkInside(looked);
+      return { clip: inkArea };
+    },
+
+    // Judges the words being looked at from the screenshots taken before and
+    // after inkOff(), as inkCompare() does. Returns whether they could be
+    // compared. One that doesn't show in a look its text shared with others
+    // is looked at again.
+    async orderCompare({ before, after }) {
+      const both = await pixelsOfBoth(before, after);
+      if (both === null) return false;
+      const [one, other] = both;
+      const ratios = new Map();
+      const pass = newPass();
+      for (const { element, words, gone } of inkGroup) {
+        if (!gone) continue;
+        for (const { word, letters } of words) {
+          const areas = letters.map((rect) => inScreenshot(rect, one));
+          if (lettersShow(one, other, areas, ratios)) word.why = null;
+          else if (inkGroup.length === 1) word.why = whyFromPixels(element, letters, pass);
+          else {
+            word.why = undefined;
+            ordersAlone.add(element);
+          }
+        }
+      }
+      return true;
+    },
+
+    // Each run of hidden words with an order in it: the parts of
+    // drawnTexts()' texts it's in, as [text, start, end], the tag of its
+    // first, the reasons and whether it's in a shadow root, with how many
+    // orders weren't judged. A run in texts found hidden before has none.
+    ordersFound() {
+      const words = new Set(ordersBeside);
+      for (const order of ordersSettled) {
+        if (order.hidden) for (const word of order.words) words.add(word);
+      }
+      const runs = [];
+      let last = null;
+      for (const word of [...words].sort((one, other) => one.index - other.index || one.at - other.at)) {
+        if (last === null || besideWord(last, 1) !== word) runs.push([]);
+        runs.at(-1).push(word);
+        last = word;
+      }
+      const hidden = [];
+      for (const run of runs) {
+        const reasons = [...new Set(run.map(({ why }) => why))].filter((why) => typeof why === "string" && why !== "");
+        if (reasons.length === 0) continue;
+        const parts = [];
+        for (const { index, start, end } of run) {
+          if (drawn[index].seen === "0") continue;
+          if (parts.at(-1)?.[0] === index) parts.at(-1)[2] = end;
+          else parts.push([index, start, end]);
+        }
+        const owners = parts.map(([index]) => ownerOf(drawn[index].node));
+        const shadow = owners.some((owner) => owner.getRootNode() instanceof ShadowRoot || shadowOwned.has(owner));
+        hidden.push({ parts, tag: owners[0].localName, reasons, shadow });
+      }
+      const unjudged = ordersWaiting.length + ordersSettled.filter((order) => order.unjudged).length;
+      return { hidden, unjudged };
     },
 
     async finish() {

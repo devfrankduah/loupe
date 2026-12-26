@@ -106,6 +106,7 @@ from loupe_scan.render import (
     probe_local_chromium,
     unjudged_flashes,
     unjudged_on_pictures,
+    unjudged_orders,
 )
 from loupe_scan.report import (
     DEFAULT_QUOTE_CHARACTERS,
@@ -583,6 +584,8 @@ def page_text_and_outcome(
         lines.append(f"unjudged: {unjudged_flashes(report.flashes_unjudged)}")
     if report.pixels_unjudged:
         lines.append(f"unjudged: {unjudged_on_pictures(report.pixels_unjudged)}")
+    if report.orders_unjudged:
+        lines.append(f"unjudged: {unjudged_orders(report.orders_unjudged)}")
     if report.left_for_another:
         lines.append(f"unjudged: {LEFT_FOR_ANOTHER}")
     if report.text_unmatched:

@@ -8,6 +8,7 @@ characters no page holds before the page is converted, and strip cuts what's bet
 
 from __future__ import annotations
 
+import bisect
 import functools
 import itertools
 import re
@@ -56,6 +57,41 @@ class DrawnText:
 
     text: str
     seen: Seen
+    # Where in text a reader sees nothing though the rest shows, as the start and end of each stretch, in order.
+    cut: tuple[tuple[int, int], ...] = ()
+
+    def in_sight(self) -> list[str]:
+        """The parts of text that aren't in cut."""
+        ends = [0, *itertools.chain.from_iterable(self.cut), len(self.text)]
+        return [self.text[start:end] for start, end in zip(ends[::2], ends[1::2], strict=True)]
+
+    def cut_in(self, text: str) -> list[tuple[int, int]]:
+        """Where cut is in text, the same words as the page's HTML has them: all of it where they're spelled in
+        another way than with other white space between them."""
+        if not self.cut or text == self.text:
+            return list(self.cut)
+        here, there = (
+            [index for index, character in enumerate(each) if not character.isspace()] for each in (self.text, text)
+        )
+        if [self.text[index] for index in here] != [text[index] for index in there]:
+            return [(0, len(text))]
+        moved = []
+        for start, end in self.cut:
+            first, last = bisect.bisect_left(here, start), bisect.bisect_left(here, end)
+            if first < last:
+                moved.append((there[first], there[last - 1] + 1))
+        return moved
+
+
+def _merged(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """spans in order, with those that meet as one."""
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
 
 
 @dataclass
@@ -97,7 +133,7 @@ class PageTree:
 
     def hidden_in_browser(self, drawn: Sequence[DrawnText], *, read_to_the_end: bool) -> list[bool]:
         """Whether each place's text is hidden, as the browser drew the page. A place a script took only a part of the
-        text out of is cut in two or three, so that part is a place of its own.
+        text out of, or a reader sees only a part of, is cut in two or three, so that part is a place of its own.
 
         The served HTML's texts are matched to drawn, the browser's, by their letters. Where both have as many copies
         of a text, the first goes with the first, and so on. Text that isn't in drawn is text a script took out or
@@ -105,21 +141,24 @@ class PageTree:
         reader sees, and as hidden where its words aren't, or are there but not in sight. Shorter runs than strip can
         compare are left as the markup has them, and so is a sentence a script changed a few words of. read_to_the_end
         is whether the browser read all of the HTML; where it didn't, what it never drew is as the markup has it."""
-        copies: dict[str, list[bool]] = {}
+        copies: dict[str, list[DrawnText]] = {}
         unjudged: set[str] = set()
         for text in drawn:
             if text.seen is Seen.NOT_JUDGED:
                 unjudged.add(letters_of(text.text))
             else:
-                copies.setdefault(letters_of(text.text), []).append(text.seen is Seen.SHOWN)
+                copies.setdefault(letters_of(text.text), []).append(text)
         served: dict[str, list[int]] = {}
         hidden: list[bool | None] = [None] * len(self.places)
+        parts: dict[int, list[tuple[int, int]]] = {}
         for index, place in enumerate(self.places):
             if place.attribute is not None:
                 hidden[index] = True
             elif place.never_drawn:
                 # A template a script copied onto the page shows through the copy.
-                hidden[index] = True not in copies.get(place.letters, ())
+                hidden[index] = not any(text.seen is Seen.SHOWN for text in copies.get(place.letters, ()))
+                if not hidden[index]:
+                    parts[index] = self._cut_in(index, copies[place.letters])
             elif not place.letters or (
                 place.letters in unjudged and place.letters not in copies and place.is_drawn_apart
             ):
@@ -127,24 +166,36 @@ class PageTree:
             else:
                 served.setdefault(place.letters, []).append(index)
         for letters, indexes in served.items():
-            for index, shown in self._matched(indexes, copies.get(letters, [])):
-                hidden[index] = not shown
+            for index, seen in self._matched(indexes, copies.get(letters, [])):
+                hidden[index] = not seen
+                if seen:
+                    parts[index] = self._cut_in(index, seen)
         if read_to_the_end:
-            hidden = self._cut(hidden, self._judge_unmatched(hidden, drawn))
+            parts |= self._judge_unmatched(hidden, drawn)
+        hidden = self._cut(hidden, {index: spans for index, spans in parts.items() if spans})
         return [not self.places[index].shown if value is None else value for index, value in enumerate(hidden)]
 
-    def _matched(self, indexes: Sequence[int], copies: Sequence[bool]) -> Iterator[tuple[int, bool]]:
-        """The places at indexes, all with the same letters, each with whether the browser shows it."""
+    def _matched(
+        self, indexes: Sequence[int], copies: Sequence[DrawnText]
+    ) -> Iterator[tuple[int, Sequence[DrawnText]]]:
+        """The places at indexes, all with the same letters, each with the copies of it the browser shows that it may
+        be, or none when it's hidden."""
         if not copies:
             return
         if len(copies) == len(indexes):
-            yield from zip(indexes, copies, strict=True)
+            for index, text in zip(indexes, copies, strict=True):
+                yield index, [text] if text.seen is Seen.SHOWN else []
             return
-        count = min(sum(copies), len(indexes))
+        shown = [text for text in copies if text.seen is Seen.SHOWN]
+        count = min(len(shown), len(indexes))
         guessed = [index for index in indexes if self.places[index].shown]
         kept = set(guessed if len(guessed) == count else indexes[:count])
         for index in indexes:
-            yield index, index in kept
+            yield index, shown if index in kept else []
+
+    def _cut_in(self, index: int, copies: Iterable[DrawnText]) -> list[tuple[int, int]]:
+        """Where the place at index has text out of sight in any of copies, as which of them it is can't be told."""
+        return _merged(span for text in copies for span in text.cut_in(self.places[index].text))
 
     def _judge_unmatched(
         self, hidden: list[bool | None], drawn: Sequence[DrawnText]
@@ -159,8 +210,9 @@ class PageTree:
             """What a reader sees, as letters and as words: with apart, for a place whose text no check judges, the
             text no check judged too."""
             seen = (Seen.SHOWN, Seen.NOT_JUDGED) if apart else (Seen.SHOWN,)
-            letters = "".join(letters_of(text.text) if text.seen in seen else "\0" for text in drawn)
-            return letters, WordsLeft(" ".join(text.text for text in drawn if text.seen in seen))
+            shown = [text.in_sight() if text.seen in seen else ["", ""] for text in drawn]
+            letters = "".join("\0".join(map(letters_of, parts)) for parts in shown)
+            return letters, WordsLeft(" ".join(itertools.chain.from_iterable(shown)))
 
         def sight_for(places: Sequence[int]) -> tuple[str, WordsLeft]:
             return in_sight(all(self.places[index].is_drawn_apart for index in places))
@@ -231,7 +283,7 @@ class PageTree:
             starts = {start for start, _ in parts[index]}
             for start, piece in zip(ends, pieces):
                 places.append(Place(piece, None, str(piece), place.shown))
-                verdicts.append(True if start in starts else None)
+                verdicts.append(True if start in starts else verdict)
         self.places[:] = places
         return verdicts
 

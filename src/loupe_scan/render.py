@@ -41,11 +41,13 @@ a page whose count is zero, or whose images weren't blocked, fails.
 from __future__ import annotations
 
 import base64
+import bisect
 import ctypes
 import dataclasses
 import functools
 import importlib.resources
 import importlib.util
+import itertools
 import json
 import multiprocessing
 import os
@@ -57,7 +59,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from multiprocessing.connection import Connection
 from multiprocessing.context import SpawnProcess
@@ -70,6 +72,7 @@ from loupe_scan.blocking import blocked_by_answer, blocked_by_content
 from loupe_scan.errors import BlockedError, PageTooLargeError, SetupError
 from loupe_scan.fetch import MAX_BODY_BYTES
 from loupe_scan.marks import DrawnText, Seen
+from loupe_scan.phrases import phrase_places
 from loupe_scan.public_proxy import REFUSED_MESSAGE, Admit, PublicOnlyProxy
 from loupe_scan.scan import (
     MAX_ELEMENTS,
@@ -192,6 +195,8 @@ class RenderSettings:
     flash_budget_ms: float = 10_000
     # How long loupe may take, in the page itself, to judge text on or under a picture from screenshots of it.
     pixel_budget_ms: float = 8_000
+    # And to judge, a word at a time, the text in sight that's worded like an instruction to an AI.
+    order_budget_ms: float = 8_000
     # Playwright resource types to refuse, from BLOCKABLE_RESOURCE_TYPES.
     blocked_resource_types: frozenset[str] = frozenset()
     # Add up the bytes received over the network for each page.
@@ -238,6 +243,7 @@ class RenderSettings:
             "overlay_budget_ms",
             "flash_budget_ms",
             "pixel_budget_ms",
+            "order_budget_ms",
             "frame_budget_ms",
         ):
             if getattr(self, name) < 0:
@@ -374,6 +380,9 @@ class RenderedPage:
     # Text in the page itself, on or under a picture, that loupe couldn't judge from screenshots or had no time left to.
     # It counts as visible, and the notes count it. Text no scrolling brings into sight isn't in this.
     pixels_unjudged: int = 0
+    # Text worded like an instruction, in an element that shows, that loupe couldn't judge a word at a time or had no
+    # time left to, so it may be cut off or covered. It counts as visible, and a note says so.
+    orders_unjudged: int = 0
 
 
 class PageRenderer(Protocol):
@@ -554,6 +563,12 @@ def _scanner_source() -> str:
 def _mapping(value: object, what: str) -> Mapping[str, object]:
     if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
         raise RenderError(f"{what} was not an object")
+    return value
+
+
+def _list(value: object, what: str) -> list[object]:
+    if not isinstance(value, list):
+        raise RenderError(f"{what} weren't a list")
     return value
 
 
@@ -1226,6 +1241,15 @@ def unjudged_on_pictures(count: int) -> str:
     )
 
 
+def unjudged_orders(count: int) -> str:
+    """How a report words count instruction phrases loupe didn't find out are in sight."""
+    return (
+        f"{_plural(count, 'phrase')} worded like instructions to an AI went unjudged, as loupe ran out of time to look "
+        f"for {'it' if count == 1 else 'them'} on the page or couldn't, so {'it' if count == 1 else 'they'} may be cut "
+        "off or covered"
+    )
+
+
 def _overlay_unchecked(value: object) -> int:
     """How many texts visibility.js's overlayCheck() had no room or time left to try."""
     record = _mapping(value, "the overlay check's result")
@@ -1271,20 +1295,18 @@ def _screenshot(page: Screenshots, clip: FloatRect) -> str | None:
         return None
 
 
-def _judge_by_pixels(page: Screenshots, world: ScannerWorld, budget_ms: float) -> int:
-    """Judge from its pixels the text on or under a picture that the styles couldn't judge.
+def _take_looks(page: Screenshots, world: ScannerWorld, budget_ms: float, prepare: str, compare: str) -> None:
+    """Look at the texts visibility.js has waiting, for budget_ms at most.
 
     Each look takes a screenshot of as many such texts as visibility.js finds
     it can judge together, then another with their ink taken away: text whose
-    ink changes no pixel a reader could see is hidden. Returns how many texts
-    were left unjudged when the time ran out or a screenshot failed.
+    ink changes no pixel a reader could see is hidden.
     """
-    world.call("inkCandidates")
     started = time.monotonic()
     while (time.monotonic() - started) * 1000 < budget_ms:
         before = after = None
         try:
-            look = world.call("inkPrepare")
+            look = world.call(prepare)
             if look is None:
                 break
             clip = _clip(_mapping(look, "a look at text on a picture").get("clip"))
@@ -1295,11 +1317,106 @@ def _judge_by_pixels(page: Screenshots, world: ScannerWorld, budget_ms: float) -
         finally:
             world.call("inkRestore")
         if before is not None and after is not None:
-            world.call_with_data("inkCompare", {"before": before, "after": after})
+            world.call_with_data(compare, {"before": before, "after": after})
+
+
+def _judge_by_pixels(page: Screenshots, world: ScannerWorld, budget_ms: float) -> int:
+    """Judge from its pixels the text on or under a picture that the styles couldn't judge. Returns how many texts were
+    left unjudged when the time ran out or a screenshot failed."""
+    world.call("inkCandidates")
+    _take_looks(page, world, budget_ms, "inkPrepare", "inkCompare")
     unjudged = _int(world.call("inkUnjudged"))
     if unjudged is None:
         raise RenderError("the browser didn't say how much text on pictures was left unjudged")
     return unjudged
+
+
+_SPACE: Final[re.Pattern[str]] = re.compile(r"\s")
+
+
+# JavaScript counts a character outside the Basic Multilingual Plane as two.
+def _script_offset(text: str, offset: int) -> int:
+    return offset if text.isascii() else len(text[:offset].encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _offset_from_script(text: str, offset: int) -> int:
+    if text.isascii():
+        return offset
+    return len(text.encode("utf-16-le", "surrogatepass")[: 2 * offset].decode("utf-16-le", "surrogatepass"))
+
+
+def _orders_in(drawn: Sequence[DrawnText]) -> list[list[tuple[int, int, int]]]:
+    """Each phrase drawn's texts have worded like an instruction to an AI, read one after another: the texts it's in,
+    each with where it starts and ends there, as the scan script counts characters. One wholly in text no check found
+    in sight is left out."""
+    # Each text on a line of its own, as a phrase can open one, with a page's own line breaks as the spaces they show as.
+    lines = [" " * len(item.text) if item.seen is Seen.NOT_JUDGED else _SPACE.sub(" ", item.text) for item in drawn]
+    starts = list(itertools.accumulate((len(line) + 1 for line in lines), initial=0))
+    orders: list[list[tuple[int, int, int]]] = []
+    for start, end in phrase_places("\n".join(lines)):
+        order: list[tuple[int, int, int]] = []
+        index = bisect.bisect_right(starts, start) - 1
+        while index < len(drawn) and starts[index] < end:
+            text = drawn[index].text
+            first, last = max(start - starts[index], 0), min(end - starts[index], len(text))
+            if first < last:
+                order.append((index, _script_offset(text, first), _script_offset(text, last)))
+            index += 1
+        if any(drawn[index].seen is Seen.SHOWN for index, _, _ in order):
+            orders.append(order)
+    return orders
+
+
+@dataclass(frozen=True)
+class _OrdersCheck:
+    """What a closer look at the page's text worded like instructions found."""
+
+    drawn: tuple[DrawnText, ...]
+    hidden: tuple[RenderedText, ...] = ()
+    unjudged: int = 0
+
+
+def _judge_orders(
+    page: Screenshots, world: ScannerWorld, budget_ms: float, drawn: tuple[DrawnText, ...]
+) -> _OrdersCheck:
+    """Judge a word at a time the text in drawn, visibility.js's drawnTexts(), that's worded like an instruction.
+
+    The checks before this judge an element's text as one, so one line of it
+    in sight vouches for the rest. Returns drawn with each hidden stretch
+    marked in the text it's in.
+    """
+    orders = _orders_in(drawn)
+    if not orders:
+        return _OrdersCheck(drawn)
+    world.call_with_data("judgeOrders", orders)
+    _take_looks(page, world, budget_ms, "orderPrepare", "orderCompare")
+    record = _mapping(world.call("ordersFound"), "the closer look at the page's orders")
+    hidden: list[RenderedText] = []
+    cuts: dict[int, list[tuple[int, int]]] = {}
+    for item in _list(record.get("hidden"), "the orders out of sight"):
+        run = _mapping(item, "an order out of sight")
+        words: list[str] = []
+        for part in _list(run.get("parts"), "an order's parts"):
+            index, start, end = _order_part(part, drawn)
+            words.extend(drawn[index].text[start:end].split())
+            cuts.setdefault(index, []).append((start, end))
+        reasons = tuple(str(reason) for reason in _list(run.get("reasons"), "an order's reasons"))
+        where = Where.SHADOW_ROOT if run.get("shadow") is True else Where.PAGE
+        hidden.append(RenderedText(str(run.get("tag")), " ".join(words), reasons, where))
+    marked = tuple(replace(text, cut=tuple(cuts[index])) if index in cuts else text for index, text in enumerate(drawn))
+    return _OrdersCheck(marked, tuple(hidden), _count(record, "unjudged"))
+
+
+def _order_part(value: object, drawn: Sequence[DrawnText]) -> tuple[int, int, int]:
+    """A part of one of drawn's texts, as ordersFound() gives it, with its ends counted in Python's characters."""
+    numbers = [_int(number) for number in _list(value, "a part of an order")]
+    if len(numbers) != 3 or None in numbers:
+        raise RenderError("the scan script returned no usable part of an order")
+    index, start, end = (number for number in numbers if number is not None)
+    if not 0 <= index < len(drawn):
+        raise RenderError("the scan script returned no usable part of an order")
+    text = drawn[index].text
+    return index, _offset_from_script(text, start), _offset_from_script(text, end)
 
 
 def _check_document(
@@ -1888,6 +2005,9 @@ def _scan_with_session(
     # The second is longer than the first by the text in shadow roots.
     if page_text is None or drawn_texts is None:
         notes.append(TEXT_UNMATCHED)
+    orders = _judge_orders(page, world, settings.order_budget_ms, drawn_texts or ())
+    if orders.unjudged:
+        notes.append(unjudged_orders(orders.unjudged))
     notes.extend(watch_notes(parse_watch_status(world.call("watchStatus")), len(candidates)))
 
     transfer = traffic.transfer_bytes() if settings.measure_transfer else None
@@ -1909,7 +2029,7 @@ def _scan_with_session(
         served_url=served_url,
         served_headers=served_headers,
         html=html,
-        hidden=result.hidden + tuple(frames.hidden),
+        hidden=result.hidden + orders.hidden + tuple(frames.hidden),
         revealed_on_scroll=result.revealed_on_scroll + tuple(frames.revealed),
         under_overlay=result.under_overlay + tuple(frames.under_overlay),
         text_elements=result.text_elements + frames.text_elements,
@@ -1924,11 +2044,12 @@ def _scan_with_session(
         viewport=result.viewport,
         stopped_navigations=0 if supplied is None else supplied.stopped_navigations,
         page_text=page_text,
-        drawn_texts=drawn_texts,
+        drawn_texts=None if drawn_texts is None else orders.drawn,
         frames_checked=frames.checked,
         overlay_untried=overlay_unchecked,
         flashes_unjudged=flashes_unjudged,
         pixels_unjudged=checked.pixels_unjudged,
+        orders_unjudged=orders.unjudged,
     )
 
 

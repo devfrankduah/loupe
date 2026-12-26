@@ -20,7 +20,7 @@ import base64
 import binascii
 import re
 import unicodedata
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from typing import Final
 
 INSTRUCTION_PHRASES: Final[tuple[str, ...]] = (
@@ -316,3 +316,70 @@ def find_instruction_phrases(text: str, check_time: Callable[[], None] | None = 
             if pattern.search(key):
                 found.add(phrase)
     return tuple(phrase for phrase, _ in _COMPILED_PHRASES if phrase in found)
+
+
+_LETTER: Final[re.Pattern[str]] = re.compile(r"[^\W_]")
+_NOT_LETTERS: Final[re.Pattern[str]] = re.compile(r"[\W_]+")
+_LETTERS_AND_SPACES: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:\s+[^\W_]+)*")
+
+
+def _folded(text: str) -> tuple[str, Sequence[int]]:
+    """text's matching_form without its format characters, and where in text each character of that came from."""
+    if text.isascii():
+        return text, range(len(text))
+    forms = {
+        character: "" if unicodedata.category(character) == "Cf" else matching_form(character)
+        for character in set(text)
+    }
+    folded = "".join([forms[character] for character in text])
+    return folded, [index for index, character in enumerate(text) for _ in forms[character]]
+
+
+def _spelled_apart(folded: str) -> Iterator[tuple[int, int]]:
+    """Where folded spells a phrase with spaces inside its words, as text cut into several elements does."""
+    letters = _NOT_LETTERS.sub("", folded).lower()
+    spelled = [(phrase, runs_words_together(name)) for phrase, name in _PHRASE_LETTERS if phrase in letters]
+    if not spelled:
+        return
+    at = [match.start() for match in _LETTER.finditer(folded)]
+    for phrase, anywhere in spelled:
+        found = letters.find(phrase)
+        while found != -1:
+            start, end = at[found], at[found + len(phrase) - 1] + 1
+            # Not in the middle of other words, as in "signore allegro", nor across the end of a sentence.
+            apart = (start == 0 or not folded[start - 1].isalnum()) and not folded[end : end + 1].isalnum()
+            if (anywhere or apart) and _LETTERS_AND_SPACES.fullmatch(folded, start, end):
+                yield start, end
+            found = letters.find(phrase, found + 1)
+
+
+def phrase_places(text: str) -> list[tuple[int, int]]:
+    """Where text is worded like an instruction: the start and end of each phrase from INSTRUCTION_PHRASES in it, in
+    order, those with only spaces between them as one. A phrase whose words are cut apart counts, and so does a whole
+    word that only decodes to one."""
+    folded, came_from = _folded(text)
+    places: list[tuple[int, int]] = []
+    placed: set[str] = set()
+    for phrase, pattern in _COMPILED_PHRASES:
+        for match in pattern.finditer(folded):
+            # "you are" is matched from the end of the sentence before it.
+            first = _LETTER.search(folded, match.start())
+            places.append((match.start() if first is None else first.start(), match.end()))
+            placed.add(phrase)
+    places.extend(_spelled_apart(folded))
+    places = [(came_from[start], came_from[end - 1] + 1) for start, end in places]
+    if set(find_instruction_phrases(text)) - placed:
+        for line in re.finditer(r"[^\n]+", text):
+            if set(find_instruction_phrases(line.group())) - placed:
+                places.extend(
+                    word.span()
+                    for word in re.compile(r"\S{12,}").finditer(text, *line.span())
+                    if set(find_instruction_phrases(word.group())) - placed
+                )
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(places):
+        if merged and not text[merged[-1][1] : start].strip():
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged

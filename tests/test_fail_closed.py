@@ -417,6 +417,13 @@ LEFT_UNJUDGED = pytest.mark.parametrize(
             "loupe didn't judge whether some text on or under a picture can be read, so some could be hidden",
         ),
         (
+            {"orders_unjudged": 1},
+            "1 phrase worded like instructions to an AI went unjudged, as loupe ran out of time to look for it on the "
+            "page or couldn't, so it may be cut off or covered",
+            "loupe didn't find out whether some text worded like instructions to an AI is in sight, so some could be "
+            "hidden",
+        ),
+        (
             {"page_text": None},
             "the page's text is longer than 5,000,000 characters, so loupe didn't match it all to the page's HTML, which "
             "could hold hidden text it didn't find",
@@ -436,7 +443,7 @@ LEFT_UNJUDGED = pytest.mark.parametrize(
             "the page tried to load another document, which is what a person's browser would show",
         ),
     ],
-    ids=["flashes", "pictures", "too-much-text", "too-much-text-in-shadow-roots", "navigates"],
+    ids=["flashes", "pictures", "orders", "too-much-text", "too-much-text-in-shadow-roots", "navigates"],
 )
 
 

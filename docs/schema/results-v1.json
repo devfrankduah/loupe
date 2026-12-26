@@ -277,6 +277,10 @@
           "$ref": "#/$defs/count",
           "description": "Text in the page itself, on or under a picture, that loupe couldn't judge from screenshots or had no time left to. It counts as visible. Absent from files written before it was added."
         },
+        "orders_unjudged": {
+          "$ref": "#/$defs/count",
+          "description": "Phrases in the page itself worded like instructions to an AI, in elements that show, that loupe couldn't find out are in sight or had no time left to. They count as visible. Absent from files written before it was added."
+        },
         "notes": { "type": "array", "items": { "type": "string" } },
         "revealed_on_scroll": {
           "type": "array",
