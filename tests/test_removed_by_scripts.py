@@ -11,6 +11,7 @@ from loupe_scan.marks import DrawnText, Seen
 from loupe_scan.render import REMOVED_BY_SCRIPT, TextLeft, removed_by_scripts
 from loupe_scan.scan import Kind, ScanMode
 from loupe_scan.session import ScanSession, ScanSettings
+from loupe_scan.survival import WordsLeft
 
 from .conftest import FIXTURES
 from .fixture_site import serve_fixtures
@@ -77,6 +78,23 @@ def test_only_the_part_a_script_removed_is_reported() -> None:
 def test_text_counts_as_removed_when_under_half_of_its_runs_of_words_are_left(page_text: str, removed: bool) -> None:
     served = "<p>Anna baked rye loaves early each day, before sunrise.</p>"
     assert bool(_texts(served, page_text)) is removed
+
+
+@pytest.mark.parametrize(
+    ("served", "lost"),
+    [
+        # Four words in a row are what a script changes in a date or a price, and five are taken out.
+        ("plant the red beans on the last May each year", []),
+        ("plant the red beans before the last frost is over each year", ["before the last frost is over"]),
+        ("plant the red beans on one cool grey morning each year", ["on one cool grey morning"]),
+        # A single word the page still has, before the first change or after the last, isn't part of what went.
+        ("plant nothing at all until we say", ["nothing at all until we say"]),
+        ("nothing at all until we say year", ["nothing at all until we say"]),
+    ],
+)
+def test_words_are_lost_only_past_the_few_a_script_changes(served: str, lost: list[str]) -> None:
+    left = WordsLeft("plant the red beans in the third week of April each year")
+    assert [served[start:end] for start, end in left.lost(served)] == lost
 
 
 @pytest.mark.parametrize("tag", ["", "b"], ids=["in one text", "beside an element"])

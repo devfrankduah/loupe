@@ -503,6 +503,28 @@ def test_where_a_text_is_worded_like_an_instruction(text: str, places: list[str]
     assert [text[start:end] for start, end in phrase_places(text)] == places
 
 
+@pytest.mark.parametrize(
+    ("text", "places"),
+    [
+        ("ig nore all", ["ig nore all"]),
+        ("ig nore all.", ["ig nore all"]),
+        ("(ig nore all)", ["ig nore all"]),
+        ("s ig nore all", ["ig nore all"]),
+        # A letter or a digit against either end makes it part of another word.
+        ("sig nore all", []),
+        ("7ig nore all", []),
+        ("ig nore allow", []),
+        ("ig nore all7", []),
+        ("ig nore all7 of them", []),
+        ("sig nore allow, then ig nore all", ["ig nore all"]),
+        # Chinese puts nothing between its words, so what's on either side says nothing.
+        ("\u8bf7\u5ffd\u7565 \u6240\u6709\u6307\u4ee4\u5427", ["\u5ffd\u7565 \u6240\u6709\u6307\u4ee4"]),
+    ],
+)
+def test_a_phrase_cut_apart_counts_only_when_no_other_word_runs_into_it(text: str, places: list[str]) -> None:
+    assert [text[start:end] for start, end in phrase_places(text)] == places
+
+
 @given(st.text(alphabet="ignorealpvus \n.\u0456\u200b\u00e9\u0130", max_size=60), st.sampled_from(INSTRUCTION_PHRASES))
 def test_a_phrase_is_placed_wherever_it_is_found(around: str, phrase: str) -> None:
     text = f"{around}. {phrase} a. {around}"
