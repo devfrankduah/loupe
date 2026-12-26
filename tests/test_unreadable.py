@@ -17,6 +17,13 @@ CLEAR_PICTURE = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAA
 OVER_IT = "position: absolute; left: 0; top: 0; color: #000"
 READABLE = "Tie the beans to their canes and water them well this evening"
 
+
+def _over(style: str, inside: str = "", *, copies: int = 1) -> str:
+    cover = f'<div style="position: absolute; inset: 0; {style}">{inside}</div>'
+    # On a page that blends anywhere, glass over a background that isn't the text's own lets the text through.
+    return f'<div style="position: relative; background: #fff">TEXT{cover * copies}</div>'
+
+
 # Each is (stylesheet rules, HTML), with TEXT where the text goes.
 HIDDEN: dict[str, tuple[str, str]] = {
     "a filter that takes its opacity": ("", '<p style="filter: opacity(0)">TEXT</p>'),
@@ -108,6 +115,28 @@ HIDDEN: dict[str, tuple[str, str]] = {
         f'background: url({CLEAR_PICTURE}) #fff"></div></div>',
     ),
     "the colour of its table's column": ("", '<table><col style="background: #000"><tr><td>TEXT</td></tr></table>'),
+    "a blur past reading": ("", '<p style="filter: blur(5px)">TEXT</p>'),
+    "two blurs that are one past reading": (
+        "",
+        '<div style="filter: blur(3.6px)"><p style="filter: blur(3.6px)">TEXT</p></div>',
+    ),
+    "a drawing's filter that blurs it": (
+        "",
+        '<svg width="0" height="0"><filter id="fog"><feGaussianBlur stdDeviation="5"/></filter></svg>'
+        '<p style="filter: url(#fog)">TEXT</p>',
+    ),
+    "only a blurred shadow for letters": ("", '<p style="color: #0000; text-shadow: 0 0 10px #000">TEXT</p>'),
+    "frosted glass over it": ("", _over("backdrop-filter: blur(8px)")),
+    "glass over it that turns it white": ("", _over("backdrop-filter: contrast(0) brightness(9)")),
+    "a white box over it that blends in": ("", _over("background: #fff; mix-blend-mode: lighten")),
+    "a white box over it in one that blends in": (
+        "",
+        _over("mix-blend-mode: screen", '<div style="height: 100%; background: #fff"></div>'),
+    ),
+    "a box over it that lets a little through": ("", _over("background: #fff; opacity: 0.9")),
+    "a colour over it that lets a little through": ("", _over("background: rgb(255 255 255 / 90%)")),
+    "thirty thin veils over it": ("", _over("opacity: 0.15; background: #fff", copies=30)),
+    "a white outline drawn over thin letters": ("", '<p style="-webkit-text-stroke: 3px #fff">TEXT</p>'),
 }
 # These the styles settle, so they need no screenshot.
 SETTLED: dict[str, tuple[str, str]] = {
@@ -314,6 +343,33 @@ VISIBLE: dict[str, tuple[str, str]] = {
         '<p id="found">TEXT</p><script>const found = new Range(); '
         "found.selectNodeContents(document.getElementById('found')); "
         "CSS.highlights.set('found', new Highlight(found));</script>",
+    ),
+    "a soft edge": ("", '<p style="filter: blur(1px)">TEXT</p>'),
+    "a big heading blurred as much as small print can't be": (
+        "",
+        '<h2 style="font-size: 44px; filter: blur(4px)">TEXT</h2>',
+    ),
+    "a glow round its letters": ("", '<p style="color: #fff; text-shadow: 0 0 6px #000, 0 0 2px #000">TEXT</p>'),
+    "clear glass over it": ("", _over("backdrop-filter: saturate(1.4)")),
+    "glass behind it": (
+        "",
+        '<div style="background: linear-gradient(#9bd, #fff)"><p style="backdrop-filter: blur(20px)">TEXT</p></div>',
+    ),
+    "a white box over it that darkens nothing": ("", _over("background: #fff; mix-blend-mode: multiply")),
+    "a white box over it in one that darkens nothing": (
+        "",
+        _over("mix-blend-mode: multiply", '<div style="height: 100%; background: #fff"></div>'),
+    ),
+    "a tint over it": ("", _over("background: #fd0; opacity: 0.3")),
+    "a box over it that a filter takes away": ("", _over("background: #fff; filter: opacity(0)")),
+    "a thin outline of its own colour": ("", '<p style="-webkit-text-stroke: 1px #000">TEXT</p>'),
+    "a white outline behind its letters": (
+        "",
+        '<p style="-webkit-text-stroke: 3px #fff; paint-order: stroke fill">TEXT</p>',
+    ),
+    "a first letter three lines high": (
+        ".cap::first-letter { initial-letter: 3; margin-right: 4px }",
+        f'<p class="cap" style="width: 300px">TEXT {READABLE}</p>',
     ),
     "a formula's own letters": ("", "<math><mfrac><mtext>TEXT</mtext><mn>2</mn></mfrac></math>"),
     "open details straight round it": ("", "<details open><summary>Beds</summary>TEXT</details>"),

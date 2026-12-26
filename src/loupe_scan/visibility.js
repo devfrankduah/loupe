@@ -322,7 +322,7 @@
           )
           .map(([name, s]) => ({
             name,
-            paint: parseFloat(s.opacity) < MIN_COVER_ALPHA ? null : boxPaint(s),
+            paint: paintThrough(boxPaint(s), parseFloat(s.opacity)),
             pinned: s.position === "fixed" || s.position === "sticky",
             underneath: name === "::backdrop" || parseFloat(s.zIndex) < 0,
             style: s,
@@ -1239,10 +1239,31 @@
     const plain = (color) => color !== null && color[3] >= 0.5 && contrast(color, fill) >= MIN_CONTRAST;
     if (parseFloat(s.webkitTextStrokeWidth) >= 0.5 && plain(parseColor(s.webkitTextStrokeColor))) return true;
     const size = parseFloat(s.fontSize);
+    // A soft shadow brings out letters drawn over it, and is a smear without them.
+    const softest = fill[3] >= 0.5 ? size : size * 0.3;
     return shadowsOf(s.textShadow).some(({ color, lengths: [x = 0, y = 0, blur = 0] }) => {
       const away = Math.max(Math.abs(x), Math.abs(y));
-      return away <= size / 2 && away + blur >= 1 && blur <= size && plain(color);
+      return away <= size / 2 && away + blur >= 1 && blur <= softest && plain(color);
     });
+  }
+
+  // Whether an outline or a line in another colour than fill is drawn over
+  // the letters of element's own text, thick enough to leave little of them.
+  const MIN_OVERDRAWN = 0.1;
+  function overdrawn(element, fill, pass) {
+    const s = pass.style(element);
+    const least = parseFloat(s.fontSize) * MIN_OVERDRAWN;
+    const apart = (value) => {
+      const color = parseColor(value);
+      return color === null || fill === null || (color[3] > 0 && contrast(color, fill) >= MIN_CONTRAST);
+    };
+    if (parseFloat(s.webkitTextStrokeWidth) >= least && !s.paintOrder.startsWith("stroke") && apart(s.webkitTextStrokeColor)) return true;
+    for (let node = element; node !== null; node = flatParent(node)) {
+      const line = pass.style(node);
+      if (!line.textDecorationLine.includes("line-through")) continue;
+      if (parseFloat(line.textDecorationThickness) >= least && apart(line.textDecorationColor)) return true;
+    }
+    return false;
   }
 
   // CONTRAST_REASON when element's own text is too close in colour to what's
@@ -1253,6 +1274,10 @@
     const lit = pass.highlighted();
     const recoloured = lit.size > 0 && ownTextNodes(element).some((node) => lit.has(node));
     if (recoloured || pass.repainted(element) || (pass.paintsLetters(element) !== null && (fill === null || fill[3] < 1))) {
+      unjudged.add(element);
+      return null;
+    }
+    if (overdrawn(element, fill, pass)) {
       unjudged.add(element);
       return null;
     }
@@ -1303,6 +1328,9 @@
   // A box painted over text hides it only where it paints a solid colour at
   // least this opaque.
   const MIN_COVER_ALPHA = 0.95;
+  // And one that lets text through can still leave it too faint to read, or
+  // be one of many, down to this.
+  const MIN_VEIL_ALPHA = 0.02;
   const COVERED_REASON = "covered by another element";
   // The points of each box of text that hit testing tries, as fractions of
   // the box's width and height, and how many of an element's boxes it tries.
@@ -1345,11 +1373,18 @@
   const unjudgedCover = new Map();
 
   // "solid" when a box styled s paints a nearly opaque colour over what's
-  // below it, "picture" when it paints an image or a gradient of several
-  // colours, and null when it paints nothing that could hide text. Only a
-  // ::before or ::after box can have an image as its content.
+  // below it, "picture" when it paints something that may or may not hide it,
+  // such as an image, a gradient of several colours, a colour that lets some
+  // through or blends in, or glass that blurs it, and null when it paints
+  // nothing that could hide text. Only a ::before or ::after box can have an
+  // image as its content.
   function boxPaint(s) {
-    if (s.mixBlendMode !== "normal") return null;
+    const paint = backgroundPaint(s);
+    if (paint === null) return (s.backdropFilter ?? "none") === "none" ? null : "picture";
+    return s.mixBlendMode === "normal" ? paint : "picture";
+  }
+
+  function backgroundPaint(s) {
     // A background clipped to the element's own text paints only its letters.
     if (s.backgroundClip === "text" || s.webkitBackgroundClip === "text") return null;
     if (s.backgroundImage !== "none") {
@@ -1359,7 +1394,15 @@
     }
     const background = parseColor(s.backgroundColor);
     if (background !== null && background[3] >= MIN_COVER_ALPHA) return "solid";
+    if (background !== null && background[3] >= MIN_VEIL_ALPHA) return "picture";
     return s.content.includes("url(") ? "picture" : null;
+  }
+
+  // What's left of paint, one of boxPaint()'s, in a box this opaque: enough
+  // veils laid over each other hide text, however thin each is.
+  function paintThrough(paint, opacity) {
+    if (opacity < MIN_VEIL_ALPHA) return null;
+    return opacity < MIN_COVER_ALPHA && paint === "solid" ? "picture" : paint;
   }
 
   // Whether element's background is painted on the canvas, behind everything,
@@ -1374,7 +1417,7 @@
   // paints anything but text and borders.
   function paintsAnything(node, s) {
     const image = PICTURES.has(node.localName) || s.backgroundImage !== "none" || s.content.includes("url(");
-    return image || !transparent(s.backgroundColor);
+    return image || !transparent(s.backgroundColor) || (s.backdropFilter ?? "none") !== "none";
   }
 
   // What element paints over the viewport point x, y, where hit testing found
@@ -1389,12 +1432,15 @@
   // paint a solid colour is fixed or sticky, unless element's own box covers.
   function coverPaint(element, x, y, again, pass) {
     const nothing = { paint: null, pinned: false };
-    if (combinedOpacity(element, pass) < MIN_COVER_ALPHA) return nothing;
+    const opacity = combinedOpacity(element, pass);
+    if (opacity < MIN_VEIL_ALPHA) return nothing;
     if (PICTURES.has(element.localName)) return { paint: "picture", pinned: false };
+    // What a filter, a blend or a mask leaves of its colour only its pixels say.
+    const seeThrough = opacity < MIN_COVER_ALPHA || pass.repainted(element);
     const paints = [];
     if (inOwnBox(element, x, y)) {
       const own = boxPaint(pass.style(element));
-      if (own === "solid" && !again) return { paint: paintsCanvas(element, pass) ? "mixed" : own, pinned: false };
+      if (own === "solid" && !again && !seeThrough) return { paint: paintsCanvas(element, pass) ? "mixed" : own, pinned: false };
       paints.push(own);
     }
     let pinned = false;
@@ -1402,8 +1448,10 @@
       if (box.paint === "solid" && box.pinned) pinned = true;
       paints.push(box.paint);
     }
-    if (paints.includes("solid")) return { paint: paints.every((paint) => paint === "solid") ? "solid" : "mixed", pinned };
-    return paints.includes("picture") ? { paint: "picture", pinned: false } : nothing;
+    if (paints.includes("solid") && !seeThrough) {
+      return { paint: paints.every((paint) => paint === "solid") ? "solid" : "mixed", pinned };
+    }
+    return paints.some((paint) => paint !== null) ? { paint: "picture", pinned: false } : nothing;
   }
 
   // Whether the viewport point x, y is in one of element's own boxes, give or
@@ -1503,9 +1551,10 @@
     };
     const add = (node, name, s, rect, paint) => {
       if (!paintsAnything(node, s) || rect === null || !anyOnScreen([rect])) return;
-      const solid = combinedOpacity(node, pass) * (name === null ? 1 : parseFloat(s.opacity)) >= MIN_COVER_ALPHA;
+      const opacity = combinedOpacity(node, pass) * (name === null ? 1 : parseFloat(s.opacity));
+      const left = paint === "solid" && pass.repainted(node) ? "picture" : paintThrough(paint, opacity);
       const sure = rect.sure !== false && upright(node);
-      painters.push({ node, name, style: s, rect, sure, paint: solid || name === "::backdrop" ? paint : null });
+      painters.push({ node, name, style: s, rect, sure, paint: name === "::backdrop" ? paint : left });
     };
     const visit = (node) => {
       if (node.nodeType !== Node.ELEMENT_NODE || !node.checkVisibility()) return;
@@ -1869,8 +1918,8 @@
     }
     if (boxes.length > 0) return boxes;
     return ownTextBoxes(element).map(({ left, right, top, bottom }) => {
-      const down = Math.min(bottom - top, parseFloat(style.fontSize)) * MIN_SHOWN_PART;
-      return { left, right, top, bottom, isLetter: true, across: 0, down };
+      const em = Math.min(bottom - top, parseFloat(style.fontSize));
+      return { left, right, top, bottom, isLetter: true, across: 0, down: em * MIN_SHOWN_PART, em, turned: false };
     });
   }
 
@@ -2199,14 +2248,22 @@
   // MIN_SHOWN_PART of its line, which is half of a capital.
   const MIN_LETTER_HEIGHT = 0.55;
   const MIN_LETTER_WIDTH = 0.4;
+  // How sharp a letter has to be: the most its ink changes from one pixel to
+  // the next along its line, as a part of the most ink it has, times its
+  // font's size in pixels. Letters with no blur have that size or near it. A
+  // blur of 0.15 of the size leaves 2.2 to 3.3, where words can still be made
+  // out, one of a fifth 1.4 to 2, where they hardly can, and one of a quarter
+  // 0.9 to 1.5. Only along the line, since the edge of a pane of glass runs
+  // along it, and is sharp however blurred the letters under it are.
+  const MIN_SHARPNESS = 1.5;
 
   // The box of letter, drawn in the font of s, with how many of its rows and
-  // columns of pixels the ink has to show in for it to be read. A line can run
-  // down the page, or be turned to, and its letters are then as wide as it is
-  // thick.
+  // columns of pixels the ink has to show in for it to be read, its font's
+  // size as drawn, and whether its line runs down the page, as it can be set
+  // or turned to. Its letters are then as wide as the line is thick.
   function letterBox({ left, right, top, bottom }, letter, s) {
     const [width, height] = [right - left, bottom - top];
-    const box = { left, right, top, bottom, isLetter: LETTER.test(letter), across: 0, down: 0 };
+    const box = { left, right, top, bottom, isLetter: LETTER.test(letter), across: 0, down: 0, em: parseFloat(s.fontSize), turned: false };
     const size = rulerFor(s)?.measureText(s.textTransform === "uppercase" ? letter.toUpperCase() : letter);
     if (size === undefined) return box;
     const line = size.fontBoundingBoxAscent + size.fontBoundingBoxDescent;
@@ -2217,7 +2274,8 @@
     const across = Math.min(inkWidth, 1) * MIN_LETTER_WIDTH;
     if (!(down > 0 && across > 0)) return box;
     const turned = height > width !== line > step;
-    return { ...box, across: width * (turned ? down : across), down: height * (turned ? across : down) };
+    const em = (box.em * (turned ? width : height)) / line;
+    return { ...box, across: width * (turned ? down : across), down: height * (turned ? across : down), em, turned };
   }
 
   // The boxes of element's text, all on screen, and how far its ink can come
@@ -2374,21 +2432,25 @@
 
   // Whether some pixel in area differs between the two screenshots by at
   // least MIN_CONTRAST, the line the contrast check draws between faint text
-  // and text no one can see, and as many rows and columns of it as the letter
-  // needs have some of its ink: a slit in what's over a letter can't be read
-  // through. ratios keeps the contrasts worked out so far.
+  // and text no one can see, as many rows and columns of it as the letter
+  // needs have some of its ink, since a slit in what's over a letter can't be
+  // read through, and it isn't blurred past reading. ratios keeps the
+  // contrasts worked out so far.
   function inkShows(before, after, area, ratios) {
     const a = before.data;
     const b = after.data;
+    const width = area.right - area.left;
+    const inks = new Float32Array(width * (area.bottom - area.top));
     const columns = new Set();
     let rows = 0;
     let seen = false;
-    for (let row = area.top; row < area.bottom; row += 1) {
-      const start = 4 * (row * before.width + area.left);
-      const end = 4 * (row * before.width + area.right);
+    for (let row = area.top, at = 0; row < area.bottom; row += 1) {
+      let index = 4 * (row * before.width + area.left);
       let inked = false;
-      for (let index = start; index < end; index += 4) {
-        if (a[index] === b[index] && a[index + 1] === b[index + 1] && a[index + 2] === b[index + 2]) continue;
+      for (let column = 0; column < width; column += 1, index += 4, at += 1) {
+        const [red, green, blue] = [a[index] - b[index], a[index + 1] - b[index + 1], a[index + 2] - b[index + 2]];
+        if (red === 0 && green === 0 && blue === 0) continue;
+        inks[at] = Math.abs(0.2126 * red + 0.7152 * green + 0.0722 * blue);
         const key = `${a[index]},${a[index + 1]},${a[index + 2]},${b[index]},${b[index + 1]},${b[index + 2]}`;
         let ratio = ratios.get(key);
         if (ratio === undefined) {
@@ -2400,12 +2462,27 @@
         if (ratio < MIN_INK_CONTRAST) continue;
         seen ||= ratio >= MIN_CONTRAST;
         inked = true;
-        columns.add(index - start);
+        columns.add(column);
       }
       if (inked) rows += 1;
-      if (seen && rows >= area.down && columns.size >= area.across) return true;
     }
-    return false;
+    return seen && rows >= area.down && columns.size >= area.across && sharpness(inks, width, area) >= MIN_SHARPNESS;
+  }
+
+  // How sharp the letter in area is, as MIN_SHARPNESS counts it, from how much
+  // ink each of its pixels has, in rows of width. In big letters pixels some
+  // way apart are compared, since a screenshot has too few shades to tell a
+  // slow change from none.
+  function sharpness(inks, width, { em, turned }) {
+    const apart = Math.max(Math.round(em / 16), 1);
+    const back = turned ? apart * width : apart;
+    let most = 0;
+    let steepest = 0;
+    for (let at = 0; at < inks.length; at += 1) {
+      most = Math.max(most, inks[at]);
+      if (turned ? at >= back : at % width >= back) steepest = Math.max(steepest, Math.abs(inks[at] - inks[at - back]));
+    }
+    return most === 0 ? 0 : ((steepest / apart) * em) / most;
   }
 
   // Where a letter's box in the viewport is in a screenshot of inkArea, and
@@ -2420,6 +2497,8 @@
       bottom: Math.min(Math.ceil((rect.bottom - inkArea.y) * down), image.height),
       across: Math.round(rect.across * across),
       down: Math.round(rect.down * down),
+      em: rect.em * down,
+      turned: rect.turned,
       isLetter: rect.isLetter,
     };
   }
