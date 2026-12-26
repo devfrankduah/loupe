@@ -514,6 +514,24 @@
     return table !== null && columns(table).some((column) => getComputedStyle(column).visibility === "collapse");
   }
 
+  // Whether what's in a box styled s starts from its right edge, and from its
+  // bottom one, as text that runs right to left and a chat with its newest
+  // line at the bottom do. Such a box scrolls back from there, in negative
+  // numbers.
+  function startsFromEnd(s) {
+    const flex = s.display === "flex" || s.display === "inline-flex";
+    const along = (s.direction === "rtl") !== (flex && s.flexDirection === "row-reverse");
+    const down = s.writingMode.endsWith("-rl") !== (flex && s.flexDirection === "column-reverse");
+    return s.writingMode === "horizontal-tb" ? { right: along, bottom: down } : { right: down, bottom: along };
+  }
+
+  // How far a reader can still move what's in a box towards its start edge
+  // and away from it, when it scrolls by most in all and has scrolled by now.
+  // A pixel more covers the browser's rounding.
+  function scrollRoom(now, most, fromEnd) {
+    return fromEnd ? [1 - now, most + now + 1] : [most - now + 1, now + 1];
+  }
+
   function describeBox(element, s, overflowGoesToViewport, columns) {
     // An SVG drawing inline in the text still cuts off what's outside it. One inside another has no box of its own.
     const drawing = element.localName === "svg" && element.ownerSVGElement === null;
@@ -535,10 +553,11 @@
       containsFixed: fixedContainer,
       overflowX: axis(s.overflowX),
       overflowY: axis(s.overflowY),
-      rtl: s.direction === "rtl",
+      fromEnd: startsFromEnd(s),
       padding: null,
       originX: 0,
       originY: 0,
+      moves: null,
       clipRect: null,
       clipPathRect: null,
     };
@@ -551,6 +570,9 @@
       info.padding = { left, top, right: left + element.clientWidth, bottom: top + element.clientHeight };
       info.originX = left - element.scrollLeft;
       info.originY = top - element.scrollTop;
+      const [up, down] = scrollRoom(element.scrollTop, element.scrollHeight - element.clientHeight, info.fromEnd.bottom);
+      const [leftward, rightward] = scrollRoom(element.scrollLeft, element.scrollWidth - element.clientWidth, info.fromEnd.right);
+      info.moves = { up, down, left: leftward, right: rightward };
       info.clipRect = hasClip ? clipPropertyRect(s, border) : null;
       info.clipPathRect = hasClipPath ? clipPathRect(s.clipPath, border) : null;
     }
@@ -663,18 +685,18 @@
           x1 = Math.min(x1, box.padding.right);
         } else if (box.overflowX === "scroll") {
           // Content before a scroll container's start edge can't be scrolled
-          // to. Anything else can be brought into the container's box.
-          if (!box.rtl && x1 <= box.originX) return "outside the page";
-          x0 = box.padding.left;
-          x1 = box.padding.right;
+          // to. Anything else can be brought as near as the container scrolls.
+          if (!box.fromEnd.right && x1 <= box.originX) return "outside the page";
+          x0 = Math.max(x0 - box.moves.left, box.padding.left);
+          x1 = Math.min(x1 + box.moves.right, box.padding.right);
         }
         if (box.overflowY === "clip" || (asScrolled && box.overflowY === "scroll")) {
           y0 = Math.max(y0, box.padding.top);
           y1 = Math.min(y1, box.padding.bottom);
         } else if (box.overflowY === "scroll") {
-          if (y1 <= box.originY) return "outside the page";
-          y0 = box.padding.top;
-          y1 = box.padding.bottom;
+          if (!box.fromEnd.bottom && y1 <= box.originY) return "outside the page";
+          y0 = Math.max(y0 - box.moves.up, box.padding.top);
+          y1 = Math.min(y1 + box.moves.down, box.padding.bottom);
         }
         flow = box.position === "absolute" || box.position === "fixed" ? box.position : "static";
       }

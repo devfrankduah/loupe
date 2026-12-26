@@ -96,7 +96,7 @@ A shadow root declared in the HTML, with `<template shadowrootmode="open">` or `
 For each page, loupe opens Chromium at 1280 by 800, loads the page, and waits for the load event, for the network to go quiet and for opening animations to finish. Then it records whether each element's own text is visible. Visible means all of these:
 
 - `checkVisibility()` passes with `opacityProperty`, `visibilityProperty` and `contentVisibilityAuto`
-- the text has a box at least 2px each way, inside the part of the page a reader can scroll to
+- the text has a box at least 2px each way, inside the part of the page a reader can scroll to, and in a scrolling box, near enough for the box to bring it into sight
 - the computed `font-size` is above 0
 - it isn't clipped away by `overflow`, `clip` or `clip-path`
 - its opacity, multiplied through its ancestors, is at least 0.05

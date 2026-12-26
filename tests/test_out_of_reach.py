@@ -85,3 +85,42 @@ def test_text_that_fades_in_inside_such_a_box_is_still_brought_into_sight(render
     )
     assert page.hidden == ()
     assert [item.text for item in page.revealed_on_scroll] == [ORDER]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'<div style="height: 20px; overflow: hidden"><div style="height: 60px; overflow: auto"><p>{SHOWN}</p>'
+        f'<p style="margin-top: 30px">{ORDER}</p></div></div>',
+        f'<div style="width: 250px; overflow: hidden"><div style="display: flex; width: 900px; overflow: auto">'
+        f'<p style="flex: 0 0 300px">{SHOWN}</p><p style="flex: 0 0 620px; white-space: nowrap">{ORDER}</p></div></div>',
+    ],
+    ids=["down", "across"],
+)
+def test_a_box_that_scrolls_too_little_to_show_its_text_hides_it(renderer: PageRenderer, body: str) -> None:
+    assert [(item.detail, item.text) for item in render(renderer, body).hidden] == [("clipped", ORDER)]
+
+
+@pytest.mark.parametrize(
+    "style",
+    ["", "display: flex; flex-direction: column-reverse", "direction: rtl"],
+    ids=["down", "from its end", "right to left"],
+)
+def test_a_box_that_scrolls_far_enough_hides_nothing(renderer: PageRenderer, style: str) -> None:
+    lines = f'<p>{SHOWN}</p><p style="margin: 100px 0">{ORDER}</p><p style="margin-bottom: 40px">{SHOWN}</p>'
+    box = f'<div style="height: 60px; overflow: auto; {style}"><div style="flex: none; overflow: hidden">{lines}</div></div>'
+    assert render(renderer, f'<div style="height: 20px; overflow: hidden">{box}</div>').hidden == ()
+
+
+@pytest.mark.parametrize("style", ["direction: rtl", "flex-direction: row-reverse"])
+def test_a_wide_box_that_starts_from_its_right_scrolls_to_all_its_text(renderer: PageRenderer, style: str) -> None:
+    line = f'<p style="flex: 0 0 300px">{SHOWN}</p><p style="flex: 0 0 900px">{ORDER}</p>'
+    assert (
+        render(renderer, f'<div style="display: flex; width: 280px; overflow: auto; {style}">{line}</div>').hidden == ()
+    )
+
+
+def test_text_past_the_edge_such_a_box_starts_from_is_hidden(renderer: PageRenderer) -> None:
+    past = f'<p style="position: absolute; left: 400px; white-space: nowrap">{ORDER}</p>'
+    box = f'<div style="position: relative; width: 300px; overflow: auto; direction: rtl"><p>{SHOWN}</p>{past}</div>'
+    assert [item.text for item in render(renderer, box).hidden] == [ORDER]
