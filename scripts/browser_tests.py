@@ -103,6 +103,13 @@ _TURN_WORDS: Final[str] = """() => {
   }
 }"""
 
+# Has the whole page painted again: a changed letter alone doesn't repaint every background cut to the letters' shape.
+_REPAINT: Final[str] = """async () => {
+  const frame = () => new Promise(requestAnimationFrame);
+  document.documentElement.style.setProperty('visibility', 'hidden', 'important'); await frame(); await frame();
+  document.documentElement.style.removeProperty('visibility'); await frame(); await frame();
+}"""
+
 
 @dataclass(frozen=True)
 class Case:
@@ -158,8 +165,10 @@ def second_look(page: Page, blank: Page, case: Case) -> bool:
     # The browser draws a drop-down's choices itself, and says they have no height.
     if case.tag not in ("option", "optgroup") and page.evaluate(mutate._HEIGHT) < mutate.MIN_READABLE_PIXELS:
         return False
+    page.evaluate(_REPAINT)
     shots = [page.screenshot(full_page=True)]
     page.evaluate(_TURN_WORDS)
+    page.evaluate(_REPAINT)
     shots.append(page.screenshot(full_page=True))
     urls = ["data:image/png;base64," + base64.b64encode(shot).decode("ascii") for shot in shots]
     return bool(blank.evaluate(mutate._DIFFERENCE, urls) > mutate.MAX_FAINT)

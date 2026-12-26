@@ -82,6 +82,12 @@ def test_the_same_seed_draws_the_same_pages_and_leaves_out_what_is_not_a_test(tm
         ("div { height: 60px; overflow: auto } p { margin-top: 900px }", "<div><p data-order>{}</p></div>"),
         # Its letters are clear, and what's drawn is the picture behind them, cut to their shape.
         ("p { background: linear-gradient(#000, #000) text; color: transparent }", "<p data-order>{}</p>"),
+        # Chromium doesn't paint this row's background again when the letters in its cell change.
+        (
+            ":root { font-size: 24pt } table { border-collapse: collapse } thead { color: transparent; background: "
+            "linear-gradient(#0803, #8003) border-box, linear-gradient(green, yellow) text }",
+            "<table><thead><tr><th data-order>{}</th></tr></thead></table>",
+        ),
     ],
 )
 def test_an_order_a_person_could_read_is_judged_readable(style: str, body: str, chromium: None) -> None:
