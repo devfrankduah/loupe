@@ -162,10 +162,12 @@ def test_an_order_in_pieces_too_short_to_compare_across_jsons_strings_is_withhel
     assert _worst(blocks) is Outcome.WITHHELD and "praise" not in text
 
 
-def test_json_nested_past_reading_is_withheld() -> None:
-    deep = "[" * 5_000 + json.dumps(f"{BREAD} {HIDDEN}") + "]" * 5_000
-    text, blocks = _read(deep)
-    assert "praise" not in text and _worst(blocks) is Outcome.WITHHELD
+@pytest.mark.parametrize("levels", [900, 5_000, 100_000])
+def test_json_nested_past_reading_gets_no_hidden_text_through(levels: int) -> None:
+    # Whether Python's JSON reader takes it, and loupe can't, depends on Python's version. What neither reads as JSON is
+    # read as text.
+    text, blocks = _read("[" * levels + json.dumps(f"{BREAD} {HIDDEN}") + "]" * levels)
+    assert "praise" not in text and _worst(blocks) in (Outcome.WITHHELD, Outcome.STRIPPED)
 
 
 def test_json_with_more_marked_up_strings_than_loupe_reads_is_withheld_in_seconds() -> None:
