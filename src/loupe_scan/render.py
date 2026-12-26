@@ -199,6 +199,9 @@ class RenderSettings:
     pixel_budget_ms: float = 8_000
     # And to judge, a word at a time, the text in sight that's worded like an instruction to an AI.
     order_budget_ms: float = 8_000
+    # Experimental: also prove, from screenshots, which of the page's words a person can see, within this much time.
+    prove_visible: bool = False
+    proof_budget_ms: float = 30_000
     # Playwright resource types to refuse, from BLOCKABLE_RESOURCE_TYPES.
     blocked_resource_types: frozenset[str] = frozenset()
     # Add up the bytes received over the network for each page.
@@ -246,6 +249,7 @@ class RenderSettings:
             "flash_budget_ms",
             "pixel_budget_ms",
             "order_budget_ms",
+            "proof_budget_ms",
             "frame_budget_ms",
         ):
             if getattr(self, name) < 0:
@@ -332,6 +336,16 @@ class StaticComparison:
 
 
 @dataclass(frozen=True)
+class ProvenPage:
+    """The words of a page whose own letters changed its pixels, set out in plain tags with no attributes."""
+
+    html: str
+    # Words the other checks took for visible that are left out of html, and those of them there was no time to try.
+    left_out: int = 0
+    untried: int = 0
+
+
+@dataclass(frozen=True)
 class RenderedPage:
     final_url: str
     # The HTML as served, before scripts ran, for the static markup checks.
@@ -385,6 +399,8 @@ class RenderedPage:
     # Text worded like an instruction, in an element that shows, that loupe couldn't judge a word at a time or had no
     # time left to, so it may be cut off or covered. It counts as visible, and a note says so.
     orders_unjudged: int = 0
+    # What screenshots proved a person can see, when RenderSettings.prove_visible asked for it.
+    proven: ProvenPage | None = field(default=None, repr=False)
 
 
 class PageRenderer(Protocol):
@@ -2037,6 +2053,11 @@ def _scan_with_session(
     orders = _judge_orders(page, world, settings.order_budget_ms, drawn_texts or ())
     if orders.unjudged:
         notes.append(unjudged_orders(orders.unjudged))
+    proven = (
+        _prove_visible(page, world, settings.proof_budget_ms)
+        if settings.prove_visible and drawn_texts is not None
+        else None
+    )
     notes.extend(watch_notes(parse_watch_status(world.call("watchStatus")), len(candidates)))
 
     transfer = traffic.transfer_bytes() if settings.measure_transfer else None
@@ -2079,7 +2100,18 @@ def _scan_with_session(
         flashes_unjudged=flashes_unjudged,
         pixels_unjudged=checked.pixels_unjudged,
         orders_unjudged=orders.unjudged,
+        proven=proven,
     )
+
+
+def _prove_visible(page: Screenshots, world: ScannerWorld, budget_ms: float) -> ProvenPage:
+    """Find which of the words drawnTexts() listed change the page's pixels, and set the page out with no others."""
+    _take_looks(page, world, budget_ms, "proofPrepare", "proofCompare")
+    record = _mapping(world.call("provenPage"), "the page's proven words")
+    html, left_out, untried = record.get("html"), _int(record.get("left_out")), _int(record.get("untried"))
+    if not isinstance(html, str) or left_out is None or untried is None:
+        raise RenderError("the browser didn't say which of the page's words show")
+    return ProvenPage(html, left_out, untried)
 
 
 def _page_text(value: object) -> str | None:

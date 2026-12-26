@@ -114,7 +114,7 @@ def test_an_escaped_comment_over_several_lines_comes_out_and_the_json_stays_whol
 
 def test_json_with_nothing_hidden_comes_back_as_written() -> None:
     written = '{ "b": 1.50, "a": ["Fresh <b>bread</b>", "caf\\u00e9"],\n "c": 1e3 }'
-    for mode in Mode:
+    for mode in (Mode.STRIP, Mode.FLAG, Mode.BLOCK):
         text, _ = _read(written, mode)
         assert _under_the_note(text) == written and "loupe: no hidden text found" in text
 

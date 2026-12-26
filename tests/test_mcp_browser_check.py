@@ -143,7 +143,9 @@ def test_the_audit_log_marks_a_page_that_needed_a_browser_and_got_none(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, error: Exception, fell_back: Fallback, outcome: str
 ) -> None:
     @contextmanager
-    def refuse(endpoint: object = None, *, public_only: bool = False, on_note: object = None) -> Iterator[None]:
+    def refuse(
+        endpoint: object = None, settings: object = None, *, public_only: bool = False, on_note: object = None
+    ) -> Iterator[None]:
         raise error
         yield
 

@@ -309,6 +309,7 @@ def test_loupe_mcp_guards_its_rendered_scans_unless_private_addresses_are_allowe
     from loupe_scan import mcp_server
     from loupe_scan.errors import SetupError
     from loupe_scan.mcp_server import PageScanner, ServerSettings
+    from loupe_scan.render import RenderSettings
 
     opened: list[dict[str, Any]] = []
 
@@ -330,8 +331,8 @@ def test_loupe_mcp_guards_its_rendered_scans_unless_private_addresses_are_allowe
             scanner.scan("https://example.test/", render=True)
     # The server's notices reach the person running it, a failed sandbox among them.
     assert opened == [
-        {"endpoint": None, "public_only": True, "on_note": note},
-        {"endpoint": None, "public_only": False, "on_note": note},
+        {"endpoint": None, "settings": RenderSettings(), "public_only": True, "on_note": note},
+        {"endpoint": None, "settings": RenderSettings(), "public_only": False, "on_note": note},
     ]
 
 

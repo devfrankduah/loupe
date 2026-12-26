@@ -265,7 +265,7 @@ class _FailingBrowser:
 def _use_browser(monkeypatch: pytest.MonkeyPatch, page_error: Exception | None, start_error: Exception | None) -> None:
     @contextmanager
     def opened(
-        endpoint: object = None, *, public_only: bool = False, on_note: object = None
+        endpoint: object = None, settings: object = None, *, public_only: bool = False, on_note: object = None
     ) -> Iterator[_FailingBrowser]:
         if start_error is not None:
             raise start_error

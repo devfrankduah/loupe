@@ -88,6 +88,8 @@ Whoever starts the server picks what `fetch_page` does with hidden text, and eve
 - `--mode flag` returns the markdown unchanged, with the header saying how much hidden text reached it. The model reads the hidden text, so use it only when you want the page as it is.
 - `--mode block` withholds the whole page when any hidden text is worded like an instruction to an AI, or when loupe left some of its `::before` and `::after` rules unjudged, and treats any other page as strip mode does.
 
+A fourth, `--mode visible`, is experimental. It turns strip mode round: where strip takes out what loupe finds hidden, visible hands over only the words a browser's screenshots show, so a way of hiding text that loupe has never seen leaves nothing behind. loupe takes a screenshot of the page with a word's letters drawn and another without them, and counts the word as shown when at least half its letters make a difference to it that an eye could see, are 6 pixels high or more and aren't mixed up with another word's. The rest is left out, and the header's `markdown:` line says how many words that was. Every page is rendered, so it needs Chromium and takes longer, and a page with no Chromium to read it is an error. It doesn't go with `--scan markup`, `--strip instructions`, `--overlay-action` or `--upstream`. What it leaves out that a person could have read is in [LIMITATIONS.md](../LIMITATIONS.md).
+
 loupe decides whether text is worded like an instruction from a short list of phrases, so plenty of manipulative text passes as not instruction-like. Strip mode takes out all the hidden text it finds, whatever the list says, unless the server was started with `--strip instructions`.
 
 ## Strip policies

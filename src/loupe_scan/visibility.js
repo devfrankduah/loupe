@@ -2137,20 +2137,23 @@
   // out of them, above or below and to each side: accents can be piled up as
   // high as a page likes. null for text whose ink has other ways out, such as
   // a shadow, a filter or a reflection, which is judged by itself.
-  function inkReach(element, pass) {
+  // With partly, text that runs on past the screen is judged by the boxes on
+  // it, and a shadow doesn't count, as it's gone from both screenshots.
+  function inkReach(element, pass, partly = false) {
     if (!(element instanceof HTMLElement) || DRAWN_BY_BROWSER.has(element.localName)) return null;
     const rects = [];
     for (const rect of readableBoxes(element)) {
       const onScreenWhole =
         rect.left >= 0 && rect.top >= 0 && rect.right <= window.innerWidth && rect.bottom <= window.innerHeight;
-      if (!onScreenWhole || rects.length >= MAX_INK_BOXES) return null;
+      if (partly && !overlap(rect, wholeScreen())) continue;
+      if ((!onScreenWhole && !partly) || rects.length >= MAX_INK_BOXES) return null;
       rects.push(rect);
     }
     const s = pass.style(element);
     const matrix = pass.matrix(element);
     if (
       rects.length === 0 ||
-      s.textShadow !== "none" ||
+      (s.textShadow !== "none" && !partly) ||
       parseFloat(s.webkitTextStrokeWidth) > 0 ||
       s.writingMode !== "horizontal-tb" ||
       (matrix !== null && !(matrix.is2D && matrix.a === 1 && matrix.b === 0 && matrix.c === 0 && matrix.d === 1)) ||
@@ -2479,6 +2482,185 @@
       }
       return false;
     });
+  }
+
+  // The visible-only mode proves words rather than looking for hidden ones:
+  // a word reaches the agent only when its own letters' pixels change as its
+  // ink is taken away. It goes through the page a screen at a time, then
+  // tries each word still unproven in the middle of the screen, such as one
+  // in a box that scrolls or that was under a header.
+  //
+  // How much of a screen each step moves on, so that a line under a bar at
+  // the top or cut off at the bottom is whole on the next.
+  const PROOF_STEP = 0.75;
+  // The lowest letters taken for readable, and the share of a word's that
+  // have to show.
+  const MIN_PROVEN_PX = 6;
+  const MIN_LETTERS_PROVEN = 0.5;
+  // How much of a word's box another text's word can take before neither can be read.
+  const MAX_JUMBLED = 0.2;
+  // Every word to prove, those on the next screens, and how far the second
+  // round has come. A word's proven is undefined until it's settled.
+  let proofWords = null;
+  let proofGroups = [];
+  let proofScreen = 0;
+  let proofNext = 0;
+
+  function wholeScreen() {
+    return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+  }
+
+  function wordsToProve() {
+    return drawn.flatMap(({ node, seen: how }, index) => {
+      const owner = ownerOf(node);
+      if (how !== "1" || owner === null || DRAWN_BY_BROWSER.has(owner.localName) || owner.style === undefined) return [];
+      return wordsOf(index).filter(({ why }) => typeof why !== "string");
+    });
+  }
+
+  // The words still to prove that are on screen, by the element whose text
+  // they're in, without those drawn over another's here, which nobody can read.
+  function unprovenOnScreen(pass) {
+    const screen = wholeScreen();
+    const near = new Map();
+    const onIt = [];
+    for (const word of proofWords) {
+      const { node, data } = drawn[word.index];
+      const owner = ownerOf(node);
+      if (!near.has(owner)) {
+        const range = document.createRange();
+        const here = owner !== null && node.isConnected && ownTextNodes(owner).some((text) => {
+          range.selectNodeContents(text);
+          const { top, bottom } = range.getBoundingClientRect();
+          return top < screen.bottom && bottom > screen.top;
+        });
+        near.set(owner, here && !goneSince(owner, pass));
+      }
+      if (!near.get(owner) || node.data !== data) continue;
+      const boxes = boxesIn(word, pass).filter((box) => overlap(box, screen));
+      if (boxes.length > 0) onIt.push({ word, owner, boxes });
+    }
+    const jumbled = new Set();
+    const all = onIt.flatMap(({ word, owner, boxes }) => boxes.map((box) => ({ word, owner, box })));
+    all.sort((one, other) => one.box.top - other.box.top);
+    for (const [at, one] of all.entries()) {
+      for (let next = at + 1; next < all.length && all[next].box.top < one.box.bottom; next += 1) {
+        const other = all[next];
+        if (other.owner === one.owner) continue;
+        const across = Math.min(one.box.right, other.box.right) - Math.max(one.box.left, other.box.left);
+        const down = Math.min(one.box.bottom, other.box.bottom) - Math.max(one.box.top, other.box.top);
+        if (across <= 0 || down <= 0) continue;
+        for (const { word, box } of [one, other]) {
+          if (across * down > box.width * box.height * MAX_JUMBLED) jumbled.add(word);
+        }
+      }
+    }
+    const byOwner = new Map();
+    for (const { word, owner } of onIt) {
+      if (word.proven !== undefined || jumbled.has(word) || wordDrawnOver(word, pass)) continue;
+      const letters = lettersOfWord(word);
+      if (letters.length === 0 || !inSightNow(owner, letters, pass)) continue;
+      if (!byOwner.has(owner)) byOwner.set(owner, []);
+      byOwner.get(owner).push({ word, letters });
+    }
+    endHitTesting();
+    return byOwner;
+  }
+
+  // Splits elements into looks: those whose ink can't reach each other's
+  // letters together, and any whose ink could be anywhere by itself.
+  function looksFor(byOwner, pass) {
+    const looks = [];
+    for (const [element, words] of byOwner) {
+      const reach = inkReach(element, pass, true);
+      const free = reach === null ? undefined : looks.find((look) => look.reaches?.every((one) => !inkTouches(one, reach)));
+      if (free === undefined) looks.push({ reaches: reach === null ? null : [reach], members: [{ element, words }] });
+      else {
+        free.reaches.push(reach);
+        free.members.push({ element, words });
+      }
+    }
+    return looks.map(({ members }) => members);
+  }
+
+  // Sets up a look at members, each an element with its words to prove.
+  function setUpLook(members) {
+    inkGroup = members.map(({ element, words }) => ({ element, gone: false, words }));
+    inkArea = inkClip(members.flatMap(({ words }) => words.flatMap(({ letters }) => letters)));
+    if (inkArea === null) return { clip: null };
+    const screen = { left: inkArea.x, top: inkArea.y, right: inkArea.x + inkArea.width, bottom: inkArea.y + inkArea.height };
+    for (const one of inkGroup) {
+      one.words = one.words.filter(({ letters }) => letters.every((letter) => overlap(letter, screen)));
+      // A shadow is dark where its letters aren't, so it proves nothing about them.
+      overrideStyle(one.element, "text-shadow", "none");
+    }
+    keepInkInside(inkGroup.map(({ element }) => element));
+    return { clip: inkArea };
+  }
+
+  // The page as tags of its own that say how the text is set out, holding
+  // only the words proven. No tag has any attributes, so nothing in one, such
+  // as a link's address, reaches the agent.
+  const SET_OUT = new Set(
+    ("a b blockquote br caption code dd del dl dt em h1 h2 h3 h4 h5 h6 hr i li ol p pre s strong sub sup table tbody " +
+      "td tfoot th thead tr ul").split(" "),
+  );
+
+  function provenPage() {
+    const places = new Map(drawn.map(({ node }, index) => [node, index]));
+    const out = [];
+    const opened = [];
+    const escaped = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const say = (text) => {
+      for (const tag of opened) {
+        if (!tag.written) out.push(`<${tag.name}>`);
+        tag.written = true;
+      }
+      out.push(escaped(text));
+    };
+    const stack = document.body === null ? [] : [{ node: document.body }];
+    while (stack.length > 0) {
+      const { node, close } = stack.pop();
+      if (close) {
+        const { name, written } = opened.pop();
+        if (written) out.push(`</${name}>`);
+        continue;
+      }
+      if (node.nodeType === Node.TEXT_NODE) {
+        const index = places.get(node);
+        if (index === undefined) {
+          // The space between two elements, which drawnTexts() leaves out.
+          if (/^\s+$/.test(node.data) && opened.at(-1)?.written) out.push(" ");
+          continue;
+        }
+        const { data } = drawn[index];
+        let from = 0;
+        for (const { start, end, proven } of wordsOf(index)) {
+          const space = data.slice(from, start);
+          if (space !== "" && opened.at(-1)?.written) out.push(space);
+          else if (space !== "" && proven && out.length > 0) out.push(" ");
+          if (proven) say(data.slice(start, end));
+          from = end;
+        }
+        if (from < data.length && opened.at(-1)?.written) out.push(data.slice(from));
+        continue;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      const { display } = getComputedStyle(node);
+      if (node.localName === "br") {
+        if (opened.at(-1)?.written) out.push("<br>");
+        continue;
+      }
+      const name = SET_OUT.has(node.localName) ? node.localName : /^(?:inline|contents|ruby)/.test(display) ? null : "div";
+      if (name !== null) {
+        opened.push({ name, written: false });
+        stack.push({ node, close: true });
+      }
+      const slotted = node instanceof HTMLSlotElement ? node.assignedNodes() : [];
+      const inside = slotted.length > 0 ? slotted : (shadowRootOf(node) ?? node).childNodes;
+      for (const child of [...inside].reverse()) stack.push({ node: child });
+    }
+    return out.join("");
   }
 
   // Why no reader can bring any of boxes, a piece of owner's text, into
@@ -4135,6 +4317,82 @@
       }
       const unjudged = ordersWaiting.length + ordersSettled.filter((order) => order.unjudged).length + (cut === null ? 1 : 0);
       return { hidden, unjudged };
+    },
+
+    // The next look at words the visible-only mode has to prove, as
+    // orderPrepare() does for orders, or null when every word has been tried.
+    proofPrepare() {
+      inkGroup = [];
+      proofWords ??= wordsToProve();
+      const started = performance.now();
+      if (proofGroups.length > 0) return setUpLook(proofGroups.shift());
+      const step = window.innerHeight * PROOF_STEP;
+      while (proofScreen !== null) {
+        if (performance.now() - started > MAX_SETTLING_MS) return { clip: null };
+        const top = proofScreen * step;
+        const last = heldStill || top >= document.scrollingElement.scrollHeight - window.innerHeight;
+        if (heldStill) backToPageStart();
+        else window.scrollTo({ top, left: 0, behavior: "instant" });
+        proofScreen = last ? null : proofScreen + 1;
+        const pass = newOrderPass();
+        proofGroups = looksFor(unprovenOnScreen(pass), pass);
+        if (proofGroups.length > 0) return setUpLook(proofGroups.shift());
+      }
+      for (; proofNext < proofWords.length; proofNext += 1) {
+        if (performance.now() - started > MAX_SETTLING_MS) return { clip: null };
+        const word = proofWords[proofNext];
+        if (word.proven !== undefined) continue;
+        word.proven = false;
+        const pass = newOrderPass();
+        const owner = ownerOf(drawn[word.index].node);
+        const box = owner === null ? null : boxHolding(owner, pass);
+        if (box === null || typeof whyFromPlace(word, pass) === "string") continue;
+        bringWordIntoSight(word, box);
+        if (heldStill) backToPageStart();
+        word.proven = undefined;
+        const now = newOrderPass();
+        const words = unprovenOnScreen(now).get(owner) ?? [];
+        word.proven = false;
+        // The rest of its text isn't tried again once it's been looked at in the middle of the screen.
+        for (const each of words) each.word.proven = false;
+        if (words.length > 0) return setUpLook([{ element: owner, words }]);
+      }
+      return null;
+    },
+
+    // Settles the words looked at that their pixels prove. Returns whether
+    // the screenshots could be compared.
+    async proofCompare({ before, after }) {
+      const both = await pixelsOfBoth(before, after);
+      if (both === null) return false;
+      const [one, other] = both;
+      const ratios = new Map();
+      for (const { words, gone } of inkGroup) {
+        if (!gone) continue;
+        for (const { word, letters } of words) {
+          const { node, data } = drawn[word.index];
+          if (!node.isConnected || node.data !== data) continue;
+          const shown = letters.filter(
+            (rect) => (rect.bottom - rect.top) / 0.6 >= MIN_PROVEN_PX && inkShows(one, other, inScreenshot(rect, one), ratios),
+          ).length;
+          if (shown > 0 && shown >= letters.length * MIN_LETTERS_PROVEN) word.proven = true;
+        }
+      }
+      return true;
+    },
+
+    // The page with only its proven words, how many words that showed as far
+    // as the other checks could tell are left out of it, and how many of
+    // those there was no time to try.
+    provenPage() {
+      const words = (proofWords ?? wordsToProve()).filter(
+        ({ index, start }) => start === 0 || /\s/.test(drawn[index].data[start - 1]),
+      );
+      return {
+        html: provenPage(),
+        left_out: words.filter(({ proven }) => proven !== true).length,
+        untried: words.filter(({ proven }) => proven === undefined).length,
+      };
     },
 
     async finish() {
