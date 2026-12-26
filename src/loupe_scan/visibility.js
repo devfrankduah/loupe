@@ -615,12 +615,12 @@
     const height = scroller.clientHeight;
     const locksX = overflowX === "hidden" || overflowX === "clip";
     const locksY = overflowY === "hidden" || overflowY === "clip";
-    // What a reader could scroll to if the page weren't kept from scrolling, as a script still can.
     const pageX = rootStyle.direction === "rtl" ? [-Infinity, width - window.scrollX] : [-window.scrollX, Infinity];
+    // What a reader could scroll down to if the page weren't kept from scrolling, as a script still can.
     const pageY = [-window.scrollY, Infinity];
     const reachX = locksX ? [0, width] : pageX;
     const reachY = locksY ? [0, height] : pageY;
-    return { width, height, scrollsY: !locksY, reachX, reachY, pageX, pageY };
+    return { width, height, scrollsX: !locksX, scrollsY: !locksY, reachX, reachY, pageY };
   }
 
   // Follows one rectangle of element's text up through everything that can
@@ -2276,11 +2276,29 @@
     scrolledBoxes.set(scrollTarget, performance.now());
   }
 
+  // Whether node is what scrolls the page, or the body, which pages keep still along with it.
+  function isPage(node) {
+    return node === document.scrollingElement || node === document.body;
+  }
+
+  // Scrolls element to the middle of the viewport, as far as a reader could.
+  // scrollIntoView() also scrolls the boxes whose overflow is hidden, which
+  // no reader can, so those go back to where the page had them, or what they
+  // cut off would come into sight. The page itself is scrolled down even
+  // where it keeps a reader from it, as most that do have a banner to close.
   function bringToMiddle(element) {
     const before = [];
     for (let node = flatParent(element); node !== null; node = flatParent(node)) before.push([node, node.scrollTop, node.scrollLeft]);
     element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
     for (const [node, top, left] of before) {
+      if (node.scrollTop === top && node.scrollLeft === left) continue;
+      const { overflowX, overflowY } = getComputedStyle(node);
+      const holdsX = node === document.scrollingElement ? !describeViewport(getComputedStyle).scrollsX : overflowX === "hidden";
+      node.scrollTo({
+        top: overflowY === "hidden" && !isPage(node) ? top : node.scrollTop,
+        left: holdsX ? left : node.scrollLeft,
+        behavior: "instant",
+      });
       if (node.scrollTop !== top || node.scrollLeft !== left) scrolledBoxes.set(node, performance.now());
     }
   }
@@ -2304,6 +2322,16 @@
     return onScreen(x, y) && !cutOff(element, x, y, pass);
   }
 
+  // pass, with all of the page in reach that a reader could scroll down to if
+  // it didn't keep them from scrolling.
+  function onWholePage(pass) {
+    const box = (element) => {
+      const own = pass.box(element);
+      return element === document.body && own.overflowY === "clip" ? { ...own, overflowY: "none" } : own;
+    };
+    return { ...pass, box, viewport: { ...pass.viewport, reachY: pass.viewport.pageY } };
+  }
+
   // Whether element's own text, which glimpse has in sight, only went because
   // loupe scrolled on: a box it's in cuts it off now that loupe has scrolled
   // that box, the page has moved on and doesn't let a reader scroll back, the
@@ -2317,8 +2345,7 @@
       }
       return false;
     };
-    const { pageX, pageY } = pass.viewport;
-    const wholePage = { ...pass, viewport: { ...pass.viewport, reachX: pageX, reachY: pageY } };
+    const wholePage = onWholePage(pass);
     const reasons = inspect(element, pass, false);
     const byScrolling = (reason) =>
       reason === "content-visibility:auto" ||
@@ -2988,7 +3015,7 @@
     // Brings owner, an element holding a frame, to the middle of the
     // viewport, where the frame's own scroll animations can fire.
     showFrameOwner(owner) {
-      owner.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+      bringToMiddle(owner);
       return true;
     },
 
