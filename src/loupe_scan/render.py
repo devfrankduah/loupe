@@ -941,9 +941,10 @@ class TextLeft:
         return WordsLeft(" ".join(text.text for text in self._texts))
 
     def of(self, element: Tag) -> WordsLeft:
-        """What element's text has to be in to be on the page still. A drop-down's can be in one, where no check
-        judges it. Any other's can't, since a reader saw it where it was and doesn't see it there."""
-        return self._with_choices if element.name == "select" else self._drawn
+        """What element's text has to be in to be on the page still. A drop-down's can be in one, and the page's title
+        in its tab, where no check judges it. Any other's can't, since a reader saw it where it was and doesn't see
+        it there."""
+        return self._with_choices if element.name in ("select", "title") else self._drawn
 
     def has_copy(self, template: Finding) -> bool:
         """True when a template's text is on the page as it stands, all of it or all but a few words: a script copied

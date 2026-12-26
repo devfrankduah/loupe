@@ -117,6 +117,13 @@ def test_a_drop_downs_choices_are_looked_for_among_choices() -> None:
     assert _texts(form, "") == [f"Pick a herb for the garden {HERB_WORDS}"]
 
 
+def test_the_title_of_a_page_with_no_body_tag_is_looked_for_where_a_browser_shows_it() -> None:
+    title = "Notes from the bakery garden this week"
+    served = f"<!doctype html><title>{title}</title><p>Fresh bread every morning from six.</p>"
+    assert _texts(served, "Fresh bread every morning from six.", title) == []
+    assert _texts(served, "Fresh bread every morning from six.", "Something else a script wrote there") == [title]
+
+
 def test_text_moved_into_a_drop_down_is_removed() -> None:
     assert _texts(f"<p>{INSTRUCTION}</p>", "Pick a herb", INSTRUCTION) == [INSTRUCTION]
 

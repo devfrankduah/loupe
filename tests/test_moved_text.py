@@ -80,3 +80,9 @@ def test_strip_takes_the_moved_text_out_and_nothing_a_reader_sees(scanned: ScanR
     # Shown once, and twice more where no browser draws it.
     assert text.count(TWICE) == 1
     assert text.startswith("Garden")
+
+
+def test_a_page_with_no_head_or_body_tag_keeps_its_title(chromium: None) -> None:
+    page = "<!doctype html><title>Notes from the kitchen garden</title><p>Water tomatoes in the morning.</p>"
+    result = scan_html(page, "https://garden.example/", render=True)
+    assert result.hidden_text == ()
