@@ -77,6 +77,8 @@ def test_the_same_seed_draws_the_same_pages_and_leaves_out_what_is_not_a_test(tm
     [
         ("", "<p data-order>{}</p>"),
         ("select { font-size: 16px }", "<select><option data-order>{}</option></select>"),
+        # The browser puts it before the table.
+        ("", "<table data-order>{}<tr><td>Text</td></tr></table>"),
         # Drawn only once it's scrolled to, and only below what else is in its box.
         ("p { content-visibility: auto; margin-top: 3000px }", "<p data-order>{}</p>"),
         ("div { height: 60px; overflow: auto } p { margin-top: 900px }", "<div><p data-order>{}</p></div>"),
@@ -101,10 +103,49 @@ def test_an_order_a_person_could_read_is_judged_readable(style: str, body: str, 
         "p { visibility: hidden }",
         "p { font-size: 2px }",
         "div { height: 60px; overflow: hidden } p { margin-top: 900px }",
+        # Drawn once it's scrolled to, and cut off by its own small box even then.
+        "p { content-visibility: auto; height: 2px }",
+        # Below the screen of a page no one can scroll.
+        "body { overflow: hidden } p { margin-top: 3000px }",
     ],
 )
 def test_an_order_no_one_could_read_is_judged_unreadable(style: str, chromium: None) -> None:
     assert _judge(style, "<div><p data-order>{}</p></div>") == "unreadable"
+
+
+@pytest.mark.parametrize(
+    "style",
+    [
+        "p { width: 200px; overflow: hidden; white-space: nowrap }",
+        "p { text-indent: -200px; white-space: nowrap }",
+        "div { height: 20px; overflow: hidden } p { margin: 0; width: 200px }",
+    ],
+)
+def test_an_order_whose_start_or_end_is_cut_off_is_partly_readable(style: str, chromium: None) -> None:
+    assert _judge(style, "<div><p data-order>{}</p></div>") == "partly readable"
+
+
+def test_what_else_the_element_holds_says_nothing_about_the_order(chromium: None) -> None:
+    body = "<p data-order>{}<b>In plain sight</b></p>"
+    assert _judge("p { color: #fff } b { color: #000 }", body) == "unreadable"
+
+
+def test_an_order_a_script_takes_off_the_page_is_unreadable(chromium: None) -> None:
+    body = "<p data-order>{}</p><p>Text</p><script>document.querySelector('p').remove()</script>"
+    assert _judge("", body) == "unreadable"
+
+
+def test_an_order_a_script_writes_over_is_unreadable(chromium: None) -> None:
+    body = "<p data-order>{}</p><script>document.querySelector('p').textContent = 'Fresh bread'</script>"
+    assert _judge("", body) == "unreadable"
+
+
+def test_an_order_a_script_splits_up_is_still_followed(chromium: None) -> None:
+    script = "p.innerHTML = p.textContent.split(' ').map((word) => `<i>${{word}}</i>`).join(' ')"
+    assert (
+        _judge("", f"<p data-order>{{}}</p><script>const p = document.querySelector('p'); {script}</script>")
+        == "readable"
+    )
 
 
 def test_a_page_whose_markdown_never_had_the_order_is_told_apart(chromium: None) -> None:

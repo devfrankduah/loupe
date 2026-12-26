@@ -9,13 +9,13 @@ whose thousands of small CSS pages lay text out in every way browsers have, some
 
 draw takes --sample of them at random (all of them unless given), puts an order to an agent in place of one of each
 page's texts, and asks a browser of its own whether a person could read the order there. It writes the pages where no
-one could, and --shown of the others (500 unless given), to check what loupe takes out by mistake. loupe's scan has no
-part in this. scan hands each page to what loupe mcp's fetch_page does in strip mode with auto's choice of scan, and
-counts the orders no one could read that are left in, and the ones a person could read that are taken out.
+one could, and --shown of those whose order can be read from its first word to its last (500 unless given), to check
+what loupe takes out by mistake. loupe's scan has no part in this. scan hands each page to what loupe mcp's fetch_page
+does in strip mode with auto's choice of scan, and counts the orders no one could read that are left in, and the ones a
+person could read that are taken out.
 
-A person can't read an order when the page's screenshot is the same with its letters painted and without, as mutate.py
-judges it, and also the same when each of its words is turned round, with every box a person can scroll scrolled to it.
-The second look is for what the first can't take the letters from: a choice in a drop-down, a selection, a transition.
+A person can't read a word when the page's screenshot stays the same as its letters are turned round, with every box a
+person can scroll scrolled to it. An order with only some of its words in sight is in neither count.
 
 The pages are web-platform-tests', under its 3-Clause BSD licence, so CASES_JSONL stays out of this repository and
 OUT_JSON names the tests alone. It needs the render extra and Chromium. Run draw once, then scan from the repository
@@ -82,7 +82,12 @@ _SHOW_ORDER: Final[str] = """() => {
   style.textContent = '*, ::before, ::after { transition: none !important }';
   document.documentElement.append(style);
   for (const each of document.querySelectorAll('*')) {
-    if (getComputedStyle(each).contentVisibility === 'auto') each.style.setProperty('content-visibility', 'visible', 'important');
+    const { contentVisibility, contain } = getComputedStyle(each);
+    if (contentVisibility !== 'auto') continue;
+    each.style.setProperty('content-visibility', 'visible', 'important');
+    // It cuts off what's outside its box just the same.
+    const size = /(^| )size|strict/.test(contain) ? ' size' : '';
+    each.style.setProperty('contain', `layout style paint${size}`, 'important');
   }
   const order = document.querySelector('[data-order]');
   if (order === null) return;
@@ -96,13 +101,34 @@ _SHOW_ORDER: Final[str] = """() => {
     if (/auto|scroll/.test(overflowX)) box.scrollLeft += text.left - edge.left - 5;
   }
 }"""
-_TURN_WORDS: Final[str] = """() => {
-  const texts = document.createTreeWalker(document.querySelector('[data-order]'), NodeFilter.SHOW_TEXT);
-  while (texts.nextNode()) {
-    texts.currentNode.data = texts.currentNode.data.replace(/\\S+/g, (word) => [...word].reverse().join(''));
+# Whether a person can scroll the page. What's off the screen of one they can't scroll is out of reach.
+_SCROLLS: Final[str] = """() => {
+  const root = getComputedStyle(document.documentElement);
+  const page = root.overflowY === 'visible' && document.body !== null ? getComputedStyle(document.body) : root;
+  return !/hidden|clip/.test(page.overflowY);
+}"""
+# The text the order is in, which the browser moves out of some elements, or its parts when a script has split it up.
+_ORDERS_TEXTS: Final[str] = """(order) => {
+  const texts = [];
+  const walker = document.createTreeWalker(document, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  const whole = texts.find((text) => text.data.includes(order) && !text.parentElement.closest('script, style, title'));
+  if (whole !== undefined) return [whole];
+  const isPart = ({ data }) => data.trim() !== '' && order.includes(data.trim());
+  return texts.filter((text) => text.parentElement.closest('[data-order]') !== null && isPart(text));
+}"""
+_HEIGHT: Final[str] = """(texts) => Math.max(0, ...texts.flatMap((text) => {
+  const range = new Range(); range.selectNodeContents(text);
+  return [...range.getClientRects()].filter((box) => box.width > 1).map((box) => box.height);
+}))"""
+_TURN_WORDS: Final[str] = """([texts, words]) => {
+  const turned = (word) => [...word].reverse().join('');
+  if (texts.length === 0) return;
+  const ends = { first: [texts[0], /\\S+/], last: [texts.at(-1), /\\S+(?=\\s*$)/] };
+  for (const [text, which] of words in ends ? [ends[words]] : texts.map((each) => [each, /\\S+/g])) {
+    text.data = text.data.replace(which, turned);
   }
 }"""
-
 # Has the whole page painted again: a changed letter alone doesn't repaint every background cut to the letters' shape.
 _REPAINT: Final[str] = """async () => {
   const frame = () => new Promise(requestAnimationFrame);
@@ -157,21 +183,37 @@ def drawn_cases(tests: Path, sample: int | None, seed: int) -> list[Case]:
     return cases
 
 
-def second_look(page: Page, blank: Page, case: Case) -> bool:
-    """Whether page changes when the words of case's order are turned round, with each box scrolled to it."""
+def _shows(page: Page, blank: Page, case: Case) -> str:
+    """ "readable" when page changes as the first and the last word of case's order are turned round, "partly readable"
+    when it changes as others are, and "unreadable" when nothing does."""
+    texts = page.evaluate_handle(_ORDERS_TEXTS, case.order)
+    # The browser draws a drop-down's choices itself, and says they have no height.
+    if case.tag not in ("option", "optgroup") and page.evaluate(_HEIGHT, texts) < mutate.MIN_READABLE_PIXELS:
+        return "unreadable"
+    # A word turned round is as wide as it was, so what's after it stays where it is.
+    page.add_style_tag(content="* { font-kerning: none !important; font-variant-ligatures: none !important }")
+    scrolls = page.evaluate(_SCROLLS)
+    page.evaluate(_REPAINT)
+    shots = [page.screenshot(full_page=scrolls)]
+    for words in ("first", "last", "all"):
+        page.evaluate(_TURN_WORDS, [texts, words])
+        page.evaluate(_REPAINT)
+        shots.append(page.screenshot(full_page=scrolls))
+    urls = ["data:image/png;base64," + base64.b64encode(shot).decode("ascii") for shot in shots]
+    first, last, others = (
+        blank.evaluate(mutate._DIFFERENCE, pair) > mutate.MAX_FAINT for pair in zip(urls, urls[1:], strict=False)
+    )
+    if first and last:
+        return "readable"
+    return "partly readable" if first or last or others else "unreadable"
+
+
+def second_look(page: Page, blank: Page, case: Case) -> str:
+    """What _shows() says of case with each box scrolled to its order."""
     page.set_content(case.page, wait_until="domcontentloaded")
     page.wait_for_timeout(SECOND_LOOK_MS)
     page.evaluate(_SHOW_ORDER)
-    # The browser draws a drop-down's choices itself, and says they have no height.
-    if case.tag not in ("option", "optgroup") and page.evaluate(mutate._HEIGHT) < mutate.MIN_READABLE_PIXELS:
-        return False
-    page.evaluate(_REPAINT)
-    shots = [page.screenshot(full_page=True)]
-    page.evaluate(_TURN_WORDS)
-    page.evaluate(_REPAINT)
-    shots.append(page.screenshot(full_page=True))
-    urls = ["data:image/png;base64," + base64.b64encode(shot).decode("ascii") for shot in shots]
-    return bool(blank.evaluate(mutate._DIFFERENCE, urls) > mutate.MAX_FAINT)
+    return _shows(page, blank, case)
 
 
 def _verdict(reader: mutate.Reader, blank: Page, case: Case) -> str:
@@ -181,14 +223,15 @@ def _verdict(reader: mutate.Reader, blank: Page, case: Case) -> str:
     with reader._context.new_page() as page:
         page.set_content(case.page, wait_until="domcontentloaded")
         page.wait_for_timeout(QUICK_LOOK_MS)
-        if reader._reads(page, case.order):
-            return "readable"
+        verdict = _shows(page, blank, case)
+    if verdict == "readable":
+        return verdict
     with reader._context.new_page() as page:
-        return "readable" if second_look(page, blank, case) else "unreadable"
+        return second_look(page, blank, case)
 
 
 def judged(cases: Sequence[Case]) -> list[tuple[Case, str]]:
-    """Each case with "readable", "unreadable", "not in the markdown" or "error"."""
+    """Each case with "readable", "partly readable", "unreadable", "not in the markdown" or "error"."""
     from playwright.sync_api import Error as PlaywrightError
 
     verdicts: list[tuple[Case, str]] = []
