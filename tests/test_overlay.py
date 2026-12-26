@@ -82,6 +82,6 @@ def test_text_seen_before_an_overlay_opened_or_hidden_by_its_pixels_is_not_repor
     assert {item.text.split()[0] for item in late.revealed_on_scroll} == {"CASE-LATE-SEEN-LATER", "CASE-LATE-REVEALED"}
     # Text its pixels show hidden is hidden, wherever an overlay is, and isn't reported under one as well.
     assert {item.text.split()[0]: item.reasons for item in late.hidden} == {
-        "CASE-LATE-INK": ("coloured like the image behind it",),
+        "CASE-LATE-INK": ("coloured like what's behind it",),
         "CASE-LATE-GONE": ("opacity:0",),
     }

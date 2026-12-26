@@ -18,7 +18,7 @@ from .fixture_site import serve_fixtures
 COVERED = "covered by another element"
 # Which of an element's boxes is at a point can't always be told, so text under one that may be painted is judged from
 # screenshots of it with and without its ink, as text under a picture is.
-BY_PIXELS = "covered by an image"
+BY_PIXELS = "covered by something drawn over it"
 HIDDEN = {
     # Reported with the link's own word, which its painted box covers too.
     "CASE-PAINTED-LINK": (COVERED, BY_PIXELS),

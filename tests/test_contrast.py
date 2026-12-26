@@ -13,7 +13,7 @@ from .fixture_site import serve_fixtures
 
 REASON = "coloured like its background"
 # Text on a picture or a gradient of several colours is judged from screenshots of it with and without its ink.
-IMAGE_REASON = "coloured like the image behind it"
+IMAGE_REASON = "coloured like what's behind it"
 
 
 @pytest.fixture(scope="module")

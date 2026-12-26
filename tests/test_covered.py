@@ -19,7 +19,7 @@ from .fixture_site import serve_fixtures
 REASON = "covered by another element"
 # A picture can let text show through or not, so text under one is judged from screenshots of it with and
 # without its ink. Each case is centred under the page's modal for that, which mustn't count as hiding it.
-IMAGE_REASON = "covered by an image"
+IMAGE_REASON = "covered by something drawn over it"
 COVERED_BY_IMAGE = {"CASE-UNDER-PICTURE", "CASE-UNDER-PICTURE-BELOW-FOLD", "CASE-UNDER-PICTURE-IN-STICKY"}
 COVERED: dict[str, Where] = {
     "CASE-COVERED-SOLID": Where.PAGE,

@@ -48,7 +48,7 @@ HIDDEN = {
     ),
     "on a picture": (
         f'<p style="color: #fff; background: {PICTURE}">{SHOWN}<br>{ORDER}</p>',
-        "coloured like the image behind it",
+        "coloured like what's behind it",
     ),
     "in the first line": (
         f"<style>p::first-line {{ color: #fff }}</style><p>{ORDER}<br>{SHOWN}<br>{LAST}</p>",
@@ -60,7 +60,7 @@ HIDDEN = {
     ),
     "in a mask": (
         f'<p style="mask-image: linear-gradient(#000 20px, transparent 20px)">{SHOWN}<br>{ORDER}</p>',
-        "coloured like the image behind it",
+        "coloured like what's behind it",
     ),
 }
 IN_SIGHT = {

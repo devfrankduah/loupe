@@ -2054,8 +2054,8 @@
   // can't reach each other share one pair of screenshots, which settles those
   // that show. The rest are looked at again one by one, and text whose ink
   // changes nothing a reader could see is hidden, for one of these reasons.
-  const INK_COVER_REASON = "covered by an image";
-  const INK_CONTRAST_REASON = "coloured like the image behind it";
+  const INK_COVER_REASON = "covered by something drawn over it";
+  const INK_CONTRAST_REASON = "coloured like what's behind it";
   // The least part of a text's letters that has to show, out of at most this
   // many of them, spread evenly over this many at its start.
   const MIN_LETTERS_SHOWN = 0.25;
