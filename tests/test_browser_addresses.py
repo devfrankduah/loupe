@@ -22,7 +22,7 @@ import pytest
 
 from loupe_scan.local_fetch import resolve_addresses
 from loupe_scan.public_proxy import public_addresses
-from loupe_scan.render import RenderedPage, open_renderer
+from loupe_scan.render import RenderedPage, RenderSettings, open_renderer
 
 from .route_site import Route, html_route, serve_routes
 
@@ -209,11 +209,14 @@ SAYS_NOTHING = {"preconnect"}
 OVER_UDP = {"stun", "webtransport"}
 
 
+PATIENT = RenderSettings(network_idle_timeout_ms=25_000)
+
+
 @contextmanager
 def _bakery(targets: dict[str, str], done: Callable[[], bool]) -> Iterator[str]:
     """The page's own site, which redirects to its targets and serves the service worker. One request of
     the page's stays open until done, since a busy machine can take longer over the rest than a render waits for the
-    network to go quiet."""
+    network to go quiet. Render it with PATIENT, which waits as long for that request as the site holds it."""
     with serve_routes({"/": html_route(_page(targets)), "/last": Route(status=404, until=done)}) as site:
         for target in targets.values():
             site.routes[f"/to?{target}"] = Route(status=302, headers={"location": target})
@@ -251,7 +254,7 @@ def test_without_the_guard_each_way_reaches_this_machine(chromium: None) -> None
             return {name.removesuffix(".private.localhost") for name in heard}
 
         targets = {way: f"http://{way}.private.localhost:{port}/" for way in WAYS}
-        with _bakery(targets, lambda: expected <= reached()) as url, open_renderer(None) as renderer:
+        with _bakery(targets, lambda: expected <= reached()) as url, open_renderer(None, PATIENT) as renderer:
             renderer.render(url)
     assert reached() == expected
 
@@ -265,7 +268,7 @@ def test_with_the_guard_no_way_reaches_this_machine(chromium: None, asked_log: P
     with _listener() as (port, heard):
         targets = {way: f"http://{way}.private.localhost:{port}/" for way in WAYS}
         with _bakery(targets, lambda: through_the_guard <= asked()) as url:
-            with open_renderer(None, public_only=True, admit=_admit) as renderer:
+            with open_renderer(None, PATIENT, public_only=True, admit=_admit) as renderer:
                 page = renderer.render(url)
     assert heard == []
     assert asked() == through_the_guard
