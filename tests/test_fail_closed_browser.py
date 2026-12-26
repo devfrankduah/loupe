@@ -19,7 +19,7 @@ pytest.importorskip("playwright.sync_api")
 
 from loupe_scan import mcp_server  # noqa: E402
 from loupe_scan.mcp_server import Mode  # noqa: E402
-from loupe_scan.render import RenderSettings, open_renderer  # noqa: E402
+from loupe_scan.render import RenderSettings, TEXT_UNMATCHED, open_renderer  # noqa: E402
 
 from .route_site import Route, RouteSite, html_route, serve_routes  # noqa: E402
 from .test_mcp_server import _call, _scanner, _text  # noqa: E402
@@ -32,10 +32,7 @@ FAILED = (
 ELSEWHERE = (
     "markdown: withheld, because the page tried to load another document, which is what a person's browser would show"
 )
-TOO_MUCH_TEXT = (
-    "markdown: withheld, because the page's text is longer than 5,000,000 characters, so it wasn't checked for text "
-    "its scripts removed"
-)
+TOO_MUCH_TEXT = f"markdown: withheld, because {TEXT_UNMATCHED}"
 TAKEN_OUT = "document.getElementById('x').remove();"
 
 
