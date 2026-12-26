@@ -70,6 +70,23 @@ HIDDEN: dict[str, tuple[str, str]] = {
     "a clip to a shape of no size": ("", '<p style="clip-path: polygon(0 0, 0 0, 0 0)">TEXT</p>'),
     "a clip to a path it isn't on": ("", "<p style=\"clip-path: path('M 0 900 h 9 v 9 z')\">TEXT</p>"),
     "a clip to a circle off to one side": ("", '<p style="clip-path: circle(20px at -90px 0)">TEXT</p>'),
+    "a circle cut from a box taller than the screen": (
+        "",
+        '<div style="width: 900px; height: 1000px; clip-path: circle(400px)">TEXT</div>',
+    ),
+    "the round corner of a box taller than the screen": (
+        "",
+        '<div style="width: 1000px; height: 1000px; border-radius: 50%; overflow: hidden; font-size: 10px">TEXT</div>',
+    ),
+    "a picture its colour behind a box taller than the screen": (
+        "",
+        f'<div style="{ON_PICTURE}; height: 1000px">TEXT</div>',
+    ),
+    "a dark box behind the middle of its own and not behind it": (
+        "",
+        '<div style="position: relative; isolation: isolate; height: 1000px; color: #fff">TEXT'
+        '<div style="position: absolute; z-index: -1; inset: 300px 0; background: #000"></div></div>',
+    ),
     "a box moved behind the reader": ("", '<p style="transform: perspective(1px) translateZ(2px)">TEXT</p>'),
     "a colour no style of its own says": (
         "::highlight(quiet) { color: #fff }",
@@ -524,6 +541,20 @@ VISIBLE: dict[str, tuple[str, str]] = {
     "a drawing that lets it out": (
         "",
         '<svg width="900" height="40" style="overflow: visible"><text y="60">TEXT</text></svg>',
+    ),
+    "a picture behind a box taller than the screen": (
+        "",
+        '<div style="background: linear-gradient(#fff, #fefefe); height: 1000px">TEXT</div>',
+    ),
+    "a circle cut from a tall box round it": (
+        "",
+        '<div style="width: 900px; height: 1000px; clip-path: circle(490px); padding-top: 100px; text-align: center">'
+        "TEXT</div>",
+    ),
+    "a white box behind the middle of its own and a dark one behind it": (
+        "",
+        '<div style="position: relative; isolation: isolate; height: 1000px; color: #fff">TEXT'
+        '<div style="position: absolute; z-index: -1; inset: 0 0 auto; height: 60px; background: #000"></div></div>',
     ),
     "a link that leads to the page itself": ("", '<p><a href="">TEXT</a></p>'),
     "a link in the colour of one that's been followed": (

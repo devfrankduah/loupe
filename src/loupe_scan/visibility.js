@@ -1173,13 +1173,20 @@
     });
   }
 
-  // What's painted under the middle of element's first box, the element
+  // Where element's own text starts, or its first box when that's too small
+  // to read or it has none. The text can be anywhere in a box bigger than it.
+  function textPlace(element) {
+    for (const rect of readableBoxes(element)) return rect;
+    return element.getClientRects()[0];
+  }
+
+  // What's painted under the middle of element's textPlace(), the element
   // itself first, when it's on screen; its ancestors otherwise. null when
   // something hit testing doesn't find is between element and its ancestors.
   function paintedBelow(element, pass) {
     const chain = [];
     for (let node = element; node !== null; node = flatParent(node)) chain.push(node);
-    const rect = element.getClientRects()[0];
+    const rect = textPlace(element);
     if (rect !== undefined && rect.width > 0 && rect.height > 0) {
       const x = rect.left + rect.width / 2;
       const y = rect.top + rect.height / 2;
@@ -2506,6 +2513,7 @@
   function bringIntoSight(element, box, pass) {
     bringToMiddle(box);
     const holder = pass.pin(box);
+    if (holder === null && !canSeeBehind(element, newPass())) centreInBoxes(box, () => textPlace(element));
     const { unjudgedAt } = seen.get(element);
     if (holder === null || unjudgedAt === null || isFlatAncestor(holder, scrollTarget)) return;
     scrollPage(unjudgedAt);
@@ -3164,14 +3172,19 @@
   // middle of what shows of each box that scrolls, and of the screen.
   function bringWordIntoSight(word, box) {
     bringIntoSight(ownerOf(drawn[word.index].node), box, newPass());
-    if (newPass().pin(box) !== null) return;
+    if (newPass().pin(box) === null) centreInBoxes(box, () => boxesOfWord(word)[0]);
+  }
+
+  // Scrolls box and every box it's in, as far as a reader could, until the
+  // rectangle place() gives is in the middle of each.
+  function centreInBoxes(box, place) {
     for (let node = box; node !== null; node = flatParent(node)) {
       const pass = newPass();
       const page = node === document.scrollingElement;
       const { overflowX, overflowY } = pass.box(node);
       const across = page ? pass.viewport.scrollsX : overflowX === "scroll";
       const down = isPage(node) || overflowY === "scroll";
-      const [rect] = boxesOfWord(word);
+      const rect = place();
       if (rect === undefined || !(across || down)) continue;
       const around = page
         ? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
@@ -3416,7 +3429,7 @@
   // Whether hit testing can find what's behind element's own text now, as
   // paintedBelow() needs to: it's on screen, and no box it's in cuts it off there.
   function canSeeBehind(element, pass) {
-    const rect = element.getClientRects()[0];
+    const rect = textPlace(element);
     if (rect === undefined) return false;
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
