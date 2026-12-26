@@ -552,10 +552,12 @@ def page_text_and_outcome(
     start: str = NOTE_START,
     fetched_by: str | None = None,
     markdown_is_page: bool = False,
+    stripped: StrippedMarkdown | None = None,
 ) -> tuple[str, Outcome]:
     """page_text's text, and what it did with the markdown. start is the note's first line, fetched_by says who
     fetched the page when loupe didn't, and markdown_is_page that the report's markdown is the page itself, as
-    strip_hidden_text describes."""
+    strip_hidden_text describes. stripped is the markdown with its hidden text out already, as for JSON, whose strings
+    are each stripped apart."""
     markdown = report.markdown
     if markdown is None:
         raise ToolError(f"loupe scanned {report.url} but couldn't make markdown from its HTML")
@@ -643,14 +645,15 @@ def page_text_and_outcome(
         body = None
         outcome = Outcome.WITHHELD
     else:
-        stripped = strip_hidden_text(
-            markdown,
-            report.findings,
-            settings.strip,
-            marked=report.marked_markdown,
-            markdown_is_page=markdown_is_page,
-            hidden_instruction_runs=report.hidden_instruction_runs,
-        )
+        if stripped is None:
+            stripped = strip_hidden_text(
+                markdown,
+                report.findings,
+                settings.strip,
+                marked=report.marked_markdown,
+                markdown_is_page=markdown_is_page,
+                hidden_instruction_runs=report.hidden_instruction_runs,
+            )
         uncovered = StrippedMarkdown(stripped.markdown, 0)
         if stripped.markdown is not None and settings.overlay_action is OverlayAction.STRIP and overlaid:
             uncovered = strip_overlaid_text(stripped.markdown, overlaid, uncovered_copies(report))

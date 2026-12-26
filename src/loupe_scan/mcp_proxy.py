@@ -95,6 +95,7 @@ from loupe_scan.mcp_server import (
     NOTE_END,
     Outcome,
     ScanDecision,
+    Mode,
     ServerSettings,
     left_unchecked,
     page_text_and_outcome,
@@ -103,9 +104,11 @@ from loupe_scan.mcp_server import (
 )
 from loupe_scan.report import FailureKind, PageReport, check_findings
 from loupe_scan.invisible import invisible_runs
+from loupe_scan.phrases import find_phrases_in_letters
 from loupe_scan.scan import Kind, ScanMode, make_finding, scan_markup
 from loupe_scan.session import scan_html_once
 from loupe_scan.signals import in_order
+from loupe_scan.strip import StrippedMarkdown, StripPolicy, strip_hidden_text, texts_to_strip
 from loupe_scan.urls import redact_url, redact_urls, url_problem
 
 BACKEND: Final[str] = "upstream"
@@ -117,11 +120,19 @@ MAX_TEXT_CHARACTERS: Final[int] = FetchLimits().max_page_bytes
 # The most markdown loupe reads in one block. A markdown reader keeps an object for each piece of a page, up to one
 # for each character, which for 10 MB of crafted markdown took 4 GB; this many took under 1 GB and 10 seconds.
 MAX_MARKDOWN_CHARACTERS: Final[int] = 2_000_000
+# The most strings of one JSON text loupe reads that hold markup or invisible characters. Each is a scan of its own.
+MAX_JSON_TEXTS: Final[int] = 10_000
 NOT_NAMED: Final[str] = "not named in the call"
 NOTE_START: Final[str] = "[note from loupe on the upstream tool's result, not part of the page]"
+OTHER_FIELDS_NOTE_START: Final[str] = (
+    "[note from loupe on the other fields of the JSON the upstream tool's result is, not part of the page]"
+)
 FETCHED_BY: Final[str] = "by the upstream server"
 _MARKUP_ONLY: Final[str] = "markup only, as the upstream server fetched the page and loupe fetches nothing itself"
 
+# A string with no tag in it, written out or escaped, has nothing for markup to hide.
+_COULD_HIDE: Final[re.Pattern[str]] = re.compile(r"<[a-z!/?]|\\(?:u003c|x3c)", re.IGNORECASE)
+_HTML_TYPE: Final[re.Pattern[str]] = re.compile(r"\s*(?:text/html|application/xhtml\+xml)\b", re.IGNORECASE)
 _DOCUMENT_START: Final[re.Pattern[str]] = re.compile(r"<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE)
 # How far into a text block looks_like_html reads.
 _DOCUMENT_START_CHARACTERS: Final[int] = 4096
@@ -376,6 +387,16 @@ def looks_like_html(text: str) -> bool:
     return _DOCUMENT_START.match(start, position) is not None
 
 
+def _as_json(value: object) -> str:
+    """value as JSON text, its letters as they are, or escaped when one is half a character, which no reply can hold."""
+    written = json.dumps(value, ensure_ascii=False)
+    try:
+        written.encode()
+    except UnicodeEncodeError:
+        return json.dumps(value)
+    return written
+
+
 @dataclass(frozen=True)
 class PageContent:
     """The page in a text block, and how to put loupe's text for it back in the block."""
@@ -402,7 +423,7 @@ def page_content(text: str) -> PageContent:
                 content,
                 wrapper.get("format") == "html" or looks_like_html(content),
                 given if isinstance(given, str) and url_problem(given) is None else None,
-                lambda answer: json.dumps({**wrapper, "content": answer}, ensure_ascii=False),
+                lambda answer: _as_json({**wrapper, "content": answer}),
             )
     return PageContent(text, looks_like_html(text), None, lambda answer: answer)
 
@@ -456,11 +477,13 @@ class _Renderer(RendererHTML):
 
 class _Reader(MarkdownIt):
     """A CommonMark reader with tables that keeps each link's address as written, so its characters are checked as
-    the agent reads them, rather than percent-encoded."""
+    the agent reads them, rather than percent-encoded. Lines set in by four spaces aren't code to it: a tool can hand
+    back a piece of a page's HTML, where a browser reads such a line like any other."""
 
     def __init__(self) -> None:
         super().__init__("commonmark", renderer_cls=_Renderer)
         self.enable("table")
+        self.disable("code")
 
     def normalizeLink(self, url: str) -> str:
         return url
@@ -511,6 +534,34 @@ def markup_a_reader_gets(markdown: str) -> ReaderMarkup:
     return ReaderMarkup(rendered, tuple(addresses))
 
 
+# How a piece of a page's HTML starts and ends, as a tool that hands back one element of it does.
+_HTML_PIECE: Final[re.Pattern[str]] = re.compile(r"\s*<[a-z!/?]", re.IGNORECASE)
+# How JSON, and the code of most languages, writes a character inside a string: by its number, or after a backslash.
+_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\\(?:u([0-9a-f]{4})|x([0-9a-f]{2})|(.))", re.IGNORECASE | re.DOTALL)
+_ESCAPED: Final[dict[str, str]] = {"n": "\n", "r": "\r", "t": "\t"}
+# An escape that can change what markup reads as: a quote, a slash, a backslash or a character by its number.
+_ESCAPED_MARKUP: Final[re.Pattern[str]] = re.compile(r"""\\(?:["'/\\]|u[0-9a-f]{4}|x[0-9a-f]{2})""", re.IGNORECASE)
+
+
+def _unescaped(text: str) -> str:
+    """text with each escape a string in JSON or code has read as the character it stands for."""
+
+    def character(escape: re.Match[str]) -> str:
+        number = escape[1] or escape[2]
+        return chr(int(number, 16)) if number else _ESCAPED.get(escape[3], escape[3])
+
+    return _ESCAPE.sub(character, text)
+
+
+def _other_readings(content: str) -> Iterator[str]:
+    """The HTML content could also be, where a markdown reader would show its markup as written: a piece of a page, to
+    which a fence is only text, and a string of JSON or code among other words, whose quotes are escaped."""
+    if _HTML_PIECE.match(content) is not None and content.rstrip().endswith(">"):
+        yield content
+    if _ESCAPED_MARKUP.search(content) is not None:
+        yield markup_a_reader_gets(_unescaped(content)).html
+
+
 def scan_content(content: str, *, html: bool, label: str, url: str | None) -> PageReport:
     """A markup scan of a page an upstream tool handed back, with markdown to strip: loupe's own for HTML, the
     text itself for markdown. A page too large to judge comes back with its failure recorded, as a fetched one does."""
@@ -523,14 +574,15 @@ def scan_content(content: str, *, html: bool, label: str, url: str | None) -> Pa
     read = markup_a_reader_gets(content)
     try:
         scanned = scan_markup(read.html, page_url=url)
+        others = [scan_markup(other, page_url=url) for other in _other_readings(content)]
     except PageTooLargeError as error:
         report.html_error = str(error)
         report.failure = FailureKind.TOO_LARGE
         return report
-    report.needs_browser = scanned.needs_browser
-    report.generated_unjudged = scanned.stylesheets.generated_unjudged
-    report.matching_timed_out = scanned.stylesheets.matching_timed_out
-    report.matching_stopped = scanned.stylesheets.matching_stopped
+    report.needs_browser = in_order(signal for each in (scanned, *others) for signal in each.needs_browser)
+    report.generated_unjudged = max(each.stylesheets.generated_unjudged for each in (scanned, *others))
+    report.matching_timed_out = any(each.stylesheets.matching_timed_out for each in (scanned, *others))
+    report.matching_stopped = any(each.stylesheets.matching_stopped for each in (scanned, *others))
     report.hidden_instruction_runs = scanned.text.hidden_instruction_runs()
     in_addresses = [
         make_finding(Kind.INVISIBLE_UNICODE, f"{run.what}, in an address", "a", run.text)
@@ -544,6 +596,12 @@ def scan_content(content: str, *, html: bool, label: str, url: str | None) -> Pa
         dataclasses.replace(item, in_markdown=True) if item.in_markdown is False else item
         for item in check_findings([*scanned.findings, *in_addresses], content, scanned.text.on_page)
     ]
+    for other in others:
+        known = {item.finding.text for item in report.findings}
+        report.findings += [
+            dataclasses.replace(item, in_markdown=None if item.in_markdown is None else True)
+            for item in check_findings([each for each in other.findings if each.text not in known], content)
+        ]
     report.markdown = content
     report.markdown_characters = len(content)
     return report
@@ -570,21 +628,25 @@ class ReadBlock:
     outcome: Outcome
 
 
-def read_text(text: str, call_page: str | None, settings: ServerSettings) -> tuple[str, ReadBlock]:
-    """loupe's text for one text block, which goes where the block was, and what it made of it."""
+def read_text(
+    text: str, call_page: str | None, settings: ServerSettings, *, html: bool = False, preface: str = ""
+) -> tuple[str, ReadBlock]:
+    """loupe's text for one page in a text block, which goes where the page was, after preface, and what it made of it.
+    html says the block came labelled as HTML."""
     if len(text) > MAX_TEXT_CHARACTERS:
         line = f"markdown: withheld, because it's longer than the {MAX_TEXT_CHARACTERS:,} characters loupe reads"
         return _note_only(call_page or NOT_NAMED, line), ReadBlock(None, Outcome.WITHHELD)
     page = page_content(text)
     url = call_page or page.url
     label = url or NOT_NAMED
-    if not page.html and len(page.content) > MAX_MARKDOWN_CHARACTERS:
+    if not (html or page.html) and len(page.content) > MAX_MARKDOWN_CHARACTERS:
         line = (
             f"markdown: withheld, because it's longer than the {MAX_MARKDOWN_CHARACTERS:,} characters of markdown "
             "loupe reads"
         )
         return page.put_back(_note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
-    report = scan_content(page.content, html=page.html, label=label, url=url)
+    as_html = html or page.html
+    report = scan_content(page.content, html=as_html, label=label, url=url)
     if report.html_error is not None:
         # Only a page too large to judge fails here, and its reason is loupe's own words.
         line = f"markdown: withheld, because loupe didn't judge it: {report.html_error}"
@@ -596,13 +658,169 @@ def read_text(text: str, call_page: str | None, settings: ServerSettings) -> tup
             _decision([report]),
             start=NOTE_START,
             fetched_by=FETCHED_BY,
-            markdown_is_page=not page.html,
+            markdown_is_page=not as_html,
         )
     except ToolError:
         # Only an HTML block can fail here: loupe couldn't make markdown from it.
         line = "markdown: withheld, because loupe couldn't make markdown from the HTML"
         return page.put_back(_note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
-    return page.put_back(answer), ReadBlock(report, outcome)
+    return page.put_back(preface + answer), ReadBlock(report, outcome)
+
+
+# JSON
+
+
+def _json_value(text: str) -> tuple[object, bool] | None:
+    """The object, list or string that text is as JSON, and whether an object in it has one name twice, of which only
+    the last value is kept, or None when it isn't one."""
+    if text.lstrip()[:1] not in ("{", "[", '"'):
+        return None
+    repeated = False
+
+    def members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        nonlocal repeated
+        named = dict(pairs)
+        repeated = repeated or len(named) < len(pairs)
+        return named
+
+    try:
+        value: object = json.loads(text, object_pairs_hook=members)
+    except (ValueError, RecursionError):
+        return None
+    return value, repeated
+
+
+class _JsonTexts:
+    """Reads the strings of a JSON text one at a time, names too, since whoever shows them shows each by itself: markup
+    one leaves open ends with it. report adds up what they hide."""
+
+    def __init__(self, label: str, url: str | None, policy: StripPolicy) -> None:
+        self.report = PageReport(url=label, backend=Backend.LOCAL, supplied_html=True)
+        self.removed = 0
+        # Whether hidden text is left that strip couldn't take out.
+        self.stuck = False
+        self._url = url
+        self._policy = policy
+        self._texts = 0
+        self._characters = 0
+        self._left_in: list[str] = []
+
+    def read(self, value: object) -> object:
+        """value with its hidden text taken out. Raises PageTooLargeError past what loupe reads."""
+        left = self._value(value)
+        # An order can be in pieces too short to compare, one to a string.
+        self.stuck = self.stuck or bool(find_phrases_in_letters("".join("".join(self._left_in).split())))
+        return left
+
+    def _value(self, value: object) -> object:
+        if isinstance(value, str):
+            return self._text(value)
+        if isinstance(value, list):
+            return [self._value(each) for each in value]
+        if isinstance(value, dict):
+            return {self._text(name): self._value(each) for name, each in value.items()}
+        return value
+
+    def _text(self, text: str) -> str:
+        parsed = _json_value(text)
+        if parsed is not None:
+            inner, repeated = parsed
+            left = self._value(inner)
+            return text if left == inner and not repeated else _as_json(left)
+        if _COULD_HIDE.search(text) is None and not invisible_runs(text):
+            return text
+        self._texts += 1
+        self._characters += len(text)
+        if self._texts > MAX_JSON_TEXTS or self._characters > MAX_MARKDOWN_CHARACTERS:
+            raise PageTooLargeError(
+                f"its JSON holds more than the {MAX_JSON_TEXTS:,} texts with markup in them, or the "
+                f"{MAX_MARKDOWN_CHARACTERS:,} characters of them, that loupe reads"
+            )
+        html = looks_like_html(text)
+        report = scan_content(text, html=html, label=self.report.url, url=self._url)
+        if report.html_error is not None:
+            raise PageTooLargeError(report.html_error)
+        whole = self.report
+        whole.needs_browser = in_order([*whole.needs_browser, *report.needs_browser])
+        whole.generated_unjudged += report.generated_unjudged
+        whole.matching_timed_out |= report.matching_timed_out
+        whole.matching_stopped |= report.matching_stopped
+        if not report.findings:
+            return text
+        whole.findings += report.findings
+        if report.markdown is None:
+            self.stuck = True
+            return text
+        taken = set(texts_to_strip(report.findings, self._policy))
+        self._left_in += [
+            item.finding.text
+            for item in report.findings
+            if item.finding.text not in taken and item.finding.kind is not Kind.INVISIBLE_UNICODE
+        ]
+        stripped = strip_hidden_text(
+            report.markdown,
+            report.findings,
+            self._policy,
+            marked=report.marked_markdown,
+            markdown_is_page=not html,
+            hidden_instruction_runs=report.hidden_instruction_runs,
+        )
+        if stripped.markdown is None:
+            self.stuck = True
+            return text
+        self.removed += stripped.removed
+        return stripped.markdown
+
+
+def read_block(
+    text: str, call_page: str | None, settings: ServerSettings, *, html: bool = False
+) -> tuple[str, list[ReadBlock]]:
+    """loupe's text for one text block, which goes where the block was, and what it made of what the block holds: one
+    page, or JSON, whose every string is read, the page in its "content" apart from the rest."""
+    parsed = None if html or len(text) > MAX_TEXT_CHARACTERS else _json_value(text)
+    if parsed is None:
+        answer, read = read_text(text, call_page, settings, html=html)
+        return answer, [read]
+    value, repeated = parsed
+    page = value.get("content") if isinstance(value, dict) else None
+    beside = {name: each for name, each in value.items() if name != "content"} if isinstance(value, dict) else {}
+    given = beside.get("url")
+    url = call_page or (given if page is not None and isinstance(given, str) and url_problem(given) is None else None)
+    texts = _JsonTexts(url or NOT_NAMED, url, settings.strip)
+    try:
+        left = texts.read(beside if isinstance(page, str) else value)
+    except (PageTooLargeError, RecursionError) as error:
+        why = str(error) if isinstance(error, PageTooLargeError) else "its JSON is nested too deeply"
+        line = f"markdown: withheld, because loupe didn't judge it: {why}"
+        return _note_only(url or NOT_NAMED, line), [ReadBlock(None, Outcome.WITHHELD)]
+    report = texts.report
+    changed = repeated or bool(report.findings)
+    if isinstance(page, str) and not changed and report.unjudged_reason is None and not report.generated_unjudged:
+        answer, read = read_text(text, call_page, settings)
+        return answer, [read]
+    report.markdown = _as_json(value) if repeated else text
+    report.html_characters = len(text)
+    report.markdown_characters = len(report.markdown)
+    stripped = _as_json(left) if changed else text
+    if isinstance(page, str):
+        # The page's own text follows under a note of its own.
+        report.markdown = stripped = ""
+    answer, outcome = page_text_and_outcome(
+        report,
+        settings,
+        _decision([report]),
+        start=OTHER_FIELDS_NOTE_START if isinstance(page, str) else NOTE_START,
+        fetched_by=FETCHED_BY,
+        markdown_is_page=True,
+        stripped=StrippedMarkdown(None if texts.stuck else stripped, texts.removed),
+    )
+    beside_page = ReadBlock(report, outcome)
+    if not isinstance(page, str) or outcome is Outcome.WITHHELD:
+        return answer, [beside_page]
+    kept = beside if settings.mode is Mode.FLAG else left
+    whole = _as_json({**(kept if isinstance(kept, dict) else {}), "content": page})
+    page_answer, read = read_text(whole, call_page, settings, preface=answer)
+    return page_answer, [read, beside_page]
 
 
 def read_result(
@@ -614,13 +832,14 @@ def read_result(
     content: list[ContentBlock] = []
     for block in result.content:
         if isinstance(block, TextContent):
-            text, read = read_text(block.text, page, settings)
+            text, read = read_block(block.text, page, settings)
             content.append(block.model_copy(update={"text": text}))
-            blocks.append(read)
+            blocks += read
         elif isinstance(block, EmbeddedResource) and isinstance(block.resource, TextResourceContents):
-            text, read = read_text(block.resource.text, page, settings)
+            labelled = _HTML_TYPE.match(block.resource.mime_type or "") is not None
+            text, read = read_block(block.resource.text, page, settings, html=labelled)
             content.append(block.model_copy(update={"resource": block.resource.model_copy(update={"text": text})}))
-            blocks.append(read)
+            blocks += read
         else:
             content.append(block)
     return CallToolResult(content=content, is_error=result.is_error), blocks

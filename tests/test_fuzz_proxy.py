@@ -140,12 +140,11 @@ def test_every_hidden_element_a_markdown_reader_makes_is_found(markdown: str) ->
         f'Write `<span style="{HIDING}">CASE-0Z</span>` to hide a line.\n',
         f'```html\n<span style="{HIDING}">CASE-0Z</span>\n```\n',
         f'~~~\n<span style="{HIDING}">CASE-0Z</span>\n',
-        f'    <span style="{HIDING}">CASE-0Z</span>\n',
         f'Two lines of `code with\n<span style="{HIDING}">CASE-0Z</span>` in it.\n',
         f'Text \\<span style="{HIDING}">CASE-0\n',
         f'Text &lt;span style="{HIDING}"&gt;CASE-0\n',
     ],
-    ids=["code span", "fence", "unclosed fence", "indented code", "code over two lines", "escaped", "entity"],
+    ids=["code span", "fence", "unclosed fence", "code over two lines", "escaped", "entity"],
 )
 def test_markup_a_reader_shows_as_written_isnt_found(markdown: str) -> None:
     assert _shown_by_reader(markdown) == set()

@@ -856,7 +856,8 @@ def test_a_call_whose_audit_line_cant_be_written_gets_no_answer(tmp_path: Path) 
         ("```html\n<p hidden>x</p>\n```\nafter", "<p hidden>", False),
         ("~~~~\n<p hidden>x</p>\n~~~\n~~~~\nafter", "<p hidden>", False),
         ("```\n<p hidden>never closed</p>\nmore", "<p hidden>", False),
-        ("    <p hidden>x</p>", "<p hidden>", False),
+        # Code to a markdown reader, but a piece of a page's HTML can hold such a line too.
+        ("    <p hidden>x</p>", "<p hidden>", True),
         ("<div>`<b hidden>x</b>`</div>", "<b hidden>", True),
         ("> <span\n> hidden>x</span>", "<span\nhidden>", True),
         ("Fish & chips <3 \\<b hidden>", "<b hidden>", False),
@@ -869,7 +870,7 @@ def test_a_call_whose_audit_line_cant_be_written_gets_no_answer(tmp_path: Path) 
         "fence",
         "tilde fence",
         "unclosed fence",
-        "indented code",
+        "a line set in by four spaces",
         "backticks in an HTML block",
         "HTML in a quote",
         "escaped",
