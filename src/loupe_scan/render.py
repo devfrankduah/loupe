@@ -196,7 +196,7 @@ class RenderSettings:
     # enough to read.
     flash_budget_ms: float = 10_000
     # How long loupe may take, in the page itself, to judge text on or under a picture from screenshots of it.
-    pixel_budget_ms: float = 8_000
+    pixel_budget_ms: float = 15_000
     # And to judge, a word at a time, the text in sight that's worded like an instruction to an AI.
     order_budget_ms: float = 8_000
     # Experimental: also prove, from screenshots, which of the page's words a person can see, within this much time.

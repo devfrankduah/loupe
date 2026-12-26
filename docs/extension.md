@@ -49,7 +49,7 @@ The extension, including its screenshot checks, hasn't been tested in Firefox. T
 ## How it differs from a rendered scan
 
 - It reads the page in your browser, at your window's size and signed in as you are, so it sees what you see. A rendered scan loads the page fresh at 1280 by 800.
-- Chrome allows two screenshots a second. loupe gives text on pictures 8 seconds and instructions another 8 seconds, so it may check fewer texts than a rendered scan. If you scroll or switch tabs during a pair, loupe discards it. The popup and saved report count the texts and instruction phrases it couldn't judge. The instruction check skips pages over the scanner's limit of 5 million UTF-16 units of drawn text.
+- Chrome allows two screenshots a second. loupe gives text on pictures 15 seconds and instructions another 8 seconds, so it may check fewer texts than a rendered scan. If you scroll or switch tabs during a pair, loupe discards it. The popup and saved report count the texts and instruction phrases it couldn't judge. The instruction check skips pages over the scanner's limit of 5 million UTF-16 units of drawn text.
 - It checks the page's own document. Frames aren't checked.
 - A rendered scan compares the page with the HTML the server sent, to catch text a script took out before anyone could see it. The extension never fetches anything, so it can't.
 - It doesn't make the markdown an agent would read, so it can't say whether a piece reaches one.

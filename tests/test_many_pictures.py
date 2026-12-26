@@ -38,9 +38,14 @@ def test_a_hidden_text_is_found_after_any_number_of_readable_ones(renderer: Page
 
 ACCENTS = "\u0301\u0308\u030a\u0302" * 6
 BIG = "margin: 0; font: bold 40px/50px sans-serif"
-# Each is a readable line's text and styles, and what comes after it. Its letters reach the hidden line above it.
+# Each is a readable line's text and styles, and what comes after it. Its letters reach the hidden line before it.
 REACHING = {
     "accents piled up": (f"Row{ACCENTS} by row{ACCENTS}", "margin: 0", ""),
+    "accents piled up, turned on their side": (
+        f"Row{ACCENTS * 8}",
+        "margin: 0; position: absolute; left: 620px; top: 74px; transform: rotate(-90deg)",
+        "",
+    ),
     "a shadow": ("Beans on canes", f"{BIG}; text-shadow: 0 -50px #000", ""),
     "a shadow made by a filter": ("Beans on canes", f"{BIG}; filter: drop-shadow(0 -50px #000)", ""),
     "a reflection": ("Beans on canes", f"{BIG}; -webkit-box-reflect: above", ""),
@@ -69,6 +74,13 @@ def test_a_bar_taken_away_for_one_text_stays_behind_the_others(renderer: PageRen
     under = on_picture("Row 1: tie the beans to their canes.", "margin: 0")
     over = on_picture(ORDER, "color: #111; position: absolute; top: 50px; z-index: 2; margin: 0")
     assert ORDER in hidden(scan(renderer, bar + under + over))
+
+
+def test_texts_under_the_same_banner_are_looked_at_together(renderer: PageRenderer) -> None:
+    banner = f'<div style="position: fixed; inset: 0; background: url({CLEAR_PICTURE})"></div>'
+    page = scan(renderer, rows(150) + on_picture(ORDER, WHITE) + banner)
+    assert hidden(page) == [ORDER]
+    assert page.pixels_unjudged == 0
 
 
 def test_text_scrolled_out_of_its_box_gets_a_look_of_its_own(renderer: PageRenderer) -> None:

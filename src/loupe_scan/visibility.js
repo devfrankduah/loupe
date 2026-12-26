@@ -2315,7 +2315,10 @@
     return { x: left, y: top, width, height: Math.min(bottom - top, Math.floor(MAX_INK_PIXELS / width)) };
   }
 
-  // What's fixed or sticky and over element's text, in box, on screen now.
+  const NO_COVERS = new Set();
+
+  // The fixed and sticky elements, dialogs and popovers over element's text,
+  // in box, on screen now.
   function pinnedCovers(element, box, pass, rects = ownTextBoxes(element)) {
     const covers = new Set();
     for (const rect of rects) {
@@ -2326,19 +2329,25 @@
         const stack = stackAt(box, x, y);
         const below = stack.indexOf(box);
         for (const node of below < 0 ? stack : stack.slice(0, below)) {
-          if (node.style !== undefined && pinnedOver(node, element, pass)) covers.add(node);
+          if (pinnedOver(node, element, pass)) covers.add(pass.pin(node));
         }
         const unfound = below < 0 ? pass.pagePainters() : pass.inertPainters();
         for (const { painter, over } of paintedAt(unfound, box, x, y, pass)) {
-          if (over === true && pinnedOver(painter.node, element, pass)) covers.add(painter.node);
+          if (over === true && pinnedOver(painter.node, element, pass)) covers.add(pass.pin(painter.node));
         }
       }
     }
-    return covers;
+    // One outside the HTML, SVG and MathML namespaces has no inline style to take it away with.
+    return new Set([...covers].filter((cover) => cover.style !== undefined));
   }
 
   function boxHolding(element, pass) {
     return pass.style(element).display === "contents" ? nearestBoxedAncestor(element, pass) : element;
+  }
+
+  // Whether matrix leaves letters as they are, only somewhere else.
+  function onlyMoves({ m11, m12, m14, m21, m22, m24, m44 }) {
+    return m11 === 1 && m12 === 0 && m21 === 0 && m22 === 1 && m14 === 0 && m24 === 0 && m44 === 1;
   }
 
   // The most text whose letters are measured, and the most boxes it can be in.
@@ -2397,10 +2406,11 @@
   // The boxes of element's text, all on screen, and how far its ink can come
   // out of them, above or below and to each side: accents can be piled up as
   // high as a page likes. null for text whose ink has other ways out, such as
-  // a shadow, a filter or a reflection, which is judged by itself.
+  // a shadow, a filter or a reflection, which is judged by itself. covers are
+  // what's over it and taken away for the look, with any frosted glass in them.
   // With partly, text that runs on past the screen is judged by the boxes on
   // it, and a shadow doesn't count, as it's gone from both screenshots.
-  function inkReach(element, pass, partly = false) {
+  function inkReach(element, covers, pass, partly = false) {
     if (!(element instanceof HTMLElement) || drawnByBrowser(element)) return null;
     const rects = [];
     for (const rect of readableBoxes(element)) {
@@ -2417,7 +2427,7 @@
       (s.textShadow !== "none" && !partly) ||
       parseFloat(s.webkitTextStrokeWidth) > 0 ||
       s.writingMode !== "horizontal-tb" ||
-      (matrix !== null && !(matrix.is2D && matrix.a === 1 && matrix.b === 0 && matrix.c === 0 && matrix.d === 1)) ||
+      (matrix !== null && !onlyMoves(matrix)) ||
       pass.paintsLetters(element) !== null ||
       firstLineApart(element, pass, LINE_REACH)
     ) {
@@ -2432,7 +2442,10 @@
       .join(" ");
     if (text.length > MAX_MEASURED) return null;
     const blurred = inkGlass.some(
-      (node) => !isFlatAncestor(node, element) && rects.some((rect) => overlap(rect, node.getBoundingClientRect())),
+      (node) =>
+        !isFlatAncestor(node, element) &&
+        ![...covers].some((cover) => isFlatAncestor(cover, node)) &&
+        rects.some((rect) => overlap(rect, node.getBoundingClientRect())),
     );
     if (blurred) return null;
     const ruler = rulerFor(s);
@@ -2468,18 +2481,21 @@
   }
 
   // The texts waiting to be looked at that can be judged from the same
-  // screenshots as lead, whose text is in sight with nothing pinned over it,
-  // lead's own first, or none when lead has to be judged by itself.
-  function textsInSightWith(lead, pass) {
-    const first = inkReach(lead, pass);
+  // screenshots as lead, whose text is in sight under covers, lead's own
+  // first, or none when lead has to be judged by itself. All are under the
+  // same covers, as one taken away for lead could be what another is on.
+  function textsInSightWith(lead, covers, pass) {
+    const first = inkReach(lead, covers, pass);
     if (first === null) return [];
     const chosen = [first];
     for (const { element, alone } of inkQueue) {
       if (alone || element === lead || !element.isConnected) continue;
-      const next = inkReach(element, pass);
+      const next = inkReach(element, covers, pass);
       if (next === null || chosen.some((one) => inkTouches(one, next))) continue;
       const box = boxHolding(element, pass);
-      if (box !== null && pinnedCovers(element, box, pass).size === 0) chosen.push(next);
+      if (box === null) continue;
+      const over = pinnedCovers(element, box, pass);
+      if (over.size === covers.size && [...over].every((node) => covers.has(node))) chosen.push(next);
     }
     return chosen;
   }
@@ -2895,7 +2911,7 @@
   function looksFor(byOwner, pass) {
     const looks = [];
     for (const [element, words] of byOwner) {
-      const reach = inkReach(element, pass, true);
+      const reach = inkReach(element, NO_COVERS, pass, true);
       const free = reach === null ? undefined : looks.find((look) => look.reaches?.every((one) => !inkTouches(one, reach)));
       if (free === undefined) looks.push({ reaches: reach === null ? null : [reach], members: [{ element, words }] });
       else {
@@ -3188,7 +3204,7 @@
   // an element whose text is in sight with nothing over it: the reach of each
   // one's text, lead's own first, or none when lead has to be by itself.
   function ordersInSightWith(lead, pass) {
-    const first = ordersAlone.has(lead) ? null : inkReach(lead, pass);
+    const first = ordersAlone.has(lead) ? null : inkReach(lead, NO_COVERS, pass);
     if (first === null) return [];
     const chosen = [first];
     const tried = new Set([lead]);
@@ -3197,7 +3213,7 @@
       const element = word === null ? null : ownerOf(drawn[word.index].node);
       if (element === null || tried.has(element) || ordersAlone.has(element)) continue;
       tried.add(element);
-      const next = inkReach(element, pass);
+      const next = inkReach(element, NO_COVERS, pass);
       if (next === null || chosen.some((one) => inkTouches(one, next))) continue;
       const box = boxHolding(element, pass);
       if (box !== null && pinnedCovers(element, box, pass).size === 0) chosen.push(next);
@@ -4402,7 +4418,7 @@
       }
       const covers = pinnedCovers(element, box, pass);
       const modals = pass.modals();
-      const together = lead.alone || covers.size > 0 || modals.length > 0 ? [] : textsInSightWith(element, pass);
+      const together = lead.alone || modals.length > 0 ? [] : textsInSightWith(element, covers, pass);
       // Hit testing puts back the style attributes it changed, which would take the opacity away again.
       endHitTesting();
       if (together.length > 1) {
