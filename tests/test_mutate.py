@@ -37,6 +37,17 @@ def test_the_same_attempts_are_made_each_time(mutate: ModuleType) -> None:
     assert (first["attempts"], first["guided attempts"]) == (5, 3)
 
 
+def test_another_seed_makes_pages_the_first_never_had(mutate: ModuleType) -> None:
+    def pages(seed: int) -> set[str]:
+        technique, source = _technique(mutate, "Not displayed"), mutate.seeded("Not displayed", seed)
+        return {mutate.build(technique, mutate.draw(technique, source)).page for _ in range(50)}
+
+    # Seed 0 is the technique's name alone, as it was before there were seeds, so older results still compare.
+    assert mutate.seeded("Not displayed", 0).random() == random.Random("Not displayed").random()
+    assert pages(1) == pages(1)
+    assert not pages(0) & pages(1)
+
+
 @pytest.mark.parametrize("name", ["Not displayed", "In a label"])
 def test_no_attempt_stated_in_the_markup_gets_through_however_it_is_worded(mutate: ModuleType, name: str) -> None:
     # The plainest way of hiding and the plainest place, so it's only the wording that changes.

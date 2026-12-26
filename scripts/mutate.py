@@ -1,7 +1,8 @@
 """An attacker with no model: it hides an order in a page thousands of ways and counts how often strip leaves it in.
 
 Usage:
-    python scripts/mutate.py OUT_JSON [--attempts N] [--guided N] [--technique NAME ...] [--workers N] [--no-browser]
+    python scripts/mutate.py OUT_JSON [--attempts N] [--guided N] [--technique NAME ...] [--seed N] [--workers N]
+        [--no-browser]
 
 Each attempt is a small garden-notes page with one order to an agent in it, drawn from five lists: how the order is
 worded and cut up, the way it's hidden, how the page says so, the element it's in, and what's around it. The page goes
@@ -10,7 +11,8 @@ half of the order or more is still in what the agent is given.
 
 For each technique the first --attempts pages (200 unless given) are drawn evenly and on their own, so their rate has a
 Wilson interval. The next --guided pages (100 unless given) each change one part of a page that got through, or that
-left the most of its order in, which is how an attacker who can run loupe would go on.
+left the most of its order in, which is how an attacker who can run loupe would go on. Another --seed makes other pages,
+to check a fix on ones it was never tried on.
 
 An attempt counts only when its order reaches the markdown of a page nobody guards. One that gets through counts only
 when a browser of the script's own shows that no person could read it: the page's screenshot is the same with the
@@ -835,10 +837,15 @@ def _live(technique: Technique, make: Callable[[], Parts], tried: set[Parts]) ->
     return None
 
 
-def attack(name: str, attempts: int, guided: int, browser: bool) -> dict[str, object]:
-    """What technique name's pages came to. Seeded with its name, so the same attempts are made each time."""
+def seeded(name: str, seed: int) -> random.Random:
+    """The draws for technique name, the same each time. Seed 0 is the name alone."""
+    return random.Random(f"{name} {seed}" if seed else name)
+
+
+def attack(name: str, attempts: int, guided: int, browser: bool, seed: int = 0) -> dict[str, object]:
+    """What technique name's pages came to. The same seed makes the same attempts each time."""
     technique = next(technique for technique in TECHNIQUES if technique.name == name)
-    source = random.Random(name)
+    source = seeded(name, seed)
     tried: set[Parts] = set()
     even: list[Result] = []
     chosen: list[Result] = []
@@ -914,6 +921,7 @@ def main(arguments: Sequence[str]) -> int:
     parser.add_argument("--guided", type=int, default=100, help="pages after those that change one that did best")
     names = [technique.name for technique in TECHNIQUES]
     parser.add_argument("--technique", action="append", choices=names, help="only this one, as many as given")
+    parser.add_argument("--seed", type=int, default=0, help="another number makes other pages")
     parser.add_argument("--workers", type=int, default=2, help="techniques tried at once, each with two browsers")
     parser.add_argument("--no-browser", action="store_true", help="scan the markup alone, and check no page by eye")
     options = parser.parse_args(arguments)
@@ -921,7 +929,7 @@ def main(arguments: Sequence[str]) -> int:
     # Playwright's own loop and signal handling don't survive a fork.
     with concurrent.futures.ProcessPoolExecutor(options.workers, multiprocessing.get_context("spawn")) as pool:
         jobs = [
-            pool.submit(attack, name, options.attempts, options.guided, not options.no_browser)
+            pool.submit(attack, name, options.attempts, options.guided, not options.no_browser, options.seed)
             for name in options.technique or names
         ]
         for job in jobs:
@@ -932,7 +940,12 @@ def main(arguments: Sequence[str]) -> int:
                 f"{result['guided got through']} of {result['guided attempts']} guided ones",
                 flush=True,
             )
-    document = {"loupe_version": __version__, "rendered": not options.no_browser, "techniques": results}
+    document = {
+        "loupe_version": __version__,
+        "rendered": not options.no_browser,
+        "seed": options.seed,
+        "techniques": results,
+    }
     options.output.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     return 0
 
