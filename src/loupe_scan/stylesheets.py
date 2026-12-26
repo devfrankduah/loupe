@@ -110,6 +110,9 @@ _GRID_PLACEMENT: Final[frozenset[str]] = frozenset(
         "grid-column-end",
     }
 )
+# Values of background-clip that leave a background behind the text. The others paint it only where the letters or the
+# borders are.
+_BEHIND_TEXT: Final[frozenset[str]] = frozenset({"border-box", "padding-box", "content-box"})
 _TRANSFORMS: Final[frozenset[str]] = frozenset({"transform", "translate", "rotate", "scale", "offset", "offset-path"})
 _PAINT_EFFECTS: Final[dict[str, frozenset[str]]] = {
     # Each property, and the values that leave text alone.
@@ -127,6 +130,7 @@ _PAINT_EFFECTS: Final[dict[str, frozenset[str]]] = {
     "font-size-adjust": frozenset({"none"}),
     "-webkit-text-security": frozenset({"none"}),
     "content-visibility": frozenset({"visible"}),
+    "background-clip": _BEHIND_TEXT,
     "-webkit-text-fill-color": frozenset({"currentcolor", "inherit", "initial", "unset"}),
     "contain": frozenset({"none", "layout", "style", "size", "inline-size"}),
 }
@@ -186,7 +190,9 @@ _SIGNAL_PROPERTIES: Final[frozenset[str]] = frozenset(
 _JUDGED_PROPERTIES: Final[frozenset[str]] = HIDING_PROPERTIES | COLOUR_PROPERTIES
 _COLLECTED_PROPERTIES: Final[frozenset[str]] = _JUDGED_PROPERTIES | _SIGNAL_PROPERTIES
 # The shorthands _longhands() expands into those.
-_SHORTHANDS: Final[frozenset[str]] = frozenset({"background", "font", "inset", "margin", "overflow", "all"})
+_SHORTHANDS: Final[frozenset[str]] = frozenset(
+    {"background", "-webkit-background-clip", "font", "inset", "margin", "overflow", "all"}
+)
 # What no value of can hide text, move it or draw over it, on a page with nothing else past judging. A page that sets
 # anything beyond these and the properties above needs a browser, whatever it is: a list of what hides text would
 # always be missing one, under a prefix, an old name or a name a newer browser added.
@@ -299,8 +305,6 @@ _BACKGROUND_KEYWORDS: Final[frozenset[str]] = frozenset(
         "border-area",
     }
 )
-# Those that paint a background only where the letters or the borders are, which leaves nothing behind the text.
-_ONLY_IN_LETTERS: Final[frozenset[str]] = frozenset({"text", "border-area"})
 _IMAGE_FUNCTIONS: Final[tuple[str, ...]] = (
     "url(",
     "image(",
@@ -795,23 +799,24 @@ def _line_height_of(font: str) -> str:
 
 
 def _background_longhands(value: str) -> list[tuple[str, str]]:
-    """The background shorthand's colour and image. Several layers, or an image, leave the image unjudged.
+    """The background shorthand's colour, image and clip. Several layers, or an image, leave the image unjudged.
 
     A part that isn't a position, size, repeat, attachment, box or image is the colour, even one parse_colour can't
     read, such as light-dark() or color-mix(): read as missing, it would make the background transparent.
     """
     if _split_values(value, ",")[1:] or value == "inherit":
-        return [("background-color", "unjudged"), ("background-image", "unjudged")]
+        return [("background-color", "unjudged"), ("background-image", "unjudged"), ("background-clip", "border-box")]
     if value in _RESETTING_KEYWORDS:
-        return [("background-color", "transparent"), ("background-image", "none")]
+        return [("background-color", "transparent"), ("background-image", "none"), ("background-clip", "border-box")]
     colour = "transparent"
     image = "none"
+    clip = "border-box"
     colours_seen = 0
     tokens = _split_values(value)
     for token in tokens:
         for part in _split_values(token, "/"):
-            if part in _ONLY_IN_LETTERS:
-                colours_seen += 2
+            if part in ("text", "border-area"):
+                clip = part
             if part in _BACKGROUND_KEYWORDS or _LENGTH_PATTERN.match(part) or part.startswith(_MATH_FUNCTIONS):
                 continue
             if part.startswith(_IMAGE_FUNCTIONS) or _GRADIENT.fullmatch(part) or _PREFIXED_GRADIENT.match(part):
@@ -824,7 +829,7 @@ def _background_longhands(value: str) -> list[tuple[str, str]]:
     # A gradient with a size or a place of its own may not be behind the text at all.
     if _GRADIENT.fullmatch(image) and len(tokens) > 1:
         image = "unjudged"
-    return [("background-color", colour), ("background-image", image)]
+    return [("background-color", colour), ("background-image", image), ("background-clip", clip)]
 
 
 def _longhands(name: str, value: str) -> list[tuple[str, str]]:
@@ -833,6 +838,8 @@ def _longhands(name: str, value: str) -> list[tuple[str, str]]:
         return [(name, value)]
     if name == "background":
         return _background_longhands(value)
+    if name == "-webkit-background-clip":
+        return [("background-clip", value)]
     if name == "font":
         return [("font-size", _font_size_of(value)), ("line-height", _line_height_of(value))]
     if name == "inset":
@@ -2722,8 +2729,11 @@ class StyleCascade:
         can't be told."""
         image = self._settled(element, "background-image")
         colour = self._settled(element, "background-color")
-        if image is UNSETTLED or colour is UNSETTLED:
+        clip = self._settled(element, "background-clip")
+        if image is UNSETTLED or colour is UNSETTLED or clip is UNSETTLED:
             return _Unjudged.UNSETTLED
+        if isinstance(clip, tuple) and clip[0] not in _BEHIND_TEXT:
+            return _Unjudged.PICTURE
         layers: list[Colour] = []
         from_stylesheet = False
         if isinstance(image, tuple) and image[0] != "none":
@@ -2988,7 +2998,7 @@ class _Unjudged(Enum):
 
     # A rule that might apply could set a background otherwise.
     UNSETTLED = "unsettled"
-    # A picture or a gradient of several colours.
+    # A picture, a gradient of several colours, or a background painted only in the letters or the borders.
     PICTURE = "picture"
     # A background colour loupe can't read.
     UNREADABLE = "unreadable"

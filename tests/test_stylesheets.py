@@ -741,12 +741,14 @@ def test_declarations_expand_shorthands_and_keep_importance() -> None:
         ("revert-layer", "transparent", "none"),
         ("-webkit-linear-gradient(top, #fff, #000)", "transparent", "-webkit-linear-gradient(top, #fff, #000)"),
         ("image-set(url(a.png) 1x) #fff", "#fff", "image-set(url(a.png) 1x)"),
+        ("linear-gradient(#000, #fff) text", "transparent", "unjudged"),
     ],
 )
 def test_the_background_shorthand_gives_its_colour_and_image(value: str, colour: str, image: str) -> None:
     assert [(item.name, item.value) for item in parse_declarations(f"background: {value}")] == [
         ("background-color", colour),
         ("background-image", image),
+        ("background-clip", "text" if value.endswith("text") else "border-box"),
     ]
 
 
@@ -1054,6 +1056,11 @@ def test_contrast_follows_wcag() -> None:
             '<style>.box { background-color: #fff } .box p { color: white }</style><div class="box"><span><p>{t}</p></span></div>',
             "stylesheet",
         ),
+        # The shorthand puts the background back behind the whole box.
+        (
+            '<style>.a { color: #fff; background-clip: text; background: #fff }</style><p class="a">{t}</p>',
+            "stylesheet",
+        ),
     ],
 )
 def test_text_coloured_like_its_declared_background_is_found(html: str, kind: str) -> None:
@@ -1080,6 +1087,9 @@ def test_text_coloured_like_its_declared_background_is_found(html: str, kind: st
         '<style>body { background: #fff } .b { background: light-dark(#000, #fff) } .a { color: #fff }</style><body><div class="b"><p class="a">{t}</p></div></body>',
         '<style>body { background: #fff } .b { background: color-mix(in srgb, #000 80%, #fff) } .a { color: #fff }</style><body><div class="b"><p class="a">{t}</p></div></body>',
         '<style>body { background: #fff } .b { background: rebeccapurple no-repeat } .a { color: #fff }</style><body><div class="b"><p class="a">{t}</p></div></body>',
+        # Clear letters filled with their background, which is painted nowhere else.
+        '<style>.a { color: transparent; background-color: #060; background-clip: text }</style><p class="a">{t}</p>',
+        '<style>.a { color: transparent; background: linear-gradient(#060, #060); -webkit-background-clip: text }</style><p class="a">{t}</p>',
         # A rule that might apply could change either colour.
         "<style>body { background: #fff; color: #fff } @media (prefers-color-scheme: dark) { body { background: #000 } }</style><body><p>{t}</p></body>",
         "<style>body { background: #fff } p { color: #fff } @supports (color: red) { p { color: #000 } }</style><body><p>{t}</p></body>",

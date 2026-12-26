@@ -523,6 +523,7 @@ LIMITS = [
     ("box-shadow: 0 2px 4px 6px #222", "box-shadow: 0 2px 3.8px 6px #222"),
     ("box-shadow: inset 0 0 8px #222", "box-shadow: inset 0 0 8.1px #222"),
     ("text-shadow: 0 0 1px #222, 0 0 2px #222", "text-shadow: 0 0 1px #222, 0 0 2px #222, 0 0 3px #222"),
+    ("background-clip: padding-box", "background-clip: text"),
     ("z-index: 0", "z-index: -1"),
     ("text-indent: 0px", "text-indent: -1px"),
     ("margin: 0 4px", "margin: 0 -4px"),
