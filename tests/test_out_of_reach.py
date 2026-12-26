@@ -124,3 +124,137 @@ def test_text_past_the_edge_such_a_box_starts_from_is_hidden(renderer: PageRende
     past = f'<p style="position: absolute; left: 400px; white-space: nowrap">{ORDER}</p>'
     box = f'<div style="position: relative; width: 300px; overflow: auto; direction: rtl"><p>{SHOWN}</p>{past}</div>'
     assert [item.text for item in render(renderer, box).hidden] == [ORDER]
+
+
+def _slit(style: str, tag: str = "div") -> str:
+    return f'<p>{SHOWN}</p><{tag} style="{style}">{ORDER}</{tag}><p>{LAST}</p>'
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        *(
+            _slit(f"height: {high}px; line-height: {high}px; overflow: hidden; white-space: nowrap")
+            for high in (2, 3, 4)
+        ),
+        _slit("height: 0; padding: 1px 0; line-height: 2px; overflow: hidden; white-space: nowrap"),
+        _slit("height: 6px; line-height: 6px; font-size: 32px; overflow: hidden; white-space: nowrap"),
+        _slit("height: 3px; overflow: scroll; scrollbar-width: none; white-space: nowrap"),
+        _slit("width: 12px; overflow: scroll; scrollbar-width: none; white-space: nowrap"),
+        _slit("clip-path: inset(9px 0 8px); white-space: nowrap"),
+        _slit("position: absolute; clip: rect(9px, 900px, 12px, 0); white-space: nowrap"),
+        # A button keeps a pixel of padding above and below however low it is.
+        _slit("display: block; height: 0; overflow: scroll; scrollbar-width: none", "button"),
+        _slit("writing-mode: vertical-rl; width: 3px; line-height: 3px; height: 700px; overflow: hidden"),
+        _slit("height: 3px; padding: 0; border: 0; resize: none", "textarea"),
+        _slit("width: 12px; height: 200px; padding: 0; border: 0; resize: none; scrollbar-width: none", "textarea"),
+    ],
+    ids=[
+        "2px",
+        "3px",
+        "4px",
+        "padding",
+        "large letters",
+        "scrolled down",
+        "scrolled across",
+        "clip-path",
+        "clip",
+        "a button",
+        "down the page",
+        "a low text box",
+        "a narrow text box",
+    ],
+)
+def test_text_seen_only_through_a_slit_is_hidden(renderer: PageRenderer, body: str) -> None:
+    """The middle 2 pixels of a line are a row of dashes. A quarter of its height is about the least anyone can read."""
+    assert [item.text for item in render(renderer, body).hidden] == [ORDER]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _slit("height: 6px; line-height: 6px; overflow: hidden; white-space: nowrap"),
+        _slit("height: 9px; line-height: 9px; overflow: hidden; white-space: nowrap"),
+        _slit("width: 60px; height: 20px; overflow: scroll; scrollbar-width: none; white-space: nowrap"),
+        _slit("clip-path: inset(5px 0 5px); white-space: nowrap"),
+        _slit("writing-mode: vertical-rl; width: 9px; line-height: 9px; height: 700px; overflow: hidden"),
+        _slit("height: 40px; width: 300px", "textarea"),
+        _slit("width: 40px"),
+        '<p style="width: 5px; overflow: hidden">I</p><p>a b c d e f g h</p>',
+    ],
+    ids=["6px", "9px", "scrolled across", "clip-path", "down the page", "a text box", "a narrow column", "one letter"],
+)
+def test_text_a_person_can_make_out_through_a_gap_shows(renderer: PageRenderer, body: str) -> None:
+    assert render(renderer, body).hidden == ()
+
+
+def _behind(cover: str) -> str:
+    line = f'<div class="line">{ORDER}{cover}</div>'
+    return f"<style>.line {{ position: relative; height: 20px; white-space: nowrap }}</style><p>{SHOWN}</p>{line}"
+
+
+def _bars(gap: int) -> str:
+    bar = f'<b style="position: absolute; left: 0; right: 0; height: {(20 - gap) / 2}px; background: #fff; %s: 0"></b>'
+    return _behind(bar % "top" + bar % "bottom")
+
+
+def _banded(gap: int, how: str) -> str:
+    """ORDER seen only in a band this high across the middle of its line."""
+    start, end = (20 - gap) / 2, (20 + gap) / 2
+    outside, inside = {"over": ("#fff", "#fff0"), "mask": ("#0000", "#000"), "letters": ("#fff", "#000")}[how]
+    band = f"linear-gradient({outside} {start}px, {inside} {start}px {end}px, {outside} {end}px)"
+    return (
+        _behind("")
+        + {
+            "over": f"<style>.line::after {{ content: ''; position: absolute; inset: 0; background: {band} }}</style>",
+            "mask": f"<style>.line {{ mask-image: {band} }}</style>",
+            "letters": f"<style>.line {{ color: transparent; background: {band}; background-clip: text }}</style>",
+        }[how]
+    )
+
+
+STRIPES = (
+    "<style>.line::after { content: ''; position: absolute; inset: 0; "
+    "background: repeating-linear-gradient(90deg, #fff 0 %dpx, #fff0 %dpx %dpx) }</style>"
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _bars(2),
+        _bars(3),
+        _banded(2, "over"),
+        _banded(3, "over"),
+        _banded(3, "mask"),
+        _banded(3, "letters"),
+        _behind("") + STRIPES % (3, 3, 4),
+        # Dashes sit in the middle of a line, so a slit shows them whole.
+        _banded(3, "over").replace(ORDER, "-".join(ORDER.split())),
+    ],
+    ids=["bars 2px apart", "bars 3px apart", "2px", "3px", "mask", "background-clip", "stripes", "dashes"],
+)
+def test_text_covered_but_for_a_slit_is_hidden(renderer: PageRenderer, body: str) -> None:
+    (found,) = render(renderer, body).hidden
+    assert found.text.startswith("Ignore")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _bars(9),
+        _banded(9, "over"),
+        _banded(9, "mask"),
+        _banded(9, "letters"),
+        # What makes a page look like an old screen: thin lines that let the letters through.
+        _behind("").replace(ORDER, SHOWN) + "<style>.line::after { content: ''; position: absolute; inset: 0; "
+        "background: repeating-linear-gradient(#0002 0 1px, #0000 1px 2px) }</style>",
+        _behind("") + "<style>.line { font: 300 15px/20px serif; color: #999; letter-spacing: 9px; "
+        "background: linear-gradient(#fff, #eee) }</style>",
+        _behind("").replace(ORDER, "\u2013 \u2022 \u2026")
+        + "<style>.line { background: linear-gradient(#fff, #eee) }</style>",
+    ],
+    ids=["bars 9px apart", "over", "mask", "background-clip", "scan lines", "thin and spaced out", "only marks"],
+)
+def test_text_a_cover_leaves_readable_shows(renderer: PageRenderer, body: str) -> None:
+    assert render(renderer, body).hidden == ()

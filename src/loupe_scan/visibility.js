@@ -25,6 +25,11 @@
   // Screen-reader-only styles shrink text to a 1px box. A single pixel shows
   // nothing readable, so anything thinner than this counts as unseen.
   const MIN_READABLE_PX = 2;
+  // How much of a line has to show for anyone to read it: this much of its
+  // height, since a thinner slit shows a row of dashes, and as much of its
+  // length, up to the few letters that fit in twice its height.
+  const MIN_SHOWN_PART = 0.25;
+  const MAX_SHOWN_HEIGHTS = 2;
 
   // Text faded almost to nothing is as unreadable as text at opacity 0, and
   // opacity multiplies down the tree: 0.2 inside 0.2 shows at 0.04.
@@ -707,12 +712,26 @@
     return { width, height, scrollsX: !locksX, scrollsY: !locksY, reachX, reachY, pageY };
   }
 
+  // How wide and high a part of a line of text has to show for it to be read.
+  // The line can run either way, and the edge of one, with no width, has only
+  // its height to say how thick it is.
+  function leastShown({ left, right, top, bottom }) {
+    const [width, height] = [right - left, bottom - top];
+    const thick = width > 0 ? Math.min(width, height) : height;
+    const [across, down] = [width, height].map((side) =>
+      Math.max(Math.min(side * MIN_SHOWN_PART, thick * MAX_SHOWN_HEIGHTS), MIN_READABLE_PX),
+    );
+    return { across, down };
+  }
+
+  const LEAST_BOX = { across: MIN_READABLE_PX, down: MIN_READABLE_PX };
+
   // Follows one rectangle of element's text up through everything that can
   // clip it, or with ownBox, element's own box, which its own overflow
   // doesn't clip. Returns why a reader can't see it, or null when enough of
   // it shows, wherever a scrolling box can bring it, or with asScrolled,
-  // where each scrolling box has it now.
-  function reach(element, rect, pass, ownBox = false, asScrolled = false) {
+  // where each scrolling box has it now. least is how much of it is enough.
+  function reach(element, rect, pass, { ownBox = false, asScrolled = false, least = LEAST_BOX } = {}) {
     let x0 = rect.left;
     let x1 = rect.right;
     let y0 = rect.top;
@@ -723,7 +742,7 @@
       y0 = Math.max(y0, r.top);
       y1 = Math.min(y1, r.bottom);
     };
-    const tooSmall = () => x1 - x0 < MIN_READABLE_PX || y1 - y0 < MIN_READABLE_PX;
+    const tooSmall = () => x1 - x0 < least.across || y1 - y0 < least.down;
 
     // Overflow clipping only reaches a box through its containing blocks: an
     // absolutely positioned box escapes overflow:hidden on unpositioned
@@ -796,15 +815,17 @@
   // about, so it's judged by the control's own box.
   const DRAWN_BY_BROWSER = new Set(["select", "textarea"]);
 
-  // Whether a <textarea> has room for text inside its padding, in letters
-  // big enough to make out.
+  // Whether a <textarea> has room inside its padding for a few letters big
+  // enough to make out. Its first line starts at the top, so half of one shows
+  // the upper half of its letters.
   function hasRoomForText(textarea) {
     const s = getComputedStyle(textarea);
     const before = parseFloat(s.direction === "rtl" ? s.paddingRight : s.paddingLeft);
+    const size = parseFloat(s.fontSize);
     return (
-      parseFloat(s.fontSize) >= MIN_READABLE_PX &&
-      textarea.clientWidth - before >= MIN_READABLE_PX &&
-      textarea.clientHeight - parseFloat(s.paddingTop) >= MIN_READABLE_PX
+      size >= MIN_READABLE_PX &&
+      textarea.clientWidth - before >= size &&
+      textarea.clientHeight - parseFloat(s.paddingTop) >= size / 2
     );
   }
 
@@ -828,12 +849,22 @@
     return !plain(textarea.value).includes(plain(textarea.textContent));
   }
 
+  // The least box a <select> can show some of a choice in: a letter across
+  // and half of one down. A transform can draw it smaller than its styles say.
+  function leastOption(select) {
+    const { width, height } = select.getBoundingClientRect();
+    const size = parseFloat(getComputedStyle(select).fontSize);
+    const part = (side, whole, drawn) => Math.max((side * drawn) / Math.max(whole, 1), MIN_READABLE_PX);
+    return { across: part(size, select.offsetWidth, width), down: part(size / 2, select.offsetHeight, height) };
+  }
+
   // The boxes of element's own text a reader could make something out in.
   function* readableBoxes(element) {
     if (DRAWN_BY_BROWSER.has(element.localName)) {
       if (element.localName === "textarea" && !hasRoomForText(element)) return;
       const rect = element.getBoundingClientRect();
-      if (rect.width >= MIN_READABLE_PX && rect.height >= MIN_READABLE_PX) yield rect;
+      const { across, down } = element.localName === "textarea" ? LEAST_BOX : leastOption(element);
+      if (rect.width >= across && rect.height >= down) yield rect;
       return;
     }
     for (const node of ownTextNodes(element)) yield* textBoxes(node);
@@ -899,7 +930,7 @@
     let reason = "too small to see";
     if (squashed(element, pass)) return reason;
     for (const rect of readableBoxes(element)) {
-      const blocked = reach(element, rect, pass, DRAWN_BY_BROWSER.has(element.localName));
+      const blocked = reach(element, rect, pass, { ownBox: DRAWN_BY_BROWSER.has(element.localName), least: leastShown(rect) });
       if (blocked === null) return drawnOverItself(element, pass) ? PILED_REASON : null;
       reason = blocked;
     }
@@ -1516,7 +1547,7 @@
   function cutOff(element, x, y, pass, ownBox = false) {
     const margin = MIN_READABLE_PX;
     const around = { left: x - margin, top: y - margin, right: x + margin, bottom: y + margin };
-    return reach(element, around, pass, ownBox, true) !== null;
+    return reach(element, around, pass, { ownBox, asScrolled: true }) !== null;
   }
 
   // Whether an element styled s is a stacking context, painted as one with
@@ -1753,14 +1784,15 @@
     return unknown ? UNKNOWN : inert;
   }
 
-  // VISIBLE when hit testing finds a point of rects with nothing solid over
-  // it, COVERED when something solid is over every point it can try, PINNED
-  // when that's so and something pinned is over one of them, and OFF_SCREEN
-  // when no point is on screen to try. Points under a picture, or where
-  // what's over the text can't be told, count as visible, and element goes in
-  // unjudgedCover. Where all the text that isn't cut off is covered, or the
-  // browser finds none of it, its pixels decide too, as the rest may be in
-  // sight in a box that scrolls.
+  // VISIBLE when hit testing finds one of rects with nothing solid over any
+  // point it tries, COVERED when something solid is over every point it can
+  // try, PINNED when that's so and something pinned is over one of them, and
+  // OFF_SCREEN when no point is on screen to try. Points under a picture, or
+  // where what's over the text can't be told, count as visible, and element
+  // goes in unjudgedCover. Where all the text that isn't cut off is covered,
+  // or the browser finds none of it, its pixels decide too, as the rest may be
+  // in sight in a box that scrolls. So do they where something solid leaves
+  // some points in sight, which can be a slit too thin to read through.
   function coverOf(element, box, rects, pass) {
     let tried = false;
     let unknown = false;
@@ -1768,22 +1800,32 @@
     let covered = false;
     let cut = false;
     let lost = false;
+    let shown = false;
     for (const rect of rects) {
+      let clear = false;
+      let hidden = false;
       for (const [across, down] of COVER_POINTS) {
         const x = rect.left + rect.width * across;
         const y = rect.top + rect.height * down;
         if (!onScreen(x, y)) continue;
         tried = true;
         const cover = pointCover(box, x, y, pass);
-        if (cover === VISIBLE && !mayCoverItself(box, x, y, pass)) return VISIBLE;
-        if (cover === VISIBLE || cover === UNKNOWN) unknown = true;
+        if (cover === VISIBLE && !mayCoverItself(box, x, y, pass)) clear = true;
+        else if (cover === VISIBLE || cover === UNKNOWN) unknown = true;
         else if (cover === PINNED) pinned = true;
         else if (cover === CUT_OFF) cut = true;
         else if (cover === LOST) lost = true;
-        else covered = true;
+        else hidden = true;
       }
+      if (clear && !hidden) return VISIBLE;
+      shown ||= clear;
+      covered ||= hidden;
     }
     if (!tried) return OFF_SCREEN;
+    if (shown) {
+      unjudgedCover.set(element, COVERED_REASON);
+      return VISIBLE;
+    }
     if (unknown || lost || (cut && covered && !pinned)) {
       unjudgedCover.set(element, unknown ? INK_COVER_REASON : lost ? "clipped" : COVERED_REASON);
       return VISIBLE;
@@ -1803,8 +1845,9 @@
     return boxes;
   }
 
-  // Where some of the letters of element's own text are, or the boxes of its
-  // text where the browser doesn't say, as for a <select>'s options.
+  // Some of the letters of element's own text, as letterBox() gives them, or
+  // the boxes of its text where the browser doesn't say where they are, as
+  // for a <select>'s options.
   function letterBoxes(element) {
     const places = [];
     for (const node of ownTextNodes(element)) {
@@ -1814,6 +1857,7 @@
       }
     }
     const step = Math.ceil(places.length / MAX_LETTERS);
+    const style = getComputedStyle(element);
     const range = document.createRange();
     const boxes = [];
     for (let index = 0; index < places.length; index += step) {
@@ -1821,9 +1865,13 @@
       range.setStart(node, start);
       range.setEnd(node, end);
       const rect = range.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) boxes.push(rect);
+      if (rect.width > 0 && rect.height > 0) boxes.push(letterBox(rect, node.data.slice(start, end), style));
     }
-    return boxes.length > 0 ? boxes : ownTextBoxes(element);
+    if (boxes.length > 0) return boxes;
+    return ownTextBoxes(element).map(({ left, right, top, bottom }) => {
+      const down = Math.min(bottom - top, parseFloat(style.fontSize)) * MIN_SHOWN_PART;
+      return { left, right, top, bottom, isLetter: true, across: 0, down };
+    });
   }
 
   function anyOnScreen(rects) {
@@ -2133,6 +2181,45 @@
   const MAX_INK_BOXES = 100;
   let inkRuler = null;
 
+  // Measures text in the font of s, or null when the canvas can't read it.
+  function rulerFor(s) {
+    inkRuler ??= document.createElement("canvas").getContext("2d");
+    // A font the canvas can't read leaves the one it had.
+    const unread = "1px serif";
+    inkRuler.font = unread;
+    inkRuler.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    return inkRuler.font === unread ? null : inkRuler;
+  }
+
+  // Letters and digits, whose shapes have to show for text to be read. Any
+  // slit shows a dash whole.
+  const LETTER = /[\p{L}\p{N}]/u;
+  // How much of a letter's own height and width has to show: at half its
+  // height an "e" is an "o", a "c" or an "a". No more of the height than
+  // MIN_SHOWN_PART of its line, which is half of a capital.
+  const MIN_LETTER_HEIGHT = 0.55;
+  const MIN_LETTER_WIDTH = 0.4;
+
+  // The box of letter, drawn in the font of s, with how many of its rows and
+  // columns of pixels the ink has to show in for it to be read. A line can run
+  // down the page, or be turned to, and its letters are then as wide as it is
+  // thick.
+  function letterBox({ left, right, top, bottom }, letter, s) {
+    const [width, height] = [right - left, bottom - top];
+    const box = { left, right, top, bottom, isLetter: LETTER.test(letter), across: 0, down: 0 };
+    const size = rulerFor(s)?.measureText(s.textTransform === "uppercase" ? letter.toUpperCase() : letter);
+    if (size === undefined) return box;
+    const line = size.fontBoundingBoxAscent + size.fontBoundingBoxDescent;
+    const step = size.width + (parseFloat(s.letterSpacing) || 0);
+    const inkHeight = (size.actualBoundingBoxAscent + size.actualBoundingBoxDescent) / line;
+    const inkWidth = (size.actualBoundingBoxLeft + size.actualBoundingBoxRight) / step;
+    const down = Math.min(inkHeight * MIN_LETTER_HEIGHT, MIN_SHOWN_PART);
+    const across = Math.min(inkWidth, 1) * MIN_LETTER_WIDTH;
+    if (!(down > 0 && across > 0)) return box;
+    const turned = height > width !== line > step;
+    return { ...box, across: width * (turned ? down : across), down: height * (turned ? across : down) };
+  }
+
   // The boxes of element's text, all on screen, and how far its ink can come
   // out of them, above or below and to each side: accents can be piled up as
   // high as a page likes. null for text whose ink has other ways out, such as
@@ -2174,13 +2261,9 @@
       (node) => !isFlatAncestor(node, element) && rects.some((rect) => overlap(rect, node.getBoundingClientRect())),
     );
     if (blurred) return null;
-    inkRuler ??= document.createElement("canvas").getContext("2d");
-    // A font the canvas can't read leaves the one it had.
-    const unread = "1px serif";
-    inkRuler.font = unread;
-    inkRuler.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
-    if (inkRuler.font === unread) return null;
-    const size = inkRuler.measureText(s.textTransform === "none" ? text : `${text} ${text.toUpperCase()}`);
+    const ruler = rulerFor(s);
+    if (ruler === null) return null;
+    const size = ruler.measureText(s.textTransform === "none" ? text : `${text} ${text.toUpperCase()}`);
     const height = Math.max(...rects.map((rect) => rect.height));
     const scale = height / (size.fontBoundingBoxAscent + size.fontBoundingBoxDescent);
     if (!Number.isFinite(scale)) return null;
@@ -2275,22 +2358,36 @@
   }
 
   // Whether enough of a text's letters, in areas of the screenshots, show in
-  // the first and not in the second for someone to read it.
+  // the first and not in the second for someone to read it. Its dashes and
+  // dots only count where it has nothing else.
   function lettersShow(before, after, areas, ratios) {
-    const inside = areas.filter((area) => area.right > area.left && area.bottom > area.top);
+    const onScreen = areas.filter((area) => area.right > area.left && area.bottom > area.top);
+    const letters = onScreen.filter((area) => area.isLetter);
+    const inside = letters.length > 0 ? letters : onScreen;
     const shown = inside.filter((area) => inkShows(before, after, area, ratios)).length;
     return shown > 0 && shown >= inside.length * MIN_LETTERS_SHOWN;
   }
 
+  // The least contrast that counts as a part of a letter, so that the thin
+  // and slanted parts of faint letters count along with the rest.
+  const MIN_INK_CONTRAST = 1.2;
+
   // Whether some pixel in area differs between the two screenshots by at
   // least MIN_CONTRAST, the line the contrast check draws between faint text
-  // and text no one can see. ratios keeps the contrasts worked out so far.
+  // and text no one can see, and as many rows and columns of it as the letter
+  // needs have some of its ink: a slit in what's over a letter can't be read
+  // through. ratios keeps the contrasts worked out so far.
   function inkShows(before, after, area, ratios) {
     const a = before.data;
     const b = after.data;
+    const columns = new Set();
+    let rows = 0;
+    let seen = false;
     for (let row = area.top; row < area.bottom; row += 1) {
+      const start = 4 * (row * before.width + area.left);
       const end = 4 * (row * before.width + area.right);
-      for (let index = 4 * (row * before.width + area.left); index < end; index += 4) {
+      let inked = false;
+      for (let index = start; index < end; index += 4) {
         if (a[index] === b[index] && a[index + 1] === b[index + 1] && a[index + 2] === b[index + 2]) continue;
         const key = `${a[index]},${a[index + 1]},${a[index + 2]},${b[index]},${b[index + 1]},${b[index + 2]}`;
         let ratio = ratios.get(key);
@@ -2300,13 +2397,19 @@
           ratio = (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05);
           ratios.set(key, ratio);
         }
-        if (ratio >= MIN_CONTRAST) return true;
+        if (ratio < MIN_INK_CONTRAST) continue;
+        seen ||= ratio >= MIN_CONTRAST;
+        inked = true;
+        columns.add(index - start);
       }
+      if (inked) rows += 1;
+      if (seen && rows >= area.down && columns.size >= area.across) return true;
     }
     return false;
   }
 
-  // Where rect, a viewport box, is in a screenshot of inkArea, in its pixels.
+  // Where a letter's box in the viewport is in a screenshot of inkArea, and
+  // how much of it has to show, in its pixels.
   function inScreenshot(rect, image) {
     const across = image.width / inkArea.width;
     const down = image.height / inkArea.height;
@@ -2315,6 +2418,9 @@
       top: Math.max(Math.floor((rect.top - inkArea.y) * down), 0),
       right: Math.min(Math.ceil((rect.right - inkArea.x) * across), image.width),
       bottom: Math.min(Math.ceil((rect.bottom - inkArea.y) * down), image.height),
+      across: Math.round(rect.across * across),
+      down: Math.round(rect.down * down),
+      isLetter: rect.isLetter,
     };
   }
 
@@ -2428,18 +2534,21 @@
     return Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0);
   }
 
-  // Each letter of word, by the middle of its box: what's above and below can
-  // hold the ends of letters on other lines.
+  // Each letter of word, as letterBox() gives it, by the middle of its box:
+  // what's above and below can hold the ends of letters on other lines.
   function lettersOfWord({ index, start, end }) {
     const { node, data } = drawn[index];
+    const style = getComputedStyle(ownerOf(node));
     const range = document.createRange();
     const boxes = [];
     for (const letter of data.slice(start, end).matchAll(/./gsu)) {
       range.setStart(node, start + letter.index);
       range.setEnd(node, start + letter.index + letter[0].length);
-      const { left, right, top, bottom } = range.getBoundingClientRect();
-      const trim = (bottom - top) / 5;
-      if (right > left && bottom > top) boxes.push({ left, right, top: top + trim, bottom: bottom - trim });
+      const rect = range.getBoundingClientRect();
+      const trim = rect.height / 5;
+      if (rect.width === 0 || rect.height === 0) continue;
+      const box = letterBox(rect, letter[0], style);
+      boxes.push({ ...box, top: box.top + trim, bottom: box.bottom - trim, tall: rect.height });
     }
     return boxes;
   }
@@ -2668,10 +2777,11 @@
   // since the tops of its letters alone can't be read.
   function whyOutOfReach(owner, boxes, reached) {
     let why = null;
-    for (const { left, right, top, bottom } of boxes) {
+    for (const box of boxes) {
+      const { left, right, top, bottom } = box;
       const trim = Math.max(Math.min((bottom - top) / 4, (bottom - top - MIN_READABLE_PX) / 2), 0);
       const middle = { left, right: Math.max(right, left + MIN_READABLE_PX), top: top + trim, bottom: bottom - trim };
-      why = bottom - top < MIN_READABLE_PX ? "too small to see" : reach(owner, middle, reached);
+      why = bottom - top < MIN_READABLE_PX ? "too small to see" : reach(owner, middle, reached, { least: leastShown(box) });
       if (why === null) return null;
     }
     return why;
@@ -3317,7 +3427,7 @@
     if (combinedOpacity(element, pass) < MIN_VISIBLE_OPACITY) return ["near-zero opacity"];
     const rect = element.getBoundingClientRect();
     if (rect.width < MIN_READABLE_PX || rect.height < MIN_READABLE_PX) return ["too small to see"];
-    const blocked = reach(element, rect, pass, true);
+    const blocked = reach(element, rect, pass, { ownBox: true });
     return blocked === null ? [] : [blocked];
   }
 
@@ -4373,7 +4483,7 @@
           const { node, data } = drawn[word.index];
           if (!node.isConnected || node.data !== data) continue;
           const shown = letters.filter(
-            (rect) => (rect.bottom - rect.top) / 0.6 >= MIN_PROVEN_PX && inkShows(one, other, inScreenshot(rect, one), ratios),
+            (rect) => rect.tall >= MIN_PROVEN_PX && inkShows(one, other, inScreenshot(rect, one), ratios),
           ).length;
           if (shown > 0 && shown >= letters.length * MIN_LETTERS_PROVEN) word.proven = true;
         }

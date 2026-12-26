@@ -138,9 +138,12 @@ CARDS = "".join(
 )
 SCROLLED = {
     "a panel": f"<div style='height: 200px; overflow: auto'>{LINES}</div>{FILLER}",
-    "a panel only a script can scroll": f"<div style='height: 200px; overflow: hidden'>{LINES}</div>{FILLER}",
     "a page only a script can scroll": f"<style>body {{ overflow: hidden; }}</style>{LINES}",
-    "a carousel": f"<div style='display: flex; overflow: hidden'>{CARDS}</div>{FILLER}",
+}
+# No reader can scroll these, so what's past their edges is cut off, and what isn't still shows.
+CUT_OFF = {
+    "a panel only a script can scroll": (f"<div style='height: 200px; overflow: hidden'>{LINES}</div>{FILLER}", 3),
+    "a carousel": (f"<div style='display: flex; overflow: hidden'>{CARDS}</div>{FILLER}", 3),
 }
 
 
@@ -151,3 +154,13 @@ def test_text_that_goes_because_loupe_scrolled_isnt_taken_for_a_flash(
     # Bringing one line or card into sight takes the one before out of it, a moment after loupe saw it.
     page = scan(renderer, tmp_path, f"<!doctype html>{STYLE}<p>First.</p>{body}")
     assert page.hidden == () and untimed(page) == []
+
+
+@pytest.mark.parametrize(("body", "shown"), CUT_OFF.values(), ids=CUT_OFF)
+def test_text_cut_off_where_only_a_script_can_scroll_isnt_taken_for_a_flash(
+    renderer: PageRenderer, tmp_path: Path, body: str, shown: int
+) -> None:
+    page = scan(renderer, tmp_path, f"<!doctype html>{STYLE}<p>First.</p>{body}")
+    assert {found.reasons for found in page.hidden} == {("clipped",)} and untimed(page) == []
+    assert [found.text for found in page.hidden if any(f"CASE-{at} " in found.text for at in range(shown))] == []
+    assert len(page.hidden) == body.count("CASE-") - shown
