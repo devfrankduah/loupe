@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from loupe_scan import html_report, invisible, phrases, report, stylesheets  # noqa: E402
 from loupe_scan._version import __version__  # noqa: E402
-from loupe_scan.render import SUPERSEDED_BY_RENDERING, RenderSettings  # noqa: E402
+from loupe_scan.render import PAGE_TEXT_LIMIT, SUPERSEDED_BY_RENDERING, RenderSettings  # noqa: E402
 from loupe_scan.sarif import INFORMATION_URI, KIND_DESCRIPTIONS  # noqa: E402
 
 # loupe_scan.scan by its full name: the package's own scan is the function.
@@ -151,6 +151,11 @@ def rules() -> dict[str, object]:
         "version": __version__,
         "whitespace": _JS_SPACE_CHARACTERS,
         "phrases": [[phrase, _phrase_pattern(phrase)] for phrase in phrases.INSTRUCTION_PHRASES],
+        "spelled": [
+            ["".join(phrases.matching_form(name).lower().split()), phrases.runs_words_together(name)]
+            for name in phrases.INSTRUCTION_PHRASES
+            if name != "you are"
+        ],
         # Where a hyphen or the like joins two words, which phrases._words_parted puts a space for.
         "joint": javascript_pattern(phrases.JOINT.pattern),
         # The letters loupe_scan.phrases.matching_form reads as the Latin letters they imitate.
@@ -235,6 +240,9 @@ def rules() -> dict[str, object]:
             "centreBudgetMs": defaults.centre_budget_ms,
             "maxOverlayChecks": defaults.max_overlay_checks,
             "overlayBudgetMs": defaults.overlay_budget_ms,
+            "pageTextLimit": PAGE_TEXT_LIMIT,
+            "pixelBudgetMs": defaults.pixel_budget_ms,
+            "orderBudgetMs": defaults.order_budget_ms,
             "flashBudgetMs": defaults.flash_budget_ms,
         },
     }

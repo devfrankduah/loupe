@@ -87,6 +87,21 @@
     return `${left} went unjudged, past the most time loupe takes to judge how long text shows.`;
   }
 
+  function pixelsUnjudged(result) {
+    const left = result.pixels_unjudged;
+    if (!left) return null;
+    return count(left, "text element", "text elements") + " on or under a picture went unjudged, " +
+      "as loupe ran out of time to look at " + (left === 1 ? "it" : "them") + " or couldn't.";
+  }
+
+  function ordersUnjudged(result) {
+    const left = result.orders_unjudged;
+    if (!left) return null;
+    return count(left, "phrase", "phrases") + " worded like instructions to an AI went unjudged, " +
+      "as loupe ran out of time to look for " + (left === 1 ? "it" : "them") + " on the page or couldn't, so " +
+      (left === 1 ? "it" : "they") + " may be cut off or covered.";
+  }
+
   // What the overlay check had no room or time left to try, in render.py's words for it, or null when it tried all.
   function overlayUnchecked(result) {
     const left = result.overlay_unchecked;
@@ -213,6 +228,8 @@
     }
 
     const unjudgedRules = unjudged(result);
+    const pixels = pixelsUnjudged(result);
+    const orders = ordersUnjudged(result);
     const unjudgedFlashes = flashesUnjudged(result);
     const untried = overlayUnchecked(result);
     // The scanner gives the window's size as [width, height].
@@ -229,6 +246,8 @@
         ["Saved", `${savedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`],
         ["Markdown", "Not checked"],
         ...(unjudgedRules === null ? [] : [["Left unjudged", unjudgedRules]]),
+        ...(pixels === null ? [] : [["Text on pictures", pixels]]),
+        ...(orders === null ? [] : [["Instruction phrases", orders]]),
         ...(unjudgedFlashes === null ? [] : [["Text that comes and goes", unjudgedFlashes]]),
         ...(untried === null ? [] : [["Overlay check", untried]]),
       ]),
@@ -306,5 +325,5 @@
     return `<!doctype html>\n${page.documentElement.outerHTML}\n`;
   }
 
-  globalThis.loupeReport = { build, fileName, verdict, visible, unjudged, flashesUnjudged, overlaid, overlayUnchecked, othersSummary };
+  globalThis.loupeReport = { build, fileName, verdict, visible, unjudged, flashesUnjudged, pixelsUnjudged, ordersUnjudged, overlaid, overlayUnchecked, othersSummary };
 })();

@@ -104,6 +104,8 @@ function checkedResult(result) {
       };
     }),
     overlay_unchecked: whole(result.overlay_unchecked, "overlay_unchecked"),
+    pixels_unjudged: whole(result.pixels_unjudged, "pixels_unjudged"),
+    orders_unjudged: whole(result.orders_unjudged, "orders_unjudged"),
     flashes_unjudged: whole(result.flashes_unjudged, "flashes_unjudged"),
   };
   const counted = kinds.reduce((sum, [, count]) => sum + count, 0);
@@ -214,8 +216,13 @@ function showResult(result) {
     list.append(item);
   }
 
-  const { unjudged, flashesUnjudged } = globalThis.loupeReport;
-  for (const [id, sentence] of [["unjudged", unjudged(result)], ["flashes-unjudged", flashesUnjudged(result)]]) {
+  const { unjudged, flashesUnjudged, pixelsUnjudged, ordersUnjudged } = globalThis.loupeReport;
+  for (const [id, sentence] of [
+    ["unjudged", unjudged(result)],
+    ["flashes-unjudged", flashesUnjudged(result)],
+    ["pixels-unjudged", pixelsUnjudged(result)],
+    ["orders-unjudged", ordersUnjudged(result)],
+  ]) {
     element(id).hidden = sentence === null;
     element(id).textContent = sentence ?? "";
   }
@@ -231,6 +238,96 @@ function showResult(result) {
   setStatus(result.total === 0 ? "loupe found no hidden text on this page." : "");
 }
 
+// The scanner maps CSS boxes into the PNG by its actual dimensions. Keep
+// device pixels and round the edges only once, including at fractional zoom.
+async function crop(png, look) {
+  const bytes = Uint8Array.from(atob(png.split(",")[1]), (character) => character.charCodeAt(0));
+  const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+  try {
+    const { x, y, width, height } = look.clip;
+    const scale = look.scale;
+    if (Math.abs(image.width - look.width * scale) > scale + 1 ||
+        Math.abs(image.height - look.height * scale) > scale + 1) return null;
+    const left = Math.round(x * scale);
+    const top = Math.round(y * scale);
+    const across = Math.min(image.width, Math.round((x + width) * scale)) - left;
+    const down = Math.min(image.height, Math.round((y + height) * scale)) - top;
+    if (across <= 0 || down <= 0) return null;
+    const canvas = new OffscreenCanvas(across, down);
+    canvas.getContext("2d").drawImage(image, -left, -top);
+    const blob = await canvas.convertToBlob();
+    return await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  } finally {
+    image.close();
+  }
+}
+
+// Chrome allows two calls per second, including failed captures.
+let nextCapture = 0;
+
+async function takeLook(tabId, look) {
+  async function step(action, pictures = null) {
+    const [injection] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (id, action, pictures) => globalThis.loupeExtension.step(id, action, pictures),
+      args: [look.id, action, pictures],
+    });
+    return injection.result;
+  }
+
+  const { clip, width, height, scale } = look;
+  if (![clip.x, clip.y, clip.width, clip.height, width, height].every(Number.isSafeInteger) ||
+      clip.x < 0 || clip.y < 0 || clip.width <= 0 || clip.height <= 0 ||
+      clip.x + clip.width > width || clip.y + clip.height > height ||
+      !Number.isFinite(scale) || scale <= 0 || !Number.isFinite(look.remaining)) return step("next");
+
+  async function capture(action) {
+    if (nextCapture > performance.now()) {
+      await new Promise((resolve) => setTimeout(resolve, Math.ceil(nextCapture - performance.now())));
+    }
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id !== tabId || !(await step(action))) return null;
+    if ((await activeTabId()) !== tabId) return null;
+    nextCapture = performance.now() + 510;
+    const tabs = globalThis.browser?.tabs ?? chrome.tabs;
+    const png = await tabs.captureVisibleTab(tab.windowId, { format: "png" });
+    if ((await activeTabId()) !== tabId || !(await step("check"))) return null;
+    return crop(png, look);
+  }
+
+  async function pair() {
+    const before = await capture("check");
+    if (!before) return null;
+    const after = await capture("off");
+    return after ? { before, after } : null;
+  }
+
+  let timer;
+  let pictures;
+  try {
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), Math.min(2200, look.remaining));
+    });
+    pictures = await Promise.race([pair(), timeout]);
+  } catch {
+    // A tab switch or a refused capture leaves this check unjudged.
+    pictures = null;
+  } finally {
+    clearTimeout(timer);
+  }
+  try {
+    return await step("next", pictures);
+  } catch (error) {
+    await step("cancel");
+    throw error;
+  }
+}
+
 // Checks the page in tab tabId and shows what it found. Returns the result.
 async function scanTab(tabId) {
   const scan = ++latestScan;
@@ -244,7 +341,9 @@ async function scanTab(tabId) {
       target: { tabId },
       func: () => globalThis.loupeExtension.scan(),
     });
-    const result = checkedResult(injection.result);
+    let reply = injection.result;
+    while (reply?.clip) reply = await takeLook(tabId, reply);
+    const result = checkedResult(reply);
     if (scan === latestScan) showResult(result);
     return result;
   } catch (error) {

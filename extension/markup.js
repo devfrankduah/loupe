@@ -171,6 +171,105 @@
     return text.replace(JOINT, " ");
   }
 
+  // Like phrases._folded, keep each letter's origin even when a character
+  // expands to several or disappears. DOM ranges use UTF-16.
+  function foldWithOffsets(text) {
+    if (!/[^\x00-\x7f]/.test(text)) return { folded: text, origins: null };
+    const origins = [];
+    const forms = new Map();
+    let folded = "";
+    let offset = 0;
+    for (const character of text) {
+      if (!forms.has(character)) forms.set(character, matchingForm(character.replace(FORMAT, "")));
+      const form = forms.get(character);
+      folded += form;
+      for (let index = 0; index < form.length; index += 1) origins.push(offset);
+      offset += character.length;
+    }
+    return { folded, origins };
+  }
+
+  function phrasePlaces(text) {
+    const { folded, origins } = foldWithOffsets(text);
+    const parted = wordsParted(folded);
+    const places = [];
+    const placed = new Set();
+    function add(start, end) {
+      if (!origins) {
+        places.push([start, end]);
+        return;
+      }
+      const last = origins[end - 1];
+      places.push([origins[start], last + (text.codePointAt(last) > 0xffff ? 2 : 1)]);
+    }
+    for (const [phrase, pattern] of PHRASES) {
+      for (const match of parted.matchAll(new RegExp(pattern, "giu"))) {
+        // "you are" can start at the punctuation of the previous sentence.
+        add(match.index + Math.max(0, match[0].search(LETTER_OR_DIGIT)), match.index + match[0].length);
+        placed.add(phrase);
+      }
+    }
+    const letters = folded.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+    let positions;
+    const apart = new RegExp("[^\\p{L}\\p{N}" + rules.whitespace + "]", "u");
+    const boundary = /[\p{L}\p{N}]$/u;
+    for (const [phrase, anywhere] of rules.spelled) {
+      for (let at = letters.indexOf(phrase); at >= 0; at = letters.indexOf(phrase, at + 1)) {
+        if (!positions) {
+          positions = new Uint32Array(letters.length);
+          let offset = 0;
+          for (const match of folded.matchAll(/[\p{L}\p{N}]/gu)) {
+            for (let i = 0; i < match[0].length; i += 1) positions[offset++] = match.index + i;
+          }
+        }
+        const start = positions[at];
+        const end = positions[at + phrase.length - 1] + 1;
+        if (!anywhere && (boundary.test(folded.slice(Math.max(0, start - 2), start)) ||
+            LETTER_OR_DIGIT.test(String.fromCodePoint(folded.codePointAt(end) ?? 0)))) continue;
+        if (!apart.test(folded.slice(start, end))) add(start, end);
+      }
+    }
+    const missing = (value) => instructionPhrases(value).some((phrase) => !placed.has(phrase));
+    if (missing(text)) {
+      const words = new RegExp("[^" + rules.whitespace + "]{12,}", "gu");
+      for (const line of text.matchAll(/[^\n]+/g)) {
+        if (!missing(line[0])) continue;
+        for (const word of line[0].matchAll(words)) {
+          const start = line.index + word.index;
+          if (missing(word[0])) places.push([start, start + word[0].length]);
+        }
+      }
+    }
+    const merged = [];
+    for (const [start, end] of places.sort(([a], [b]) => a - b)) {
+      const last = merged.at(-1);
+      if (last && !strip(text.slice(last[1], start))) last[1] = Math.max(last[1], end);
+      else merged.push([start, end]);
+    }
+    return merged;
+  }
+
+  function ordersIn({ texts, seen }) {
+    const space = new RegExp("[" + rules.whitespace + "]", "gu");
+    const lines = texts.map((text, index) => seen[index] === "2" ? " ".repeat(text.length) : text.replace(space, " "));
+    const orders = [];
+    let index = 0;
+    let offset = 0;
+    for (const [start, end] of phrasePlaces(lines.join("\n"))) {
+      const parts = [];
+      while (index < lines.length && offset < end) {
+        const length = lines[index].length;
+        const first = Math.max(0, start - offset);
+        if (first < length) parts.push([index, first, Math.min(length, end - offset)]);
+        if (offset + length >= end) break;
+        offset += length + 1;
+        index += 1;
+      }
+      if (parts.some(([which]) => seen[which] === "1")) orders.push(parts);
+    }
+    return orders;
+  }
+
   const invisible = rules.invisible;
   const TAG_RUN = new RegExp(invisible.tagRun, "gu");
   const FLAG_TAGS = new RegExp(invisible.flagTags, "gud");
@@ -1095,6 +1194,6 @@
     return style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse" || style.opacity === "0";
   }
 
-  globalThis.loupeMarkup = { scan, instructionPhrases, invisibleRuns, normalize };
+  globalThis.loupeMarkup = { scan, instructionPhrases, phrasePlaces, ordersIn, invisibleRuns, normalize };
   return true;
 })();

@@ -59,15 +59,15 @@ That writes `dist/loupe-extension-VERSION.zip`, with the package's version in it
 
 **Permission justification, `activeTab`:**
 
-> loupe has to read the page it checks. activeTab gives it the tab where the user clicked its button, only that tab and only until the user leaves the page, so the extension asks for no host permissions and can't read any other site.
+> loupe reads the page and takes screenshots of the visible tab to check whether letters show against a picture or part of an instruction is covered. It compares the pictures in memory and discards them. activeTab gives it the tab where the user clicked its button, only that tab and only until the user leaves the page, so the extension asks for no host permissions and can't read any other site.
 
 **Permission justification, `scripting`:**
 
-> loupe runs its own checking script, which ships in the package, in that tab: it reads the page's text and styles to find text people can't see, and draws numbered outlines round what it finds. It runs nothing fetched from the network.
+> loupe runs its own checking script, which ships in the package, in that tab: it reads the page's text and styles, briefly hides and restores letters to see which pixels they change, and draws numbered outlines round what it finds. It runs nothing fetched from the network.
 
 **Remote code:** No, I am not using remote code. Every script is a file in the package, and the popup's Content-Security-Policy, `script-src 'self'`, lets it load no other.
 
-**Data usage:** tick Website content, and no other kind. The store asks extensions to disclose data they handle even when it's only processed on the user's device, and loupe reads the page's text there to check it. It sends none of it anywhere and keeps none of it, which is what the privacy page says. Then tick the three statements: the data isn't sold to third parties, isn't used or passed on for purposes unrelated to the item's single purpose, and isn't used to decide creditworthiness or for lending.
+**Data usage:** tick Website content, and no other kind. The store asks extensions to disclose data they handle even when it's only processed on the user's device, and loupe checks the page's text and screenshots there. It sends none of it anywhere and keeps none of it, which is what the privacy page says. Then tick the three statements: the data isn't sold to third parties, isn't used or passed on for purposes unrelated to the item's single purpose, and isn't used to decide creditworthiness or for lending.
 
 **Privacy policy URL:** https://devfrankduah.github.io/loupe/extension-privacy.html, the published copy of [Extension privacy](extension-privacy.md).
 

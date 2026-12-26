@@ -6,7 +6,7 @@
 // positions, settle again and finish. Then it outlines each piece of hidden
 // text that has a box on the page and returns what it found.
 //
-// It installs one object, loupeExtension, with scan() and clear().
+// It installs one object, loupeExtension, for the popup to drive.
 (() => {
   "use strict";
 
@@ -53,7 +53,80 @@
     return openOrClosedShadowRoot(element);
   }
 
-  async function checkVisibility(scanner) {
+  // Only the popup can capture the tab. Suspend the scan at each pair,
+  // keeping the scanner and its DOM references in this isolated world.
+  globalThis.loupeExtension?.cancel();
+  let pending = null;
+  let cancelled = false;
+  let iterator;
+  let id;
+  let restoreScroll;
+
+  function cancel() {
+    cancelled = true;
+    pending?.restore();
+    iterator?.return();
+  }
+
+  function viewport() {
+    return [scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio, visualViewport.scale].join();
+  }
+
+  async function* takeLooks(scanner, prepare, compare, budget) {
+    const deadline = performance.now() + budget;
+    while (!cancelled && performance.now() < deadline) {
+      let pictures;
+      try {
+        const look = scanner[prepare]();
+        if (!look) break;
+        if (!look.clip) continue;
+        // Let the scanner's own scroll events arrive before watching for movement.
+        const initial = viewport();
+        await delay(50);
+        if (cancelled || document.hidden || visualViewport.scale !== 1 || initial !== viewport()) break;
+        const valid = () => !document.hidden && viewport() === initial && performance.now() < deadline;
+        const restore = () => {
+          clearTimeout(timer);
+          window.removeEventListener("scroll", restore, true);
+          window.removeEventListener("pagehide", restore);
+          document.removeEventListener("visibilitychange", restore);
+          pending = null;
+          scanner.inkRestore();
+        };
+        // Closing the popup can strand either half of a look.
+        const timer = setTimeout(() => {
+          restore();
+          restoreScroll();
+        }, 2500);
+        window.addEventListener("scroll", restore, true);
+        window.addEventListener("pagehide", restore);
+        document.addEventListener("visibilitychange", restore);
+        id = crypto.getRandomValues(new Uint32Array(4)).join(".");
+        async function off() {
+          if (!valid() || !scanner.inkOff()) return false;
+          // Let the compositor paint the changed style before capture.
+          await delay(50);
+          return pending?.off === off && valid();
+        }
+        pending = { valid, restore, off };
+        pictures = yield {
+          id,
+          clip: look.clip,
+          width: innerWidth,
+          height: innerHeight,
+          scale: devicePixelRatio,
+          remaining: deadline - performance.now(),
+        };
+        if (!pictures || !pending?.valid()) break;
+      } finally {
+        if (pending) pending.restore();
+        else scanner.inkRestore();
+      }
+      await scanner[compare](pictures);
+    }
+  }
+
+  async function* checkVisibility(scanner) {
     await scanner.settle(settings.settleTimeoutMs);
     scanner.adoptShadowRoots(...closedShadowRoots());
     scanner.recordLoad(settings.flashBudgetMs);
@@ -84,7 +157,23 @@
     const overlay = scanner.overlayCheck(settings.maxOverlayChecks, settings.overlayBudgetMs);
     await scanner.settle(settings.settleTimeoutMs);
     scanner.adoptShadowRoots(...closedShadowRoots());
+    scanner.inkCandidates();
+    yield* takeLooks(scanner, "inkPrepare", "inkCompare", settings.pixelBudgetMs);
+    const pixels = scanner.inkUnjudged();
     const result = await scanner.finish();
+    result.pixels_unjudged = pixels;
+    const drawn = scanner.drawnTexts(settings.pageTextLimit);
+    result.orders_unjudged = 0;
+    if (drawn.texts.length > 0) {
+      scanner.judgeOrders(globalThis.loupeMarkup.ordersIn(drawn));
+      yield* takeLooks(scanner, "orderPrepare", "orderCompare", settings.orderBudgetMs);
+      const found = scanner.ordersFound();
+      result.orders_unjudged = found.unjudged;
+      for (const run of found.hidden) {
+        const text = run.parts.map(([index, start, end]) => drawn.texts[index].slice(start, end)).join(" ");
+        result.hidden_units.push({ ...run, text });
+      }
+    }
     return { result, roots: scanner.hiddenRoots(), steps, overlayUnchecked: overlay.unchecked };
   }
 
@@ -141,16 +230,17 @@
     drawn.add(host);
   }
 
-  async function scan() {
+  async function* scanPage() {
     clear();
     const scanner = globalThis.loupeScanner;
     const startX = window.scrollX;
     const startY = window.scrollY;
+    restoreScroll = () => window.scrollTo({ left: startX, top: startY, behavior: "instant" });
     let visibility;
     try {
-      visibility = await checkVisibility(scanner);
+      visibility = yield* checkVisibility(scanner);
     } finally {
-      window.scrollTo({ left: startX, top: startY, behavior: "instant" });
+      restoreScroll();
     }
     const { normalize, instructionPhrases } = globalThis.loupeMarkup;
     const rendered = [];
@@ -180,7 +270,7 @@
       instruction_phrases: finding.instruction_phrases,
       box: boxOf(finding.node),
     }));
-    outline(pieces);
+    if (!cancelled) outline(pieces);
     // Text an overlay covers wherever the page scrolls counts as visible, as in a rendered scan, so it's no finding and
     // gets no outline, but an agent reading the page gets it. overlayCheck() tries no more than maxOverlayChecks texts,
     // fewer than the popup takes, so all of it is listed.
@@ -212,10 +302,26 @@
       generated_stopped: generated.stopped,
       under_overlay: underOverlay,
       overlay_unchecked: visibility.overlayUnchecked,
+      pixels_unjudged: visibility.result.pixels_unjudged,
+      orders_unjudged: visibility.result.orders_unjudged,
       flashes_unjudged: visibility.result.flashes_unjudged,
     };
   }
 
-  globalThis.loupeExtension = { scan, clear };
+  async function scan() {
+    iterator = scanPage();
+    return (await iterator.next()).value;
+  }
+
+  function step(scanId, action, pictures) {
+    if (scanId !== id || cancelled) throw new Error("the scan changed");
+    if (action === "check") return pending?.valid() ?? false;
+    if (action === "off") return pending?.off() ?? false;
+    if (action === "cancel") return cancel();
+    id = undefined;
+    return iterator.next(pictures).then(({ value }) => value);
+  }
+
+  globalThis.loupeExtension = { scan, step, clear, cancel };
   return true;
 })();
