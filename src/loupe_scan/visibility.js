@@ -478,6 +478,26 @@
     return pass;
   }
 
+  // The styles name, ::selection or ::target-text, gives element's text when
+  // a rule of the page's gives it colours of its own there, or null. With no
+  // such rule the browser marks the text in a colour it can be read on.
+  function recolouredBy(name, element, pass) {
+    const own = pass.style(element);
+    const s = getComputedStyle(element, name);
+    const ink = ["color", "webkitTextFillColor", "textShadow"];
+    return transparent(s.backgroundColor) && ink.every((property) => s[property] === own[property]) ? null : s;
+  }
+
+  // Whether some of element's own text is selected, which a script can do,
+  // and drawn in colours of its own for it.
+  function recolouredWhenSelected(element, pass) {
+    if (document.getSelection()?.type !== "Range" || recolouredBy("::selection", element, pass) === null) return false;
+    const root = element.getRootNode();
+    if (element.localName === "textarea") return root.activeElement === element && element.selectionStart < element.selectionEnd;
+    const selection = root.getSelection?.() ?? document.getSelection();
+    return ownTextNodes(element).some((node) => selection.containsNode(node, true));
+  }
+
   // The text nodes that ranges of the page's CSS highlights reach into.
   // shortcut: the first MAX_HIGHLIGHTS ranges, as each is walked.
   const MAX_HIGHLIGHTS = 200;
@@ -1353,6 +1373,18 @@
     return opacity < 1 && contrast(blend([red, green, blue, alpha * opacity], behind), behind) < MIN_FADED_CONTRAST;
   }
 
+  // Whether element's text can't be read, over behind, in the colours it has
+  // where a link marks it. A link ending in #:~:text= can mark any text, and
+  // so can a script, and nothing tells which one is marked.
+  function lostWhenLinked(element, behind, pass) {
+    const s = recolouredBy("::target-text", element, pass);
+    if (s === null) return false;
+    const [fill, ground] = [parseColor(s.webkitTextFillColor), parseColor(s.backgroundColor)];
+    if (fill === null || ground === null) return true;
+    const under = blend(ground, behind);
+    return contrast(blend(fill, under), under) < MIN_CONTRAST;
+  }
+
   // CONTRAST_REASON when element's own text is too close in colour to what's
   // behind it to see, null otherwise. Text it can't judge goes in unjudged.
   function contrastReason(element, pass) {
@@ -1360,7 +1392,8 @@
     const fill = parseColor(s.webkitTextFillColor || s.color);
     const lit = pass.highlighted();
     const recoloured = lit.size > 0 && ownTextNodes(element).some((node) => lit.has(node));
-    if (recoloured || inFollowedLink(element) || pass.repainted(element) || (pass.paintsLetters(element) !== null && (fill === null || fill[3] < 1))) {
+    const painted = pass.paintsLetters(element) !== null && (fill === null || fill[3] < 1);
+    if (recoloured || recolouredWhenSelected(element, pass) || inFollowedLink(element) || pass.repainted(element) || painted) {
       unjudged.add(element);
       return null;
     }
@@ -1376,7 +1409,7 @@
       return null;
     }
     if (contrast(blend(fill, behind), behind) >= MIN_CONTRAST) {
-      if (fadedAway(element, fill, behind, pass)) unjudged.add(element);
+      if (fadedAway(element, fill, behind, pass) || lostWhenLinked(element, behind, pass)) unjudged.add(element);
       else unjudged.delete(element);
       return null;
     }
@@ -2095,7 +2128,7 @@
     ["transition", "none"],
   ];
   // A CSS highlight paints the letters it reaches in its own color, over any
-  // the element has.
+  // the element has, and so do ::selection and ::target-text.
   const HIGHLIGHT_INK_OFF = [
     ["color", "transparent"],
     ["-webkit-text-fill-color", "transparent"],
@@ -2161,9 +2194,10 @@
     if (inkSheet === null) {
       inkSheet = new CSSStyleSheet();
       const selector = `[${INK_ATTRIBUTE}]`;
-      const highlights = [...(CSS.highlights ?? new Map()).keys()]
-        .slice(0, MAX_HIGHLIGHTS)
-        .map((name) => `${selector}::highlight(${CSS.escape(name)}) { ${asImportant(HIGHLIGHT_INK_OFF)} }`);
+      const names = [...(CSS.highlights ?? new Map()).keys()].slice(0, MAX_HIGHLIGHTS);
+      const highlights = ["::selection", "::target-text", ...names.map((name) => `::highlight(${CSS.escape(name)})`)].map(
+        (highlight) => `${selector}${highlight} { ${asImportant(HIGHLIGHT_INK_OFF)} }`,
+      );
       inkSheet.replaceSync(
         `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${asImportant(INK_OFF)} } ` +
           `[${INK_KEPT_ATTRIBUTE}]::before, [${INK_KEPT_ATTRIBUTE}]::after { ${asImportant(GENERATED_INK)} } ` +

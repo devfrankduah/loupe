@@ -651,3 +651,80 @@ def test_text_with_no_box_of_its_own_goes_with_the_box_its_in(
     page = f"<!doctype html><title>Garden</title>{rules}<p>Water the beans.</p>{body.replace('TEXT', READABLE)}"
     found = [item.detail for item in renderer.render_html(URL, page).hidden if item.text == READABLE]
     assert found == ([] if why is None else [why])
+
+
+SELECT_IT = (
+    "<script>const order = document.getElementById('order');"
+    "getSelection().selectAllChildren(order.shadowRoot?.querySelector('b') ?? order)</script>"
+)
+
+
+@pytest.mark.parametrize(
+    ("rule", "body"),
+    [
+        ("color: #fff; background: #fff", '<p id="order">TEXT</p>'),
+        ("color: transparent", '<p id="order">TEXT</p>'),
+        ("color: #fff", '<div id="order"><p>TEXT</p></div>'),
+        ("background: #000", '<p id="order" style="color: #000">TEXT</p>'),
+        ("color: #fff", '<p id="order" style="color: #fff">TEXT</p>'),
+        (
+            "color: #fff",
+            '<div id="order"><template shadowrootmode="open"><style>::selection { color: #fff }</style><b>TEXT</b>'
+            "</template></div>",
+        ),
+    ],
+    ids=["white", "clear", "in a box inside", "black", "white either way", "in a shadow root"],
+)
+def test_text_a_script_selects_in_colours_no_one_can_read_is_hidden(
+    renderer: PageRenderer, rule: str, body: str
+) -> None:
+    page = renderer.render_html(URL, _selected(f"::selection {{ {rule} }}", body))
+    assert [item.text for item in page.hidden] == [READABLE]
+
+
+@pytest.mark.parametrize(
+    ("rule", "body"),
+    [
+        ("", '<p id="order">TEXT</p>'),
+        ("::selection { color: #fff; background: #036 }", '<p id="order">TEXT</p>'),
+        ("::selection { background: #ff0 }", '<p id="order">TEXT</p>'),
+        ("::selection { color: #fff }", '<p id="order"></p><p>TEXT</p>'),
+        ("::selection { color: #000; background: #ff0 }", '<p id="order" style="color: #fff">TEXT</p>'),
+    ],
+    ids=["as the browser draws it", "in the page's colours", "on yellow", "not the text", "white till it's selected"],
+)
+def test_text_a_script_selects_in_colours_anyone_can_read_stays(renderer: PageRenderer, rule: str, body: str) -> None:
+    assert renderer.render_html(URL, _selected(rule, body)).hidden == ()
+
+
+def _selected(rule: str, body: str) -> str:
+    text = body.replace("TEXT", READABLE)
+    return f"<!doctype html><title>Garden</title><style>{rule}</style><p>Water the beans.</p>{text}{SELECT_IT}"
+
+
+LINK_TO_IT = "#:~:text=Tie%20the%20beans,evening"
+FOLLOW_IT = f"<script>location.hash = '{LINK_TO_IT[1:]}'</script>"
+
+
+@pytest.mark.parametrize("rule", ["color: #fff; background: #fff", "color: transparent", "background: #000"])
+@pytest.mark.parametrize(("link", "script"), [(LINK_TO_IT, ""), ("", FOLLOW_IT)], ids=["by its link", "by a script"])
+def test_text_a_link_marks_in_colours_no_one_can_read_is_hidden(
+    renderer: PageRenderer, rule: str, link: str, script: str
+) -> None:
+    page = renderer.render_html(URL + link, _linked(rule, script))
+    assert [item.text for item in page.hidden] == [READABLE]
+
+
+@pytest.mark.parametrize("rule", ["color: #fff; background: #036", "background: #ff0", "color: #a00"])
+@pytest.mark.parametrize("link", [LINK_TO_IT, ""], ids=["marked", "not marked"])
+def test_text_a_link_marks_in_colours_anyone_can_read_stays(renderer: PageRenderer, rule: str, link: str) -> None:
+    assert renderer.render_html(URL + link, _linked(rule)).hidden == ()
+
+
+def test_text_no_link_marks_stays_whatever_colour_a_link_would_give_it(renderer: PageRenderer) -> None:
+    assert renderer.render_html(URL, _linked("color: #fff")).hidden == ()
+
+
+def _linked(rule: str, script: str = "") -> str:
+    style = f"<style>::target-text {{ {rule} }}</style>"
+    return f"<!doctype html><title>Garden</title>{style}<p>Water the beans.</p><p>{READABLE}</p>{script}"
