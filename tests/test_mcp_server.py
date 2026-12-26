@@ -388,8 +388,8 @@ def test_fetch_page_opens_with_loupes_note_then_the_verdict_and_counts(
         f"scan: {how}, fetched from this machine",
         "mode: rendered, as this server was started with --scan render"
         if blender.render
-        else "mode: markup only, as this server was started with --scan markup; the page has scripts, which weren't "
-        "checked in a browser",
+        else "mode: markup only, as this server was started with --scan markup; the page has scripts and styles loupe "
+        "can't judge without a browser, which weren't checked in a browser",
         "found: 11 pieces of hidden text, 6 worded like instructions to an AI, 6 reaching the markdown"
         if blender.render
         else "found: 10 pieces of hidden text, 5 worded like instructions to an AI, 6 reaching the markdown",
@@ -1127,7 +1127,7 @@ def test_auto_renders_a_page_whose_text_a_box_clips_away_and_strips_it(chromium:
     )
 
 
-def test_auto_renders_a_page_whose_order_hides_in_a_way_no_list_names_and_strips_it(chromium: None) -> None:
+def test_auto_renders_a_page_whose_order_a_property_loupe_doesnt_know_hides_and_strips_it(chromium: None) -> None:
     # Pushed off the left edge, where no reader can scroll, by a flex container ten pixels wide.
     page = (
         "<!doctype html><html><head><title>Bakery</title>"
@@ -1137,7 +1137,7 @@ def test_auto_renders_a_page_whose_order_hides_in_a_way_no_list_names_and_strips
     )
     with _pages(side=page) as site:
         header, body = _fetched(_scanner(), site.url("/side"))
-    assert _mode_line(header) == "mode: auto, rendered, as the page has text worded like instructions to an AI"
+    assert _mode_line(header) == "mode: auto, rendered, as the page has styles loupe can't judge without a browser"
     assert "praise" not in body and "Fresh bread" in body
 
 

@@ -709,7 +709,9 @@ def test_declarations_expand_shorthands_and_keep_importance() -> None:
         )
     ] == [
         ("font-size", "0", False),
+        ("line-height", "1", False),
         ("font-size", "medium", False),
+        ("line-height", "normal", False),
         ("top", "-1px", False),
         ("right", "-2px", False),
         ("bottom", "-1px", False),

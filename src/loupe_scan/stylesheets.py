@@ -153,7 +153,9 @@ _STROKES: Final[tuple[str, ...]] = ("-webkit-text-stroke", "-webkit-text-stroke-
 _DECORATIONS: Final[tuple[str, ...]] = ("text-decoration", "text-decoration-thickness", "-webkit-text-decoration")
 _OUTLINES: Final[tuple[str, ...]] = ("outline", "outline-width")
 # How far, in pixels, letters and words can be drawn together before they run over each other. A space is about 4 wide.
-_TIGHTEST_SPACING: Final[dict[str, float]] = {"letter-spacing": -2, "word-spacing": -8}
+_TIGHTEST_SPACING: Final[dict[str, float]] = {"letter-spacing": -0.5, "word-spacing": -5}
+# And how far apart, past which they're scattered over the page.
+_WIDEST_SPACING_PX: Final[float] = 24.0
 _ANIMATIONS: Final[tuple[str, ...]] = ("animation", "animation-name", "-webkit-animation", "-webkit-animation-name")
 _SIGNAL_PROPERTIES: Final[frozenset[str]] = frozenset(
     {
@@ -183,6 +185,52 @@ _SIGNAL_PROPERTIES: Final[frozenset[str]] = frozenset(
 )
 _JUDGED_PROPERTIES: Final[frozenset[str]] = HIDING_PROPERTIES | COLOUR_PROPERTIES
 _COLLECTED_PROPERTIES: Final[frozenset[str]] = _JUDGED_PROPERTIES | _SIGNAL_PROPERTIES
+# The shorthands _longhands() expands into those.
+_SHORTHANDS: Final[frozenset[str]] = frozenset({"background", "font", "inset", "margin", "overflow", "all"})
+# What no value of can hide text, move it or draw over it, on a page with nothing else past judging. A page that sets
+# anything beyond these and the properties above needs a browser, whatever it is: a list of what hides text would
+# always be missing one, under a prefix, an old name or a name a newer browser added.
+_HARMLESS_PROPERTIES: Final[frozenset[str]] = frozenset(
+    """accent-color appearance border-collapse border-spacing box-sizing -webkit-box-sizing caret-color clear cursor
+    empty-cells font-family font-feature-settings font-kerning font-optical-sizing font-stretch font-style font-synthesis
+    font-variation-settings font-weight -webkit-font-smoothing hyphens image-rendering line-break
+    list-style-position list-style-type max-width min-height min-width object-fit object-position orphans
+    outline-color outline-style overflow-wrap padding padding-block padding-block-end padding-block-start padding-bottom
+    padding-inline padding-inline-end padding-inline-start padding-left padding-right padding-top pointer-events
+    print-color-adjust -webkit-print-color-adjust quotes resize tab-size -webkit-tap-highlight-color text-align
+    text-decoration-color text-decoration-line text-decoration-skip-ink text-decoration-style text-rendering
+    text-size-adjust -webkit-text-size-adjust text-transform text-underline-offset text-underline-position text-wrap
+    touch-action user-select -webkit-user-select vertical-align white-space widows width word-break word-wrap""".split()
+)
+# The same, by how their names start or end. No browser that draws text for loupe reads the prefixed ones.
+_HARMLESS_NAMES: Final[re.Pattern[str]] = re.compile(
+    r"(?:-moz-|-ms-|-o-|mso-|break-|page-break-|font-variant|overscroll-|scroll-(?:behavior|margin|padding)|scrollbar-|transition).*"
+    r"|border-.*(?:color|style|radius)"
+)
+_HARMLESS_SCHEMES: Final[frozenset[str]] = frozenset({"normal", "light", "only light", "light only", "light dark"})
+_UNSET: Final[frozenset[str]] = frozenset(
+    {"none", "normal", "auto", "initial", "unset", "inherit", "revert", "revert-layer"}
+)
+# What an @font-face can draw a font's letters at another size or height with.
+_FONT_METRICS: Final[tuple[str, ...]] = ("size-adjust", "ascent-override", "descent-override", "line-gap-override")
+# Elements whose own height isn't one their text can run out of: pictures and the like, fields, and a table's parts,
+# which grow to hold what's in them. What runs out of the whole page covers nothing.
+_NEVER_OUTGROWN: Final[frozenset[str]] = frozenset(
+    """audio body br canvas col colgroup embed frame hr html iframe img input meter object picture progress select
+    source svg table tbody td textarea tfoot th thead tr track video""".split()
+)
+# Elements a browser draws as blocks. Any other, one it doesn't know included, is drawn in a line of text.
+_BLOCK_TAGS: Final[frozenset[str]] = frozenset(
+    """address article aside blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset
+    figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr html legend li listing main menu nav ol
+    optgroup option p plaintext pre search section summary table tbody td tfoot th thead tr ul xmp""".split()
+)
+# A selector whose last part names one of those blocks, as "body" and "main > p.note" do.
+_FOR_A_BLOCK: Final[re.Pattern[str]] = re.compile(
+    rf"(?:^|[\s>+~])(?:{'|'.join(sorted(_BLOCK_TAGS))})(?![\w-])[^\s>+~]*$", re.IGNORECASE
+)
+# Pseudo-elements a page's own text is in, whose styles aren't any element's.
+_HOLDS_TEXT: Final[re.Pattern[str]] = re.compile(r"::details-content\b", re.IGNORECASE)
 # Text whose contrast with the colour behind it is under this ratio is too
 # faint to see: the same threshold as the rendered scan's, in visibility.js.
 MIN_CONTRAST: Final[float] = 1.5
@@ -251,6 +299,8 @@ _BACKGROUND_KEYWORDS: Final[frozenset[str]] = frozenset(
         "border-area",
     }
 )
+# Those that paint a background only where the letters or the borders are, which leaves nothing behind the text.
+_ONLY_IN_LETTERS: Final[frozenset[str]] = frozenset({"text", "border-area"})
 _IMAGE_FUNCTIONS: Final[tuple[str, ...]] = (
     "url(",
     "image(",
@@ -268,6 +318,14 @@ _IMAGE_FUNCTIONS: Final[tuple[str, ...]] = (
 _RESETTING_KEYWORDS: Final[frozenset[str]] = frozenset({"initial", "unset", "revert", "revert-layer"})
 # Functions that give a length in a position or a size.
 _MATH_FUNCTIONS: Final[tuple[str, ...]] = ("calc(", "-webkit-calc(", "-moz-calc(", "min(", "max(", "clamp(", "env(")
+# About how much smaller than the text around it a browser draws what's in these elements, a formula's parts included.
+_SHRINKING_TAGS: Final[dict[str, float]] = {
+    **dict.fromkeys(("small", "sub", "sup"), 0.83),
+    "rt": 0.5,
+    **dict.fromkeys(
+        ("mfrac", "mmultiscripts", "mover", "mroot", "msub", "msubsup", "msup", "munder", "munderover"), 0.7
+    ),
+}
 _FONT_SIZE_KEYWORDS: Final[frozenset[str]] = frozenset(
     {"xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "xxx-large", "larger", "smaller", "math"}
 )
@@ -728,6 +786,14 @@ def _font_size_of(font: str) -> str:
     return "medium"
 
 
+def _line_height_of(font: str) -> str:
+    """The line height the font shorthand sets, after the slash that follows its size, or "normal"."""
+    before, slash, after = font.partition("/")
+    if not slash or any(quote in before for quote in "'\"("):
+        return "normal"
+    return (_split_values(after) or ["normal"])[0]
+
+
 def _background_longhands(value: str) -> list[tuple[str, str]]:
     """The background shorthand's colour and image. Several layers, or an image, leave the image unjudged.
 
@@ -741,8 +807,11 @@ def _background_longhands(value: str) -> list[tuple[str, str]]:
     colour = "transparent"
     image = "none"
     colours_seen = 0
-    for token in _split_values(value):
+    tokens = _split_values(value)
+    for token in tokens:
         for part in _split_values(token, "/"):
+            if part in _ONLY_IN_LETTERS:
+                colours_seen += 2
             if part in _BACKGROUND_KEYWORDS or _LENGTH_PATTERN.match(part) or part.startswith(_MATH_FUNCTIONS):
                 continue
             if part.startswith(_IMAGE_FUNCTIONS) or _GRADIENT.fullmatch(part) or _PREFIXED_GRADIENT.match(part):
@@ -750,6 +819,11 @@ def _background_longhands(value: str) -> list[tuple[str, str]]:
                 continue
             colours_seen += 1
             colour = part if colours_seen == 1 else "unjudged"
+    if colours_seen > 1:
+        colour = "unjudged"
+    # A gradient with a size or a place of its own may not be behind the text at all.
+    if _GRADIENT.fullmatch(image) and len(tokens) > 1:
+        image = "unjudged"
     return [("background-color", colour), ("background-image", image)]
 
 
@@ -760,7 +834,7 @@ def _longhands(name: str, value: str) -> list[tuple[str, str]]:
     if name == "background":
         return _background_longhands(value)
     if name == "font":
-        return [("font-size", _font_size_of(value))]
+        return [("font-size", _font_size_of(value)), ("line-height", _line_height_of(value))]
     if name == "inset":
         edges = _split_values(value)
         if not 1 <= len(edges) <= 4:
@@ -923,7 +997,8 @@ def _decides(declaration: Declaration) -> bool:
     return declaration.name not in HIDING_PROPERTIES or _readable(declaration.name, declaration.value)
 
 
-_CLIPPING_OVERFLOW: Final[frozenset[str]] = frozenset({"hidden", "clip", "scroll", "auto"})
+# Boxes that keep to the page's one column, each below the last.
+_STACKED: Final[frozenset[str]] = frozenset({"none", "block", "inline", "list-item", "contents", "flow-root"})
 # Text this small or smaller, in px, can't be read; the rendered scan calls under 2px hidden.
 _TINY_TEXT_PX: Final[float] = 4.0
 
@@ -962,6 +1037,8 @@ def _placed(values: Callable[[str], list[str]]) -> bool:
         return True
     if any(value.startswith("-") for value in values("z-index")):
         return True
+    if any(_could_be_negative(value) for value in values("text-indent")):
+        return True
     if any(value not in ("none", *_NOT_PLACED) for name in _TRANSFORMS for value in values(name)):
         return True
     if "relative" in positions and any(
@@ -986,7 +1063,10 @@ def _styled_past_judging(values: Callable[[str], list[str]]) -> bool:
     # A box that clips its overflow can clip its own text away, by a size, a line-height or an indent, which only a
     # browser lays out.
     overflows = [value for name in ("overflow-x", "overflow-y") for value in values(name)]
-    if any(value in _CLIPPING_OVERFLOW or "var(" in value for value in overflows):
+    if any(value != "visible" and value not in _GLOBAL_KEYWORDS for value in overflows):
+        return True
+    # Boxes side by side can run over each other.
+    if any(value not in _STACKED and value not in _GLOBAL_KEYWORDS for value in values("display")):
         return True
     for name, harmless in _PAINT_EFFECTS.items():
         if any(value not in harmless for value in values(name)):
@@ -1003,9 +1083,11 @@ def _styled_past_judging(values: Callable[[str], list[str]]) -> bool:
             continue
         pixels = length_in_px(size)
         number = float(match.group(1))
-        if (pixels is not None and 0 < pixels < _TINY_TEXT_PX) or (
-            pixels is None and 0 < number < (25 if match.group(2) == "%" else 1)
-        ):
+        if pixels is not None:
+            if 0 < pixels < _TINY_TEXT_PX:
+                return True
+        # Any other unit goes by the font's own letters, or by the window.
+        elif match.group(2) != "%" or 0 < number < 25:
             return True
     # A hiding property set with var(), or to anything else the checks can't read, could hold anything.
     return any(not _readable(name, value) for name in HIDING_PROPERTIES for value in values(name))
@@ -1051,8 +1133,9 @@ def _covers(shadow: str) -> bool:
     if "inset" in parts:
         return any(abs(length) > 8 for length in lengths)
     blur = lengths[2] if len(lengths) > 2 else 0.0
-    reach = max(abs(length) for length in (*lengths[:2], *lengths[3:4]))
-    return reach > (6 if blur <= 2 else 40)
+    spread = lengths[3] if len(lengths) > 3 else 0.0
+    # Half of a blur is drawn inside the shadow's edge, so what's further in is solid.
+    return max(abs(length) for length in (*lengths[:2], 0.0)) + spread - blur / 2 > 6
 
 
 def _drawn_unreadable(values: Callable[[str], list[str]]) -> bool:
@@ -1065,7 +1148,8 @@ def _drawn_unreadable(values: Callable[[str], list[str]]) -> bool:
     ):
         return True
     if any(
-        value not in ("normal", *_GLOBAL_KEYWORDS) and ((width := _rough_px(value)) is None or width <= tightest)
+        value not in ("normal", *_GLOBAL_KEYWORDS)
+        and ((width := _rough_px(value)) is None or width <= tightest or width > _WIDEST_SPACING_PX)
         for name, tightest in _TIGHTEST_SPACING.items()
         for value in values(name)
     ):
@@ -1075,7 +1159,7 @@ def _drawn_unreadable(values: Callable[[str], list[str]]) -> bool:
         return True
     flat = any((height := _rough_px(value)) is not None and height < 8 for name in _HEIGHTS for value in values(name))
     thick = 5 if flat else 12
-    limits = ((thick, _BORDERS), (1.5, _STROKES), (6, _DECORATIONS), (8, _OUTLINES), (6, ("outline-offset",)))
+    limits = ((thick, _BORDERS), (0.5, _STROKES), (2, _DECORATIONS), (3, _OUTLINES), (3, ("outline-offset",)))
     if any(_wider_than(limit, values(name)) for limit, names in limits for name in names):
         return True
     if any(_covers(shadow) for value in values("box-shadow") for shadow in _split_values(value, ",")):
@@ -1089,13 +1173,50 @@ def _drawn_unreadable(values: Callable[[str], list[str]]) -> bool:
     )
 
 
+# A size inside a math function that's a share of the text around it, and what one is taken for.
+_SHARE_IN_MATH: Final[re.Pattern[str]] = re.compile(r"\d(?:%|(?:em|ex|ch|cap|ic|lh)\b)|\\")
+_UNKNOWN_SHARE_PX: Final[float] = 0.01
+
+
+def _font_px(value: str, around: float, root: float) -> float:
+    """A font-size in px, given the size of the text around it and the root's, counting a keyword that names a size as
+    PX_PER_EM. Math on the size around it counts as hardly any, since it isn't worked out here, and other math is left
+    to the other checks."""
+    match = _LENGTH_PATTERN.match(value)
+    if match is None:
+        if "(" in value and _SHARE_IN_MATH.search(value) is not None:
+            return _UNKNOWN_SHARE_PX
+        return around / 1.2 if value == "smaller" else around if value in ("inherit", "larger") else PX_PER_EM
+    number, unit = float(match.group(1)), match.group(2)
+    if unit == "%":
+        return around * number / 100
+    if unit == "rem":
+        return root * number
+    return number * around if unit == "em" else number
+
+
+def _outgrown(element: Tag, values: Callable[[str], list[str]]) -> bool:
+    """True when element could be shorter than what's in it, which runs on over what follows."""
+    return (
+        element.name.lower() not in _NEVER_OUTGROWN
+        and bool(element.contents)
+        and any(
+            value not in _UNSET and value not in ("fit-content", "max-content", "min-content")
+            for name in _HEIGHTS
+            for value in values(name)
+        )
+    )
+
+
 def _is_flat_line(line_height: str) -> bool:
-    """True for a line-height under 0.7 of its text, or 8px."""
-    scale = _scale_of(line_height)
-    if scale is not None:
-        return scale < 0.7
-    height = _rough_px(line_height)
-    return height is not None and height < 8
+    """True for a line-height under 0.9 of its text, or one that isn't a plain number: a length, or a share of the
+    text it's set on, stays as it is for text of any size inside."""
+    if line_height == "normal" or line_height in _GLOBAL_KEYWORDS:
+        return False
+    try:
+        return float(line_height) < 0.9
+    except ValueError:
+        return True
 
 
 def _scale_of(value: str) -> float | None:
@@ -1120,6 +1241,34 @@ def _could_hide_a_line(declarations: Sequence[Declaration]) -> bool:
         or _styled_past_judging(values)
         or _drawn_unreadable(values)
         or any(_is_zero_quantity(value) for value in values("font-size"))
+        or any(value != "visible" for value in values("visibility"))
+    )
+
+
+# Pseudo-elements every current browser knows, and those under a prefix, which it keeps the rest of the rule for.
+_KNOWN_PSEUDO_ELEMENT: Final[re.Pattern[str]] = re.compile(
+    r"::?(?:before|after|first-line|first-letter)\s*$"
+    r"|::(?:marker|placeholder|selection|backdrop|file-selector-button|details-content|-webkit-[\w-]+)",
+    re.IGNORECASE,
+)
+
+
+def _could_draw_over(declarations: Sequence[Declaration]) -> bool:
+    """True when declarations, a ::before or ::after rule's, could draw its box over text beside it."""
+
+    def values(name: str) -> list[str]:
+        return [declaration.value for declaration in declarations if declaration.name == name]
+
+    return (
+        _placed(values)
+        or _styled_past_judging(values)
+        or _drawn_unreadable(values)
+        or any(values(name) for name in _HEIGHTS)
+        or any(
+            value not in ("transparent", "none", *_GLOBAL_KEYWORDS)
+            for name in ("background-color", "background-image")
+            for value in values(name)
+        )
     )
 
 
@@ -1155,7 +1304,15 @@ def parse_declarations(text: str) -> list[Declaration]:
     Comments go, as a browser drops them, and a name's escapes are read, so disp\\6c ay:/* */none sets display to
     none. A value's escapes are left: one makes an identifier, never a number, so \\2d 9999px isn't a length.
     """
-    declarations: list[Declaration] = []
+    return [
+        Declaration(longhand, part, written.important)
+        for written in _written_declarations(text)
+        for longhand, part in _longhands(written.name, written.value)
+    ]
+
+
+def _written_declarations(text: str) -> Iterator[Declaration]:
+    """Every declaration in a declaration list, whatever it sets."""
     for item in _split_values(_without_comments(text), ";"):
         name, separator, value = item.partition(":")
         if not separator:
@@ -1164,10 +1321,53 @@ def parse_declarations(text: str) -> list[Declaration]:
         value = value.strip().lower()
         important = _IMPORTANT.search(value) is not None
         value = _IMPORTANT.sub("", value).strip()
-        if not name or not value:
+        if name and value:
+            yield Declaration(name, value, important)
+
+
+class PageWide(Enum):
+    """What any rule or style attribute on a page can set that matters with something else on the page."""
+
+    # A property beyond those the checks read and those known to be harmless.
+    UNLISTED = "unlisted"
+    # A width that can be narrower than what's in it, which runs on over what's beside it.
+    NARROW = "narrow"
+    # Padding above or below that an element in a line can paint its background over the line before with.
+    PADDED = "padded"
+
+
+# The tallest padding, in px, that leaves the line above an element's own line readable.
+_LINE_GAP_PX: Final[float] = 4.0
+
+
+def page_wide(text: str) -> set[PageWide]:
+    """What a declaration list sets that a page's other checks don't see: see PageWide."""
+    found: set[PageWide] = set()
+    for name, value in ((each.name, each.value) for each in _written_declarations(text)):
+        if value in _UNSET:
             continue
-        declarations.extend(Declaration(longhand, part, important) for longhand, part in _longhands(name, value))
-    return declarations
+        if name in ("width", "max-width"):
+            if value not in ("100%", "max-content", "fit-content"):
+                found.add(PageWide.NARROW)
+        elif name.startswith("padding"):
+            if _wider_than(_LINE_GAP_PX, [value]):
+                found.add(PageWide.PADDED)
+        elif name == "color-scheme":
+            if value not in _HARMLESS_SCHEMES:
+                found.add(PageWide.UNLISTED)
+        elif name == "list-style":
+            # A list's bullet can be a picture of any size.
+            if "(" in value:
+                found.add(PageWide.UNLISTED)
+        elif not (
+            name.startswith("--")
+            or name in _COLLECTED_PROPERTIES
+            or name in _SHORTHANDS
+            or name in _HARMLESS_PROPERTIES
+            or _HARMLESS_NAMES.fullmatch(name)
+        ):
+            found.add(PageWide.UNLISTED)
+    return found
 
 
 # Selectors
@@ -1722,9 +1922,11 @@ class _RuleList:
     pseudo_rules: list[PseudoRule] = field(default_factory=list)
     # The name of each @keyframes that changes anything the checks read, lowercased, as values are.
     keyframes: set[str] = field(default_factory=set)
-    # Whether a rule draws an element's first line or letter in a way that could hide it, which no check of the
-    # element's own styles sees.
-    hides_first_line: bool = False
+    # Whether a rule draws an element's first line or letter in a way that could hide it, or a ::before or ::after box
+    # in a way that could cover text, which no check of the element's own styles sees.
+    draws_past_judging: bool = False
+    # What any rule that might apply sets, for the checks that take in the whole page.
+    page_wide: set[PageWide] = field(default_factory=set)
 
     def add(
         self, selectors: Sequence[str], declarations: Sequence[Declaration], certain: bool, content: str | None = None
@@ -1745,9 +1947,14 @@ class _RuleList:
             try:
                 found: Specificity | None = specificity(selector)
             except _PseudoElement:
-                self.hides_first_line = self.hides_first_line or (
-                    _FIRST_LINE.search(selector) is not None and _could_hide_a_line(declarations)
+                self.draws_past_judging = self.draws_past_judging or (
+                    _could_hide_a_line(declarations)
+                    if _FIRST_LINE.search(selector) is not None
+                    else _styled_box(selector) is not None and _could_draw_over(declarations)
                 )
+                if _KNOWN_PSEUDO_ELEMENT.search(selector) is None:
+                    # A browser that doesn't know it drops the whole rule, for every selector in its list.
+                    self.uncertain += 1
                 continue
             except _UnreadableSelector:
                 found = None
@@ -1766,7 +1973,9 @@ class _RuleList:
 
     def add_keyframes(self, name: str, frames: Iterable[str]) -> None:
         if any(
-            declaration.name in _COLLECTED_PROPERTIES for frame in frames for declaration in parse_declarations(frame)
+            PageWide.UNLISTED in page_wide(frame)
+            or any(declaration.name in _COLLECTED_PROPERTIES for declaration in parse_declarations(frame))
+            for frame in frames
         ):
             self.keyframes.add(_animation_name(name))
 
@@ -1880,12 +2089,15 @@ class _Outline:
     # Positions of {, } and ; outside brackets, strings and escapes, in order.
     positions: list[int]
     closing: dict[int, int]
+    # How many } close nothing.
+    stray_braces: int = 0
 
 
 def _outline(css: str) -> _Outline:
     positions: list[int] = []
     closing: dict[int, int] = {}
     open_braces: list[int] = []
+    stray_braces = 0
     parentheses = 0
     for position, token in _structure(css):
         if token == "(":
@@ -1898,9 +2110,11 @@ def _outline(css: str) -> _Outline:
                 open_braces.append(position)
             elif token == "}" and open_braces:
                 closing[open_braces.pop()] = position
+            elif token == "}":
+                stray_braces += 1
     for position in open_braces:
         closing[position] = len(css)
-    return _Outline(css, positions, closing)
+    return _Outline(css, positions, closing, stray_braces)
 
 
 # A statement or block: its prelude, and the span of its block or None.
@@ -1979,6 +2193,13 @@ def _collect(
         texts = [prelude for prelude, block in items if block is None and not prelude.strip().startswith("@")]
         declarations = [declaration for text in texts for declaration in parse_declarations(text)]
         rules.add(parents, declarations, certain, _content_declaration(texts))
+        if len(rules.page_wide) < len(PageWide):
+            found = {trait for text in texts for trait in page_wide(text)}
+            if all(_FOR_A_BLOCK.search(parent) for parent in parents):
+                found.discard(PageWide.PADDED)
+            rules.page_wide |= found
+            if texts and any(_HOLDS_TEXT.search(parent) for parent in parents):
+                rules.page_wide.add(PageWide.UNLISTED)
     for prelude, block in items:
         prelude = prelude.strip()
         if prelude.startswith("@"):
@@ -1986,6 +2207,8 @@ def _collect(
             name = name.lower()
             if block is None:
                 rules.imports += name == "import"
+                # A default namespace that isn't HTML's leaves the rules after it for none of the page's elements.
+                rules.uncertain += name == "namespace"
                 continue
             inner = _items(outline, *block)
             if name == "media":
@@ -1997,10 +2220,16 @@ def _collect(
             elif name == "property":
                 # What var() reads where nothing sets the property, or where it isn't inherited, comes from here.
                 rules.custom.append((prelude, prelude[name_end:].strip(), "", False))
+            elif name == "font-face":
+                if any(prelude.partition(":")[0].strip().lower() in _FONT_METRICS for prelude, _ in inner):
+                    rules.page_wide.add(PageWide.UNLISTED)
             elif name not in _AT_RULES_WITHOUT_RULES:
                 _collect(outline, inner, parents, False, rules, depth + 1)
             continue
         if block is None:
+            # At the top of a stylesheet a browser takes text that ends in a semicolon for the start of the next rule,
+            # and drops that rule.
+            rules.uncertain += parents is None and bool(prelude)
             continue
         selectors = split_selector_list(prelude)
         if parents is not None:
@@ -2017,6 +2246,8 @@ def _collect(
 def parse_stylesheet(css: str, rules: _RuleList, *, certain: bool = True) -> None:
     """Add css's rules that bear on hiding to rules, in order."""
     outline = _outline(_without_comments(css))
+    # A brace that closes nothing is part of the next rule's selector to a browser, which drops the rule.
+    rules.uncertain += outline.stray_braces
     _collect(outline, _items(outline, 0, len(outline.css)), None, certain, rules)
 
 
@@ -2249,7 +2480,11 @@ class StyleCascade:
         custom: CustomProperties = NO_CUSTOM_PROPERTIES,
         budget: MatchBudget | None = None,
         keyframes: frozenset[str] = frozenset(),
+        page_wide: frozenset[PageWide] = frozenset(),
     ) -> None:
+        self._page_wide = page_wide
+        # The root element's font size, which rem goes by, in px.
+        self._root_size = PX_PER_EM
         self._custom = custom
         self._keyframes = keyframes
         self._budget = MatchBudget() if budget is None else budget
@@ -2264,6 +2499,8 @@ class StyleCascade:
         self._inherited_colours: dict[int, tuple[str, bool] | None | _Unsettled] = {}
         self._behind: dict[int, _Behind] = {}
         self._opacities: dict[int, float | None] = {}
+        # Each element's font size, in px, and the zoom it's drawn at, at their smallest.
+        self._sizes: dict[int, tuple[float, float]] = {}
 
     def _matching(self, element: Tag) -> Iterable[tuple[_Rule, bool]]:
         """Each rule that matches element or might, and whether it certainly applies."""
@@ -2471,6 +2708,9 @@ class StyleCascade:
             or _drawn_unreadable(read)
             or self._animated(read)
             or self._faded(element)
+            or self._shrunk(element)
+            or _outgrown(element, read)
+            or self._over_the_line_above(element, read)
             # hiding leaves a stylesheet hiding the whole page to a browser, since a script often shows it again.
             or (element.name.lower() in _WHOLE_PAGE_ELEMENTS and _decide(resolved.winners, {}) is not None)
         ):
@@ -2480,6 +2720,50 @@ class StyleCascade:
         ):
             found.add(Signal.COLOURS)
         return found
+
+    def _shrunk(self, element: Tag) -> bool:
+        """True when the sizes set on element and its ancestors, each a share of the one around it, could make its
+        text too small to read."""
+        climbed: list[Tag] = []
+        size, zoom = PX_PER_EM, 1.0
+        node: Tag | None = element
+        while node is not None and node.name != "[document]":
+            if id(node) in self._sizes:
+                size, zoom = self._sizes[id(node)]
+                break
+            climbed.append(node)
+            node = node.parent
+        for each in reversed(climbed):
+            resolved = self._resolve(each)
+
+            def candidates(name: str) -> list[str]:
+                winner = resolved.winners.get(name)
+                return ([winner[1]] if winner is not None else []) + list(resolved.alternatives.get(name, ()))
+
+            root = PX_PER_EM if each.name.lower() == "html" else self._root_size
+            sizes = [_font_px(value, size, root) for value in candidates("font-size")]
+            size = min(sizes, default=size * _SHRINKING_TAGS.get(each.name.lower(), 1.0))
+            zoom *= min([1.0, *(scale for value in candidates("zoom") if (scale := _scale_of(value)) is not None)])
+            self._sizes[id(each)] = (size, zoom)
+            if each.name.lower() == "html":
+                self._root_size = size
+        return 0 < size * zoom < _TINY_TEXT_PX
+
+    def _over_the_line_above(self, element: Tag, values: Callable[[str], list[str]]) -> bool:
+        """True when element is drawn in a line of text with a border or a background that could reach over the line
+        before."""
+        displays = values("display")
+        a_block = element.name.lower() in _BLOCK_TAGS
+        if "inline" not in displays if a_block else displays == ["block"]:
+            return False
+        if any(_wider_than(_LINE_GAP_PX, values(name)) for name in _BORDERS):
+            return True
+        # Padding on a block's own tag isn't counted with the rest of the page's.
+        return (a_block or PageWide.PADDED in self._page_wide) and any(
+            value not in ("transparent", "none", *_GLOBAL_KEYWORDS)
+            for name in ("background-color", "background-image")
+            for value in values(name)
+        )
 
     def _colours_others(self, element: Tag) -> bool:
         """True when element colours text outside it: a table's column, its cells, and the body's attributes, links."""
@@ -2862,10 +3146,12 @@ class PageStyles:
     budget: MatchBudget = field(default_factory=MatchBudget)
     # The page's own rules styling a ::before or ::after box. A shadow root's aren't read for these.
     pseudo_rules: tuple[PseudoRule, ...] = ()
-    # Whether any rule on the page draws an element's first line or letter in a way that could hide it.
-    hides_first_line: bool = False
+    # Whether any rule on the page draws a pseudo-element in a way that could hide text: see _RuleList.
+    draws_past_judging: bool = False
     # The selector of each rule read, the page's own and its shadow roots'.
     selectors: frozenset[str] = frozenset()
+    # What any rule or style attribute on the page sets, for the checks that take in the whole page.
+    page_wide: frozenset[PageWide] = frozenset()
 
     def hiding(self, element: Tag) -> StyleHiding | None:
         """How element's styles hide it, from the rules of the tree it's in, or None. Content that never shows isn't
@@ -2978,6 +3264,7 @@ def read_page_styles(
             tree.rules,
         )
     rule_lists = [page_rules, *(tree.rules for tree in trees)]
+    wide = _page_wide_in_attributes(soup).union(*(rules.page_wide for rules in rule_lists))
     custom = CustomProperties.from_declarations(
         (declaration for rules in rule_lists for declaration in rules.custom), _custom_properties_in_attributes(soup)
     )
@@ -2986,7 +3273,7 @@ def read_page_styles(
     keyframes = frozenset(name for rules in rule_lists for name in rules.keyframes)
     for tree in trees:
         _copy_on_its_own(tree)
-        tree.cascade = StyleCascade(tree.rules.rules, custom, budget, keyframes)
+        tree.cascade = StyleCascade(tree.rules.rules, custom, budget, keyframes, wide)
     check = StylesheetCheck(
         style_blocks=reader.style_blocks,
         linked_read=reader.linked_read,
@@ -2995,15 +3282,31 @@ def read_page_styles(
         shadow_roots=len(trees),
     )
     return PageStyles(
-        StyleCascade(page_rules.rules, custom, budget, keyframes),
+        StyleCascade(page_rules.rules, custom, budget, keyframes, wide),
         check,
         scopes,
         frozenset(id(tree.template) for tree in trees),
         budget,
         tuple(page_rules.pseudo_rules),
-        any(rules.hides_first_line for rules in rule_lists),
+        any(rules.draws_past_judging for rules in rule_lists),
         frozenset(rule.selector for rules in rule_lists for rule in rules.rules),
+        wide,
     )
+
+
+def _page_wide_in_attributes(soup: BeautifulSoup) -> frozenset[PageWide]:
+    """What the page's style attributes set, for the checks that take in the whole page."""
+    found: set[PageWide] = set()
+    read: set[str] = set()
+    for element in soup.find_all(style=True):
+        style = _attribute(element, "style")
+        if style in read:
+            continue
+        read.add(style)
+        found |= page_wide(style)
+        if len(found) == len(PageWide):
+            break
+    return frozenset(found)
 
 
 def _custom_properties_in_attributes(soup: BeautifulSoup) -> list[str]:

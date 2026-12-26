@@ -60,6 +60,8 @@ RENDERED = {
     # Its instruction is in plain sight, which a browser says.
     "control",
     "covered",
+    # A rule draws its words in a box off the page, and a box with a place of its own could cover text.
+    "generated-content",
     "under-picture",
     "image-colour",
     "under-overlay",

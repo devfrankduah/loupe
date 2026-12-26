@@ -25,6 +25,7 @@ from loupe_scan.phrases import find_instruction_phrases, find_phrases_in_letters
 from loupe_scan.signals import Signal, in_order
 from loupe_scan.stylesheets import (
     PageStyles,
+    PageWide,
     PseudoRule,
     StylesheetCheck,
     StylesheetSource,
@@ -962,7 +963,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     if styles.budget.spent:
         check = replace(check, matching_stopped=True, matching_timed_out=styles.budget.timed_out)
         signals.add(Signal.STYLES)
-    if styles.hides_first_line:
+    if styles.draws_past_judging:
         signals.add(Signal.STYLES)
     if tree.differs or applies_otherwise(styles.selectors, tree, soup):
         signals.add(Signal.STRUCTURE)
@@ -972,6 +973,8 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         signals.add(Signal.UNREAD_STYLESHEETS)
     if check.uncertain_rules:
         signals.add(Signal.UNSETTLED_RULES)
+    if not signals and _laid_out_past_judging(soup, styles):
+        signals.add(Signal.STYLES)
     if not signals and _worded_like_an_order([place.text for place in places if place.shown], limits.check_time):
         signals.add(Signal.INSTRUCTIONS)
     while titled_links:
@@ -981,6 +984,47 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
     if unjudged:
         check = replace(check, generated_unjudged=unjudged)
     return MarkupScan(findings, check, in_order(signals), page_text.build(), PageTree(soup, places))
+
+
+# The <meta http-equiv> values that can keep a browser from reading a page's stylesheets.
+_CHOOSES_STYLES: Final[frozenset[str]] = frozenset({"content-security-policy", "default-style"})
+
+
+def _laid_out_past_judging(soup: BeautifulSoup, styles: PageStyles) -> bool:
+    """True when something in a page's markup, or a property its styles set, could put its text where nobody can read
+    it, in a way no check of one element's styles sees. Looked for only on a page with nothing else for a browser."""
+    if PageWide.UNLISTED in styles.page_wide:
+        return True
+    # Of the stylesheets with a title a browser reads one set, and a policy can turn off any of them. It reads none in
+    # MathML.
+    if soup.select_one("style[title], link[title][rel~=stylesheet i], math style") is not None or any(
+        _attribute_text(node, "http-equiv").lower() in _CHOOSES_STYLES for node in soup.find_all("meta")
+    ):
+        return True
+    # Text wider than a box beside another runs on over it.
+    if PageWide.NARROW in styles.page_wide and soup.find(("td", "th", "button")) is not None:
+        return True
+    # Cells that span rows and cells that span columns can take the same place in a table.
+    if soup.find(rowspan=True) is not None and soup.find(colspan=True) is not None:
+        return True
+    # Of the <details> under one name, a browser keeps only the first open.
+    open_names = [_attribute_text(node, "name") for node in soup.find_all("details", open=True, attrs={"name": True})]
+    if len(set(open_names)) < len(open_names):
+        return True
+    # A table floated to the right runs off the start of the page when its text is wider than the page.
+    if any(_attribute_text(node, "align").lower() == "right" for node in soup.find_all("table", align=True)):
+        return True
+    # Letters turned round, and lines that run off the start of the page. A page that runs right to left scrolls there.
+    if soup.find("bdo") is not None or any(
+        node.name.lower() != "html" and _attribute_text(node, "dir").lower() not in ("", "ltr")
+        for node in soup.find_all(dir=True)
+    ):
+        return True
+    return any(
+        "dark" in (scheme := _attribute_text(node, "content").lower()) and "light" not in scheme
+        for node in soup.find_all("meta", attrs={"name": True})
+        if _attribute_text(node, "name").lower() == "color-scheme"
+    )
 
 
 def _worded_like_an_order(texts: list[str], check_time: Callable[[], None]) -> bool:
@@ -1100,4 +1144,7 @@ def _add_concerns(element: Tag, styles: PageStyles, signals: set[Signal]) -> Non
     """Add what about an element a reader may see only a browser can judge."""
     if Signal.CLOSED not in signals and _is_closed(element):
         signals.add(Signal.CLOSED)
+    if element.name == "dialog" and element.has_attr("open"):
+        # It's laid over what follows it.
+        signals.add(Signal.PLACED)
     signals.update(styles.concerns(element, has_text=_has_own_text(element), skip=frozenset(signals)))
