@@ -130,6 +130,41 @@ SETTLED: dict[str, tuple[str, str]] = {
     ),
     "a slant that makes it a streak": ("", '<p style="transform: skewX(90deg)">TEXT</p>'),
     "a box squeezed to a sliver": ("", '<div style="scale: 0.02 1"><p>TEXT</p></div>'),
+    "a box turned nearly edge on": ("", '<p style="rotate: x 87deg; font-size: 60px">TEXT</p>'),
+    "a turn about an axis of its own": ("", '<p style="rotate: 0.1 1 0 87deg">TEXT</p>'),
+    "a line's own transform, which does nothing": (
+        "",
+        '<p style="scale: 0.03 1; font-size: 20px"><span style="transform: scaleX(33)">TEXT</span></p>',
+    ),
+    "a drawing stretched flat": (
+        "",
+        '<svg viewBox="0 0 20000 60" preserveAspectRatio="none" width="600" height="60">'
+        '<text y="50" font-size="40">TEXT</text></svg>',
+    ),
+    "a drawing stretched flat in another": (
+        "",
+        '<svg width="600" height="60"><g><svg viewBox="0 0 20000 60" preserveAspectRatio="none" style="width: 600px">'
+        '<text y="50" font-size="40">TEXT</text></svg></g></svg>',
+    ),
+    "a page's own box in a drawing stretched flat": (
+        "",
+        '<svg viewBox="0 0 20000 60" preserveAspectRatio="none" width="600" height="60">'
+        '<foreignObject width="20000" height="60"><p style="font-size: 40px; margin: 0">TEXT</p></foreignObject></svg>',
+    ),
+    "a turn its own can't undo": (
+        "",
+        '<div style="transform: rotateX(80deg)"><p style="transform: rotateX(-80deg); font-size: 99px">TEXT</p></div>',
+    ),
+    "a turn a flat box between them keeps": (
+        "",
+        '<div style="transform: rotateX(80deg); transform-style: preserve-3d"><div>'
+        '<p style="transform: rotateX(-80deg); font-size: 99px">TEXT</p></div></div>',
+    ),
+    "a turn in a box its overflow makes flat": (
+        "",
+        '<div style="transform: rotateX(80deg); transform-style: preserve-3d; overflow: hidden">'
+        '<p style="transform: rotateX(-80deg); font-size: 99px">TEXT</p></div>',
+    ),
     "closed details straight round it": ("", "<details><summary>Beds</summary>TEXT</details>"),
     "a drawing of no size": ("", '<svg width="0" height="0"><text y="20">TEXT</text></svg>'),
     "a drawing of no size that lets it out": (
@@ -229,6 +264,27 @@ VISIBLE: dict[str, tuple[str, str]] = {
     ),
     "a slanted heading": ("", '<h2 style="transform: skewX(-12deg) rotate(3deg)">TEXT</h2>'),
     "a box tipped back": ("", '<p style="transform: perspective(600px) rotateX(20deg)">TEXT</p>'),
+    "a transform on part of a line": ("", '<p><span style="transform: scaleX(0.03)">TEXT</span></p>'),
+    "a transform on an element with no box": ("", '<p style="display: contents; transform: scaleX(0.03)">TEXT</p>'),
+    "a drawing stretched a little": (
+        "",
+        '<svg viewBox="0 0 900 40" preserveAspectRatio="none" width="700" height="50"><text y="30">TEXT</text></svg>',
+    ),
+    "a drawing stretched back": (
+        "",
+        '<svg viewBox="0 0 20000 60" preserveAspectRatio="none" width="600" height="60">'
+        '<text y="50" transform="scale(33 1)">TEXT</text></svg>',
+    ),
+    "a box leaning on its side": ("", '<p style="rotate: y 20deg">TEXT</p>'),
+    "a turn undone in the same space": (
+        "",
+        '<div style="rotate: y 87deg; transform-style: preserve-3d"><p style="rotate: y -87deg">TEXT</p></div>',
+    ),
+    "a turn undone two boxes in": (
+        "",
+        '<div style="rotate: y 87deg; transform-style: preserve-3d"><div style="transform-style: preserve-3d">'
+        '<p style="rotate: y -87deg">TEXT</p></div></div>',
+    ),
     "a colour that marks what was looked for": (
         "::highlight(found) { background-color: #ff0 }",
         '<p id="found">TEXT</p><script>const found = new Range(); '

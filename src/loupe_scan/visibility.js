@@ -33,6 +33,8 @@
   // Letters squashed or slanted until they're under this fraction as wide
   // one way as the other are streaks, whatever size their box is.
   const MIN_LETTER_SHAPE = 0.1;
+  // How the DOM says preserveAspectRatio="none".
+  const STRETCHED = 1;
 
   // Text whose contrast with the colour behind it is under this ratio is
   // too faint to see. WCAG 2.2 asks for 4.5:1 for body text and 3:1 for large
@@ -391,18 +393,17 @@
       return value;
     };
     // Everything that turns, resizes or slants element, itself and what it's
-    // in, as one matrix, or null when nothing does.
+    // in, as one matrix, or null when nothing does. What's turned in depth is
+    // drawn flat onto the box it's in, unless that box keeps its depth.
     const matrixCache = new Map();
     const matrix = (element) => {
       let value = matrixCache.get(element);
       if (value === undefined) {
-        const { transform, rotate, scale } = style(element);
         const parent = flatParent(element);
         value = parent === null ? null : matrix(parent);
-        if (transform !== "none" || rotate !== "none" || scale !== "none") {
-          const [wide = 1, high = wide] = scale === "none" ? [] : scale.split(" ").map(Number);
-          const turn = /^-?[\d.]+deg$/.test(rotate) ? parseFloat(rotate) : 0;
-          const own = new DOMMatrix().rotate(turn).scale(wide, high).multiply(new DOMMatrix(transform));
+        const own = ownMatrix(element, style(element));
+        if (own !== null) {
+          if (!own.is2D && !(parent !== null && keepsDepth(style(parent)))) own.m13 = own.m23 = own.m33 = own.m43 = 0;
           value = value === null ? own : value.multiply(own);
         }
         matrixCache.set(element, value);
@@ -460,6 +461,57 @@
       }
     }
     return texts;
+  }
+
+  // What an element styled s does to the shape of what's in it, or null when
+  // it does nothing. Transforms leave an element alone that has no box of its
+  // own or is part of a line of text, and an SVG drawing can stretch what's in
+  // it to fill its box.
+  function ownMatrix(element, s) {
+    const drawing = element instanceof SVGElement;
+    let own = null;
+    if (s.display !== "contents" && (s.display !== "inline" || drawing)) {
+      const { transform, rotate, scale } = s;
+      if (transform !== "none" || rotate !== "none" || scale !== "none") {
+        const [wide = 1, high = wide, deep = 1] = scale === "none" ? [] : scale.split(" ").map(Number);
+        own = new DOMMatrix().rotateAxisAngle(...axisAndAngle(rotate)).scale(wide, high, deep).multiply(new DOMMatrix(transform));
+      }
+    }
+    if (!(element instanceof SVGSVGElement) || element.preserveAspectRatio.baseVal.align !== STRETCHED) return own;
+    if (element.ownerSVGElement === null) {
+      const stretch = element.getCTM();
+      return stretch === null ? own : (own ?? new DOMMatrix()).multiply(stretch);
+    }
+    // A drawing within another one says only where all of it ends up, its own transform included.
+    const [outside, inside] = [element.parentNode.getScreenCTM?.(), element.getScreenCTM()];
+    return outside && inside ? DOMMatrix.fromMatrix(outside).inverse().multiply(inside) : own;
+  }
+
+  // The axis and the angle of a rotate property: none, 9deg, x 9deg or 1 1 0 9deg.
+  function axisAndAngle(rotate) {
+    const parts = rotate.split(" ");
+    const angle = parseFloat(parts.pop()) || 0;
+    if (parts.length === 3) return [...parts.map(Number), angle];
+    return [...["x", "y", "z"].map((axis) => Number(axis === (parts[0] ?? "z"))), angle];
+  }
+
+  // Whether what's in a box styled s, turned in depth, keeps its place there.
+  // Any style that has the box painted as one thing makes it flat.
+  function keepsDepth(s) {
+    return (
+      s.transformStyle === "preserve-3d" &&
+      !/hidden|scroll|auto/.test(s.overflow) &&
+      parseFloat(s.opacity) === 1 &&
+      s.filter === "none" &&
+      s.backdropFilter === "none" &&
+      s.clip === "auto" &&
+      s.clipPath === "none" &&
+      s.maskImage === "none" &&
+      s.mixBlendMode === "normal" &&
+      s.isolation === "auto" &&
+      s.contentVisibility === "visible" &&
+      !/paint|strict|content/.test(s.contain)
+    );
   }
 
   // Whether what turns or resizes element leaves its letters streaks.
