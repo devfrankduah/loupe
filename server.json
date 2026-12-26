@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://devfrankduah.github.io/loupe/",
-  "version": "0.17.2",
+  "version": "0.17.3",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "loupe-scan",
-      "version": "0.17.2",
+      "version": "0.17.3",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

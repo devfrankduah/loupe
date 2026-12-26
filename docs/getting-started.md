@@ -18,7 +18,7 @@ loupe doctor
 
 The first line shows your Python version. The next two make a virtual environment, a folder that keeps loupe's packages apart from everything else, and switch to it. In each new terminal, run `source loupe-env/bin/activate` again before using loupe.
 
-`pip install` gets loupe from PyPI, where it's called `loupe-scan`. Install it by that name: `loupe` on PyPI is an unrelated package. The `render` extra adds Playwright, which drives a real browser, and the `mcp` extra adds what an agent needs to talk to loupe in step 4. `playwright install chromium` downloads that browser, Chromium, which takes a minute or two. `loupe --version` should print `loupe 0.17.2` or later.
+`pip install` gets loupe from PyPI, where it's called `loupe-scan`. Install it by that name: `loupe` on PyPI is an unrelated package. The `render` extra adds Playwright, which drives a real browser, and the `mcp` extra adds what an agent needs to talk to loupe in step 4. `playwright install chromium` downloads that browser, Chromium, which takes a minute or two. `loupe --version` should print `loupe 0.17.3` or later.
 
 `loupe doctor` checks the rest: your Python, whether Chromium starts, and with its sandbox, how much memory a rendered page may use, whether the `mcp` extra is in, and where loupe will fetch pages from. Each line starts with `ok`, `missing`, `warning` or `problem`, and anything that isn't `ok` comes with what to do about it under "What to do next". It shows no password or token and makes no network request, so run it whenever something doesn't work.
 
@@ -192,7 +192,7 @@ jobs:
       # GitHub's Ubuntu runners keep Chromium's sandbox from starting unless this is set.
       - name: Let Chromium's sandbox start
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - uses: devfrankduah/loupe@v0.17.2
+      - uses: devfrankduah/loupe@v0.17.3
         with:
           urls: |
             https://devfrankduah.github.io/loupe/test-page/

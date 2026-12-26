@@ -10,8 +10,8 @@ Every file on PyPI, every file attached to a GitHub release and every container 
 
 ```
 python -m pip install pypi-attestations
-pypi-attestations verify pypi --repository https://github.com/devfrankduah/loupe pypi:loupe_scan-0.17.2-py3-none-any.whl
-pypi-attestations verify pypi --repository https://github.com/devfrankduah/loupe pypi:loupe_scan-0.17.2.tar.gz
+pypi-attestations verify pypi --repository https://github.com/devfrankduah/loupe pypi:loupe_scan-0.17.3-py3-none-any.whl
+pypi-attestations verify pypi --repository https://github.com/devfrankduah/loupe pypi:loupe_scan-0.17.3.tar.gz
 ```
 
 Each prints `OK:` and the file's name. If a different repository signed the file, it fails with the name of the one that did:
@@ -25,14 +25,14 @@ Verification failed: provenance was signed by repository "someone-else/loupe", e
 From 0.10.0 on, once PyPI has the wheel and the sdist, the release workflow signs each one with Sigstore and attaches both to the GitHub release, each with its Sigstore bundle beside it as `FILE.sigstore.json`. The bundle holds the signature and a short-lived certificate naming the workflow and the tag it ran for, so a file from the release page can be checked without PyPI. With cosign 3 installed, in an empty folder:
 
 ```
-gh release download v0.17.2 --repo devfrankduah/loupe
-cosign verify-blob loupe_scan-0.17.2-py3-none-any.whl \
-  --bundle loupe_scan-0.17.2-py3-none-any.whl.sigstore.json \
-  --certificate-identity https://github.com/devfrankduah/loupe/.github/workflows/release.yml@refs/tags/v0.17.2 \
+gh release download v0.17.3 --repo devfrankduah/loupe
+cosign verify-blob loupe_scan-0.17.3-py3-none-any.whl \
+  --bundle loupe_scan-0.17.3-py3-none-any.whl.sigstore.json \
+  --certificate-identity https://github.com/devfrankduah/loupe/.github/workflows/release.yml@refs/tags/v0.17.3 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-and the same for `loupe_scan-0.17.2.tar.gz`. Each prints `Verified OK`. A file with a single byte changed fails with `invalid signature when validating ASN.1 encoded signature`, and one signed by any other workflow or tag fails on the identity. Releases before 0.10.0 have no files attached.
+and the same for `loupe_scan-0.17.3.tar.gz`. Each prints `Verified OK`. A file with a single byte changed fails with `invalid signature when validating ASN.1 encoded signature`, and one signed by any other workflow or tag fails on the identity. Releases before 0.10.0 have no files attached.
 
 From 0.13.0 on, the release has the package's CycloneDX SBOM as well, `loupe_scan-VERSION.cdx.json`, signed the same way, so check it with the same command and its own bundle. It lists the wheel, as `pkg:pypi/loupe-scan@VERSION`, and each package the GitHub Action's lock, `.github/action-requirements.txt`, pins for it, at the version pinned, with what each depends on: what `pip install loupe-scan` held when the lock was compiled. `pip install` resolves the dependencies again for you, so yours may be newer. The extras aren't in it. The release workflow writes it with [`.github/scripts/make_sbom.sh`](../.github/scripts/make_sbom.sh) and fails unless it lists exactly those packages. It holds no time or serial number, so the same wheel and lock always give the same file, and CI writes and checks one on every run.
 
@@ -41,11 +41,11 @@ From 0.13.0 on, the release has the package's CycloneDX SBOM as well, `loupe_sca
 From 0.13.0 on, the wheel is reproducible. The release workflow builds it with `SOURCE_DATE_EPOCH` set to the tagged commit's time, so every file in it carries that time, then builds it again from another copy of the checkout and stops unless the two wheels are the same, byte for byte. CI does the same on every run, with [`.github/scripts/build_twice.sh`](../.github/scripts/build_twice.sh). So you can build a release's wheel from its tag, with the tools its lock pins, and get the file PyPI serves:
 
 ```
-git clone --depth 1 --branch v0.17.2 https://github.com/devfrankduah/loupe && cd loupe
+git clone --depth 1 --branch v0.17.3 https://github.com/devfrankduah/loupe && cd loupe
 python3.13 -m venv /tmp/loupe-build && /tmp/loupe-build/bin/pip install --require-hashes -r .github/release-requirements.txt
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" /tmp/loupe-build/bin/python -m build --no-isolation --outdir /tmp/loupe-dist
-/tmp/loupe-build/bin/pip download loupe-scan==0.17.2 --no-deps --only-binary :all: --dest /tmp/loupe-pypi
-cmp /tmp/loupe-dist/loupe_scan-0.17.2-py3-none-any.whl /tmp/loupe-pypi/loupe_scan-0.17.2-py3-none-any.whl
+/tmp/loupe-build/bin/pip download loupe-scan==0.17.3 --no-deps --only-binary :all: --dest /tmp/loupe-pypi
+cmp /tmp/loupe-dist/loupe_scan-0.17.3-py3-none-any.whl /tmp/loupe-pypi/loupe_scan-0.17.3-py3-none-any.whl
 ```
 
 `cmp` prints nothing when they match. The sdist isn't reproducible this way: its tar keeps each file's own time, which a clone sets to when it ran.
@@ -59,19 +59,19 @@ cmp /tmp/loupe-dist/loupe_scan-0.17.2-py3-none-any.whl /tmp/loupe-pypi/loupe_sca
 The certificate in a keyless signature names the workflow that signed and the tag it ran for, so check both. With cosign 3 installed:
 
 ```
-cosign verify ghcr.io/devfrankduah/loupe:0.17.2 \
-  --certificate-identity https://github.com/devfrankduah/loupe/.github/workflows/docker.yml@refs/tags/v0.17.2 \
+cosign verify ghcr.io/devfrankduah/loupe:0.17.3 \
+  --certificate-identity https://github.com/devfrankduah/loupe/.github/workflows/docker.yml@refs/tags/v0.17.3 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-and the same again for `0.17.2-slim`. cosign looks the tag up, then checks the signature of the digest it points to. To run exactly what you checked, run the image by that digest, as in `ghcr.io/devfrankduah/loupe@sha256:...`, since a tag can be moved and a digest can't.
+and the same again for `0.17.3-slim`. cosign looks the tag up, then checks the signature of the digest it points to. To run exactly what you checked, run the image by that digest, as in `ghcr.io/devfrankduah/loupe@sha256:...`, since a tag can be moved and a digest can't.
 
 ### The SBOM
 
 `docker buildx imagetools inspect` reads attestations from the registry without pulling the image. This lists every package in the image with its version, loupe's dependencies and Debian's packages alike:
 
 ```
-docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.17.2 \
+docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.17.3 \
   --format "{{ range .SBOM.SPDX.packages }}{{ .name }}@{{ .versionInfo }}{{ println }}{{ end }}"
 ```
 
@@ -82,11 +82,11 @@ docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.17.2 \
 The provenance is at BuildKit's max level. It holds the Dockerfile, every build step, the digest of each image the build pulled and the commit it built from. This prints the commit:
 
 ```
-docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.17.2 \
+docker buildx imagetools inspect ghcr.io/devfrankduah/loupe:0.17.3 \
   --format "{{ .Provenance.SLSA.runDetails.metadata.buildkit_metadata.vcs.revision }}"
 ```
 
-It should be the commit the release's tag names, which `git rev-list -n 1 v0.17.2` prints in a clone. `--format "{{ json .Provenance.SLSA }}"` prints all of it.
+It should be the commit the release's tag names, which `git rev-list -n 1 v0.17.3` prints in a clone. `--format "{{ json .Provenance.SLSA }}"` prints all of it.
 
 ## SLSA build level
 
