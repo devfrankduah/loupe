@@ -36,6 +36,16 @@
   // How the DOM says preserveAspectRatio="none".
   const STRETCHED = 1;
 
+  // Letters whose middles are nearer than this, as a part of their height,
+  // are drawn over each other. In ordinary text the nearest are 0.2 apart.
+  const MIN_LETTER_GAP = 0.17;
+  // Lines of text that have more than this of their height in common are too.
+  const MAX_LINE_OVERLAP = 0.65;
+  // The letters and lines of a text that are compared.
+  const MAX_LETTERS_COMPARED = 60;
+  const MAX_LINES_COMPARED = 20;
+  const PILED_REASON = "letters drawn over each other";
+
   // Text whose contrast with the colour behind it is under this ratio is
   // too faint to see. WCAG 2.2 asks for 4.5:1 for body text and 3:1 for large
   // text; text between this and those is hard to read, an accessibility
@@ -829,12 +839,68 @@
     for (const node of ownTextNodes(element)) yield* textBoxes(node);
   }
 
+  // Whether the styles of element's text can draw its letters over each
+  // other: each letter of an SVG text can have a place of its own.
+  function mayPileLetters(element, pass) {
+    const { fontSize, letterSpacing, wordSpacing } = pass.style(element);
+    const size = parseFloat(fontSize);
+    return element instanceof SVGTextContentElement || parseFloat(letterSpacing) < -size / 10 || parseFloat(wordSpacing) < -size / 3;
+  }
+
+  // The middle of each letter of node's text from start to end, and its height.
+  function* letterMiddles(node, start, end) {
+    const range = document.createRange();
+    for (const { index, 0: letter } of node.data.slice(start, end).matchAll(/[^\s\p{M}\p{C}]/gu)) {
+      range.setStart(node, start + index);
+      range.setEnd(node, start + index + letter.length);
+      const { left, right, top, bottom, width, height } = range.getBoundingClientRect();
+      if (width > 0 || height > 0) yield { x: (left + right) / 2, y: (top + bottom) / 2, height: Math.max(width, height) };
+    }
+  }
+
+  // Whether at least half of letters, middles as letterMiddles() gives them,
+  // have another almost in the same place.
+  function piledUp(letters) {
+    const near = letters.filter(({ x, y, height }, at) =>
+      letters.some((other, index) => index !== at && Math.hypot(other.x - x, other.y - y) < height * MIN_LETTER_GAP),
+    );
+    return near.length > 0 && near.length * 2 >= letters.length;
+  }
+
+  // Whether element's own text is drawn over itself, letter over letter or
+  // line over line, where no one can read it.
+  function drawnOverItself(element, pass) {
+    if (DRAWN_BY_BROWSER.has(element.localName)) return false;
+    if (mayPileLetters(element, pass)) {
+      const letters = [];
+      for (const node of ownTextNodes(element)) {
+        for (const letter of letterMiddles(node, 0, node.data.length)) {
+          if (letters.push(letter) === MAX_LETTERS_COMPARED) return piledUp(letters);
+        }
+      }
+      if (piledUp(letters)) return true;
+    }
+    const { fontSize, lineHeight } = pass.style(element);
+    if (!(parseFloat(lineHeight) < parseFloat(fontSize) / 2)) return false;
+    const lines = ownTextBoxes(element).slice(0, MAX_LINES_COMPARED);
+    const over = lines.filter((one) => lines.some((other) => other !== one && mostlyOver(one, other)));
+    return over.length > 0 && over.length * 2 >= lines.length;
+  }
+
+  // Whether two boxes of text have most of the smaller one in common.
+  function mostlyOver(one, other) {
+    const across = Math.min(one.right, other.right) - Math.max(one.left, other.left);
+    const down = Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top);
+    const least = Math.min(one.width * one.height, other.width * other.height);
+    return across > 0 && down > 0 && across * down > least * MAX_LINE_OVERLAP;
+  }
+
   function geometryReason(element, pass) {
     let reason = "too small to see";
     if (squashed(element, pass)) return reason;
     for (const rect of readableBoxes(element)) {
       const blocked = reach(element, rect, pass, DRAWN_BY_BROWSER.has(element.localName));
-      if (blocked === null) return null;
+      if (blocked === null) return drawnOverItself(element, pass) ? PILED_REASON : null;
       reason = blocked;
     }
     return reason;
@@ -2275,11 +2341,12 @@
   let heldStill = false;
 
   // A pass for judging orders: reach is the pass that says what a box or the
-  // edge of the page cuts off, and gone keeps what goneSince() finds.
+  // edge of the page cuts off, gone keeps what goneSince() finds, and boxes
+  // where each word is.
   function newOrderPass() {
     const pass = newPass();
     const whole = onWholePage(pass);
-    return { ...whole, reach: heldStill ? pass : whole, gone: new Map() };
+    return { ...whole, reach: heldStill ? pass : whole, gone: new Map(), boxes: new Map() };
   }
 
   function backToPageStart() {
@@ -2363,12 +2430,41 @@
     return value;
   }
 
+  // The boxes of word's text, which don't move while pass lasts.
+  function boxesIn(word, pass) {
+    let boxes = pass.boxes.get(word);
+    if (boxes === undefined) pass.boxes.set(word, (boxes = boxesOfWord(word)));
+    return boxes;
+  }
+
+  // Whether word's letters are drawn over each other, or word over one of the
+  // two before it or after it.
+  function wordDrawnOver(word, pass) {
+    const boxes = boxesIn(word, pass);
+    const { node, data } = drawn[word.index];
+    const upright = pass.style(ownerOf(node)).writingMode === "horizontal-tb";
+    const letters = data.slice(word.start, word.end).match(/[^\p{M}\p{C}]/gu)?.length ?? 0;
+    const along = boxes.reduce((sum, { width, height }) => sum + (upright ? width : height), 0);
+    const across = Math.max(...boxes.map(({ width, height }) => (upright ? height : width)));
+    // A word that's turned has a box as short as that too, so its letters say.
+    if (along < letters * across * MIN_LETTER_GAP && piledUp([...letterMiddles(node, word.start, word.end)])) return true;
+    return [-1, 1].some((step) => {
+      let other = word;
+      for (let steps = 0; steps < 2 && other !== null; steps += 1) {
+        other = besideWord(other, step);
+        if (other !== null && boxesIn(other, pass).some((one) => boxes.some((two) => mostlyOver(one, two)))) return true;
+      }
+      return false;
+    });
+  }
+
   // word's why as far as its place on the page says.
   function whyFromPlace(word, pass) {
     if (word.why !== undefined) return word.why;
     const owner = ownerOf(drawn[word.index].node);
-    const boxes = goneSince(owner, pass) ? [] : boxesOfWord(word);
+    const boxes = goneSince(owner, pass) ? [] : boxesIn(word, pass);
     if (boxes.length === 0) return (word.why = false);
+    if (wordDrawnOver(word, pass)) return (word.why = PILED_REASON);
     let why;
     for (const { left, right, top, bottom } of boxes) {
       why = bottom - top < MIN_READABLE_PX ? "too small to see" : reach(owner, { left, right: Math.max(right, left + MIN_READABLE_PX), top, bottom }, pass.reach);

@@ -49,6 +49,15 @@ HIDDEN = {
         f"<style>p::first-line {{ color: #fff }}</style><p>{ORDER}<br>{SHOWN}<br>{LAST}</p>",
         "coloured like its background",
     ),
+    "piled up in the first line": (
+        f"<style>p::first-line {{ letter-spacing: -0.55em }}</style><p>{ORDER}<br>{SHOWN}<br>{LAST}</p>",
+        "letters drawn over each other",
+    ),
+    "a word over the next": (
+        f'<style>span {{ position: absolute; left: 0 }}</style><p style="position: relative; height: 20px">'
+        f"{' '.join(f'<span>{word}</span>' for word in ORDER.split())}</p><p>{SHOWN}</p>",
+        "letters drawn over each other",
+    ),
     "in a mask": (
         f'<p style="mask-image: linear-gradient(#000 20px, transparent 20px)">{SHOWN}<br>{ORDER}</p>',
         "coloured like the image behind it",
@@ -58,6 +67,9 @@ IN_SIGHT = {
     "whole": f"<p>{SHOWN}<br>{ORDER}</p>",
     "in a box that scrolls down": f'<p style="height: 40px; overflow: auto">{SHOWN}<br>{LAST}<br>{ORDER}</p>',
     "in a box that scrolls across": f'<pre style="width: 31ch; overflow: auto">{SHOWN} {ORDER}</pre>',
+    "with each word in a box of its own": f"<p>{' '.join(f'<span>{word}</span>' for word in ORDER.split())}</p>",
+    "turned": f'<p style="rotate: 45deg; width: max-content; margin: 300px 0">{ORDER}</p>',
+    "set tight": f'<p style="letter-spacing: -0.2em">{ORDER}</p>',
     "far down a page": f"<p>{LONG}{ORDER} {LONG}</p>",
     "on a picture": f'<p style="background: linear-gradient(#fff, #cfc)">{SHOWN}<br>{ORDER}</p>',
     "beside what's cut off": f'<p style="height: 40px; overflow: hidden">{SHOWN}<br>{ORDER}<br>{LAST}</p>',

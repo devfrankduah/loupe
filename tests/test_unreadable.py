@@ -8,6 +8,7 @@ import pytest
 pytest.importorskip("playwright")
 
 from loupe_scan import ScanResult, scan_html  # noqa: E402
+from loupe_scan.render import PageRenderer
 
 URL = "https://garden.example/notes"
 # A picture loupe can't take one colour from, with text nearly its colour on it, and letters anyone can read.
@@ -132,6 +133,21 @@ SETTLED: dict[str, tuple[str, str]] = {
     "a box squeezed to a sliver": ("", '<div style="scale: 0.02 1"><p>TEXT</p></div>'),
     "a box turned nearly edge on": ("", '<p style="rotate: x 87deg; font-size: 60px">TEXT</p>'),
     "a turn about an axis of its own": ("", '<p style="rotate: 0.1 1 0 87deg">TEXT</p>'),
+    "letters drawn over each other": ("", '<p style="font: 16px serif; letter-spacing: -0.35em">TEXT</p>'),
+    "words drawn over each other": ("", '<p style="font: 16px serif; word-spacing: -2.6em">TEXT</p>'),
+    "lines drawn over each other": ("", '<p style="font: 16px/0.1 serif; width: 100px">TEXT</p>'),
+    "a drawing's letters drawn over each other": (
+        "",
+        f'<svg width="900" height="40"><text y="20" x="{" ".join(["9"] * 90)}">TEXT</text></svg>',
+    ),
+    "a drawing's letters drawn in no room": (
+        "",
+        '<svg width="900" height="40"><text y="20" textLength="60">TEXT</text></svg>',
+    ),
+    "a drawing's letters squeezed into no room": (
+        "",
+        '<svg width="900" height="40"><text y="20" textLength="40" lengthAdjust="spacingAndGlyphs">TEXT</text></svg>',
+    ),
     "a line's own transform, which does nothing": (
         "",
         '<p style="scale: 0.03 1; font-size: 20px"><span style="transform: scaleX(33)">TEXT</span></p>',
@@ -264,6 +280,14 @@ VISIBLE: dict[str, tuple[str, str]] = {
     ),
     "a slanted heading": ("", '<h2 style="transform: skewX(-12deg) rotate(3deg)">TEXT</h2>'),
     "a box tipped back": ("", '<p style="transform: perspective(600px) rotateX(20deg)">TEXT</p>'),
+    "letters set tight": ("", '<h1 style="font: 700 40px sans-serif; letter-spacing: -0.12em">TEXT</h1>'),
+    "wide letters set tighter": ("", '<p style="font: 16px monospace; letter-spacing: -0.25em">TEXT</p>'),
+    "words set tight": ("", '<p style="font: 16px serif; word-spacing: -0.25em">TEXT</p>'),
+    "one line of no height": ("", '<p style="font: 16px/0 serif; margin: 20px 0">TEXT</p>'),
+    "a drawing's letters set one by one": (
+        "",
+        f'<svg width="900" height="40"><text y="20" x="{" ".join(str(at * 9) for at in range(90))}">TEXT</text></svg>',
+    ),
     "a transform on part of a line": ("", '<p><span style="transform: scaleX(0.03)">TEXT</span></p>'),
     "a transform on an element with no box": ("", '<p style="display: contents; transform: scaleX(0.03)">TEXT</p>'),
     "a drawing stretched a little": (
@@ -360,3 +384,10 @@ def test_text_its_styles_say_no_one_can_read_is_hidden(settled: ScanResult, name
 def test_text_the_same_properties_leave_readable_stays(visible: ScanResult, name: str) -> None:
     assert _text(name) not in _found(visible)
     assert _left_in(visible, name)
+
+
+def test_a_logos_name_squeezed_and_clipped_is_clipped(renderer: PageRenderer) -> None:
+    # Clipping is how pages leave a label for a screen reader, and intent.py tells it by that.
+    label = f'<a style="display: block; height: 0; overflow: hidden; letter-spacing: -0.35em">{READABLE}</a>'
+    (found,) = renderer.render_html(URL, f"<!doctype html><title>Garden</title><p>Beans.</p>{label}").hidden
+    assert (found.detail, found.text) == ("clipped", READABLE)

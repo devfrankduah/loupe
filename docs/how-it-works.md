@@ -98,6 +98,7 @@ For each page, loupe opens Chromium at 1280 by 800, loads the page, and waits fo
 - `checkVisibility()` passes with `opacityProperty`, `visibilityProperty` and `contentVisibilityAuto`
 - the text has a box at least 2px each way, inside the part of the page a reader can scroll to, and in a scrolling box, near enough for the box to bring it into sight
 - the computed `font-size` is above 0
+- its letters aren't squashed to streaks, or drawn over each other: under half of them have another within 0.17 of a letter's height, and under half its lines lie over another
 - it isn't clipped away by `overflow`, `clip` or `clip-path`
 - its opacity, multiplied through its ancestors, is at least 0.05
 - its colour stands out from the solid colour behind it, with a WCAG contrast ratio of at least 1.5:1
