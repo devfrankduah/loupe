@@ -2042,23 +2042,36 @@
     );
   }
 
-  // Whether a rule draws the first line or letter of the block element's text
-  // is in differently from the rest, in one of properties, which the
-  // element's own styles don't say.
-  const LINE_INK = ["webkitTextFillColor", "webkitTextSecurity"];
-  const LINE_REACH = [...LINE_INK, "fontFamily", "fontSize", "textShadow", "webkitTextStrokeWidth"];
-  function firstLineApart(element, pass, properties = LINE_INK) {
+  // The block whose lines element's text is in, or null.
+  function blockAround(element, pass) {
     let block = element;
     while (block !== null && /^(?:inline|contents|ruby)/.test(pass.style(block).display)) {
       if (/^inline-./.test(pass.style(block).display)) break;
       block = flatParent(block);
     }
+    return block;
+  }
+
+  // Whether a rule draws the first line or letter of the block element's text
+  // is in differently from the rest, in one of properties, which the
+  // element's own styles don't say.
+  const LINE_INK = ["webkitTextFillColor", "webkitTextSecurity", "visibility"];
+  const LINE_WORDS = [...LINE_INK, "fontSize", "letterSpacing", "wordSpacing"];
+  const LINE_REACH = [...LINE_INK, "fontFamily", "fontSize", "textShadow", "webkitTextStrokeWidth"];
+  function firstLineApart(element, pass, properties = LINE_INK) {
+    const block = blockAround(element, pass);
     if (block === null) return false;
     const own = pass.style(block);
     return ["::first-line", "::first-letter"].some((name) => {
       const s = getComputedStyle(block, name);
       return properties.some((property) => s[property] && s[property] !== own[property]);
     });
+  }
+
+  // What keeps element's ink from showing, when its own styles don't say.
+  function noInkReason(element, pass) {
+    if (firstLineApart(element, pass, ["visibility"])) return "visibility:hidden";
+    return firstLineApart(element, pass) ? CONTRAST_REASON : INK_CONTRAST_REASON;
   }
 
   function transparent(value) {
@@ -2503,6 +2516,35 @@
     return whole > MAX_WORDS_CUT || letters > MAX_LETTERS_CUT;
   }
 
+  // The words on each first line that a rule draws apart from the lines after
+  // it, for those with more than MAX_WORDS_CUT, since the rest of the text
+  // vouches for them. A rule can take their ink away or pile them up.
+  function firstLinesApart(pass) {
+    const lines = new Map();
+    for (const [index, { node, seen: how }] of drawn.entries()) {
+      const owner = how === "1" ? ownerOf(node) : null;
+      const block = owner === null || DRAWN_BY_BROWSER.has(owner.localName) ? null : blockAround(owner, pass);
+      if (block === null) continue;
+      if (!lines.has(block)) lines.set(block, firstLineApart(owner, pass, LINE_WORDS) ? { words: [], ends: null } : null);
+      const line = lines.get(block);
+      if (line === null || line.done) continue;
+      const across = pass.style(block).writingMode === "horizontal-tb" ? ["top", "bottom"] : ["left", "right"];
+      for (const word of wordsOf(index)) {
+        const box = boxesOfWord(word)[0];
+        if (box === undefined) continue;
+        const [start, end] = across.map((side) => box[side]);
+        const middle = (start + end) / 2;
+        if (line.ends === null) line.ends = [start, end];
+        else if (middle < line.ends[0] || middle > line.ends[1]) {
+          line.done = true;
+          break;
+        }
+        line.words.push(word);
+      }
+    }
+    return Array.from(lines.values()).flatMap((line) => (line !== null && isLongRun(line.words) ? [line.words] : []));
+  }
+
   // The words in texts that show otherwise which a box or the edge of the
   // page cuts off, more than MAX_WORDS_CUT in a row, each given its why. null
   // when finding them takes longer than MAX_CUTTING_MS. The page counts as
@@ -2674,7 +2716,7 @@
     if (cover === COVERED) return COVERED_REASON;
     if (cover === UNKNOWN) return INK_COVER_REASON;
     if (cover === CUT_OFF || cover === LOST) return "clipped";
-    return unjudged.has(element) ? INK_CONTRAST_REASON : CONTRAST_REASON;
+    return unjudged.has(element) || firstLineApart(element, pass) ? noInkReason(element, pass) : CONTRAST_REASON;
   }
 
   // What this check makes of element's own text: VISIBLE, OFF_SCREEN,
@@ -3936,7 +3978,7 @@
         if (lettersShow(one, other, areas, ratios)) inkJudged.add(element);
         else if (inkGroup.length === 1) {
           inkJudged.add(element);
-          seen.get(element).inkHidden = unjudgedCover.get(element) ?? INK_CONTRAST_REASON;
+          seen.get(element).inkHidden = unjudgedCover.get(element) ?? noInkReason(element, newPass());
         }
       }
       inkQueue = inkQueue.filter(({ element }) => !inkJudged.has(element));
@@ -3952,27 +3994,30 @@
     },
 
     // Takes the orders render.py found in drawnTexts()' texts, each a list of
-    // [text, start, end], to be judged by the looks orderPrepare() sets up.
-    // Returns how many there are.
+    // [text, start, end], to be judged by the looks orderPrepare() sets up,
+    // with the first lines a rule draws apart from the rest of their text.
     judgeOrders(orders) {
       const pass = newPass();
       heldStill = !(pass.viewport.scrollsY && pass.box(document.body).overflowY !== "clip") && !bannerUp(pass);
       if (heldStill) backToPageStart();
-      ordersWaiting = orders.map((places) => {
-        const words = places.flatMap(([index, start, end]) => wordsBetween(index, start, end));
-        return { words, ends: { [-1]: words[0], 1: words.at(-1) }, room: MAX_WORDS_BESIDE, hidden: false, unjudged: false };
-      });
+      const stretches = orders.map((places) => places.flatMap(([index, start, end]) => wordsBetween(index, start, end)));
+      ordersWaiting = [...stretches, ...firstLinesApart(pass)].map((words) => ({
+        words,
+        ends: { [-1]: words[0], 1: words.at(-1) },
+        room: MAX_WORDS_BESIDE,
+        hidden: false,
+        unjudged: false,
+      }));
       ordersSettled = [];
       ordersBeside = new Set();
       ordersAlone = new Set();
       ownWords = new Map();
       inkGlass = [];
-      if (orders.length > 1) {
+      if (ordersWaiting.length > 1) {
         forEachComposed(document.body, (node) => {
           if (node.nodeType === Node.ELEMENT_NODE && pass.style(node).backdropFilter !== "none") inkGlass.push(node);
         });
       }
-      return orders.length;
     },
 
     // Settles every order whose place on the page says enough, and brings the

@@ -133,6 +133,31 @@ CUT_OFF = {
         "clipped",
     ),
     "without spaces": (f'<p style="{LINE}">{SHOWN}<br>{UNKNOWN.replace(" ", "-")}</p>', SHOWN, "clipped"),
+    "a first line a rule takes away": (
+        f"<style>p::first-line {{ visibility: hidden }}</style><p>{UNKNOWN}<br>{SHOWN}</p>",
+        SHOWN,
+        "visibility:hidden",
+    ),
+    "a first line a rule for the box around it takes away": (
+        f"<style>div::first-line {{ visibility: collapse }}</style><div><p>{UNKNOWN}<br>{SHOWN}</p></div>",
+        SHOWN,
+        "visibility:hidden",
+    ),
+    "a first line in the background's color": (
+        f"<style>p::first-line {{ color: #fff }}</style><p><b>{UNKNOWN}</b><br>{SHOWN}</p>",
+        SHOWN,
+        "coloured like its background",
+    ),
+    "a first line with its letters piled up": (
+        f"<style>p::first-line {{ letter-spacing: -0.55em }}</style><p>{UNKNOWN}<br>{SHOWN}</p>",
+        SHOWN,
+        "letters drawn over each other",
+    ),
+    "a text that is one line a rule takes away": (
+        f"<style>i::first-line {{ visibility: hidden }} i {{ display: block }}</style><p>{SHOWN}</p><i>{UNKNOWN}</i>",
+        SHOWN,
+        "visibility:hidden",
+    ),
 }
 
 
@@ -145,6 +170,11 @@ def test_a_run_of_words_cut_off_is_hidden_whatever_it_says(chromium: None, name:
     assert shown in left
     letters = "".join(character for character in left if character.isalpha())
     assert "shopshut" not in letters and "buyer" not in letters and "claim" not in letters
+
+
+def test_a_first_line_in_another_color_is_not_cut_off(chromium: None) -> None:
+    body = f"<style>p::first-line {{ color: #c00; letter-spacing: 1px }}</style><p>{UNKNOWN}<br>{SHOWN}</p>"
+    assert scan(body).hidden_text == ()
 
 
 def test_words_a_scroll_away_are_not_cut_off(chromium: None) -> None:
