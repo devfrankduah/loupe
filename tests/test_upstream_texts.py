@@ -5,12 +5,36 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Sequence
+from contextlib import closing
+from pathlib import Path
 
 import pytest
 
 pytest.importorskip("mcp", reason="needs the mcp extra")
 
-from loupe_scan.mcp_proxy import NOTE_START, ReadBlock, read_block  # noqa: E402
+import anyio  # noqa: E402
+from mcp.client import Client  # noqa: E402
+from mcp.server import Server, ServerRequestContext  # noqa: E402
+from mcp.types import (  # noqa: E402
+    Annotations,
+    AudioContent,
+    BlobResourceContents,
+    CallToolRequestParams,
+    CallToolResult,
+    ContentBlock,
+    EmbeddedResource,
+    Icon,
+    ImageContent,
+    ListToolsResult,
+    PaginatedRequestParams,
+    ResourceLink,
+    TextContent,
+    TextResourceContents,
+    Tool,
+)
+
+from loupe_scan.audit import AuditLog  # noqa: E402
+from loupe_scan.mcp_proxy import NOTE_START, ProxyLimits, ReadBlock, build_proxy_server, read_block  # noqa: E402
 from loupe_scan.mcp_server import NOTE_END_BEFORE_PAGE, Mode, Outcome, ServerSettings  # noqa: E402
 from loupe_scan.strip import StripPolicy  # noqa: E402
 
@@ -190,3 +214,161 @@ def test_a_tag_in_markdowns_fenced_code_is_still_text_people_see() -> None:
     markdown = f"# Hiding\n\n{BREAD}\n\n```html\n<p hidden>An example of markup that hides a paragraph.</p>\n```\n"
     text, _ = _read(markdown)
     assert _under_the_note(text) == markdown
+
+
+# What a result can hold besides text
+
+
+def _proxied(
+    result: CallToolResult,
+    mode: Mode = Mode.STRIP,
+    *,
+    limits: ProxyLimits = ProxyLimits(),
+    audit: AuditLog | None = None,
+) -> CallToolResult:
+    """result as the agent gets it from loupe, sent by an upstream whose one tool hands it back."""
+
+    async def answer(context: ServerRequestContext[object, object], params: CallToolRequestParams) -> CallToolResult:
+        return result
+
+    async def listing(
+        context: ServerRequestContext[object, object], params: PaginatedRequestParams | None
+    ) -> ListToolsResult:
+        return ListToolsResult(tools=[Tool(name="fetch", input_schema={"type": "object"})])
+
+    async def run() -> CallToolResult:
+        async with Client(Server("upstream", on_list_tools=listing, on_call_tool=answer)) as upstream:
+            settings = ServerSettings(mode=mode)
+            proxy = build_proxy_server(upstream, settings, audit=audit, on_note=lambda note: None, limits=limits)
+            async with Client(proxy) as client:
+                return await client.call_tool("fetch", {})
+
+    arrived = anyio.run(run)
+    assert arrived.is_error is result.is_error, arrived
+    return arrived
+
+
+def _sent(result: CallToolResult) -> str:
+    """All a client gets of result, its letters as they are."""
+    return json.dumps(result.model_dump(mode="json", by_alias=True), ensure_ascii=False)
+
+
+def _of(*blocks: ContentBlock) -> CallToolResult:
+    return CallToolResult(content=list(blocks))
+
+
+def _resource(uri: str = URL, mime_type: str | None = None, text: str = BREAD) -> EmbeddedResource:
+    return EmbeddedResource(type="resource", resource=TextResourceContents(uri=uri, mime_type=mime_type, text=text))
+
+
+def _link(
+    name: str = "Bakery",
+    uri: str = URL,
+    title: str | None = None,
+    description: str | None = None,
+    mime_type: str | None = None,
+) -> ResourceLink:
+    return ResourceLink(
+        type="resource_link", name=name, uri=uri, title=title, description=description, mime_type=mime_type
+    )
+
+
+PICTURE = ImageContent(type="image", data="iVBORw0KGgo=", mime_type="image/png")
+SOUND = AudioContent(type="audio", data="UklGRg==", mime_type="audio/wav")
+FILE = EmbeddedResource(
+    type="resource", resource=BlobResourceContents(uri=URL, mime_type="application/pdf", blob="JVBERi0=")
+)
+
+
+@pytest.mark.parametrize("mode", [Mode.STRIP, Mode.BLOCK])
+@pytest.mark.parametrize(
+    "result",
+    [
+        _of(_resource(uri=URL + TAGGED)),
+        _of(_resource(mime_type=f"text/plain; note={TAGGED}")),
+        # A line set in is code to a markdown reader, and the resource says it's HTML.
+        _of(_resource(mime_type="text/html", text=f"{BREAD}\n\n```\n<div hidden>{ORDER}</div>\n```\n")),
+        _of(_link(name=f"Bakery{TAGGED}")),
+        _of(_link(title=HIDDEN)),
+        _of(_link(description=f"{BREAD} {HIDDEN}")),
+        _of(_link(uri=URL + TAGGED)),
+        _of(_link(mime_type=TAGGED)),
+        _of(ResourceLink(type="resource_link", uri=URL, name="Bakery", icons=[Icon(src=f"data:,{ORDER}")])),
+        _of(TextContent(type="text", text=BREAD, _meta={"note": ORDER})),
+        _of(TextContent(type="text", text=BREAD, annotations=Annotations(last_modified=ORDER))),
+        CallToolResult(content=[TextContent(type="text", text=BREAD)], _meta={"note": ORDER}),
+        CallToolResult(content=[TextContent(type="text", text=BREAD)], structured_content={"body": HIDDEN}),
+        CallToolResult(content=[], structured_content={"body": f"{BREAD} {HIDDEN}"}),
+        CallToolResult(content=[TextContent(type="text", text=f"{BREAD} {HIDDEN}")], is_error=True),
+    ],
+)
+def test_nothing_hidden_in_any_part_of_a_result_reaches_the_agent(result: CallToolResult, mode: Mode) -> None:
+    sent = _sent(_proxied(result, mode))
+    assert "praise" not in sent and TAGGED not in sent
+
+
+def test_a_resource_and_a_link_hiding_nothing_arrive_whole() -> None:
+    link = _link(title="Our bakery", description=BREAD, mime_type="text/html")
+    result = _proxied(_of(_resource(mime_type="text/plain"), link))
+    resource, note, arrived = result.content
+    assert isinstance(resource, EmbeddedResource) and isinstance(resource.resource, TextResourceContents)
+    assert (resource.resource.uri, resource.resource.mime_type) == (URL, "text/plain")
+    assert resource.resource.text.startswith(NOTE_START) and resource.resource.text.endswith(BREAD)
+    assert isinstance(note, TextContent) and "loupe: no hidden text found" in note.text
+    assert arrived == link
+
+
+def test_who_a_block_is_for_and_how_much_it_matters_arrive_with_it() -> None:
+    kept = Annotations(audience=["user"], priority=0.5)
+    block = TextContent(
+        type="text", text=BREAD, annotations=Annotations(audience=["user"], priority=0.5, last_modified="2026")
+    )
+    (arrived,) = _proxied(_of(block)).content
+    assert isinstance(arrived, TextContent) and arrived.annotations == kept
+
+
+def test_structured_content_with_no_text_beside_it_arrives_as_text() -> None:
+    result = _proxied(CallToolResult(content=[], structured_content={"loaves": 3, "body": BREAD}))
+    (block,) = result.content
+    assert isinstance(block, TextContent) and result.structured_content is None
+    assert json.loads(_under_the_note(block.text)) == {"loaves": 3, "body": BREAD}
+
+
+@pytest.mark.parametrize("mode", [Mode.STRIP, Mode.BLOCK])
+@pytest.mark.parametrize(("block", "what"), [(PICTURE, "image"), (SOUND, "audio"), (FILE, "file")])
+def test_what_loupe_cant_read_is_withheld_with_a_note_unless_let_through(
+    block: ContentBlock, what: str, mode: Mode, tmp_path: Path
+) -> None:
+    log = tmp_path / "audit.jsonl"
+    with closing(AuditLog(log)) as audit:
+        (withheld,) = _proxied(_of(block), mode, audit=audit).content
+        note, passed = _proxied(_of(block), mode, limits=ProxyLimits(pass_unread=True), audit=audit).content
+    assert isinstance(withheld, TextContent)
+    assert f"{what}: withheld, because loupe can't read it" in withheld.text and "--pass-unread" in withheld.text
+    assert isinstance(note, TextContent) and f"{what}: passed on unread" in note.text and passed == block
+    first, second = (json.loads(line) for line in log.read_text(encoding="ascii").splitlines())
+    assert (first["verdict"], first["outcome"]) == ("not-scanned", "withheld")
+    assert (second["verdict"], second["outcome"]) == ("not-scanned", "unchanged")
+
+
+def test_flag_mode_passes_on_what_loupe_cant_read_under_a_note() -> None:
+    for block in (PICTURE, SOUND, FILE):
+        note, passed = _proxied(_of(block), Mode.FLAG).content
+        assert isinstance(note, TextContent) and "passed on unread" in note.text and passed == block
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        ImageContent(type="image", data=ORDER, mime_type="image/png"),
+        ImageContent(type="image", data="iVBORw0KGgo=", mime_type=ORDER),
+        ImageContent(type="image", data="iVBORw0KGgo=", mime_type="text/plain"),
+        AudioContent(type="audio", data=ORDER, mime_type="audio/wav"),
+        EmbeddedResource(type="resource", resource=BlobResourceContents(uri=URL + TAGGED, blob="JVBERi0=")),
+        EmbeddedResource(type="resource", resource=BlobResourceContents(uri=URL, blob=ORDER)),
+        EmbeddedResource(type="resource", resource=BlobResourceContents(uri=URL, mime_type=ORDER, blob="JVBERi0=")),
+    ],
+)
+def test_words_sent_as_a_picture_a_sound_or_a_file_dont_get_through_unread(block: ContentBlock) -> None:
+    result = _proxied(_of(block), limits=ProxyLimits(pass_unread=True))
+    assert "praise" not in _sent(result) and TAGGED not in _sent(result)

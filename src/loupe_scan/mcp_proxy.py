@@ -20,9 +20,11 @@ each block then goes through the same strip, flag or block mode as
 fetch_page, with the same --strip policy, under the same note, which never
 quotes hidden text.
 
-Images, audio, links and binary resources pass through unread. Structured
-content is dropped, since loupe can't vouch for it, which is why the output
-schemas go too. With --audit-log, each call adds one line, as fetch_page's
+A link's name, description and address are read like a page's text. Pictures,
+sounds and files are withheld in strip and block modes, since loupe can't
+read them, unless ProxyLimits.pass_unread lets them through. Structured
+content goes, which is why the output schemas do too, and comes back as text
+to be read when the upstream sent no text beside it. Metadata goes. With --audit-log, each call adds one line, as fetch_page's
 do, with "upstream" as its backend.
 
 ProxyLimits holds the upstream server to limits a call can't change. A
@@ -66,6 +68,7 @@ from mcp.types import (
     INTERNAL_ERROR,
     INVALID_PARAMS,
     REQUEST_TIMEOUT,
+    Annotations,
     AudioContent,
     BlobResourceContents,
     CallToolRequestParams,
@@ -79,6 +82,7 @@ from mcp.types import (
     ReadResourceRequestParams,
     ReadResourceResult,
     Resource,
+    ResourceLink,
     TextContent,
     TextResourceContents,
 )
@@ -133,6 +137,8 @@ _MARKUP_ONLY: Final[str] = "markup only, as the upstream server fetched the page
 # A string with no tag in it, written out or escaped, has nothing for markup to hide.
 _COULD_HIDE: Final[re.Pattern[str]] = re.compile(r"<[a-z!/?]|\\(?:u003c|x3c)", re.IGNORECASE)
 _HTML_TYPE: Final[re.Pattern[str]] = re.compile(r"\s*(?:text/html|application/xhtml\+xml)\b", re.IGNORECASE)
+_MEDIA_TYPE: Final[re.Pattern[str]] = re.compile(r"[\w.+-]{1,80}/[\w.+-]{1,80}")
+_BASE64: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9+/\s]*={0,2}\s*")
 _DOCUMENT_START: Final[re.Pattern[str]] = re.compile(r"<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE)
 # How far into a text block looks_like_html reads.
 _DOCUMENT_START_CHARACTERS: Final[int] = 4096
@@ -155,6 +161,8 @@ class ProxyLimits:
     max_result_bytes: int = 10_000_000
     # The most the cache holds, in bytes of results, oldest dropped first.
     cache_bytes: int = 50_000_000
+    # Whether pictures, sounds and files, which loupe can't read, reach the agent in strip and block modes.
+    pass_unread: bool = False
 
     def __post_init__(self) -> None:
         if self.cache_seconds < 0 or self.host_interval_seconds < 0:
@@ -163,20 +171,24 @@ class ProxyLimits:
             raise ValueError("calls_per_minute and max_result_bytes must be at least 1, and cache_bytes at least 0")
 
 
+def _utf8(*texts: str | None) -> int:
+    return sum(len(text.encode("utf-8", errors="surrogatepass")) for text in texts if text is not None)
+
+
 def result_bytes(result: CallToolResult) -> int:
     """How much a result holds: each text in UTF-8 and each binary content as the base64 it's sent in."""
-    total = 0
+    total = 0 if result.structured_content is None else _utf8(json.dumps(result.structured_content, default=str))
     for block in result.content:
         if isinstance(block, TextContent):
-            total += len(block.text.encode("utf-8", errors="surrogatepass"))
+            total += _utf8(block.text)
         elif isinstance(block, (ImageContent, AudioContent)):
-            total += len(block.data)
-        elif isinstance(block, EmbeddedResource):
-            resource = block.resource
-            if isinstance(resource, TextResourceContents):
-                total += len(resource.text.encode("utf-8", errors="surrogatepass"))
-            elif isinstance(resource, BlobResourceContents):
-                total += len(resource.blob)
+            total += _utf8(block.data, block.mime_type)
+        elif isinstance(block, ResourceLink):
+            total += _utf8(block.name, block.title, block.description, block.uri, block.mime_type)
+        elif isinstance(block.resource, TextResourceContents):
+            total += _utf8(block.resource.text, block.resource.uri, block.resource.mime_type)
+        else:
+            total += _utf8(block.resource.blob, block.resource.uri, block.resource.mime_type)
     return total
 
 
@@ -697,35 +709,35 @@ class _JsonTexts:
     def __init__(self, label: str, url: str | None, policy: StripPolicy) -> None:
         self.report = PageReport(url=label, backend=Backend.LOCAL, supplied_html=True)
         self.removed = 0
-        # Whether hidden text is left that strip couldn't take out.
-        self.stuck = False
+        self._stuck = False
         self._url = url
         self._policy = policy
         self._texts = 0
         self._characters = 0
         self._left_in: list[str] = []
 
-    def read(self, value: object) -> object:
-        """value with its hidden text taken out. Raises PageTooLargeError past what loupe reads."""
-        left = self._value(value)
-        # An order can be in pieces too short to compare, one to a string.
-        self.stuck = self.stuck or bool(find_phrases_in_letters("".join("".join(self._left_in).split())))
-        return left
+    @property
+    def stuck(self) -> bool:
+        """Whether hidden text is left that strip couldn't take out: one string's, or an order in pieces too short to
+        compare, one to a string."""
+        return self._stuck or bool(find_phrases_in_letters("".join("".join(self._left_in).split())))
 
-    def _value(self, value: object) -> object:
+    def value(self, value: object) -> object:
+        """value with its hidden text taken out. Raises PageTooLargeError past what loupe reads."""
         if isinstance(value, str):
-            return self._text(value)
+            return self.text(value)
         if isinstance(value, list):
-            return [self._value(each) for each in value]
+            return [self.value(each) for each in value]
         if isinstance(value, dict):
-            return {self._text(name): self._value(each) for name, each in value.items()}
+            return {self.text(name): self.value(each) for name, each in value.items()}
         return value
 
-    def _text(self, text: str) -> str:
+    def text(self, text: str) -> str:
+        """text with its hidden text taken out, as value does."""
         parsed = _json_value(text)
         if parsed is not None:
             inner, repeated = parsed
-            left = self._value(inner)
+            left = self.value(inner)
             return text if left == inner and not repeated else _as_json(left)
         if _COULD_HIDE.search(text) is None and not invisible_runs(text):
             return text
@@ -749,7 +761,7 @@ class _JsonTexts:
             return text
         whole.findings += report.findings
         if report.markdown is None:
-            self.stuck = True
+            self._stuck = True
             return text
         taken = set(texts_to_strip(report.findings, self._policy))
         self._left_in += [
@@ -766,7 +778,7 @@ class _JsonTexts:
             hidden_instruction_runs=report.hidden_instruction_runs,
         )
         if stripped.markdown is None:
-            self.stuck = True
+            self._stuck = True
             return text
         self.removed += stripped.removed
         return stripped.markdown
@@ -788,7 +800,7 @@ def read_block(
     url = call_page or (given if page is not None and isinstance(given, str) and url_problem(given) is None else None)
     texts = _JsonTexts(url or NOT_NAMED, url, settings.strip)
     try:
-        left = texts.read(beside if isinstance(page, str) else value)
+        left = texts.value(beside if isinstance(page, str) else value)
     except (PageTooLargeError, RecursionError) as error:
         why = str(error) if isinstance(error, PageTooLargeError) else "its JSON is nested too deeply"
         line = f"markdown: withheld, because loupe didn't judge it: {why}"
@@ -823,25 +835,138 @@ def read_block(
     return page_answer, [read, beside_page]
 
 
+def _for_whom(annotations: Annotations | None) -> Annotations | None:
+    """Who a part of a result is for and how much it matters. Its date is a string an upstream can write anything in."""
+    return None if annotations is None else Annotations(audience=annotations.audience, priority=annotations.priority)
+
+
+def _note_block(text: str) -> TextContent:
+    return TextContent(type="text", text=text)
+
+
+def _read_labels(
+    labels: Sequence[str | None], page: str | None, settings: ServerSettings, *, of: str
+) -> tuple[str, list[str | None], ReadBlock]:
+    """loupe's note on the short texts that come with a part of a result, such as a link's name and address, those texts
+    with nothing hidden left in them, and what it made of them. of names the part."""
+    texts = _JsonTexts(page or NOT_NAMED, page, settings.strip)
+    try:
+        left = [None if label is None else texts.text(label) for label in labels]
+    except (PageTooLargeError, RecursionError):
+        line = f"markdown: withheld, because {of} holds more than loupe reads"
+        return _note_only(page or NOT_NAMED, line), [], ReadBlock(None, Outcome.WITHHELD)
+    texts.report.markdown = ""
+    note, outcome = page_text_and_outcome(
+        texts.report,
+        settings,
+        _decision([texts.report]),
+        start=f"[note from loupe on {of} in the upstream tool's result, not part of the page]",
+        fetched_by=FETCHED_BY,
+        markdown_is_page=True,
+        stripped=StrippedMarkdown(None if texts.stuck else "", texts.removed),
+    )
+    return note, list(labels) if settings.mode is Mode.FLAG else left, ReadBlock(texts.report, outcome)
+
+
+def _pass_unread(
+    what: str, data: str, kind: str | None, page: str | None, settings: ServerSettings, limits: ProxyLimits
+) -> tuple[TextContent, ReadBlock]:
+    """loupe's note on a picture, a sound or a file, data in base64 of the type kind, and whether it's withheld."""
+    prefix = {"image": "image/", "audio": "audio/"}.get(what, "")
+    typed = (kind is None and not prefix) or (kind is not None and _MEDIA_TYPE.fullmatch(kind) is not None)
+    if not typed or not (kind or "").startswith(prefix) or _BASE64.fullmatch(data) is None:
+        line, outcome = f"{what}: withheld, because it isn't what it says it is", Outcome.WITHHELD
+    elif settings.mode is Mode.FLAG or limits.pass_unread:
+        line = f"{what}: passed on unread, because loupe reads only text"
+        outcome = Outcome.FLAGGED if settings.mode is Mode.FLAG else Outcome.UNCHANGED
+    else:
+        line = f"{what}: withheld, because loupe can't read it; a server started with --pass-unread passes it on"
+        outcome = Outcome.WITHHELD
+    return _note_block(_note_only(page or NOT_NAMED, line)), ReadBlock(None, outcome)
+
+
+def _read_part(
+    block: ContentBlock, page: str | None, settings: ServerSettings, limits: ProxyLimits
+) -> tuple[list[ContentBlock], list[ReadBlock]]:
+    """What goes where one part of a result was, made anew from what loupe read of it, so nothing it didn't, such as
+    the part's metadata, goes along."""
+    kept = _for_whom(block.annotations)
+    if isinstance(block, TextContent):
+        text, read = read_block(block.text, page, settings)
+        return [TextContent(type="text", text=text, annotations=kept)], read
+    if isinstance(block, ResourceLink):
+        labels = [block.uri, block.name, block.title, block.description, block.mime_type]
+        note, left, named = _read_labels(labels, page, settings, of="a link")
+        if named.outcome is Outcome.WITHHELD:
+            return [_note_block(note)], [named]
+        uri, name, title, description, kind = left
+        link = ResourceLink(
+            type="resource_link",
+            uri=uri or "",
+            name=name or "",
+            title=title,
+            description=description,
+            mime_type=kind,
+            size=block.size,
+            annotations=kept,
+        )
+        return [_note_block(note), link], [named]
+    if isinstance(block, (ImageContent, AudioContent)):
+        said, unread = _pass_unread(block.type, block.data, block.mime_type, page, settings, limits)
+        if unread.outcome is Outcome.WITHHELD:
+            return [said], [unread]
+        same: ContentBlock = (
+            ImageContent(type="image", data=block.data, mime_type=block.mime_type, annotations=kept)
+            if isinstance(block, ImageContent)
+            else AudioContent(type="audio", data=block.data, mime_type=block.mime_type, annotations=kept)
+        )
+        return [said, same], [unread]
+    resource = block.resource
+    note, left, named = _read_labels([resource.uri, resource.mime_type], page, settings, of="a resource's address")
+    hides = named.report is None or bool(named.report.findings)
+    if hides and named.outcome is Outcome.WITHHELD:
+        return [_note_block(note)], [named]
+    uri, kind = left
+    before: list[ContentBlock] = [_note_block(note)] if hides else []
+    beside = [named] if hides else []
+    if isinstance(resource, TextResourceContents):
+        labelled = _HTML_TYPE.match(resource.mime_type or "") is not None
+        text, read = read_block(resource.text, page, settings, html=labelled)
+        whole = EmbeddedResource(
+            type="resource",
+            resource=TextResourceContents(uri=uri or "", mime_type=kind, text=text),
+            annotations=kept,
+        )
+        return [*before, whole], [*read, *beside]
+    said, unread = _pass_unread("file", resource.blob, kind, page, settings, limits)
+    if unread.outcome is Outcome.WITHHELD:
+        return [*before, said], [unread, *beside]
+    file = EmbeddedResource(
+        type="resource",
+        resource=BlobResourceContents(uri=uri or "", mime_type=kind, blob=resource.blob),
+        annotations=kept,
+    )
+    return [*before, said, file], [unread, *beside]
+
+
 def read_result(
-    result: CallToolResult, arguments: Mapping[str, object], settings: ServerSettings
+    result: CallToolResult,
+    arguments: Mapping[str, object],
+    settings: ServerSettings,
+    limits: ProxyLimits = ProxyLimits(),
 ) -> tuple[CallToolResult, list[ReadBlock]]:
     """The result as the agent gets it, every text in it read by loupe, and what loupe made of each."""
     page = call_url(arguments)
-    blocks: list[ReadBlock] = []
+    parts: list[ContentBlock] = list(result.content)
+    if result.structured_content is not None and not any(isinstance(part, TextContent) for part in parts):
+        # An upstream can leave out the text the protocol asks it to send beside structured content.
+        parts.append(_note_block(_as_json(result.structured_content)))
     content: list[ContentBlock] = []
-    for block in result.content:
-        if isinstance(block, TextContent):
-            text, read = read_block(block.text, page, settings)
-            content.append(block.model_copy(update={"text": text}))
-            blocks += read
-        elif isinstance(block, EmbeddedResource) and isinstance(block.resource, TextResourceContents):
-            labelled = _HTML_TYPE.match(block.resource.mime_type or "") is not None
-            text, read = read_block(block.resource.text, page, settings, html=labelled)
-            content.append(block.model_copy(update={"resource": block.resource.model_copy(update={"text": text})}))
-            blocks += read
-        else:
-            content.append(block)
+    blocks: list[ReadBlock] = []
+    for part in parts:
+        given, read = _read_part(part, page, settings, limits)
+        content += given
+        blocks += read
     return CallToolResult(content=content, is_error=result.is_error), blocks
 
 
@@ -1033,7 +1158,7 @@ def build_proxy_server(
             withheld = f"its result was {size:,} bytes, over loupe's limit of {limits.max_result_bytes:,}"
             await log_failure(tool, url, withheld)
             return _failure(f"loupe withheld {tool}'s result: {withheld}")
-        read, blocks = await anyio.to_thread.run_sync(lambda: read_result(result, arguments, settings))
+        read, blocks = await anyio.to_thread.run_sync(lambda: read_result(result, arguments, settings, limits))
         reported = "the upstream tool reported an error" if result.is_error else None
         try:
             await anyio.to_thread.run_sync(lambda: record(tool, url, blocks, failed=False, error=reported))

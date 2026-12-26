@@ -1630,6 +1630,14 @@ def _build_parser() -> argparse.ArgumentParser:
             f"(default: {defaults.max_result_bytes / 1_000_000:g})"
         ),
     )
+    proxy.add_argument(
+        "--pass-unread",
+        action="store_true",
+        help=(
+            "in strip and block modes, pass on the pictures, sounds and files the upstream sends, which loupe can't "
+            "read, instead of withholding them. A picture can hold words a person doesn't notice and an AI reads"
+        ),
+    )
     return parser
 
 
@@ -1639,6 +1647,7 @@ _PROXY_OPTIONS: Final[tuple[tuple[str, str], ...]] = (
     ("--host-interval", "host_interval"),
     ("--calls-per-minute", "calls_per_minute"),
     ("--max-result-mb", "max_result_mb"),
+    ("--pass-unread", "pass_unread"),
 )
 # What only matters when loupe fetches the page itself, with the value that leaves each unset.
 _FETCHING_OPTIONS: Final[tuple[tuple[str, str, object], ...]] = (
@@ -1801,6 +1810,7 @@ def main(argv: Sequence[str]) -> int:
                     max_result_bytes=arguments.max_result_mb,
                     # Room for several of the largest results.
                     cache_bytes=max(ProxyLimits().cache_bytes, 5 * arguments.max_result_mb),
+                    pass_unread=arguments.pass_unread,
                 ),
             )
         try:

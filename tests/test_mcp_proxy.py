@@ -128,13 +128,14 @@ def test_the_proxy_lists_the_upstreams_tools_without_their_output_schemas() -> N
     assert all(tool.output_schema is None for tool in listed.tools)
 
 
-def test_images_pass_through_unread_and_structured_content_is_dropped() -> None:
-    results, _, _ = _calls([("picture", {}), ("details", {"url": URL})])
-    picture, details = results
-    (image,) = picture.content
-    assert isinstance(image, ImageContent) and image.data == "iVBORw0KGgo=" and image.mime_type == "image/png"
+def test_images_are_withheld_unless_let_through_and_structured_content_is_dropped() -> None:
+    calls: list[tuple[str, dict[str, Any]]] = [("picture", {}), ("details", {"url": URL})]
+    withheld, details = _calls(calls)[0]
+    assert "image: withheld, because loupe can't read it" in _text(withheld)
     assert details.structured_content is None
     assert _text(details).startswith(NOTE_START)
+    _, image = _calls(calls[:1], limits=ProxyLimits(pass_unread=True))[0][0].content
+    assert isinstance(image, ImageContent) and image.data == "iVBORw0KGgo=" and image.mime_type == "image/png"
 
 
 # The limits loupe holds the upstream to
@@ -418,8 +419,8 @@ def test_a_result_over_the_size_limit_is_withheld_and_logged(tmp_path: Path) -> 
     assert (line["outcome"], line["verdict"]) == ("failed", "not-scanned")
 
 
-def test_a_results_size_counts_its_text_and_its_binary_content() -> None:
-    from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent
+def test_a_results_size_counts_all_it_holds() -> None:
+    from mcp.types import BlobResourceContents, EmbeddedResource, ImageContent, ResourceLink
 
     result = CallToolResult(
         content=[
@@ -428,9 +429,11 @@ def test_a_results_size_counts_its_text_and_its_binary_content() -> None:
             EmbeddedResource(
                 type="resource", resource=BlobResourceContents(uri="https://bakery.example/a", blob="AAAA")
             ),
-        ]
+            ResourceLink(type="resource_link", uri="a:b", name="rye", description="Rye bread."),
+        ],
+        structured_content={"a": 1},
     )
-    assert result_bytes(result) == 5 + 12 + 4
+    assert result_bytes(result) == 5 + (12 + 9) + (4 + 24) + (3 + 3 + 10) + 8
 
 
 @pytest.mark.parametrize(
@@ -808,11 +811,12 @@ def test_the_audit_log_has_a_line_for_each_proxied_call_and_none_of_the_hidden_t
     assert markdown["hidden"] == 3 and markdown["instruction_like"] == 1 and len(markdown["stripped"]) == 3
     assert sum(markdown["counts_by_kind"].values()) == 3
     assert (status["url"], status["verdict"], status["outcome"]) == ("", "no-hidden-text", "unchanged")
-    assert (picture["verdict"], picture["outcome"], picture["scan"]) == ("no-text", "unchanged", None)
+    assert (picture["verdict"], picture["outcome"], picture["scan"]) == ("not-scanned", "withheld", None)
     summary = summarize([path])
     assert summary.calls == 3 and summary.backends == {"upstream": 3}
     text = summary_text(summary)
-    assert "  1 gave loupe no text to read" in text.splitlines() and "What loupe did: unchanged 2, stripped 1" in text
+    assert "  1 couldn't be scanned" in text.splitlines()
+    assert "What loupe did: stripped 1, unchanged 1, withheld 1" in text
 
 
 def test_a_page_hiding_instructions_with_no_url_in_the_call_is_listed_as_such(tmp_path: Path) -> None:
@@ -1048,10 +1052,10 @@ def test_upstream_refuses_the_options_only_loupes_own_fetch_uses(
 
 
 def test_the_proxys_limits_apply_only_with_upstream(capsys: pytest.CaptureFixture[str]) -> None:
-    code, err = _main(["--cache-seconds", "10", "--calls-per-minute", "5"], capsys)
+    code, err = _main(["--cache-seconds", "10", "--calls-per-minute", "5", "--pass-unread"], capsys)
     assert code == 2
     assert err == (
-        "loupe mcp: --cache-seconds, --calls-per-minute only apply with --upstream, as loupe's own fetch has limits "
+        "loupe mcp: --cache-seconds, --calls-per-minute, --pass-unread only apply with --upstream, as loupe's own fetch has limits "
         "of its own\n"
     )
 
@@ -1066,7 +1070,7 @@ def test_the_proxys_limits_reach_it_from_the_command_line(monkeypatch: pytest.Mo
     monkeypatch.setattr(mcp_proxy, "run_proxy", run)
     assert cli.main(["mcp", "--upstream", "true"]) == 0
     arguments = ["--cache-seconds", "0", "--host-interval", "2.5", "--calls-per-minute", "7", "--max-result-mb", "0.5"]
-    assert cli.main(["mcp", "--upstream", "true", *arguments]) == 0
+    assert cli.main(["mcp", "--upstream", "true", "--pass-unread", *arguments]) == 0
     assert given[0] == ProxyLimits()
     assert given[1] == ProxyLimits(
         cache_seconds=0.0,
@@ -1074,6 +1078,7 @@ def test_the_proxys_limits_reach_it_from_the_command_line(monkeypatch: pytest.Mo
         calls_per_minute=7,
         max_result_bytes=500_000,
         cache_bytes=ProxyLimits().cache_bytes,
+        pass_unread=True,
     )
 
 
