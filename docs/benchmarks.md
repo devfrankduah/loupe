@@ -1,6 +1,6 @@
 # How long a scan takes
 
-These are the times loupe takes on this repository's two test pages in each of `loupe mcp`'s scan modes, measured on one machine, the times from a sweep of 100 public pages, and the baseline later versions are held against. `scripts/benchmark.py` measures the first and the last, and measures the second on a list of pages you choose.
+These are the times loupe takes on this repository's two test pages in each of `loupe mcp`'s scan modes, measured on one machine, the times from a sweep of 100 public pages, and the baseline later versions are held against. `scripts/benchmark.py` measures the first and the last, and measures the second on a list of pages you choose. Only the baseline's numbers are kept in a file, [results/speed-baseline.json](../results/speed-baseline.json). The rest were copied here when they were measured, and the runs' own output isn't in the repository.
 
 ## The test pages
 
@@ -46,6 +46,8 @@ The scanned pages, by kind:
 News sites and shops took the longest and turned loupe away the most. They had the most to download, a median of about 22 MB a page against 1 MB for documentation and 5 MB for blogs. They also had the most elements still hidden after the scroll pass, a median of about 26 and 36 against 2, and loupe brings each of those into view to check it. Of the 77 pages scanned, 13 took over a minute and one took over six minutes.
 
 loupe has changed since 0.3.0, so these show roughly what a rendered scan of real pages costs, and later versions' own times will differ.
+
+The "92 public pages saved in December" that other pages here count things on are copies of pages on the same list, saved on 8 December. Five of the hundred turned the request down and three failed. They're other people's pages, so the copies aren't published either. Counted again on 26 December, the largest had 10,690 elements and the deepest nested 54, they held 886 drop-down choices, the longest 7 words, and auto mode read all but 2 of them in a browser.
 
 ## Against 0.16.0
 

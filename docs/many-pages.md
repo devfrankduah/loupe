@@ -15,8 +15,8 @@ After the last page, loupe prints a summary table:
 ```
 Summary of 2 pages:
   result        hidden  instructions  instructions in markdown  url
-  instructions       7             3                         2  https://devfrankduah.github.io/loupe/test-page/
-  hidden text        8             0                         0  https://devfrankduah.github.io/loupe/animated-page/
+  instructions      10             5                         4  https://devfrankduah.github.io/loupe/test-page/
+  hidden text        9             0                         0  https://devfrankduah.github.io/loupe/animated-page/
 loupe: exit 1: 1 page with hidden text worded like instructions to an AI (--fail-on instructions)
 ```
 

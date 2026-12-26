@@ -123,7 +123,7 @@ loupe report results/2026-11-25-local.json results/2026-11-25-local-rendered.jso
 
 - Releases are built by GitHub Actions from their tag, twice, to the same wheel. The files go to PyPI with attestations, and they and both container images are signed with cosign, with a CycloneDX SBOM. [docs/verifying-releases.md](https://github.com/devfrankduah/loupe/blob/main/docs/verifying-releases.md) shows how to check one.
 - Security problems are reported privately, as [SECURITY.md](https://github.com/devfrankduah/loupe/blob/main/SECURITY.md) describes. [The threat model](https://github.com/devfrankduah/loupe/blob/main/docs/threat-model.md) says what loupe defends against and what it leaves to you, and [the security review](https://github.com/devfrankduah/loupe/blob/main/docs/security-review.md) records each attack found, its fix and the test for it. Each Tuesday a workflow runs every security check again, against the repository and the latest release.
-- More than 2,600 tests run on Python 3.10 and 3.13, and CI fails if one fails or is skipped. They never connect beyond the machine they run on. CI also runs the GitHub Action against the test pages and scans the blender page with both Docker images.
+- More than 4,600 tests run on Python 3.10 and 3.13, and CI fails if one fails or is skipped. They never connect beyond the machine they run on. CI also runs the GitHub Action against the test pages and scans the blender page with both Docker images.
 - loupe never prints or saves the Bright Data token, or any part of the Browser API endpoint. It obeys robots.txt, and refuses private and loopback addresses unless you pass `--allow-private-addresses`, so a page can't send it into your network.
 
 ## How to read the results

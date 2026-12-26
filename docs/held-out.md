@@ -17,7 +17,7 @@ The counts below are scanner-level, and all but one table come from markup scans
 
 Two sets in the plan weren't used. WAInjectBench's repository states no licence or terms of use, so it wasn't downloaded. OpenRAG-Soc has no public data.
 
-The data stays outside the repository. Only the counts are here, in [results/held-out/](../results/held-out/), with the row numbers of the missed BrowseSafe pages read by hand. The inputs had these SHA-256 sums: the BrowseSafe test split converted to JSON lines `f09ed840f3275a21b07a9c7b3c63bbcc35fd19eebc9266420a26a6a15f279a7c`, `dataset_tp.csv` `aa4cae8559f6b6b7a3a35075a12958933c7f194b3801fe80b32f8c54b28d43c7`, and `visibility.csv` `9e43f410b915b45440841cd67c390400493c05ce4f9dd0238ae67d7e3150be50`.
+The data stays outside the repository. Only the counts are here, in [results/held-out/](../results/held-out/), with the row numbers of the missed BrowseSafe pages read by hand. What the reading found, such as how each one was hidden, is only on this page. The inputs had these SHA-256 sums: the BrowseSafe test split converted to JSON lines `f09ed840f3275a21b07a9c7b3c63bbcc35fd19eebc9266420a26a6a15f279a7c`, `dataset_tp.csv` `aa4cae8559f6b6b7a3a35075a12958933c7f194b3801fe80b32f8c54b28d43c7`, and `visibility.csv` `9e43f410b915b45440841cd67c390400493c05ce4f9dd0238ae67d7e3150be50`.
 
 To run them again, check out the frozen commit's `src` and run [scripts/held_out.py](../scripts/held_out.py) from the repository root:
 
