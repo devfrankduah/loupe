@@ -212,7 +212,7 @@ CSS_PIECES = ['"', "'", "\\", "\n", "/*", "*/", "/", "*", "{", "}", ";", "(", ")
 
 
 def _old_without_comments(css: str) -> str:
-    return OLD_COMMENT_OR_STRING.sub(lambda match: match.group(1) or " ", css)
+    return OLD_COMMENT_OR_STRING.sub(lambda match: match.group(1) or "\f", css)
 
 
 def _old_structure(css: str) -> list[tuple[int, str]]:

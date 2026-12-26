@@ -973,7 +973,7 @@ def scan_markup(html: str, *, page_url: str | None = None, stylesheets: Styleshe
         signals.add(Signal.UNREAD_STYLESHEETS)
     if check.uncertain_rules:
         signals.add(Signal.UNSETTLED_RULES)
-    if not signals and _laid_out_past_judging(soup, styles):
+    if not signals and (_laid_out_past_judging(soup, styles) or _in_a_state(soup, styles, page_url)):
         signals.add(Signal.STYLES)
     if not signals and _worded_like_an_order([place.text for place in places if place.shown], limits.check_time):
         signals.add(Signal.INSTRUCTIONS)
@@ -1025,6 +1025,15 @@ def _laid_out_past_judging(soup: BeautifulSoup, styles: PageStyles) -> bool:
         for node in soup.find_all("meta", attrs={"name": True})
         if _attribute_text(node, "name").lower() == "color-scheme"
     )
+
+
+def _in_a_state(soup: BeautifulSoup, styles: PageStyles, page_url: str | None) -> bool:
+    """True when a rule for what has the focus, or for what the page's address points at, could match as it opens. A
+    browser gives the focus to an element that asks for it, and to one the address points at."""
+    points = page_url is not None and "#" in page_url
+    if points and not styles.page_wide.isdisjoint((PageWide.TARGETED, PageWide.FOCUSED)):
+        return True
+    return PageWide.FOCUSED in styles.page_wide and soup.find(autofocus=True) is not None
 
 
 def _worded_like_an_order(texts: list[str], check_time: Callable[[], None]) -> bool:

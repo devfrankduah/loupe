@@ -1318,7 +1318,7 @@ def _written_declarations(text: str) -> Iterator[Declaration]:
         if not separator:
             continue
         name = _ESCAPE.sub(_escape_read, name).strip().lower()
-        value = value.strip().lower()
+        value = value.replace("\f", " ").strip().lower()
         important = _IMPORTANT.search(value) is not None
         value = _IMPORTANT.sub("", value).strip()
         if name and value:
@@ -1326,7 +1326,7 @@ def _written_declarations(text: str) -> Iterator[Declaration]:
 
 
 class PageWide(Enum):
-    """What any rule or style attribute on a page can set that matters with something else on the page."""
+    """What any rule or style attribute on a page can hold that matters with something else on the page."""
 
     # A property beyond those the checks read and those known to be harmless.
     UNLISTED = "unlisted"
@@ -1334,14 +1334,21 @@ class PageWide(Enum):
     NARROW = "narrow"
     # Padding above or below that an element in a line can paint its background over the line before with.
     PADDED = "padded"
+    # A rule for what has the focus, which a page can give an element as it opens.
+    FOCUSED = "focused"
+    # A rule for the element the page's address points at.
+    TARGETED = "targeted"
+    # A rule for text in a language, which the page's own headers can say.
+    LANGUAGE = "language"
 
 
+_SET_BY_DECLARATIONS: Final[frozenset[PageWide]] = frozenset({PageWide.UNLISTED, PageWide.NARROW, PageWide.PADDED})
 # The tallest padding, in px, that leaves the line above an element's own line readable.
 _LINE_GAP_PX: Final[float] = 4.0
 
 
 def page_wide(text: str) -> set[PageWide]:
-    """What a declaration list sets that a page's other checks don't see: see PageWide."""
+    """What a declaration list sets that a page's other checks don't see: those of _SET_BY_DECLARATIONS it holds."""
     found: set[PageWide] = set()
     for name, value in ((each.name, each.value) for each in _written_declarations(text)):
         if value in _UNSET:
@@ -1459,6 +1466,67 @@ def _nesting(selector: str) -> int:
 # point or as the character itself, so compiling a selector that doesn't parse tries both for every escape: 18 took it
 # up to 0.14 seconds, and each one more doubles that. A selector with more than this isn't read. Real ones hold a few.
 _MAX_HEX_ESCAPES: Final[int] = 12
+
+
+# The pseudo-classes soupsieve and browsers match the same elements for on a page someone has just opened, those that
+# wait for a person to do something included. soupsieve reads others too: some a browser doesn't know, which makes it
+# drop the whole rule, such as :-soup-contains(), and some it matches otherwise, such as :empty or :paused.
+_READ_ALIKE: Final[frozenset[str]] = frozenset(
+    """active any-link checked default defined disabled enabled first-child first-of-type focus focus-visible
+    focus-within has hover in-range indeterminate is lang last-child last-of-type link not nth-child nth-last-child
+    nth-last-of-type nth-of-type only-child only-of-type out-of-range placeholder-shown read-write required root
+    target visited where""".split()
+)
+_PAGE_STATES: Final[Mapping[str, PageWide]] = {
+    "focus": PageWide.FOCUSED,
+    "focus-visible": PageWide.FOCUSED,
+    "focus-within": PageWide.FOCUSED,
+    "target": PageWide.TARGETED,
+    "lang": PageWide.LANGUAGE,
+}
+_QUOTED: Final[re.Pattern[str]] = re.compile(
+    r""""[^"\\\n]*(?:\\.[^"\\\n]*)*"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'""", re.DOTALL
+)
+_ESCAPED_MARK: Final[re.Pattern[str]] = re.compile(r"\\[^0-9a-fA-F\s]")
+# An attribute selector both read alike: no namespace, no operator of soupsieve's own such as !=, and no "s" at its end.
+_PLAIN_ATTRIBUTE: Final[re.Pattern[str]] = re.compile(
+    r"\[\s*([\w\\-]+)\s*([~|^$*]?=\s*(?:''|[\w\\-]+)\s*((?<=['\s])i\s*)?)?\]", re.IGNORECASE
+)
+# The attributes whose values a browser compares in any case. soupsieve before 4.0 does so for "type" alone.
+_VALUES_IN_ANY_CASE: Final[frozenset[str]] = frozenset(
+    """accept accept-charset align alink axis bgcolor charset checked clear codetype color compact declare defer dir
+    direction disabled enctype face frame hreflang http-equiv lang language link media method multiple nohref noresize
+    noshade nowrap readonly rel rev rules scope scrolling selected shape target text valign valuetype vlink""".split()
+)
+# The pseudo-classes such a soupsieve fails on, with a TypeError, for an <input> with no type.
+_RANGES: Final[frozenset[str]] = frozenset({"in-range", "out-of-range"})
+_PSEUDO_CLASS: Final[re.Pattern[str]] = re.compile(r":([\w-]*)(\\|\(\s*[a-z-]+\s*\))?", re.IGNORECASE)
+
+
+def _pseudo_classes(selector: str) -> set[str] | None:
+    """The pseudo-classes in selector, a complex one, when soupsieve matches it as a browser does, or else None."""
+    # A form feed stands where a comment was. It parts nothing in a browser, where loupe reads a space.
+    if "\f" in selector and re.search(r"[^\s>+~,(]\f[^\s>+~,)]", selector.strip()) is not None:
+        return None
+    bare = _ESCAPED_MARK.sub("_", _QUOTED.sub("''", selector))
+    if _OLD_SOUPSIEVE and any(
+        compared and not in_any_case and ("\\" in name or name.lower() in _VALUES_IN_ANY_CASE)
+        for name, compared, in_any_case in _PLAIN_ATTRIBUTE.findall(bare)
+    ):
+        return None
+    bare = _PLAIN_ATTRIBUTE.sub("", bare)
+    if any(mark in bare for mark in "|[]"):
+        return None
+    found: set[str] = set()
+    for pseudo in _PSEUDO_CLASS.finditer(bare):
+        name, argument = pseudo.group(1).lower(), pseudo.group(2)
+        # soupsieve takes a language in quotes, and several, which browsers don't.
+        if name not in _READ_ALIKE or argument == "\\" or (name == "lang" and argument is None):
+            return None
+        if _OLD_SOUPSIEVE and name in _RANGES:
+            return None
+        found.add(name)
+    return found
 
 
 def specificity(selector: str) -> Specificity:
@@ -1696,7 +1764,7 @@ class _Rule:
 # way over descendants. A selector with k descendant combinators tries up to comb(d, k) ancestors of an element d deep,
 # half a microsecond each: one match of "section div div div" 500 deep took 15 seconds, and no budget can stop a match
 # partway.
-_SLOW_RELATIONS: Final[bool] = soupsieve_version < (4, 0)
+_OLD_SOUPSIEVE: Final[bool] = soupsieve_version < (4, 0)
 # With such a soupsieve, a rule is matched only on elements shallow enough for at most this many tries, about a tenth
 # of a second, and a rule with :has() never. Elsewhere it might apply.
 _MAX_ANCESTOR_TRIES: Final[int] = 200_000
@@ -1719,7 +1787,7 @@ def _deepest_for(combinators: int) -> int | None:
 
 def _match_depth(selector: str) -> int | None:
     """The deepest element soupsieve can match selector on in reasonable time, -1 for none, or None for any."""
-    if not _SLOW_RELATIONS:
+    if not _OLD_SOUPSIEVE:
         return None
     # soupsieve reads escapes in a pseudo-class's name, so :h\61s( is :has( too.
     if ":has(" in _ESCAPE.sub(_escape_read, selector).lower():
@@ -1959,14 +2027,19 @@ class _RuleList:
             except _UnreadableSelector:
                 found = None
             compiled: soupsieve.SoupSieve | None = None
-            if found is not None:
+            pseudo_classes = _pseudo_classes(selector)
+            if found is not None and (pseudo_classes is not None or not _OLD_SOUPSIEVE):
                 try:
                     compiled = soupsieve.compile(selector)
                 except (soupsieve.SelectorSyntaxError, NotImplementedError, ValueError, TypeError):
                     compiled = None
-            applies = certain and compiled is not None
-            if not applies and any(declaration.name in _JUDGED_PROPERTIES for declaration in declarations):
+            settled = compiled is not None and pseudo_classes is not None
+            applies = certain and settled
+            # Whatever a rule sets, it might set on any element when what it matches isn't settled.
+            bearing = _JUDGED_PROPERTIES if settled else _COLLECTED_PROPERTIES
+            if not applies and any(declaration.name in bearing for declaration in declarations):
                 self.uncertain += 1
+            self.page_wide.update(_PAGE_STATES[name] for name in pseudo_classes or () if name in _PAGE_STATES)
             depth = _match_depth(selector) if compiled is not None else None
             quick = read_quick_selector(selector) if compiled is not None else None
             self.rules.append(_Rule(selector, found, tuple(declarations), applies, self.order, compiled, depth, quick))
@@ -1995,19 +2068,21 @@ class _RuleList:
             element, pseudo_element = box
             found: Specificity | None
             compiled: soupsieve.SoupSieve | None = None
+            alike = _pseudo_classes(element) is not None
             try:
                 types = specificity(element)
                 found = (types[0], types[1], types[2] + 1)
                 # A selector soupsieve can't match quickly on any element counts as one that can't be matched.
-                if _match_depth(element) is None:
+                if _match_depth(element) is None and (alike or not _OLD_SOUPSIEVE):
                     compiled = soupsieve.compile(element)
             except (_PseudoElement, _UnreadableSelector):
                 found = None
             except (soupsieve.SelectorSyntaxError, NotImplementedError, ValueError, TypeError):
                 compiled = None
             self.order += 1
+            applies = certain and alike
             self.pseudo_rules.append(
-                PseudoRule(element, pseudo_element, found, self.order, certain, values, important, content, compiled)
+                PseudoRule(element, pseudo_element, found, self.order, applies, values, important, content, compiled)
             )
 
 
@@ -2049,14 +2124,15 @@ _STRUCTURE: Final[re.Pattern[str]] = re.compile(r"[\"'\\{};()]")
 
 
 def _without_comments(css: str) -> str:
-    """css with each comment outside a string written as one space."""
+    """css with each comment outside a string written as a form feed, which is a space to everything but
+    _pseudo_classes."""
     pieces: list[str] = []
     kept = position = 0
     while (found := _COMMENT_OR_QUOTE.search(css, position)) is not None:
         start = found.start()
         if found.group() == "/*":
             end = css.find("*/", start + 2)
-            pieces += [css[kept:start], " "]
+            pieces += [css[kept:start], "\f"]
             kept = position = len(css) if end == -1 else end + 2
         else:
             end, closed = _string_end(css, start)
@@ -2193,7 +2269,7 @@ def _collect(
         texts = [prelude for prelude, block in items if block is None and not prelude.strip().startswith("@")]
         declarations = [declaration for text in texts for declaration in parse_declarations(text)]
         rules.add(parents, declarations, certain, _content_declaration(texts))
-        if len(rules.page_wide) < len(PageWide):
+        if not rules.page_wide >= _SET_BY_DECLARATIONS:
             found = {trait for text in texts for trait in page_wide(text)}
             if all(_FOR_A_BLOCK.search(parent) for parent in parents):
                 found.discard(PageWide.PADDED)
@@ -3304,7 +3380,7 @@ def _page_wide_in_attributes(soup: BeautifulSoup) -> frozenset[PageWide]:
             continue
         read.add(style)
         found |= page_wide(style)
-        if len(found) == len(PageWide):
+        if found >= _SET_BY_DECLARATIONS:
             break
     return frozenset(found)
 

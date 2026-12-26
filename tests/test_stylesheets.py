@@ -489,7 +489,7 @@ def test_selectors_soupsieve_once_took_exponential_time_to_refuse_are_quick() ->
 def test_old_soupsieve_matches_descendant_combinators_only_as_deep_as_it_can_afford(
     monkeypatch: pytest.MonkeyPatch, extra: int, hidden: list[str]
 ) -> None:
-    monkeypatch.setattr("loupe_scan.stylesheets._SLOW_RELATIONS", True)
+    monkeypatch.setattr("loupe_scan.stylesheets._OLD_SOUPSIEVE", True)
     deepest = _deepest_for(3)
     assert deepest is not None
     assert math.comb(deepest, 3) <= 200_000 < math.comb(deepest + 1, 3)
@@ -503,10 +503,12 @@ def test_old_soupsieve_matches_descendant_combinators_only_as_deep_as_it_can_aff
 
 @pytest.mark.parametrize("slow", [True, False])
 def test_old_soupsieve_never_matches_has_however_its_written(monkeypatch: pytest.MonkeyPatch, slow: bool) -> None:
-    monkeypatch.setattr("loupe_scan.stylesheets._SLOW_RELATIONS", slow)
+    monkeypatch.setattr("loupe_scan.stylesheets._OLD_SOUPSIEVE", slow)
     for selector in ("div:has(b) p", "div:h\\61s(b) p", "div:HAS(b) p"):
         scanned = scan_markup(f"<style>{selector} {{ display: none }}</style><div><b>Rye.</b><p>Bread.</p></div>")
-        assert [finding.text for finding in scanned.findings] == ([] if slow else ["Bread."]), selector
+        # A name written with an escape is left to a browser, whatever the soupsieve.
+        found = [] if slow or "\\" in selector else ["Bread."]
+        assert [finding.text for finding in scanned.findings] == found, selector
 
 
 def test_a_selector_that_old_soupsieve_matched_once_for_seconds_on_a_page_500_deep_is_quick() -> None:

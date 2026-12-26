@@ -9,6 +9,7 @@ from loupe_scan.signals import Signal, describe
 from loupe_scan.stylesheets import CustomProperties
 
 TEXT = "<p>Fresh bread every morning, baked before the shop opens.</p>"
+PAGE = "https://bakery.example/menu"
 
 
 def _signals(html: str) -> set[Signal]:
@@ -499,6 +500,84 @@ PAST_THE_LIST = {
 @pytest.mark.parametrize("name", PAST_THE_LIST)
 def test_a_page_with_anything_not_known_to_be_harmless_opens_a_browser(name: str) -> None:
     assert _signals(PAST_THE_LIST[name]) & {Signal.STYLES, Signal.PLACED, Signal.COLOURS}
+
+
+# Selectors loupe and a browser could each read their own way, on a rule that uncovers hidden text for loupe alone.
+READ_OTHERWISE = {
+    "one a browser doesn't know": "p:-soup-contains(bread)",
+    "one a browser doesn't know, inside another": "p:is(:-soup-contains(bread))",
+    "one no browser has yet": "p:not(:local-link)",
+    "an attribute that isn't": "p[id!=a]",
+    "an attribute's case": "p[class=x s]",
+    "an attribute's namespace": "p[*|class]",
+    "a language in quotes": "p:lang('')",
+    "two languages": "p:lang(en, fr)",
+    "nothing inside": "p:not(:empty)",
+    "what a script marks": "p:not(:playing)",
+    "the element asked about": "p:not(:scope)",
+    "a direction": "p:dir(ltr)",
+    "a comment": "p/**/.x",
+    "a pseudo-class with an escape": "p:\\6eot(a)",
+}
+
+
+@pytest.mark.parametrize("name", READ_OTHERWISE)
+@pytest.mark.parametrize("sets", ["display: block", "transform: scale(0)", "letter-spacing: -9px"])
+def test_a_selector_a_browser_could_read_otherwise_opens_one(name: str, sets: str) -> None:
+    html = f"<style>{READ_OTHERWISE[name]} {{ {sets} }}</style>{TEXT}"
+    assert Signal.UNSETTLED_RULES in _signals(html)
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "a:hover",
+        "li:nth-child(2n + 1)",
+        "p /* the first */ > b",
+        '[type="text" i]',
+        ".md\\:w-\\[9px\\]",
+        "p:lang(en)",
+        "a[href^='/']",
+    ],
+)
+def test_a_selector_everyone_reads_alike_opens_no_browser(selector: str) -> None:
+    assert _signals(_styled(f"{selector} {{ display: block }}")) == set()
+
+
+@pytest.mark.parametrize(
+    "selector", ["p[lang$=A]", "p[ALIGN='LEFT']", "p[rel~=next]", ":in-range", "input:not(:out-of-range)"]
+)
+def test_what_an_older_soupsieve_matches_otherwise_or_fails_on_opens_a_browser(
+    monkeypatch: pytest.MonkeyPatch, selector: str
+) -> None:
+    html = f"<style>{selector} {{ display: none }}</style><input>{TEXT}"
+    monkeypatch.setattr("loupe_scan.stylesheets._OLD_SOUPSIEVE", True)
+    assert Signal.UNSETTLED_RULES in _signals(html)
+
+
+@pytest.mark.parametrize("selector", ["p[lang$=A i]", "p[data-a=B]", "[type=TEXT]", "a[target]"])
+def test_an_older_soupsieve_is_asked_what_it_reads_alike(monkeypatch: pytest.MonkeyPatch, selector: str) -> None:
+    monkeypatch.setattr("loupe_scan.stylesheets._OLD_SOUPSIEVE", True)
+    assert _signals(_styled(f"{selector} {{ display: block }}")) == set()
+
+
+@pytest.mark.parametrize(
+    ("html", "address", "opens"),
+    [
+        (_styled("input:focus ~ p { display: none }", f"<input autofocus>{TEXT}"), PAGE, True),
+        (
+            _styled("form:focus-within p { display: none }", f"<form><i tabindex=0 autofocus>a</i>{TEXT}</form>"),
+            PAGE,
+            True,
+        ),
+        (_styled("input:focus ~ p { display: none }", f"<input>{TEXT}"), PAGE, False),
+        (_styled("a:focus-visible ~ p { display: none }", f"<a id=b href=/>a</a>{TEXT}"), f"{PAGE}#b", True),
+        (_styled("i:target ~ p { display: none }", f"<i id=b></i>{TEXT}"), f"{PAGE}#b", True),
+        (_styled("i:target ~ p { display: none }", f"<i id=b></i>{TEXT}"), PAGE, False),
+    ],
+)
+def test_a_rule_for_a_state_a_page_opens_in_opens_a_browser(html: str, address: str, opens: bool) -> None:
+    assert (scan_markup(html, page_url=address).needs_browser == (Signal.STYLES,)) is opens
 
 
 def test_a_rule_for_a_medium_the_page_isnt_shown_in_opens_no_browser() -> None:
