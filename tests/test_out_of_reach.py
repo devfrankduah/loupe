@@ -54,6 +54,18 @@ def test_a_page_held_still_by_its_banner_is_read_to_the_end(renderer: PageRender
     assert page.hidden == ()
 
 
+@pytest.mark.parametrize("body", ["position: fixed", "position: absolute", "position: static"])
+def test_text_loupe_scrolled_past_in_a_body_held_still_stays(renderer: PageRenderer, body: str) -> None:
+    # The body cuts its own text off here, and only a script can scroll it. The last look finds the first text's upper
+    # lines above its edge.
+    style = (
+        f"<style>html {{ overflow: hidden }} body {{ {body}; height: 700px; width: 600px; overflow: hidden }}</style>"
+    )
+    long = " ".join(f"Bed {number} grows beans, and it was dug over in the autumn." for number in range(1, 200))
+    banner = '<div style="position: fixed; inset: 0; background: #0008"><b style="background: #fff">Cookies?</b></div>'
+    assert render(renderer, f"{style}<p>{SHOWN} {long}</p><p>{LAST}</p>{banner}").hidden == ()
+
+
 def test_a_frame_cut_off_by_such_a_box_is_hidden(renderer: PageRenderer) -> None:
     box = f'<div style="height: 20px; overflow: hidden"><p>{SHOWN}</p><iframe srcdoc="{FRAME}"></iframe></div>'
     (found,) = render(renderer, box).hidden

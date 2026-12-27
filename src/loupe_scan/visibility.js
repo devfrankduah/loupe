@@ -3929,12 +3929,13 @@
     return onScreen(x, y) && !cutOff(element, x, y, pass);
   }
 
-  // pass, with all of the page in reach that a reader could scroll down to if
-  // it didn't keep them from scrolling.
+  // pass, with all of the page in reach that a reader could scroll to if it
+  // didn't keep them from scrolling. A body that cuts off the page scrolls
+  // by script, as loupe scrolls it.
   function onWholePage(pass) {
     const box = (element) => {
       const own = pass.box(element);
-      return element === document.body && own.overflowY === "clip" ? { ...own, overflowY: "none" } : own;
+      return element === document.body && own.overflowY === "clip" ? { ...own, overflowY: "scroll" } : own;
     };
     return { ...pass, box, viewport: { ...pass.viewport, reachY: pass.viewport.pageY } };
   }
