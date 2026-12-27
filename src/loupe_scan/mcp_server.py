@@ -288,8 +288,10 @@ class FetchedPage:
     @property
     def is_settled(self) -> bool:
         """Whether loupe judged all of the page, with the scan it needed, so scanning it again would tell no more."""
+        report = self.report
         fell_back = self.decision is not None and self.decision.fell_back is not None
-        return self.problem is None and not fell_back and self.report.unjudged_reason is None
+        judged = report.unjudged_reason is None and not report.generated_unjudged
+        return self.problem is None and not fell_back and judged and report.markdown is not None
 
 
 # Not scanned
