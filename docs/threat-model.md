@@ -135,7 +135,7 @@ Taken out means the text isn't in the markdown loupe hands on, flagged that loup
 
 - **Text a reader can see**, however small and grey. That's the section above.
 - **Text added after loupe has read the page.** A rendered scan of a page this small takes less than the 12 seconds this one waits. An agent is safe from it only if it reads loupe's markdown and not the live page.
-- **A page that treats an automated browser differently.** Playwright's Chromium says it's automated, and loupe doesn't hide that. Such a page can show loupe one thing and an agent another, so the same advice holds: read the copy loupe checked, or hand the agent's own copy to `scan_html()`.
+- **A page that treats an automated browser differently.** Playwright's Chromium says it's automated, and loupe doesn't hide that. Such a page can show loupe one thing and an agent another, so the same advice holds: read the copy loupe checked, or hand the agent's own copy to `scan_html()`. It can also show an order to loupe's browser and to no person, and loupe then counts the order as visible. A style can do that without a script, by asking for the exact size of loupe's window.
 
 Text under a fixed header is left in on purpose, since headers cover ordinary text all the time. A rendered scan names it when it's worded like an instruction, and `--overlay-action strip` takes such text out. The other two misses, `-webkit-text-fill-color` and white text on a white picture, are the markup scan's alone.
 
