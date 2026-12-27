@@ -454,6 +454,23 @@ def test_the_extension_looks_down_a_box_that_scrolls_and_puts_it_back(extension:
             popup.close()
 
 
+def test_the_extension_puts_back_a_body_that_holds_its_page_still(extension: LoadedExtension) -> None:
+    beds = "".join(f"<p>Bed {number} grows beans.</p>" for number in range(60))
+    html = (
+        "<!doctype html><title>Beds</title><style>html { overflow: hidden } body { height: 90vh; overflow: hidden }"
+        f"</style>{beds}<div style='position: fixed; inset: 0; background: #0008'><b style='background: #fff'>Cookies?</b></div>"
+        "<script>document.body.scrollTop = 150</script>"
+    )
+    with serve_routes({"/": html_route(html)}) as site:
+        result, page, popup = _scan(extension, f"{site.base_url}/")
+        try:
+            assert result["pieces"] == []
+            assert page.evaluate("document.body.scrollTop") == 150
+        finally:
+            page.close()
+            popup.close()
+
+
 def test_the_popup_shows_the_counts_and_each_piece_as_untrusted_text(extension: LoadedExtension) -> None:
     result, page, popup = _scan(extension, f"{extension.base_url}/test-page/")
     try:
@@ -2141,6 +2158,38 @@ def test_an_interrupted_look_restores_the_page(extension: LoadedExtension, durin
                 assert "2 text elements" in _saved(popup)[1]
             page.wait_for_function("document.adoptedStyleSheets.length === 0")
             assert page.inner_html("body") == original
+        finally:
+            page.close()
+            popup.close()
+
+
+@pytest.mark.parametrize("event, back", [("visibilitychange", True), ("scroll", False)])
+def test_a_page_left_mid_scan_goes_back_where_it_was_unless_its_reader_scrolls(
+    extension: LoadedExtension, event: str, back: bool
+) -> None:
+    html = f'<div style="height:1200px"></div>{PICTURES}<div style="height:1200px"></div>'
+    with serve_routes({"/": html_route(html)}) as site:
+        page = extension.context.new_page()
+        popup = extension.context.new_page()
+        try:
+            page.goto(f"{site.base_url}/")
+            page.evaluate("scrollTo(0, 100)")
+            popup.goto(extension.popup_url)
+            page.bring_to_front()
+            popup.evaluate("""async () => {
+                const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
+                chrome.tabs.captureVisibleTab = () => new Promise(() => { window.capturing = true; });
+                window.pending = loupePopup.scanTab(tab.id);
+            }""")
+            popup.wait_for_function("() => !!window.capturing", polling=25)
+            left = page.evaluate("scrollY")
+            assert left != 100
+            popup.close()
+            page.evaluate("name => document.dispatchEvent(new Event(name))", event)
+            # Longer than loupe waits for a popup that's gone.
+            page.wait_for_timeout(3_000)
+            assert page.evaluate("scrollY") == (100 if back else left)
+            assert page.evaluate("document.adoptedStyleSheets.length") == 0
         finally:
             page.close()
             popup.close()

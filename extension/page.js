@@ -83,6 +83,7 @@
     const deadline = performance.now() + budget;
     while (!cancelled && performance.now() < deadline) {
       let pictures;
+      let timer;
       try {
         const look = await scanner[prepare]();
         if (!look) break;
@@ -96,8 +97,9 @@
         // A page may be fading the text in, and Chrome's limit puts half a second between the two screenshots.
         scanner.inkNoteArriving();
         const valid = () => !document.hidden && sameView(viewport(), initial) && performance.now() < deadline;
-        const restore = () => {
-          clearTimeout(timer);
+        const restore = (event) => {
+          // Whoever has scrolled since is where they want to be.
+          if (event?.type === "scroll") clearTimeout(timer);
           window.removeEventListener("scroll", restore, true);
           window.removeEventListener("pagehide", restore);
           document.removeEventListener("visibilitychange", restore);
@@ -105,7 +107,7 @@
           scanner.inkRestore();
         };
         // Closing the popup can strand either half of a look.
-        const timer = setTimeout(() => {
+        timer = setTimeout(() => {
           restore();
           restoreScroll();
         }, 2500);
@@ -130,6 +132,7 @@
         };
         if (!pictures || !pending?.valid()) break;
       } finally {
+        clearTimeout(timer);
         if (pending) pending.restore();
         else scanner.inkRestore();
       }

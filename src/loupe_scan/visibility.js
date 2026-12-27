@@ -3629,7 +3629,7 @@
       const by = { behavior: "instant" };
       if (across) by.left = (rect.left + rect.right - around.left - around.right) / 2;
       if (down) by.top = (rect.top + rect.bottom - around.top - around.bottom) / 2;
-      if (!isPage(node) && !boxStarts.has(node)) boxStarts.set(node, [node.scrollTop, node.scrollLeft]);
+      noteStart(node, node.scrollTop, node.scrollLeft);
       node.scrollBy(by);
     }
   }
@@ -3816,7 +3816,7 @@
   const glimpsed = new Map();
   // Boxes in the page loupe has scrolled -> when it last did.
   const scrolledBoxes = new WeakMap();
-  // The same, the page aside -> how far down and along each was scrolled before.
+  // The same, but for what scrolls the page -> how far down and along each was scrolled before.
   const boxStarts = new Map();
   let lastCheckAt = null;
   let lookTimer = null;
@@ -3824,8 +3824,12 @@
 
   // Notes that loupe has scrolled node, from top down and left along.
   function noteScrolled(node, top, left) {
-    if (!isPage(node) && !boxStarts.has(node)) boxStarts.set(node, [top, left]);
+    noteStart(node, top, left);
     scrolledBoxes.set(node, performance.now());
+  }
+
+  function noteStart(node, top, left) {
+    if (node !== document.scrollingElement && !boxStarts.has(node)) boxStarts.set(node, [top, left]);
   }
 
   function scrolledTo() {
