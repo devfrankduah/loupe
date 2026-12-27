@@ -111,3 +111,13 @@ def test_text_further_down_than_a_scan_scrolls_is_looked_at_there(chromium: None
     with open_renderer(None, settings=RenderSettings(max_scroll_steps=2)) as renderer:
         hidden = [item.text for item in renderer.render_html(URL, page).hidden]
     assert hidden == [_text("a lid")]
+
+
+def test_text_covered_at_one_end_of_a_box_the_page_has_scrolled_past_stays(chromium: None) -> None:
+    # The rows further down are looked at last, which leaves the first box above the screen, where nothing in it can be hit.
+    further = f'<div style="height: 3000px"></div><div style="{BOX}">{ROWS}</div>'
+    arrow = '<div style="position: absolute; inset: 0 100px 0 0; background: #fff"></div>'
+    gap = '<span style="display: inline-block; width: 900px"></span>'
+    cards = f'<div style="{SIDEWAYS}">{gap}<span>{_text("an arrow")}</span>{gap}</div>'
+    page = _page(f'<div style="position: relative; width: 400px">{cards}{arrow}</div>{further}')
+    assert _left_in(scan_html(page, URL, render=True), _text("an arrow"))

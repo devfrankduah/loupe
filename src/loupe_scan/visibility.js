@@ -4417,6 +4417,8 @@
       bringTo(element, scroller, position / (OVERLAY_POSITIONS - 1));
       if (coverOf(element, box, ownTextBoxes(element), newPass()) === VISIBLE) return true;
     }
+    // The page may have left the box itself off the screen, where nothing in it can be hit.
+    bringToMiddle(element);
     return false;
   }
 
