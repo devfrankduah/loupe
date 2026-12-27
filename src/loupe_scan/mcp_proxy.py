@@ -741,7 +741,10 @@ class _JsonTexts:
         if isinstance(value, list):
             return [self.value(each) for each in value]
         if isinstance(value, dict):
-            return {self.text(name): self.value(each) for name, each in value.items()}
+            left = {self.text(name): self.value(each) for name, each in value.items()}
+            # Names only hidden text told apart have one value between them now, and the others would be lost.
+            self._stuck |= len(left) < len(value)
+            return left
         return value
 
     def text(self, text: str) -> str:
