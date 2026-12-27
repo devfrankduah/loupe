@@ -154,6 +154,7 @@
       if (scanner.centreNext() !== true) break;
       centred += 1;
       await delay(settings.scrollPauseMs);
+      await scanner.arrived();
       scanner.recheck();
     }
     const overlay = scanner.overlayCheck(settings.maxOverlayChecks, settings.overlayBudgetMs);

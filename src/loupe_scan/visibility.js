@@ -404,6 +404,22 @@
       }
       return value;
     };
+    // Whether an animation tied to how far something is scrolled, rather than
+    // to time, runs on element or on something it's in.
+    const tiedIn = new Map();
+    const tied = (element) => {
+      for (let node = element; node !== null; node = flatParent(node)) {
+        const root = node.getRootNode();
+        let targets = tiedIn.get(root);
+        if (targets === undefined) {
+          const scrolled = root.getAnimations().filter(({ timeline }) => timeline !== null && timeline !== document.timeline);
+          targets = new Set(scrolled.map(({ effect }) => (effect === null || effect.pseudoElement !== null ? null : effect.target)));
+          tiedIn.set(root, targets);
+        }
+        if (targets.has(node)) return true;
+      }
+      return false;
+    };
     // Whether element or something it's in is painted in a way that makes its
     // text's colours no guide to what shows: through a filter, a mask or a
     // blend, or with its back to the reader.
@@ -466,6 +482,7 @@
       pin,
       generated,
       animations,
+      tied,
       viewport,
       repainted,
       matrix,
@@ -3500,6 +3517,8 @@
   const FLASH_REASON = "shown too briefly to read";
   // Every check found it out of sight, and nothing hides it now.
   const LATE_REASON = "in sight only after the last check";
+  // The styles showed it where it was off the screen, and no check found it there once that part was on it.
+  const AWAY_REASON = "in sight only while off the screen";
   // How far from now to look, nearest first and after now before before it.
   // Each is moved within its step by a different amount, so that no
   // animation can keep time with them.
@@ -3919,11 +3938,12 @@
   }
 
   // An element is worth centring when it has a box and every reason it is
-  // hidden is one a scroll animation could undo.
+  // hidden is one a scroll animation could undo, or it's in sight now but was
+  // gone when it was on screen.
   function isCentrable(element, pass) {
     if (element.getClientRects().length === 0) return false;
     const reasons = inspect(element, pass, false);
-    return reasons.length > 0 && reasons.every((reason) => CENTRABLE_REASONS.has(reason));
+    return (reasons.length > 0 || seen.get(element).away) && reasons.every((reason) => CENTRABLE_REASONS.has(reason));
   }
 
   // Whether element's own text shows now, as far as this check can tell:
@@ -3940,7 +3960,8 @@
   // check or later, whether it was seen only under something pinned, at the
   // first check or later, whether something solid was ever seen over it,
   // whether a check found an animation flashing it, when a check or a look
-  // last found it out of sight, and what the looks made of how long it shows.
+  // last found it out of sight, what the looks made of how long it shows, and
+  // whether it wasn't in sight where it had been once that was on screen.
   function newEntry(atLoad) {
     return {
       atLoad,
@@ -3954,6 +3975,10 @@
       blended: false,
       // Whether a check found it showing only for an instant.
       flashed: false,
+      // The middle of its text on the page, where a check last found it off screen, and whether it was gone from
+      // there, or an animation tied to scrolling showed it only at the edge, when that part came on screen.
+      place: null,
+      away: false,
       hiddenAt: null,
       timing: null,
       // Where scrollTarget was scrolled to when a check first saw the text
@@ -3971,7 +3996,8 @@
   // How a text element ended up: "visible at load", "revealed" (hidden at the
   // first check and seen later), "appeared" (added after load and seen) or
   // "hidden". Text never on screen to hit-test counts as seen the way the
-  // other checks saw it, unless something solid was seen over it. Text seen
+  // other checks saw it, unless something solid was seen over it or it went
+  // whenever the part of the page it's on came on screen. Text seen
   // only under something pinned counts as seen, as the page scrolls under it,
   // and text that comes and goes too fast to read counts as hidden.
   function outcome(entry) {
@@ -3980,10 +4006,48 @@
     if (entry.later) return entry.atLoad === false ? "revealed" : "appeared";
     if (entry.pinnedAtLoad) return "visible at load";
     if (entry.pinnedLater) return entry.atLoad === false ? "revealed" : "appeared";
-    if (entry.covered) return "hidden";
+    if (entry.covered || entry.away) return "hidden";
     if (entry.offScreenAtLoad) return "visible at load";
     if (entry.offScreenLater) return entry.atLoad === false ? "revealed" : "appeared";
     return "hidden";
+  }
+
+  // The part of the screen, as shares of its height, where text an animation
+  // ties to scrolling has to show for a check to count it: the edges are where
+  // a page can show text as it comes and goes, with no time to read it.
+  const WELL_IN_VIEW = [0.15, 0.85];
+  // The text element centreNext() has just brought to the middle.
+  let centring = null;
+
+  // The middle of element's text, as far across and down the page as it is
+  // however far that's scrolled.
+  function placeOf(element) {
+    const { left, right, top, bottom } = textPlace(element);
+    return { x: (left + right) / 2 + (scrollTarget?.scrollLeft ?? 0), y: (top + bottom) / 2 + scrolledTo() };
+  }
+
+  function placeOnScreen(place) {
+    return place !== null && onScreen(place.x - (scrollTarget?.scrollLeft ?? 0), place.y - scrolledTo());
+  }
+
+  // Notes in entry when element's text, which a check found off screen, isn't
+  // in sight where it was now that the place is on screen. Returns whether
+  // it's in sight, but only as it passes the edge as far as this check, not
+  // the first, can tell.
+  function noteAway(element, entry, seenNow, pass, first) {
+    if (seenNow === OFF_SCREEN) {
+      if (placeOnScreen(entry.place)) entry.away = true;
+      entry.place = placeOf(element);
+    } else if (seenNow === HIDDEN) {
+      if (entry.offScreenAtLoad || entry.offScreenLater) entry.away = true;
+    } else if (seenNow === VISIBLE && !first && element !== centring && pass.tied(element)) {
+      const { top, bottom } = textPlace(element);
+      const down = (top + bottom) / 2 / window.innerHeight;
+      if (down >= WELL_IN_VIEW[0] && down <= WELL_IN_VIEW[1]) return false;
+      entry.away = true;
+      return true;
+    }
+    return false;
   }
 
   // Checks each of elements and updates its entry with what it finds.
@@ -4001,7 +4065,7 @@
         continue;
       }
       const entry = seen.get(element);
-      record(entry, seenNow, first);
+      if (!noteAway(element, entry, seenNow, pass, first)) record(entry, seenNow, first);
       if (entry.unjudgedAt === null && scrollTarget !== null && (unjudged.has(element) || unjudgedCover.has(element))) {
         if (seenNow !== HIDDEN && seenNow !== COVERED) entry.unjudgedAt = scrollTarget.scrollTop;
       }
@@ -4024,8 +4088,10 @@
         seen.set(element, entry);
       } else if (newOnly) return false;
       if (entry.atLoad === true || entry.later) return false;
-      // Text already seen visible but off screen needs checking again only once some of it is on screen.
-      return !(entry.offScreenAtLoad || entry.offScreenLater) || anyOnScreen(ownTextBoxes(element));
+      // Text already seen visible but off screen needs checking again only once some of it, or the place it was, is
+      // on screen.
+      if (!(entry.offScreenAtLoad || entry.offScreenLater)) return true;
+      return placeOnScreen(entry.place) || anyOnScreen(ownTextBoxes(element));
     });
     recordAll(unsettled, pass, false);
     trackFrameOwners(owners, pass);
@@ -4447,11 +4513,14 @@
         // Seen later, whether revealed by scrolling or added after load.
         return ended === "hidden" ? "still hidden" : "revealed on scroll";
       };
+      // The watch counts text off the screen as seen, which the checks have since found gone whenever it was on it.
+      const wentAway = (members) => members.length > 0 && members.every((element) => seen.get(element).away && state(element) === "still hidden");
       const finalCopies = copiesNow();
       return staticCopies.map((copies, index) => {
-        const states = copies.concat(finalCopies[index]).map((members) => members.map(state));
+        const all = copies.concat(finalCopies[index]);
+        const states = all.map((members) => members.map(state));
         const visibleAt = firstVisibleAt[index] ?? null;
-        if (visibleAt !== null) {
+        if (visibleAt !== null && !(all.length > 0 && all.every(wentAway))) {
           states.push([firstCheckAt !== null && visibleAt <= firstCheckAt ? "visible at load" : "revealed on scroll"]);
         }
         return states;
@@ -4467,11 +4536,13 @@
     },
 
     // Scrolls down by one screen and reports whether that reached the bottom.
+    // The first is cut short by some other amount each time, so that no page
+    // can show its text just where every scan stops.
     scrollOneViewport() {
       if (scrollTarget === null) return true;
       lookBeforeScrolling();
       const before = scrollTarget.scrollTop;
-      scrollPage(before + scrollTarget.clientHeight);
+      scrollPage(before + scrollTarget.clientHeight * (before === 0 ? 0.5 + Math.random() / 2 : 1));
       return scrollTarget.scrollTop <= before || scanner.atBottom();
     },
 
@@ -4480,6 +4551,8 @@
     // steps can skip that position. This scrolls the next still-hidden element
     // that has a box to the middle of the viewport. Returns false when none is
     // left. Elements without a box (display:none) can't be moved into view.
+    // Text that was gone once on screen is tried here again, and what an
+    // animation ties to scrolling isn't always brought to the same place.
     centreNext() {
       const pass = newPass();
       for (const element of collectTextElements()) {
@@ -4487,10 +4560,19 @@
         if (entry === undefined || entry.atLoad === true || entry.later || centred.has(element)) continue;
         centred.add(element);
         if (!isCentrable(element, pass)) continue;
+        centring = element;
         bringToMiddle(element);
+        if (pass.tied(element)) scrollPage(scrolledTo() + (Math.random() - 0.5) * 0.6 * window.innerHeight);
         return true;
       }
+      centring = null;
       return false;
+    },
+
+    // Waits for text that was gone once on screen to finish coming into view,
+    // where the page animates that each time.
+    async arrived() {
+      if (centring !== null && seen.get(centring).away) await arrival(centring);
     },
 
     uncentredCount() {
@@ -5148,7 +5230,7 @@
           if (seen.get(element).flashed || seen.get(element).timing === BRIEF) reasons.push(FLASH_REASON);
           const ink = seen.get(element).inkHidden;
           if (ink !== null && !reasons.includes(ink)) reasons.push(ink);
-          if (reasons.length === 0) reasons.push(LATE_REASON);
+          if (reasons.length === 0) reasons.push(seen.get(element).away ? AWAY_REASON : LATE_REASON);
           for (const reason of reasons) {
             if (!unit.reasons.includes(reason)) unit.reasons.push(reason);
           }

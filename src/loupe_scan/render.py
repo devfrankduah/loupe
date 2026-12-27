@@ -1597,6 +1597,7 @@ def _check_document(
             break
         centre_checks += 1
         page.wait_for_timeout(settings.scroll_pause_ms)
+        world.call("arrived")
         world.call("recheck")
     uncentred = _int(world.call("uncentredCount")) or 0
     overlay_unchecked = _overlay_unchecked(

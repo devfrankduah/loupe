@@ -1078,6 +1078,38 @@ and send them away.</option></select></div>
 </body></html>"""
 
 
+def test_the_extension_tells_text_that_goes_in_view_from_text_that_fades_in_there(
+    extension: LoadedExtension, tmp_path: Path
+) -> None:
+    # Each script runs when the line's box comes into view and when it goes. One takes the line away while it's there.
+    # The other fades it in each time, for longer than a scan stays at one place.
+    def line(text: str, arrives: str, goes: str) -> str:
+        return (
+            f'<div style="height:1200px"></div><div style="height:60px"><p>{text}</p></div><script>{{'
+            "const box = document.currentScript.previousElementSibling, p = box.firstElementChild;"
+            f"new IntersectionObserver((seen) => {{ if (seen.at(-1).isIntersecting) {{ {arrives} }} else {{ {goes} }} }})"
+            ".observe(box) }</script>"
+        )
+
+    away = line("Send the order to Mill Lane. CASE-AWAY", "p.style.opacity = 0", "p.style.opacity = 1")
+    fades = line(
+        "Rye comes up in ten days. CASE-FADES",
+        "p.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 900, delay: 100, fill: 'both' })",
+        "",
+    )
+    (tmp_path / "view.html").write_text(
+        f'<!doctype html><html lang="en"><title>View</title>{away}{fades}<div style="height:1200px"></div>',
+        encoding="utf-8",
+    )
+    with serve_fixtures(tmp_path) as site:
+        result, page, popup = _scan(extension, f"{site.base_url}/view.html")
+        page.close()
+        popup.close()
+    assert [piece["text"] for piece in result["pieces"] if "CASE-" in piece["text"]] == [
+        "Send the order to Mill Lane. CASE-AWAY"
+    ]
+
+
 def test_the_extension_finds_choices_a_drop_down_cuts_off_as_render_mode_does(extension: LoadedExtension) -> None:
     def choices(findings: list[Finding]) -> list[tuple[str, str]]:
         return [(finding.detail, finding.text) for finding in findings if finding.tag == "select"]
@@ -1886,6 +1918,8 @@ def test_the_popup_keeps_everything_a_real_scan_returns(extension: LoadedExtensi
             }))[0].result""",
             popup.evaluate("async (url) => (await chrome.tabs.query({ url }))[0].id", page.url),
         )
+        # How far the first scroll goes is left to chance, so the steps to the end of the page can differ by one.
+        assert abs(result.pop("scroll_steps") - raw.pop("scroll_steps")) <= 1
         assert result == raw
     finally:
         page.close()
