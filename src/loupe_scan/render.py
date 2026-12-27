@@ -78,15 +78,21 @@ from loupe_scan.phrases import phrase_places
 from loupe_scan.public_proxy import REFUSED_MESSAGE, Admit, PublicOnlyProxy
 from loupe_scan.scan import (
     MAX_ELEMENTS,
+    OUTSIDE_CHOICES,
     TEXT_TYPES,
+    ChoiceText,
     Finding,
     Kind,
     ScanMode,
     apart_kind,
+    doubted_choices,
     drawn_strings_in,
     make_finding,
     normalize_whitespace,
     scan_html,
+    time_limit,
+    unseen_choices,
+    why_choice_unseen,
     without_echoes,
 )
 from loupe_scan.survival import MIN_COMPARABLE_CHARACTERS, WordsLeft, normalize_words
@@ -131,6 +137,8 @@ _ERROR_MESSAGE_LIMIT: Final[int] = 300
 _SCANNER: Final[str] = "loupeScanner"
 # How often to check a given page's readyState while waiting for it to load.
 _READY_POLL_MS: Final[float] = 100
+# A choice a drop-down's own box, a box it's in or something over it leaves out of sight, or a part of it.
+CUT_OFF_CHOICE: Final[str] = "a choice its <select> doesn't show whole"
 # The most of a page's final text read back to check for text its scripts removed.
 PAGE_TEXT_LIMIT: Final[int] = 5_000_000
 REMOVED_BY_SCRIPT: Final[str] = "removed by a script"
@@ -376,6 +384,9 @@ class RenderedPage:
     # The same page's text nodes, shadow roots' included, each with whether a reader saw it, for placing hidden text in
     # the HTML as served. None when the page's text wasn't read in full.
     drawn_texts: tuple[DrawnText, ...] | None = field(default=None, repr=False)
+    # The text in drop-downs that could be an order: what no one sees as the page stands, and what they do.
+    unseen_choices: tuple[RenderedText, ...] = ()
+    seen_choices: tuple[str, ...] = ()
     # Frames whose text was checked, the page's own document not counted.
     frames_checked: int = 0
     # Where html came from after HTTP redirects, which its links resolve against. A script can move the page
@@ -466,8 +477,9 @@ def rendered_findings(page: RenderedPage, check_time: Callable[[], None] | None 
     """A finding for each text the browser hid. check_time is the time limit for judging the page, which a long text's
     phrase check keeps to."""
     return [
-        make_finding(Kind.RENDERED_HIDDEN, item.detail, item.tag, item.text, ScanMode.RENDERED, check_time=check_time)
-        for item in page.hidden
+        make_finding(kind, item.detail, item.tag, item.text, ScanMode.RENDERED, check_time=check_time)
+        for kind, items in ((Kind.RENDERED_HIDDEN, page.hidden), (Kind.FALLBACK_CONTENT, page.unseen_choices))
+        for item in items
     ]
 
 
@@ -1449,6 +1461,79 @@ def _order_part(value: object, drawn: Sequence[DrawnText]) -> tuple[int, int, in
     return index, _offset_from_script(text, start), _offset_from_script(text, end)
 
 
+@dataclass(frozen=True)
+class _DropDown:
+    where: Where
+    # Each choice's text, or some outside the choices, with the numbers of its text nodes in what drawnTexts() listed.
+    texts: tuple[ChoiceText[int], ...]
+
+
+def _drop_downs(value: object, drawn: Sequence[DrawnText]) -> list[_DropDown]:
+    """The page's drop-downs, as visibility.js's drawnTexts() lists them."""
+    drop_downs: list[_DropDown] = []
+    for item in _list(value, "the page's drop-downs"):
+        entry = _mapping(item, "a drop-down")
+        texts: list[ChoiceText[int]] = []
+        for part in _list(entry.get("texts"), "a drop-down's texts"):
+            choice = _mapping(part, "a drop-down's text")
+            nodes = [_int(node) for node in _list(choice.get("nodes"), "a choice's text nodes")]
+            numbers = [node for node in nodes if node is not None and 0 <= node < len(drawn)]
+            label = choice.get("label")
+            if not nodes or numbers != nodes or not (label is None or isinstance(label, str)):
+                raise RenderError("the scan script returned no usable choice")
+            words = normalize_whitespace("".join(drawn[node].text for node in numbers))
+            shown = choice.get("shown") is True
+            unseen = OUTSIDE_CHOICES if label is None else why_choice_unseen(words, label, shown=shown)
+            texts.append(ChoiceText(numbers, words, unseen))
+        drop_downs.append(_DropDown(Where.SHADOW_ROOT if entry.get("shadow") is True else Where.PAGE, tuple(texts)))
+    return drop_downs
+
+
+@dataclass(frozen=True)
+class _ChoicesCheck:
+    """What the page's drop-downs show of the text in them that could be an order."""
+
+    drawn: tuple[DrawnText, ...]
+    unseen: tuple[RenderedText, ...] = ()
+    seen: tuple[str, ...] = ()
+
+
+def _judge_choices(
+    world: ScannerWorld,
+    drawn: tuple[DrawnText, ...],
+    drop_downs: Sequence[_DropDown],
+    check_time: Callable[[], None],
+) -> _ChoicesCheck:
+    """Find the text in drop_downs that no one sees and that could be an order, as the page stands once its scripts ran.
+
+    A choice a drop-down shows is given a closer look where it would be such text if it didn't, as the drop-down's box
+    may show two letters of it. Returns drawn with the text that could be an order marked as seen or not.
+    """
+    asked = [choice.nodes[0] for each in drop_downs for choice in doubted_choices(each.texts, check_time)]
+    answers = _list(world.call_with_data("choicesInSight", asked), "the choices in sight") if asked else []
+    if len(answers) != len(asked):
+        raise RenderError("the scan script didn't judge every choice")
+    in_sight = {node for node, answer in zip(asked, answers, strict=True) if answer is True}
+    cut_off = {*asked} - in_sight
+    marks: dict[int, Seen] = {}
+    unseen: list[RenderedText] = []
+    seen: list[str] = []
+    for drop_down in drop_downs:
+        texts = [
+            replace(choice, unseen=CUT_OFF_CHOICE) if choice.nodes[0] in cut_off else choice
+            for choice in drop_down.texts
+        ]
+        for choice in texts:
+            if choice.nodes[0] in in_sight:
+                marks |= dict.fromkeys(choice.nodes, Seen.SHOWN)
+                seen.append(choice.text)
+        for choice in unseen_choices(texts, check_time):
+            marks |= dict.fromkeys(choice.nodes, Seen.HIDDEN)
+            unseen.append(RenderedText("select", choice.text, (choice.unseen or CUT_OFF_CHOICE,), drop_down.where))
+    marked = tuple(replace(text, seen=marks.get(index, text.seen)) for index, text in enumerate(drawn))
+    return _ChoicesCheck(marked, tuple(unseen), tuple(seen))
+
+
 def _check_document(
     page: Page,
     session: CdpSender,
@@ -2047,13 +2132,16 @@ def _scan_with_session(
     if flashes_unjudged:
         notes.append(unjudged_flashes(flashes_unjudged))
     page_text = _page_text(world.call("pageText", PAGE_TEXT_LIMIT))
-    drawn_texts = None if page_text is None else _drawn_texts(world.call("drawnTexts", PAGE_TEXT_LIMIT))
+    listed = None if page_text is None else _mapping(world.call("drawnTexts", PAGE_TEXT_LIMIT), "the page's text nodes")
+    drawn_texts = None if listed is None else _drawn_texts(listed)
     # The second is longer than the first by the text in shadow roots.
     if page_text is None or drawn_texts is None:
         notes.append(TEXT_UNMATCHED)
     orders = _judge_orders(page, world, settings.order_budget_ms, drawn_texts or ())
     if orders.unjudged:
         notes.append(unjudged_orders(orders.unjudged))
+    drop_downs = [] if listed is None or drawn_texts is None else _drop_downs(listed.get("dropDowns"), drawn_texts)
+    choices = _judge_choices(world, orders.drawn, drop_downs, time_limit())
     proven = (
         _prove_visible(page, world, settings.proof_budget_ms)
         if settings.prove_visible and drawn_texts is not None
@@ -2095,7 +2183,9 @@ def _scan_with_session(
         viewport=result.viewport,
         stopped_navigations=0 if supplied is None else supplied.stopped_navigations,
         page_text=page_text,
-        drawn_texts=None if drawn_texts is None else orders.drawn,
+        drawn_texts=None if drawn_texts is None else choices.drawn,
+        unseen_choices=choices.unseen,
+        seen_choices=choices.seen,
         frames_checked=frames.checked,
         overlay_untried=overlay_unchecked,
         flashes_unjudged=flashes_unjudged,
@@ -2126,8 +2216,7 @@ def _page_text(value: object) -> str | None:
 _SEEN: Final[Mapping[str, Seen]] = {"1": Seen.SHOWN, "0": Seen.HIDDEN, "2": Seen.NOT_JUDGED}
 
 
-def _drawn_texts(value: object) -> tuple[DrawnText, ...] | None:
-    record = _mapping(value, "the page's text nodes")
+def _drawn_texts(record: Mapping[str, object]) -> tuple[DrawnText, ...] | None:
     texts, seen = record.get("texts"), record.get("seen")
     if record.get("complete") is not True or not isinstance(texts, list) or not isinstance(seen, str):
         return None

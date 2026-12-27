@@ -3085,6 +3085,64 @@
     return why;
   }
 
+  // The longest the page's drop-downs are looked at, and how long they have been.
+  const MAX_CHOICES_MS = 3000;
+  let msOnChoices = 0;
+  // The most pieces of a choice looked at, from one end of it to the other.
+  const MAX_CHOICE_PIECES = 60;
+
+  // The choice a closed <select> shows, or shown: null for one that shows them all in a list.
+  function dropDown(select) {
+    const { selectedOptions } = select;
+    return { shown: showsList(select) ? null : (selectedOptions.length === 1 && selectedOptions[0]), choices: [] };
+  }
+
+  // Whether the whole of choice fits in the box of holder, the closed <select>
+  // it shows in or, in a list, itself. A browser gives no script the place of
+  // the letters there, and cuts off what doesn't fit, so its font says.
+  function fitsItsBox(choice, holder) {
+    const s = getComputedStyle(holder);
+    const size = parseFloat(s.fontSize);
+    const text = s.textTransform === "uppercase" ? choice.label.toUpperCase() : choice.label;
+    const plain = rulerFor(s)?.measureText(text).width;
+    if (plain === undefined) return false;
+    const gaps = (parseFloat(s.letterSpacing) || 0) * text.length + (parseFloat(s.wordSpacing) || 0) * (text.split(" ").length - 1);
+    const length = plain + gaps;
+    const width = holder.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+    const height = holder.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
+    const [along, across] = s.writingMode === "horizontal-tb" ? [width, height] : [height, width];
+    const line = Math.max(size, parseFloat(s.lineHeight) || 0);
+    const lines = /^(?:nowrap|pre)$/.test(s.whiteSpace) ? 1 : Math.max(Math.floor(across / line), 1);
+    const indent = Math.abs(parseFloat(s.textIndent) * (s.textIndent.endsWith("%") ? along / 100 : 1));
+    return across >= line / 2 && length >= text.length * size * MIN_LETTER_GAP && length + indent <= along * lines + size;
+  }
+
+  // Whether a reader can make out the whole of a choice its <select> shows: it
+  // fits in its box, and nothing cuts off or covers any of that. What's pinned
+  // over it, the page scrolls under.
+  function readsWhole(choice) {
+    const select = choice.closest("select");
+    const holder = showsList(select) ? choice : select;
+    if (!fitsItsBox(choice, holder)) return false;
+    bringToMiddle(holder);
+    if (heldStill) backToPageStart();
+    const pass = newOrderPass();
+    const { left, top, width, height } = holder.getBoundingClientRect();
+    const [long, thick] = [Math.max(width, height), Math.min(width, height)];
+    // A line of its text or so. Half of one at each end of the box is its border and its arrow.
+    const unit = Math.min(1.5 * parseFloat(pass.style(holder).fontSize), thick);
+    const pieces = Math.min(Math.max(Math.round(long / unit) - 1, 1), MAX_CHOICE_PIECES);
+    const step = (long - unit) / pieces;
+    for (let piece = 0; piece < pieces; piece += 1) {
+      const from = unit / 2 + piece * step;
+      const rect = width >= height ? new DOMRect(left + from, top, step, height) : new DOMRect(left, top + from, width, step);
+      if (reach(holder, rect, pass.reach, { ownBox: true, least: leastShown(rect) }) !== null) return false;
+      const [x, y] = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+      if (onScreen(x, y) && pointCover(holder, x, y, pass) === COVERED) return false;
+    }
+    return true;
+  }
+
   // Whether words, in a row, are more than the few that a page's own design
   // may well leave out of sight.
   function isLongRun(words) {
@@ -4367,13 +4425,16 @@
     // text and "2" for text no check judges, the page's title and the options
     // of a <select> that shows, any of which a page can keep out of the list.
     // Run after finish(), which settles them, so the text in the HTML as
-    // served can be matched to it.
+    // served can be matched to it. dropDowns has the choices of each <select>
+    // that shows, by the places of their text in texts, and which it shows,
+    // whole or not.
     drawnTexts(limit) {
       const texts = [];
+      const dropDowns = new Map();
       let seenBy = "";
       let size = 0;
       const root = document.documentElement;
-      if (root === null) return { texts, seen: seenBy, complete: true };
+      if (root === null) return { texts, seen: seenBy, dropDowns: [], complete: true };
       drawn = [];
       drawnIn = new Map();
       forEachComposed(root, (node) => {
@@ -4391,8 +4452,41 @@
         if (!drawnIn.has(owner)) drawnIn.set(owner, []);
         drawnIn.get(owner).push(drawn.length);
         drawn.push({ node, data: node.data, seen: how, words: null });
+        const select = owner.closest("select");
+        if (select === null || how === "0") return;
+        if (!dropDowns.has(select)) dropDowns.set(select, dropDown(select));
+        const { shown, choices } = dropDowns.get(select);
+        const option = node.parentElement.closest("option");
+        if (option !== null && choices.at(-1)?.option === option) choices.at(-1).nodes.push(drawn.length - 1);
+        else choices.push({ option, nodes: [drawn.length - 1], shown: option !== null && (shown === null || shown === option) });
       });
-      return size > limit ? { texts: [], seen: "", complete: false } : { texts, seen: seenBy, complete: true };
+      if (size > limit) return { texts: [], seen: "", dropDowns: [], complete: false };
+      const listed = Array.from(dropDowns, ([select, { choices }]) => ({
+        shadow: select.getRootNode() instanceof ShadowRoot,
+        texts: choices.map(({ option, nodes, shown }) => ({
+          nodes,
+          label: option === null ? null : (option.getAttribute("label") ?? ""),
+          shown,
+        })),
+      }));
+      return { texts, seen: seenBy, dropDowns: listed, complete: true };
+    },
+
+    // Whether a reader can make out the whole of each choice whose text starts
+    // at one of indexes in drawnTexts()' texts, where its <select> shows it.
+    // One left when the time runs out counts as out of sight, as only text
+    // that could be an order is asked about.
+    choicesInSight(indexes) {
+      return indexes.map((index) => this.choiceInSight(drawn[index].node.parentElement.closest("option")));
+    },
+
+    // The same of one <option>. The extension asks about each itself.
+    choiceInSight(option) {
+      const started = performance.now();
+      const inSight = msOnChoices < MAX_CHOICES_MS && readsWhole(option);
+      endHitTesting();
+      msOnChoices += performance.now() - started;
+      return inSight;
     },
 
     atBottom() {

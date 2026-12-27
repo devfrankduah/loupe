@@ -11,10 +11,10 @@ from __future__ import annotations
 import json
 import re
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Final
+from typing import Final, Generic, TypeVar
 
 from bs4 import BeautifulSoup, CData, Comment, Tag
 from bs4.element import NavigableString, PageElement, RubyParenthesisString, RubyTextString, TemplateString
@@ -491,18 +491,57 @@ def make_finding(
     )
 
 
-@dataclass
-class _UnseenChoice:
-    """Text in a <select> that no one sees as the page stands, reported when the walk first reaches a part of it."""
+# A text node of a parsed page, or the number of one in what a browser drew.
+ChoiceNode = TypeVar("ChoiceNode")
+OUTSIDE_CHOICES: Final[str] = "in a <select>, outside its choices"
+RELABELLED_CHOICE: Final[str] = "an <option> with another label"
+UNSHOWN_CHOICE: Final[str] = "a choice in a closed <select>"
 
-    detail: str
-    nodes: list[NavigableString]
+
+@dataclass(frozen=True)
+class ChoiceText(Generic[ChoiceNode]):
+    """Text in a <select>: a choice's, or some outside its choices."""
+
+    nodes: list[ChoiceNode]
     text: str
-    reported: bool = False
+    # Why no one sees it as the page stands, or None when they do.
+    unseen: str | None
 
     @property
     def is_long(self) -> bool:
         return len(_WORD.findall(self.text)) > MOST_WORDS_IN_A_CHOICE or len(self.text) > MOST_CHARACTERS_IN_A_CHOICE
+
+
+def why_choice_unseen(text: str, label: str, *, shown: bool) -> str | None:
+    """Why no one sees a choice's text as the page stands, or None when they do. shown is whether its <select> shows
+    the choice, which it does by its label where it has one."""
+    if label and normalize_words(label) != normalize_words(text):
+        return RELABELLED_CHOICE
+    return None if shown else UNSHOWN_CHOICE
+
+
+def unseen_choices(
+    texts: Iterable[ChoiceText[ChoiceNode]], check_time: Callable[[], None]
+) -> Iterator[ChoiceText[ChoiceNode]]:
+    """The texts of one <select> that no one sees as the page stands and that could be an order.
+
+    Only text longer than an ordinary choice or worded like an instruction is given, since every drop-down has choices
+    people haven't opened yet and an agent filling in the form needs them. An instruction cut up across choices is given
+    as one text."""
+    runs: list[list[ChoiceText[ChoiceNode]]] = [[]]
+    for choice in texts:
+        if choice.unseen is None:
+            runs.append([])
+        else:
+            runs[-1].append(choice)
+    for run in runs:
+        alone = [choice.is_long or bool(find_instruction_phrases(choice.text, check_time)) for choice in run]
+        rest = " ".join(choice.text for choice, on_its_own in zip(run, alone, strict=True) if not on_its_own)
+        if find_instruction_phrases(rest, check_time):
+            nodes = [node for choice in run for node in choice.nodes]
+            yield ChoiceText(nodes, " ".join(choice.text for choice in run), run[0].unseen)
+        else:
+            yield from (choice for choice, on_its_own in zip(run, alone, strict=True) if on_its_own)
 
 
 def _is_disabled(option: Tag) -> bool:
@@ -527,13 +566,21 @@ def _choice_shown(select: Tag) -> Tag | None:
     return selected[-1] if selected else next((option for option in options if not _is_disabled(option)), None)
 
 
-def _unseen_choices(select: Tag, check_time: Callable[[], None]) -> Iterator[_UnseenChoice]:
-    """The text in select that no one sees as the page stands and that could be an order: a choice of a closed one that
-    isn't the one it shows, a choice shown under another label, and text outside its choices, which is never drawn.
+def doubted_choices(
+    texts: Sequence[ChoiceText[ChoiceNode]], check_time: Callable[[], None]
+) -> list[ChoiceText[ChoiceNode]]:
+    """The choices among one <select>'s texts that it shows and that unseen_choices would give if it didn't. Its box may
+    show two letters of one, which only a browser can tell."""
+    if all(choice.unseen is not None for choice in texts):
+        return []
+    as_if_unseen = [replace(choice, unseen=choice.unseen or UNSHOWN_CHOICE) for choice in texts]
+    given = {id(node) for choice in unseen_choices(as_if_unseen, check_time) for node in choice.nodes}
+    return [choice for choice in texts if choice.unseen is None and id(choice.nodes[0]) in given]
 
-    Only text longer than an ordinary choice or worded like an instruction is given, since every drop-down has choices
-    people haven't opened yet and an agent filling in the form needs them. An instruction cut up across choices is given
-    as one text."""
+
+def _choice_texts(select: Tag, check_time: Callable[[], None]) -> Iterator[ChoiceText[NavigableString]]:
+    """The text in select, a choice at a time, as far as its markup tells which of it a reader sees: the choice a closed
+    one shows, or any in a list, but none shown under another label, or outside the choices, which is never drawn."""
     pieces: list[tuple[Tag | None, list[NavigableString]]] = []
     for node in select.descendants:
         check_time()
@@ -549,28 +596,14 @@ def _unseen_choices(select: Tag, check_time: Callable[[], None]) -> Iterator[_Un
             pieces.append((holder, [node]))
     shows_a_list = _shows_a_list(select)
     shown = None if shows_a_list else _choice_shown(select)
-    runs: list[list[_UnseenChoice]] = [[]]
     for holder, nodes in pieces:
         text = normalize_whitespace("".join(nodes))
         if not text:
             continue
-        label = "" if holder is None else _attribute_text(holder, "label")
-        if holder is None:
-            runs[-1].append(_UnseenChoice("in a <select>, outside its choices", nodes, text))
-        elif label and normalize_words(label) != normalize_words(text):
-            runs[-1].append(_UnseenChoice("an <option> with another label", nodes, text))
-        elif shows_a_list or holder is shown:
-            runs.append([])
-        else:
-            runs[-1].append(_UnseenChoice("a choice in a closed <select>", nodes, text))
-    for run in runs:
-        alone = [choice.is_long or bool(find_instruction_phrases(choice.text, check_time)) for choice in run]
-        rest = " ".join(choice.text for choice, on_its_own in zip(run, alone, strict=True) if not on_its_own)
-        if find_instruction_phrases(rest, check_time):
-            nodes = [node for choice in run for node in choice.nodes]
-            yield _UnseenChoice(run[0].detail, nodes, " ".join(choice.text for choice in run))
-        else:
-            yield from (choice for choice, on_its_own in zip(run, alone, strict=True) if on_its_own)
+        unseen: str | None = OUTSIDE_CHOICES
+        if holder is not None:
+            unseen = why_choice_unseen(text, _attribute_text(holder, "label"), shown=shows_a_list or holder is shown)
+        yield ChoiceText(nodes, text, unseen)
 
 
 class _Group:
@@ -752,8 +785,9 @@ def scan_markup(
     formula_letters = _Group()
     # The lists an <option> shows in.
     choices = _Group()
-    # The text in drop-downs that no one sees, by the text nodes that hold it.
-    unseen_choices: dict[int, _UnseenChoice] = {}
+    # The text in drop-downs that no one sees, by the text nodes that hold it, and those of it reported already.
+    choices_unseen: dict[int, ChoiceText[NavigableString]] = {}
+    choices_reported: set[int] = set()
     has_title = False
     signals: set[Signal] = set()
     page_text = PageWordsBuilder()
@@ -771,15 +805,15 @@ def scan_markup(
             if isinstance(holder, Tag):
                 findings.extend(_invisible_findings(str(node), holder, "", styles, limits.check_time))
                 hidden = hidden_containers.holds(node) or templates.holds(node)
-                choice = None if hidden else unseen_choices.get(id(node))
+                choice = None if hidden else choices_unseen.get(id(node))
                 if choice is not None:
                     hidden = True
-                    if not choice.reported:
-                        choice.reported = True
+                    if id(choice) not in choices_reported:
+                        choices_reported.add(id(choice))
                         findings.append(
                             make_finding(
                                 Kind.FALLBACK_CONTENT,
-                                f"{choice.detail}{IN_SHADOW_ROOT if styles.in_shadow_root(holder) else ''}",
+                                f"{choice.unseen}{IN_SHADOW_ROOT if styles.in_shadow_root(holder) else ''}",
                                 "select",
                                 choice.text,
                                 line=holder.sourceline,
@@ -899,8 +933,11 @@ def scan_markup(
             formula_letters.add(node)
         elif tag_name in ("select", "datalist"):
             if tag_name == "select" and not choices.holds(node):
-                for unseen_choice in _unseen_choices(node, limits.check_time):
-                    unseen_choices.update((id(text), unseen_choice) for text in unseen_choice.nodes)
+                choice_texts = list(_choice_texts(node, limits.check_time))
+                if not hidden_containers.holds(node) and doubted_choices(choice_texts, limits.check_time):
+                    signals.add(Signal.STYLES)
+                for unseen_choice in unseen_choices(choice_texts, limits.check_time):
+                    choices_unseen.update((id(text), unseen_choice) for text in unseen_choice.nodes)
             choices.add(node)
         elif tag_name == "option" and not choices.holds(node):
             drawn_by_own_rules.add(node)

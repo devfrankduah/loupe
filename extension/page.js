@@ -237,8 +237,10 @@
     const startY = window.scrollY;
     restoreScroll = () => window.scrollTo({ left: startX, top: startY, behavior: "instant" });
     let visibility;
+    let marked;
     try {
       visibility = yield* checkVisibility(scanner);
+      marked = globalThis.loupeMarkup.scan(shadowRootOf, (option) => scanner.choiceInSight(option));
     } finally {
       restoreScroll();
     }
@@ -257,7 +259,7 @@
         node: visibility.roots[index] ?? null,
       });
     });
-    const { findings, generated } = globalThis.loupeMarkup.scan(shadowRootOf);
+    const { findings, generated } = marked;
     const markup = findings.filter((finding) => !superseded.has(finding.kind));
     const all = [...rendered, ...markup];
     const pieces = all.slice(0, MAX_FINDINGS).map((finding, index) => ({

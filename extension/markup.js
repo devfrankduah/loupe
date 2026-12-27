@@ -381,11 +381,10 @@
     return kind === kinds.SVG_LABEL ? `<${name}> in <svg>` : `<${name}>`;
   }
 
-  // The text in a <select> that no one sees as the page stands and that could be an order, as
-  // loupe_scan.scan._unseen_choices gives it: a choice of a closed one that isn't the one it shows, a choice shown
-  // under another label, and text outside its choices, when it's longer than an ordinary choice or worded like an
-  // instruction, alone or together.
-  function unseenChoices(select) {
+  // The text in a <select> that no one sees as the page stands and that could be an order, as a rendered scan gives it:
+  // a choice of a closed one that isn't the one it shows, a choice shown under another label, or not whole, which
+  // choiceInSight says, and text outside its choices.
+  function unseenChoices(select, choiceInSight) {
     const pieces = [];
     const walker = document.createTreeWalker(select, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
@@ -399,27 +398,45 @@
     const { selectedOptions } = select;
     const shown = showsList || selectedOptions.length !== 1 ? null : selectedOptions[0];
     const words = (text) => (text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).join(" ");
-    const runs = [[]];
+    const choices = [];
     for (const { option, parts } of pieces) {
       const text = normalize(parts.join(""));
       if (text === "") continue;
       const label = normalize(option?.getAttribute("label") ?? "");
-      if (option === null) runs[runs.length - 1].push({ detail: "in a <select>, outside its choices", text });
-      else if (label !== "" && words(label) !== words(text)) {
-        runs[runs.length - 1].push({ detail: "an <option> with another label", text });
-      } else if (showsList || option === shown) runs.push([]);
-      else runs[runs.length - 1].push({ detail: "a choice in a closed <select>", text });
+      let detail = null;
+      if (option === null) detail = "in a <select>, outside its choices";
+      else if (label !== "" && words(label) !== words(text)) detail = "an <option> with another label";
+      else if (!showsList && option !== shown) detail = "a choice in a closed <select>";
+      choices.push({ option, text, detail });
+    }
+    const cutOff = "a choice its <select> doesn't show whole";
+    if (choices.some(({ detail }) => detail === null)) {
+      const given = new Set(couldBeOrders(choices.map((choice) => ({ ...choice, detail: choice.detail ?? cutOff }))).flatMap(({ of }) => of));
+      for (const choice of choices) {
+        if (choice.detail === null && given.has(choice.option) && !choiceInSight(choice.option)) choice.detail = cutOff;
+      }
+    }
+    return couldBeOrders(choices);
+  }
+
+  // Those of a <select>'s choices no one sees, the ones with a detail, that could be an order, as
+  // loupe_scan.scan.unseen_choices gives them: longer than an ordinary choice or worded like an instruction, alone or
+  // together. of has the options each is.
+  function couldBeOrders(choices) {
+    const runs = [[]];
+    for (const choice of choices) {
+      if (choice.detail === null) runs.push([]);
+      else runs[runs.length - 1].push(choice);
     }
     return runs.flatMap((run) => {
       const alone = [];
       const rest = [];
-      for (const choice of run) {
-        const { text } = choice;
+      for (const { option, text, detail } of run) {
         const isLong = text.split(" ").length > rules.choices.mostWords || Array.from(text).length > rules.choices.mostCharacters;
-        (isLong || instructionPhrases(text).length > 0 ? alone : rest).push(choice);
+        (isLong || instructionPhrases(text).length > 0 ? alone : rest).push({ detail, text, of: [option] });
       }
       if (instructionPhrases(rest.map(({ text }) => text).join(" ")).length === 0) return alone;
-      return [{ detail: run[0].detail, text: run.map(({ text }) => text).join(" ") }];
+      return [{ detail: run[0].detail, text: run.map(({ text }) => text).join(" "), of: run.map(({ option }) => option) }];
     });
   }
 
@@ -1040,9 +1057,10 @@
     return { unjudged, stopped: false };
   }
 
-  // The scan, given a function that returns an element's shadow root, open or closed, or null: its findings, and what
-  // the generated-content check left unjudged.
-  function scan(shadowRootOf) {
+  // The scan, given a function that returns an element's shadow root, open or closed, or null, and one that says
+  // whether a choice its <select> shows can be made out whole: its findings, and what the generated-content check left
+  // unjudged.
+  function scan(shadowRootOf, choiceInSight) {
     const findings = [];
     const add = (kind, detail, tag, text, node) =>
       findings.push({ kind, detail, tag, text, instruction_phrases: instructionPhrases(text), node });
@@ -1176,7 +1194,9 @@
         return descend({ ...context, hidden: true });
       }
       if (element instanceof HTMLSelectElement) {
-        for (const { detail, text } of unseenChoices(element)) add(kinds.FALLBACK_CONTENT, `${detail}${where}`, tag, text, element);
+        for (const { detail, text } of unseenChoices(element, choiceInSight)) {
+          add(kinds.FALLBACK_CONTENT, `${detail}${where}`, tag, text, element);
+        }
       }
       descend(context);
     }

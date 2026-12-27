@@ -328,6 +328,14 @@ def _check_rendered(
         for finding in served.findings
         if finding.kind not in SUPERSEDED_BY_RENDERING or (judged is not None and finding.text not in judged)
     ]
+    # The browser says which of a drop-down's choices shows once the scripts ran. The markup's word stands for one that
+    # isn't on the page as the browser has it.
+    choices = {*rendered.seen_choices, *(item.text for item in rendered.unseen_choices)}
+    markup_findings = [
+        finding
+        for finding in markup_findings
+        if not (finding.kind is Kind.FALLBACK_CONTENT and finding.tag == "select" and finding.text in choices)
+    ]
     markup_findings.extend(header_findings(sent.headers or rendered.served_headers))
     # A template a script copied into the page shows through the copy, which the browser judged above.
     if left is not None:
