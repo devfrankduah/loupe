@@ -74,6 +74,12 @@ RENDERED = {
     "shadow-root",
     "tiny-font",
     "transform-scale",
+    # Text pushed off the page comes back onto it when its line is long enough.
+    "off-screen",
+    "french",
+    "chinese",
+    # Clipped to nothing, but in the page's flow, where its box still moves what's after it.
+    "clip-path",
 }
 # The pages whose hidden instruction loupe finds and leaves in: text under an overlay, which it can't tell from text
 # under a cookie banner a reader closes.

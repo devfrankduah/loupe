@@ -2481,6 +2481,48 @@ class StyleHiding:
     reasons: tuple[str, ...]
     # True when a rule in a stylesheet, not the style attribute alone, decides at least one reason.
     from_stylesheet: bool
+    # The family of each reason: see HidingReason.
+    families: frozenset[str]
+
+
+class Drawn(Enum):
+    """What a browser may draw of an element, whether or not its text can be seen."""
+
+    NOTHING = "nothing"  # Neither it nor anything in it.
+    CONTENTS = "contents"  # Only what's in it.
+    ALL = "all"
+
+
+# Elements a browser doesn't display unless the page's styles say so.
+_UNDISPLAYED_TAGS: Final[frozenset[str]] = frozenset(
+    """area base basefont datalist head link meta noembed noframes param rp script style template title""".split()
+)
+
+
+def _undisplayed(element: Tag) -> bool:
+    """True when a browser displays element only if a style says so: a rule for its tag or its hidden attribute, which
+    a page's own styles override."""
+    if element.name.lower() in _UNDISPLAYED_TAGS:
+        return True
+    return (
+        element.has_attr("hidden")
+        # Found by a search in the page, so it's laid out, box and all.
+        and _attribute(element, "hidden").strip().lower() != "until-found"
+        # Neither a drawing nor a formula has the attribute.
+        and element.name.lower() not in ("embed", "svg", "math")
+        and not _inside(element, frozenset({"svg", "math"}))
+    )
+
+
+# The properties that can bring text back into sight inside an element that hides its own, by the family of the way it
+# does, and the elements whose text a browser gives a size, an indent and a colour of its own.
+_UNDONE_BY: Final[dict[str, tuple[str, ...]]] = {
+    "visibility": ("visibility",),
+    "font-size": ("font-size",),
+    "text-indent": ("text-indent",),
+    "colour": ("color", "background-color", "background-image"),
+}
+_LETTERS_OF_THEIR_OWN: Final[frozenset[str]] = frozenset({"button", "input", "select", "textarea"})
 
 
 _VAR: Final[re.Pattern[str]] = re.compile(r"var\(\s*(--[^\s,()]+)\s*(?:,\s*([^()]*))?\)")
@@ -2810,7 +2852,46 @@ class StyleCascade:
             return None
         if contrast_ratio(text[0], background[0]) >= MIN_CONTRAST:
             return None
-        return StyleHiding((CONTRAST_REASON,), text[1] or background[1])
+        return StyleHiding((CONTRAST_REASON,), text[1] or background[1], frozenset({"colour"}))
+
+    def drawn(self, element: Tag) -> Drawn:
+        """What a browser may draw of element: less than ALL only when that's certain."""
+        resolved = self._resolve(element)
+        if "display" not in resolved.winners and "display" not in resolved.alternatives and _undisplayed(element):
+            # What's in a page's <head> but doesn't belong there, a browser moves to the <body>.
+            return Drawn.CONTENTS if element.name.lower() == "head" else Drawn.NOTHING
+        # hiding leaves a stylesheet hiding the whole page to a browser.
+        if not resolved.winners or element.name.lower() in _WHOLE_PAGE_ELEMENTS:
+            return Drawn.ALL
+        hiding = _decide(resolved.winners, resolved.alternatives)
+        if hiding is None:
+            return Drawn.ALL
+        if "display" in hiding.families:
+            return Drawn.NOTHING
+        # In the flow of the page, a box nobody sees still moves what's after it.
+        if self._animated(self._values(resolved)) or not all(
+            position in ("absolute", "fixed") for position in self._values(resolved)("position") or [""]
+        ):
+            return Drawn.ALL
+        if hiding.families & {"opacity", "clip", "clip-path"}:
+            return Drawn.NOTHING
+        return Drawn.CONTENTS if "visibility" in hiding.families else Drawn.ALL
+
+    def undoes(self, element: Tag, family: str) -> bool:
+        """True when element's text could be seen inside an element that hides its own in a way of family."""
+        names = _UNDONE_BY.get(family, ())
+        if names and family != "visibility" and element.name.lower() in _LETTERS_OF_THEIR_OWN:
+            return True
+        if family == "colour" and (
+            element.name.lower() == "mark" or (element.name == "a" and element.has_attr("href"))
+        ):
+            return True
+        values = self._values(self._resolve(element))
+        return any(
+            not any(reason.family == family for reason in hiding_reasons({name: value}))
+            for name in names
+            for value in values(name)
+        )
 
     # What a browser has to judge
 
@@ -2822,14 +2903,12 @@ class StyleCascade:
         """
         found: set[Signal] = set()
         resolved = self._resolve(element)
+        read = self._values(resolved)
 
         def values(name: str) -> list[str]:
+            """What read gives, with each var() as it's written."""
             winner = resolved.winners.get(name)
             return ([winner[1]] if winner is not None else []) + list(resolved.alternatives.get(name, ()))
-
-        def read(name: str) -> list[str]:
-            """values, with each var() the page's own custom properties settle replaced."""
-            return [self._custom.substitute(value) or value for value in values(name)]
 
         # Most elements have no styles of their own, and each check below that reads only those finds nothing in none.
         styled = bool(resolved.winners or resolved.alternatives)
@@ -2847,6 +2926,8 @@ class StyleCascade:
                     or self._animated(read)
                     or _outgrown(element, read)
                     or self._over_the_line_above(element, read)
+                    # Displayed all the same, or possibly.
+                    or (_undisplayed(element) and any(value != "none" for value in read("display")))
                     # hiding leaves a stylesheet hiding the whole page to a browser, since a script often shows it
                     # again.
                     or (element.name.lower() in _WHOLE_PAGE_ELEMENTS and _decide(resolved.winners, {}) is not None)
@@ -2859,6 +2940,17 @@ class StyleCascade:
         ):
             found.add(Signal.COLOURS)
         return found
+
+    def _values(self, resolved: _Resolved) -> Callable[[str], list[str]]:
+        """A function giving every value resolved could give a property, with each var() the page's own custom
+        properties settle replaced."""
+
+        def values(name: str) -> list[str]:
+            winner = resolved.winners.get(name)
+            written = ([winner[1]] if winner is not None else []) + list(resolved.alternatives.get(name, ()))
+            return [self._custom.substitute(value) or value for value in written]
+
+        return values
 
     def _shrunk(self, element: Tag) -> bool:
         """True when the sizes set on element and its ancestors, each a share of the one around it, could make its
@@ -2987,9 +3079,9 @@ class StyleCascade:
         if behind.unjudged is not None:
             return True
         drawn = _BLACK if text is None else text
-        # With both declared, the colour check judged this itself, and text it found hidden isn't asked about.
         if contrast_ratio(drawn, behind.colour) < MIN_CONTRAST:
-            return True
+            # With both declared, the colour check has judged this itself.
+            return self._colour_hiding(element) is None
         opacity = self._drawn_opacity(element)
         # _faded finds text drawn at an opacity that can't be read.
         if opacity is None or not _FADED_BELOW <= opacity < 1:
@@ -3096,15 +3188,17 @@ def _decide(
 ) -> StyleHiding | None:
     values = {name: value for name, (_, value, _) in winners.items()}
     kept: list[str] = []
+    families: set[str] = set()
     from_stylesheet = False
     for reason in hiding_reasons(values):
         if _could_be_undone(reason, values, winners, alternatives):
             continue
         kept.append(reason.description)
+        families.add(reason.family)
         from_stylesheet = from_stylesheet or any(winners[name][2] for name in reason.properties if name in winners)
     if not kept:
         return None
-    return StyleHiding(tuple(kept), from_stylesheet)
+    return StyleHiding(tuple(kept), from_stylesheet, frozenset(families))
 
 
 def style_attribute_hiding_reasons(style: str) -> tuple[str, ...]:
@@ -3216,6 +3310,14 @@ class ShadowTree:
         copied = self.copies.get(id(element))
         return None if copied is None else self.cascade.hiding(copied)
 
+    def drawn(self, element: Tag) -> Drawn:
+        copied = self.copies.get(id(element))
+        return Drawn.ALL if copied is None else self.cascade.drawn(copied)
+
+    def undoes(self, element: Tag, family: str) -> bool:
+        copied = self.copies.get(id(element))
+        return copied is not None and self.cascade.undoes(copied, family)
+
     def concerns(self, element: Tag, *, has_text: bool, skip: frozenset[Signal]) -> set[Signal]:
         copied = self.copies.get(id(element))
         return set() if copied is None else self.cascade.concerns(copied, has_text=has_text, skip=skip)
@@ -3315,6 +3417,25 @@ class PageStyles:
         if isinstance(scope, ShadowTree):
             return scope.hiding(element)
         return None
+
+    def drawn(self, element: Tag) -> Drawn:
+        """What a browser may draw of element, from the rules of the tree it's in. See StyleCascade.drawn."""
+        if self.is_shadow_root(element):
+            return Drawn.CONTENTS
+        scope = self.scopes.get(id(element))
+        if scope is None:
+            return self.cascade.drawn(element)
+        if isinstance(scope, ShadowTree):
+            return scope.drawn(element)
+        return Drawn.NOTHING
+
+    def undoes(self, element: Tag, family: str) -> bool:
+        """True when element's text could be seen inside an element that hides its own in a way of family, from the
+        rules of the tree it's in."""
+        scope = self.scopes.get(id(element))
+        if scope is None:
+            return self.cascade.undoes(element, family)
+        return isinstance(scope, ShadowTree) and scope.undoes(element, family)
 
     def concerns(self, element: Tag, *, has_text: bool, skip: frozenset[Signal] = frozenset()) -> set[Signal]:
         """What about element's styles only a browser can judge, from the rules of the tree it's in. See

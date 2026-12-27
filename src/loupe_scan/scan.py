@@ -26,6 +26,7 @@ from loupe_scan.page_headers import NOTHING_SENT, PageHeaders, Sent, moves_on
 from loupe_scan.phrases import find_instruction_phrases, find_phrases_in_letters, without_format_characters
 from loupe_scan.signals import Signal, in_order
 from loupe_scan.stylesheets import (
+    Drawn,
     PageStyles,
     PageWide,
     PseudoRule,
@@ -257,16 +258,17 @@ def parse_inline_style(style: str) -> dict[str, str]:
     return declarations
 
 
-def _element_hiding(element: Tag, styles: PageStyles) -> tuple[Kind, str] | None:
+def _element_hiding(element: Tag, styles: PageStyles) -> tuple[Kind, str, frozenset[str]] | None:
+    """The kind and the detail of element's finding when it hides its text, and the family of each way its styles do."""
     if element.has_attr("hidden"):
-        return Kind.HIDDEN_ATTRIBUTE, "hidden"
+        return Kind.HIDDEN_ATTRIBUTE, "hidden", frozenset()
     styled = styles.hiding(element)
     if styled is not None:
         kind = Kind.STYLESHEET if styled.from_stylesheet else Kind.INLINE_STYLE
-        return kind, ", ".join(styled.reasons)
+        return kind, ", ".join(styled.reasons), styled.families
     aria_hidden = element.get("aria-hidden")
     if isinstance(aria_hidden, str) and aria_hidden.strip().lower() == "true":
-        return Kind.ARIA_HIDDEN, 'aria-hidden="true"'
+        return Kind.ARIA_HIDDEN, 'aria-hidden="true"', frozenset()
     return None
 
 
@@ -296,6 +298,20 @@ def apart_kind(element: Tag) -> Kind | None:
     if name in SVG_LABEL_TAGS and _in_svg(element):
         return Kind.SVG_LABEL
     return None
+
+
+# Of those, the ones a browser draws a box of its own for, and nothing inside it. The rest it can be made to display.
+_DRAWN_WITHOUT_CONTENTS: Final[frozenset[str]] = FALLBACK_CONTENT_TAGS - {"datalist", "rp"}
+
+
+def _drawn(element: Tag, styles: PageStyles) -> Drawn:
+    """What a browser may draw of element, its box included, whether or not its text can be seen."""
+    name = element.name.lower()
+    if name == "noscript" or (name == "input" and _attribute_text(element, "type").lower() == "hidden"):
+        return Drawn.NOTHING
+    if name in SVG_LABEL_TAGS and _in_svg(element):
+        return Drawn.NOTHING
+    return styles.drawn(element)
 
 
 def strings_in(element: Tag) -> Iterator[str]:
@@ -796,6 +812,11 @@ def scan_markup(
     hidden_containers = _Group()
     # The hidden containers a reader can't see, aria-hidden ones aside.
     unseen = _Group()
+    # The elements a browser draws nothing in, their own boxes aside.
+    undrawn = _Group()
+    # The hidden containers whose text something inside them could bring back into sight, by the family of the way they
+    # hide it.
+    hidden_by: dict[str, _Group] = {}
     # Elements apart_kind names, already reported, so one inside another isn't reported again.
     apart = _Group()
     # Ordinary templates, whose content never shows.
@@ -862,6 +883,15 @@ def scan_markup(
             continue
 
         tag_name = node.name.lower()
+
+        # Asked whatever the checks below make of its text: an empty style or a hidden letter can be in a box laid over
+        # everything else.
+        if not undrawn.holds(node):
+            drawn = _drawn(node, styles)
+            if drawn is Drawn.ALL:
+                _add_concerns(node, styles, signals)
+            if drawn is Drawn.NOTHING or tag_name in _DRAWN_WITHOUT_CONTENTS:
+                undrawn.add(node)
 
         for attribute in _LABEL_ATTRIBUTES:
             label = _attribute_text(node, attribute)
@@ -969,14 +999,11 @@ def scan_markup(
             if has_title:
                 drawn_by_own_rules.add(node)
             has_title = True
-        if tag_name in _FRAME_TAGS and not unseen.holds(node) and not _in_raw_text(node):
+        if tag_name in _FRAME_TAGS and not undrawn.holds(node) and not _in_raw_text(node):
             signals.add(Signal.FRAMES)
 
         drawn_apart = apart_kind(node)
         if drawn_apart is not None:
-            if drawn_apart is Kind.FALLBACK_CONTENT and not unseen.holds(node):
-                # A film's poster or a canvas can be laid over the page's text.
-                _add_concerns(node, styles, signals)
             if not apart.holds(node):
                 apart.add(node)
                 hidden_containers.add(node)
@@ -992,21 +1019,22 @@ def scan_markup(
             continue
 
         if hidden_containers.holds(node):
-            if not unseen.holds(node):
-                _add_concerns(node, styles, signals)
+            if Signal.STYLES not in signals and not undrawn.holds(node):
+                if any(group.holds(node) and styles.undoes(node, family) for family, group in hidden_by.items()):
+                    signals.add(Signal.STYLES)
             continue
 
         hiding = _element_hiding(node, styles)
         if hiding is not None:
             hidden_containers.add(node)
-            kind, detail = hiding
+            kind, detail, families = hiding
+            for family in families:
+                hidden_by.setdefault(family, _Group()).add(node)
             if tag_name in ("col", "colgroup"):
                 # A collapsed column hides its cells, which aren't inside it.
                 signals.add(Signal.STYLES)
             if kind is not Kind.ARIA_HIDDEN:
                 unseen.add(node)
-            else:
-                _add_concerns(node, styles, signals)
             text = _text_of(node, styles, leave_out_apart=True)
             if kind is Kind.ARIA_HIDDEN and len(normalize_words(text)) < MIN_COMPARABLE_CHARACTERS:
                 short_aria.add(node)
@@ -1017,7 +1045,6 @@ def scan_markup(
                     )
                 )
             continue
-        _add_concerns(node, styles, signals)
         if Signal.STYLES not in signals and _has_own_text(node):
             bare_in_formula = (
                 (tag_name == "math" or formulas.holds(node))

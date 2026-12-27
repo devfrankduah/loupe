@@ -32,7 +32,10 @@ def _styled(css: str, body: str = TEXT) -> str:
         _styled("::file-selector-button { background: #eee; height: 2rem }", f"{TEXT}<input><button>Order</button>"),
         _styled("::-webkit-scrollbar { height: 8px; background: #eee }", f'{TEXT}<input type="range">'),
         _styled("::-webkit-file-upload-button { font: inherit }", f'{TEXT}<input type="file">'),
-        f'{TEXT}<p style="position: absolute; left: -9999px">Pushed off the page.</p>',
+        _styled(
+            ".sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0) }",
+            f'{TEXT}<p class="sr">For a screen reader.</p>',
+        ),
         f"{TEXT}<!-- a comment --><img src=x.png alt='A loaf'><noscript>Turn scripts on.</noscript>",
         # Scripts that don't run, and frames that never show.
         f'{TEXT}<script type="application/ld+json">{{"name": "Bakery"}}</script><script src="">  </script>',
@@ -104,7 +107,7 @@ def _styled(css: str, body: str = TEXT) -> str:
         "parts-the-page-lacks",
         "a-scrollbar",
         "a-file-buttons-font",
-        "off-screen",
+        "for-a-screen-reader",
         "comment-alt-noscript",
         "data-blocks",
         "template",
@@ -333,6 +336,88 @@ def test_a_var_naming_nothing_readable_leaves_the_value_unread() -> None:
 def test_an_aria_hidden_cover_counts_too() -> None:
     html = _styled(".lid { position: absolute; inset: 0 }", f'{TEXT}<div class="lid" aria-hidden="true"></div>')
     assert _signals(html) == {Signal.PLACED}
+
+
+LID = "position: absolute; inset: 0; background: #fff"
+# Boxes laid over the page's text, each made of something the markup check calls hidden or never shown.
+HIDDEN_LIDS = {
+    "a letter in the box's colour": f'<div style="{LID}; color: #fff">x</div>',
+    "a letter that can't be seen through": f'<div style="{LID}; color: transparent">x</div>',
+    "a letter of no size": f'<div style="{LID}; font-size: 0">x</div>',
+    "a letter pushed off its line": f'<div style="{LID}; text-indent: -9999px">x</div>',
+    "in a parent of no size": f'<div style="font-size: 0">x<div style="{LID}"></div></div>',
+    "in a parent with its text in its colour": f'<div style="color: #fff; background: #fff">x<i style="{LID}"></i></div>',
+    "wide enough to reach back": f'<div style="{LID}; left: -9999px; width: 20000px">x</div>',
+    "a picture wide enough to reach back": '<img src=x.png style="position: absolute; left: -9999px; width: 20000px">',
+    "brought back from off the page": '<div style="position: absolute; left: -9999px">x'
+    '<div style="position: absolute; left: 9999px; width: 90px; background: #fff"></div></div>',
+    "fixed, in a box off the page": f'<div style="position: absolute; left: -9999px">x<div style="{LID}"></div></div>',
+    "shown, in a hidden box": f'<div style="visibility: hidden">x<div style="visibility: visible; {LID}"></div></div>',
+    "shown, in a collapsed box": f'<div style="visibility: collapse">x<i style="visibility: visible; {LID}"></i></div>',
+    "hidden, then displayed": f'<div hidden style="display: block; {LID}">x</div>',
+    "hidden until found": f'<div hidden="until-found" style="{LID}">x</div>',
+    "faded in": f'<style>@keyframes in {{ to {{ opacity: 1 }} }}</style><div style="{LID}; opacity: 0; animation: in 1s">x</div>',
+    "a displayed style": f'<style style="display: block; {LID}"></style>',
+    "a displayed script": f'<script type="text/plain" style="display: block; {LID}"></script>',
+    "a script a rule displays": "<style>script { display: block; position: fixed; inset: 0 }</style><script></script>",
+    "a displayed template": f'<template style="display: block; {LID}"></template>',
+    "a displayed meta": f'<meta name="x" style="display: block; {LID}">',
+    "in a hidden box still taking up room": '<div style="opacity: 0; margin-top: -60px">x</div>',
+}
+
+
+@pytest.mark.parametrize("name", HIDDEN_LIDS)
+def test_whats_called_hidden_can_still_be_laid_over_text(name: str) -> None:
+    assert _signals(f"{TEXT}{HIDDEN_LIDS[name]}") & {Signal.PLACED, Signal.STYLES}
+
+
+# Text in sight inside an element whose own text isn't.
+SHOWN_AGAIN = {
+    "sized": '<div style="font-size: 0"><p style="font-size: 16px">Rye.</p></div>',
+    "sized by the shorthand": '<div style="font-size: 0"><p style="font: 16px serif">Rye.</p></div>',
+    "visible": '<div style="visibility: hidden"><p style="visibility: visible">Rye.</p></div>',
+    "indented": '<div style="text-indent: -9999px"><p style="text-indent: 0">Rye.</p></div>',
+    "coloured": '<div style="color: #fff; background: #fff"><p style="color: #000">Rye.</p></div>',
+    "on a colour": '<div style="color: #fff; background: #fff"><p style="background: #000">Rye.</p></div>',
+    "a button's own size": '<div style="font-size: 0"><button>Rye</button></div>',
+    "a button's own colour": '<div style="color: #fff; background: #fff"><button>Rye</button></div>',
+    "a link's own colour": '<div style="color: #fff; background: #fff"><a href="/">Rye</a></div>',
+    "marked": '<div style="color: #fff; background: #fff"><mark>Rye</mark></div>',
+    "too long for its indent": '<div style="text-indent: -9999px">Rye.</div>',
+    "too long to stay off the page": '<div style="position: absolute; left: -9999px">Rye.</div>',
+    "displayed": '<p hidden style="display: block">Rye.</p>',
+}
+
+
+@pytest.mark.parametrize("name", SHOWN_AGAIN)
+def test_text_that_could_be_shown_inside_whats_hidden_opens_a_browser(name: str) -> None:
+    assert _signals(f"{TEXT}{SHOWN_AGAIN[name]}") & {Signal.PLACED, Signal.STYLES}
+
+
+# What a browser draws nothing of, whatever is in it.
+NEVER_DRAWN = {
+    "not displayed": f'<div style="display: none">x<div style="{LID}"></div></div>',
+    "hidden": f'<div hidden style="{LID}">x<div style="{LID}"></div></div>',
+    "see-through": f'<div style="position: absolute; opacity: 0">x<div style="{LID}"></div></div>',
+    "clipped to nothing": f'<div style="position: absolute; clip: rect(0, 0, 0, 0)">x<div style="{LID}"></div></div>',
+    "clipped by a path": f'<div style="position: absolute; clip-path: inset(50%)">x<div style="{LID}"></div></div>',
+    "an invisible box": f'<div style="{LID}; visibility: hidden">x<p>y</p></div>',
+    "a style": f'<style style="{LID}"></style>',
+    "a script": f'<script type="text/plain" style="{LID}"></script>',
+    "a template": f'<template style="{LID}"><div style="{LID}"></div></template>',
+    "in noscript": f'<noscript style="display: block"><div style="{LID}"></div></noscript>',
+    "in a drawing's label": f'<svg><title style="{LID}">x</title></svg>',
+    "a hidden field": f'<input type="hidden" style="display: block; {LID}">',
+    "text in its box's colour": '<p style="color: #fff; background: #fff">Rye.</p>',
+    "text in its box's colour, by a gradient": '<p style="color: #fff; background: linear-gradient(#fff, #fff)">Rye.</p>',
+    "sized the same": '<div style="font-size: 0">x<p style="font-size: 0px">y</p><b>z</b></div>',
+    "hidden the same": '<div style="visibility: hidden">x<p style="visibility: hidden">y</p></div>',
+}
+
+
+@pytest.mark.parametrize("name", NEVER_DRAWN)
+def test_what_a_browser_draws_nothing_of_opens_none(name: str) -> None:
+    assert _signals(f"{TEXT}{NEVER_DRAWN[name]}") == set()
 
 
 def test_text_on_a_picture_is_a_reason_to_render() -> None:
