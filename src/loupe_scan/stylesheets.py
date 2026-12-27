@@ -3181,7 +3181,7 @@ def _can_host_shadow_root(element: Tag) -> bool:
     )
 
 
-def _declares_shadow_root(element: Tag) -> bool:
+def declares_shadow_root(element: Tag) -> bool:
     return element.name == "template" and _attribute(element, "shadowrootmode").strip().lower() in ("open", "closed")
 
 
@@ -3240,7 +3240,7 @@ def _scopes(soup: BeautifulSoup) -> tuple[dict[int, Scope], list[ShadowTree]]:
             if child.name == "template":
                 if (
                     scope is not INERT
-                    and _declares_shadow_root(child)
+                    and declares_shadow_root(child)
                     and id(node) not in hosts
                     and _can_host_shadow_root(node)
                 ):

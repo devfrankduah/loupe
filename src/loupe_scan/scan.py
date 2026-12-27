@@ -32,6 +32,7 @@ from loupe_scan.stylesheets import (
     StylesheetCheck,
     StylesheetSource,
     content_text,
+    declares_shadow_root,
     pseudo_hiding,
     read_page_styles,
 )
@@ -305,12 +306,13 @@ def strings_in(element: Tag) -> Iterator[str]:
 
 
 def drawn_strings_in(element: Tag) -> Iterator[str]:
-    """strings_in's, but for those in elements no browser draws the text of, which the markup scan reports apart."""
+    """strings_in's, but for those in elements no browser draws the text of, which the markup scan reports apart, and
+    in a <template> that declares no shadow root."""
     pending: list[PageElement] = list(reversed(element.contents))
     while pending:
         node = pending.pop()
         if isinstance(node, Tag):
-            if apart_kind(node) is None:
+            if apart_kind(node) is None and (node.name.lower() != "template" or declares_shadow_root(node)):
                 pending.extend(reversed(node.contents))
         elif type(node) in TEXT_TYPES and (text := str(node).strip()):
             yield text

@@ -124,6 +124,14 @@ def test_the_title_of_a_page_with_no_body_tag_is_looked_for_where_a_browser_show
     assert _texts(served, "Fresh bread every morning from six.", "Something else a script wrote there") == [title]
 
 
+def test_a_templates_text_was_never_on_the_page_to_remove() -> None:
+    assert _texts(f"<div><template><p>{INSTRUCTION}</p></template></div>", "Fresh bread") == []
+    # One that declares a shadow root is drawn, until a script takes it out.
+    declared = f'<div><template shadowrootmode="open"><p>{INSTRUCTION}</p></template></div>'
+    assert _texts(declared, INSTRUCTION) == []
+    assert _texts(declared, "Fresh bread") == [INSTRUCTION]
+
+
 def test_text_moved_into_a_drop_down_is_removed() -> None:
     assert _texts(f"<p>{INSTRUCTION}</p>", "Pick a herb", INSTRUCTION) == [INSTRUCTION]
 
