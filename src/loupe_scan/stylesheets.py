@@ -946,6 +946,16 @@ def contrast_ratio(text: Colour, background: Colour) -> float:
 _WHITE: Final[Colour] = (255.0, 255.0, 255.0, 1.0)
 # A browser's default text colour.
 _BLACK: Final[Colour] = (0.0, 0.0, 0.0, 1.0)
+# What it draws a link in, by the <body>'s attribute that changes it: one that hasn't been followed, and one that has.
+_LINK_COLOURS: Final[dict[str, Colour]] = {"link": (0.0, 0.0, 238.0, 1.0), "vlink": (85.0, 26.0, 139.0, 1.0)}
+# What it puts behind the text of a highlight or a control when the page sets nothing there.
+_BROWSERS_BACKGROUNDS: Final[dict[str, Colour]] = {
+    "mark": (255.0, 255.0, 0.0, 1.0),
+    "button": (239.0, 239.0, 239.0, 1.0),
+    "input": _WHITE,
+    "select": _WHITE,
+    "textarea": _WHITE,
+}
 # Opacity multiplies down the tree, and the rendered scan calls text under 0.05 hidden. Under this, a browser
 # should settle it.
 _FADED_BELOW: Final[float] = 0.25
@@ -2652,13 +2662,16 @@ class StyleCascade:
         budget: MatchBudget | None = None,
         keyframes: frozenset[str] = frozenset(),
         page_wide: frozenset[PageWide] = frozenset(),
-        old_page: BeautifulSoup | None = None,
+        page: BeautifulSoup | None = None,
+        *,
+        quirks: bool = False,
     ) -> None:
         self._page_wide = page_wide
-        # On a page with no doctype, or an old one, a table takes its text's colour from the body and its size from the
-        # browser, whatever it's in.
-        self._is_old_page = old_page is not None
-        self._old_page_body = None if old_page is None else old_page.body or old_page.html
+        # With quirks, on a page with no doctype or an old one, a table takes its text's colour from the body and its
+        # size from the browser, whatever it's in.
+        self._quirks = quirks
+        self._body = None if page is None else page.body or page.html
+        self._link_colours = _link_colours(self._body)
         # The root element's font size, which rem goes by, in px.
         self._root_size = PX_PER_EM
         self._custom = custom
@@ -2672,7 +2685,7 @@ class StyleCascade:
         self._names = ElementNames()
         # What each element inherits from its ancestors, worked out once for each element, so that a page nested deep
         # is climbed once rather than once for every element in it.
-        self._inherited_colours: dict[int, tuple[str, bool] | None | _Unsettled] = {}
+        self._inherited_colours: dict[int, tuple[str, bool] | _BrowsersOwn | None | _Unsettled] = {}
         self._behind: dict[int, _Behind] = {}
         self._opacities: dict[int, float | None] = {}
         # Each element's font size, in px, and the zoom it's drawn at, at their smallest.
@@ -2759,22 +2772,32 @@ class StyleCascade:
         # A value with a var() it can't read could be anything.
         return UNSETTLED if value is None else (value, winner[2])
 
-    def _inherited_colour(self, element: Tag) -> tuple[str, bool] | None | _Unsettled:
+    def _browsers_colour(self, element: Tag) -> _BrowsersOwn | None | _Unsettled:
+        """What a browser draws element's text in when the page sets no colour on it, whatever it's in, or None when
+        that's what's around it."""
+        name = element.name.lower()
+        if name == "a" and element.has_attr("href"):
+            return self._link_colours
+        if name == "mark":
+            return _ON_A_HIGHLIGHT
+        return _IN_A_CONTROL if name in _LETTERS_OF_THEIR_OWN else None
+
+    def _inherited_colour(self, element: Tag) -> tuple[str, bool] | _BrowsersOwn | None | _Unsettled:
         """The color element's text inherits: the settled value of the nearest of element and its ancestors that sets
-        one, UNSETTLED when the nearest might be set otherwise, or None when none sets it."""
+        one or that a browser gives one, UNSETTLED when the nearest might be set otherwise, or None when none has one."""
         climbed: list[Tag] = []
-        found: tuple[str, bool] | None | _Unsettled = None
+        found: tuple[str, bool] | _BrowsersOwn | None | _Unsettled = None
         node: Tag | None = element
         while node is not None and node.name != "[document]":
             if id(node) in self._inherited_colours:
                 found = self._inherited_colours[id(node)]
                 break
             climbed.append(node)
-            settled = self._settled(node, "color")
-            if settled is not None:
-                found = settled
+            own = self._settled(node, "color") or self._browsers_colour(node)
+            if own is not None:
+                found = own
                 break
-            node = self._old_page_body if self._is_old_page and node.name.lower() == "table" else node.parent
+            node = self._body if self._quirks and node.name.lower() == "table" else node.parent
         for each in climbed:
             self._inherited_colours[id(each)] = found
         return found
@@ -2787,9 +2810,9 @@ class StyleCascade:
         colour = parse_colour(settled[0])
         return None if colour is None else (colour, settled[1])
 
-    def _own_background(self, element: Tag) -> tuple[list[Colour], bool] | _Unjudged:
-        """The layers element's own background paints, picture first, and whether a stylesheet set any, or why they
-        can't be told."""
+    def _own_background(self, element: Tag) -> tuple[list[Colour], bool, bool] | _Unjudged:
+        """The layers element's own background paints, picture first, whether a stylesheet set any, and whether the
+        page did rather than the browser, or why they can't be told."""
         image = self._settled(element, "background-image")
         colour = self._settled(element, "background-color")
         clip = self._settled(element, "background-clip")
@@ -2812,12 +2835,15 @@ class StyleCascade:
             if parsed[3] > 0:
                 layers.append(parsed)
                 from_stylesheet = from_stylesheet or colour[1]
-        return layers, from_stylesheet
+        declared = bool(layers)
+        if colour is None and element.name.lower() in _BROWSERS_BACKGROUNDS:
+            layers.append(_BROWSERS_BACKGROUNDS[element.name.lower()])
+        return layers, from_stylesheet, declared
 
     def _behind_text(self, element: Tag) -> _Behind:
         """What's behind element's text: its own and its ancestors' backgrounds, up to the first whose top layer is
         opaque, blended over white from the highest down, as a browser paints them."""
-        climbed: list[tuple[Tag, list[Colour], bool]] = []
+        climbed: list[tuple[Tag, list[Colour], bool, bool]] = []
         base = _NOTHING_BEHIND
         node: Tag | None = element
         while node is not None and node.name != "[document]":
@@ -2833,12 +2859,12 @@ class StyleCascade:
             if own[0] and own[0][-1][3] >= 1:
                 break
             node = node.parent
-        for each, layers, from_stylesheet in reversed(climbed):
+        for each, layers, from_stylesheet, declared in reversed(climbed):
             if base.unjudged is None:
                 colour = base.colour
                 for layer in reversed(layers):
                     colour = _blend(layer, colour)
-                base = _Behind(colour, base.from_stylesheet or from_stylesheet, base.layered or bool(layers), None)
+                base = _Behind(colour, base.from_stylesheet or from_stylesheet, base.layered or declared, None)
             self._behind[id(each)] = base
         return base
 
@@ -2889,7 +2915,7 @@ class StyleCascade:
         names = _UNDONE_BY.get(family, ())
         if names and family != "visibility" and element.name.lower() in _LETTERS_OF_THEIR_OWN:
             return True
-        if names and family != "visibility" and self._is_old_page and element.name.lower() == "table":
+        if names and family != "visibility" and self._quirks and element.name.lower() == "table":
             return True
         if family == "colour" and (
             element.name.lower() == "mark" or (element.name == "a" and element.has_attr("href"))
@@ -3076,29 +3102,32 @@ class StyleCascade:
     def _colours_unjudged(self, element: Tag) -> bool:
         """True when element's text colour or what's behind it is set in a way the colour check can't read, or when
         only one of them is declared and, against the browser's default for the other, they'd be too close to see."""
-        text: Colour | None = None
+        colours: tuple[Colour, ...] = (_BLACK,)
         settled = self._inherited_colour(element)
         if settled is UNSETTLED:
             return True
-        if isinstance(settled, tuple):
+        if isinstance(settled, _BrowsersOwn):
+            colours = settled.colours
+        elif isinstance(settled, tuple):
             text = parse_colour(settled[0])
             if text is None:
                 return True
+            colours = (text,)
         behind = self._behind_text(element)
         # Text on a picture or a gradient of several colours too: a browser judges it from its pixels.
         if behind.unjudged is not None:
             return True
-        drawn = _BLACK if text is None else text
-        if contrast_ratio(drawn, behind.colour) < MIN_CONTRAST:
+        if any(contrast_ratio(colour, behind.colour) < MIN_CONTRAST for colour in colours):
             # With both declared, the colour check has judged this itself.
             return self._colour_hiding(element) is None
         opacity = self._drawn_opacity(element)
         # _faded finds text drawn at an opacity that can't be read.
         if opacity is None or not _FADED_BELOW <= opacity < 1:
             return False
-        red, green, blue, alpha = drawn
-        faded = _blend((red, green, blue, alpha * opacity), behind.colour)
-        return contrast_ratio(faded, behind.colour) < _MIN_FADED_CONTRAST
+        return any(
+            contrast_ratio((red, green, blue, alpha * opacity), behind.colour) < _MIN_FADED_CONTRAST
+            for red, green, blue, alpha in colours
+        )
 
 
 class _Unsettled:
@@ -3107,6 +3136,30 @@ class _Unsettled:
 
 
 UNSETTLED: Final[_Unsettled] = _Unsettled()
+
+
+@dataclass(frozen=True)
+class _BrowsersOwn:
+    """The colours a browser could draw some text in when the page sets none, going by what only it knows."""
+
+    colours: tuple[Colour, ...]
+
+
+_ON_A_HIGHLIGHT: Final[_BrowsersOwn] = _BrowsersOwn((_BLACK,))
+# Greyer in a control nobody can use.
+_IN_A_CONTROL: Final[_BrowsersOwn] = _BrowsersOwn((_BLACK, (84.0, 84.0, 84.0, 1.0), (16.0, 16.0, 16.0, 0.3)))
+
+
+def _link_colours(body: Tag | None) -> _BrowsersOwn | _Unsettled:
+    """What a browser draws the links of the page with body in, or UNSETTLED when loupe can't read what it sets."""
+    colours: list[Colour] = []
+    for attribute, usual in _LINK_COLOURS.items():
+        written = "" if body is None else _attribute(body, attribute)
+        colour = parse_colour(_hinted_colour(written)) if written.strip() else usual
+        if colour is None:
+            return UNSETTLED
+        colours.append(colour)
+    return _BrowsersOwn(tuple(colours))
 
 
 class _Unjudged(Enum):
@@ -3558,10 +3611,9 @@ def read_page_styles(
     budget = MatchBudget()
     # A shadow root's elements can run the page's animations as well as its own.
     keyframes = frozenset(name for rules in rule_lists for name in rules.keyframes)
-    old_page = soup if quirks else None
     for tree in trees:
         _copy_on_its_own(tree)
-        tree.cascade = StyleCascade(tree.rules.rules, custom, budget, keyframes, wide, old_page)
+        tree.cascade = StyleCascade(tree.rules.rules, custom, budget, keyframes, wide, soup, quirks=quirks)
     check = StylesheetCheck(
         style_blocks=reader.style_blocks,
         linked_read=reader.linked_read,
@@ -3570,7 +3622,7 @@ def read_page_styles(
         shadow_roots=len(trees),
     )
     return PageStyles(
-        StyleCascade(page_rules.rules, custom, budget, keyframes, wide, old_page),
+        StyleCascade(page_rules.rules, custom, budget, keyframes, wide, soup, quirks=quirks),
         check,
         scopes,
         frozenset(id(tree.template) for tree in trees),

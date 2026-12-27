@@ -435,6 +435,58 @@ def test_a_table_whose_text_shows_opens_none(html: str) -> None:
     assert _signals(html) == set()
 
 
+# Text in a colour, or on one, that nothing on the page sets: a link's, a highlight's and a control's are the browser's own.
+ON_BLUE = 'style="color: #fff; background: #00e"'
+ON_BLACK = 'style="color: #fff; background: #000"'
+BROWSERS_COLOURS = {
+    "a link on blue": f'<div {ON_BLUE}><a href="/">Rye</a></div>',
+    "words in a link on blue": f'<div {ON_BLUE}><a href="/"><b>Rye <i>bread</i></b></a></div>',
+    "a link on what's nearly its blue": '<div style="color: #fff; background: #11d"><a href="/">Rye</a></div>',
+    "a link that's been followed": '<div style="color: #fff; background: #551a8b"><a href="">Rye</a></div>',
+    "a link in the body's colour for them": f'<body link="#fff" bgcolor="black" {ON_BLACK}><table bgcolor="white"><tr><td>'
+    '<a href="/">Rye</a></td></tr></table></body>',
+    "a followed link in the body's colour for them": f'<body vlink="#fff" bgcolor="black" {ON_BLACK}><table bgcolor="white">'
+    '<tr><td><a href="/">Rye</a></td></tr></table></body>',
+    "yellow on a highlight": f'<div {ON_BLACK}><mark style="color: #ff0">Rye</mark></div>',
+    "words in yellow on a highlight": '<mark>Rye <b style="color: #ff0">bread</b></mark>',
+    "a highlight on black": f'<div {ON_BLACK}><mark style="background: #000">Rye</mark></div>',
+    "a button on black": f'<div {ON_BLACK}><button style="background: #000">Rye</button></div>',
+    "words in a button on black": f'<div {ON_BLACK}><button style="background: #000"><b>Rye</b></button></div>',
+    "a button's own grey": f'<div {ON_BLACK}><button style="color: #efefef">Rye</button></div>',
+    "a button nobody can press": f'<div {ON_BLACK}><button disabled style="background: #555">Rye</button></div>',
+    "a text box's own white": f'<div {ON_BLACK}><textarea style="color: #fff">Rye</textarea></div>',
+}
+
+
+@pytest.mark.parametrize("name", BROWSERS_COLOURS)
+def test_text_that_blends_into_a_colour_of_the_browsers_own_opens_one(name: str) -> None:
+    html = BROWSERS_COLOURS[name]
+    assert Signal.COLOURS in _signals(f"<!doctype html><html>{html}</html>" if "<body" in html else f"{TEXT}{html}")
+
+
+BROWSERS_COLOURS_SHOWN = {
+    "a link": '<a href="/">Rye</a>',
+    "a link on black": f'<div {ON_BLACK}><a href="/">Rye</a></div>',
+    "a link of its own colour on blue": f'<div {ON_BLUE}><a href="/" style="color: #fff">Rye</a></div>',
+    "words of their own colour in a link on blue": f'<div {ON_BLUE}><a href="/"><b style="color: #fff">Rye</b></a></div>',
+    "a place to link to, on blue": f'<div {ON_BLUE}><a id="rye">Rye</a></div>',
+    "a highlight": f"<div {ON_BLACK}><mark>Rye</mark></div>",
+    "a button": f"<div {ON_BLACK}><button>Rye</button></div>",
+    "a button of its own colours": f"<button {ON_BLACK}>Rye</button>",
+    "a text box": f"<div {ON_BLACK}><textarea>Rye</textarea></div>",
+}
+
+
+@pytest.mark.parametrize("name", BROWSERS_COLOURS_SHOWN)
+def test_text_that_shows_in_a_colour_of_the_browsers_own_opens_none(name: str) -> None:
+    assert _signals(f"{TEXT}{BROWSERS_COLOURS_SHOWN[name]}") == set()
+
+
+def test_a_link_in_what_its_text_would_blend_into_isnt_called_hidden() -> None:
+    page = scan_markup(f'{TEXT}<div {ON_BLACK}>x<a href="/" style="background: #fff">Rye</a></div>')
+    assert page.findings == []
+
+
 # What a browser draws nothing of, whatever is in it.
 NEVER_DRAWN = {
     "not displayed": f'<div style="display: none">x<div style="{LID}"></div></div>',
