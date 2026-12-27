@@ -605,6 +605,16 @@ def test_rules_left_untried_when_the_budget_runs_out_count_as_rules_that_might_a
     assert said in scanned.stylesheets.description()
 
 
+def test_a_page_that_needs_as_many_matches_as_the_largest_real_ones_is_judged_in_full() -> None:
+    # Of 92 public pages saved in December, the one with the most rules needs 1.18 million matches. With no browser,
+    # strip and block modes withhold a page that uses the budget up.
+    rules = "".join(f".r{index} .text {{ display: none }}" for index in range(1_300))
+    html = f"<style>{rules}.last {{ display: none }}</style>" + '<p class="text">Shown.</p>' * 1_000
+    scanned = scan_markup(html + '<p class="text last">Hidden by the last rule.</p>')
+    assert [finding.text for finding in scanned.findings] == ["Hidden by the last rule."]
+    assert not scanned.stylesheets.matching_stopped
+
+
 class _LoadedClock:
     """A clock that moves on by step seconds each time it's read, as if the machine were so busy that every
     selector match took that long."""

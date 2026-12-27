@@ -2602,13 +2602,13 @@ class CustomProperties:
 NO_CUSTOM_PROPERTIES: Final[CustomProperties] = CustomProperties({}, frozenset())
 
 # The selector matches one page gets, its own and its shadow roots' together. The count is the limit, so a page gets
-# the same result however busy the machine is: of the 92 public pages swept in December, the median needed 20,000
-# matches and the most 975,000. One match can walk all of an element's ancestors or its whole subtree, though, and
+# the same result however busy the machine is: of the 92 public pages swept in December, the median needs 25,000
+# matches and the most 1,180,000. One match can walk all of an element's ancestors or its whole subtree, though, and
 # what a match costs can't be told from its selector, so the time from the first match is a backstop for pages whose
 # matches are slow, and the check says when it was the time that stopped it, since that result depends on the
-# machine. The page that needed the most took 13 s on a busy laptop, and 20 s leaves room under MAX_SCAN_SECONDS for
-# the rest of the scan.
-MAX_SELECTOR_MATCHES: Final[int] = 1_000_000
+# machine. The page that needs the most takes 4 s on a laptop, and 20 s leaves room under MAX_SCAN_SECONDS for the
+# rest of the scan.
+MAX_SELECTOR_MATCHES: Final[int] = 2_000_000
 MAX_MATCHING_SECONDS: Final[float] = 20.0
 # What a report says, after its subject, when MAX_MATCHING_SECONDS stopped the matching before the count did.
 TIMED_OUT_MATCHING: Final[str] = (
