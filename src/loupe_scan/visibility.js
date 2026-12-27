@@ -43,6 +43,8 @@
   // Letters squashed or slanted until they're under this fraction as wide
   // one way as the other are streaks, whatever size their box is.
   const MIN_LETTER_SHAPE = 0.1;
+  // The room browsers squeeze upright letters into that a style combines, as a part of their font's size.
+  const UPRIGHT_ROOM = 1.1;
 
   // Letters whose middles are nearer than this, as a part of their height,
   // are drawn over each other. In ordinary text the nearest are 0.2 apart.
@@ -564,16 +566,31 @@
     );
   }
 
-  // Whether what turns or resizes element leaves its letters streaks, or too
-  // small to make out one way or the other.
+  // How wide the letters of element's text are drawn, as a part of what they'd
+  // be by themselves. Upright ones in a column can share the room of one.
+  function widthInColumn(element, s) {
+    if (s.textCombineUpright !== "all" || !s.writingMode.startsWith("vertical")) return 1;
+    const ruler = rulerFor(s);
+    let widest = 0;
+    for (const { data } of ownTextNodes(element)) {
+      widest = Math.max(widest, ruler?.measureText(data.replace(/\s+/g, " ").trim()).width ?? 0);
+    }
+    const room = parseFloat(s.fontSize) * UPRIGHT_ROOM;
+    return widest > room ? room / widest : 1;
+  }
+
+  // Whether what turns, resizes or squeezes element leaves its letters streaks,
+  // or too small to make out one way or the other.
   function squashed(element, pass) {
-    const size = parseFloat(pass.style(element).fontSize) * (element.currentCSSZoom ?? 1);
+    const s = pass.style(element);
+    const size = parseFloat(s.fontSize) * (element.currentCSSZoom ?? 1);
+    const width = widthInColumn(element, s);
     const matrix = pass.matrix(element);
-    if (matrix === null) return size < MIN_LETTER_PX;
-    const { m11, m12, m21, m22 } = matrix;
+    if (matrix === null && width === 1) return size < MIN_LETTER_PX;
+    const { m11, m12, m21, m22 } = matrix ?? { m11: 1, m12: 0, m21: 0, m22: 1 };
     // The two lengths a circle's axes come out at, by their product and the sum of their squares.
-    const area = Math.abs(m11 * m22 - m12 * m21);
-    const spread = m11 * m11 + m12 * m12 + m21 * m21 + m22 * m22;
+    const area = width * Math.abs(m11 * m22 - m12 * m21);
+    const spread = width * width * (m11 * m11 + m12 * m12) + m21 * m21 + m22 * m22;
     if (area < (spread * MIN_LETTER_SHAPE) / (1 + MIN_LETTER_SHAPE * MIN_LETTER_SHAPE)) return true;
     const shorter = Math.sqrt((spread - Math.sqrt(Math.max(spread * spread - 4 * area * area, 0))) / 2);
     return size * shorter < MIN_LETTER_PX;

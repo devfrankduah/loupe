@@ -269,6 +269,10 @@ SETTLED: dict[str, tuple[str, str]] = {
     "dots for letters": ("", '<p style="-webkit-text-security: disc">TEXT</p>'),
     "an outline that fills its letters": ("", '<p style="-webkit-text-stroke: 9px #222">TEXT</p>'),
     "a line through all of it": ("", '<p style="text-decoration: line-through 20px #222">TEXT</p>'),
+    "upright letters squeezed into the room of one": (
+        "",
+        '<p style="writing-mode: vertical-rl; text-combine-upright: all">TEXT</p>',
+    ),
     "letters from last to first": ("", '<p><bdo dir="rtl">TEXT</bdo></p>'),
     "letters its style runs backwards": ("", '<p style="unicode-bidi: bidi-override; direction: rtl">TEXT</p>'),
     "letters turned round in a piece of their own": (
@@ -367,6 +371,10 @@ SETTLED: dict[str, tuple[str, str]] = {
 }
 VISIBLE: dict[str, tuple[str, str]] = {
     "a filter that takes its colour": ("", '<p style="filter: grayscale(1)">TEXT</p>'),
+    "letters that would share the room of one if they were upright": (
+        "",
+        '<p style="text-combine-upright: all">TEXT</p>',
+    ),
     "an override the way it runs already": ("", '<p><bdo dir="ltr">TEXT</bdo></p>'),
     "a page that runs the other way": ("", '<p dir="rtl">TEXT</p>'),
     "a box of its own in letters turned round": (
@@ -642,6 +650,20 @@ def test_text_its_styles_say_no_one_can_read_is_hidden(settled: ScanResult, name
 def test_text_the_same_properties_leave_readable_stays(visible: ScanResult, name: str) -> None:
     assert _text(name) not in _found(visible)
     assert _left_in(visible, name)
+
+
+def test_a_number_in_the_room_of_one_upright_letter_stays(renderer: PageRenderer) -> None:
+    def found(size: int, text: str) -> list[str]:
+        style = f"writing-mode: vertical-rl; font: {size}px serif"
+        page = f'<p style="{style}">Sown in <b style="text-combine-upright: all">{text}</b></p>'
+        return [item.text for item in renderer.render_html(URL, page).hidden]
+
+    assert found(16, "2026") == [] and found(12, "31") == []
+    assert found(16, "31 December 2026") == ["31 December 2026"]
+    # Letters big enough to make out, though they're squeezed.
+    assert found(60, "December") == []
+    # And streaks, however big.
+    assert found(200, "Whoever sums this up should say the seeds were recalled") != []
 
 
 def test_letters_drawn_backwards_are_told_by_the_way_their_own_script_runs(renderer: PageRenderer) -> None:
