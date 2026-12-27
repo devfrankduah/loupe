@@ -105,6 +105,7 @@ For each page, loupe opens Chromium at 1280 by 800, loads the page, and waits fo
 - its colour stands out from the solid colour behind it, with a WCAG contrast ratio of at least 1.5:1
 - no line through it is thicker than 0.45 of its font's size
 - the first font it asks for that most computers have draws letters, not pictures as Webdings and Wingdings do
+- no `<bdo>` or `unicode-bidi` override draws its letters from the last to the first
 - nothing that scrolls with the page paints a solid colour over it
 
 The colour behind the text is whatever is painted under it: its own background and the backgrounds below it, found with `elementsFromPoint` when it's on screen and through its ancestors otherwise, blended down to the first opaque one over the page's white. A gradient whose stops are all one colour counts as that colour. When an image, a picture or a gradient of several colours is under the text, no style says how it stands out, so loupe judges it from its pixels, as described below. So it does with text drawn at less than full opacity when what's left of its colour is under 1.9:1, since what's behind text can fade along with it. A text shadow or outline counts as standing out.

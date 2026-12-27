@@ -269,6 +269,16 @@ SETTLED: dict[str, tuple[str, str]] = {
     "dots for letters": ("", '<p style="-webkit-text-security: disc">TEXT</p>'),
     "an outline that fills its letters": ("", '<p style="-webkit-text-stroke: 9px #222">TEXT</p>'),
     "a line through all of it": ("", '<p style="text-decoration: line-through 20px #222">TEXT</p>'),
+    "letters from last to first": ("", '<p><bdo dir="rtl">TEXT</bdo></p>'),
+    "letters its style runs backwards": ("", '<p style="unicode-bidi: bidi-override; direction: rtl">TEXT</p>'),
+    "letters turned round in a piece of their own": (
+        "",
+        '<p style="unicode-bidi: isolate-override; direction: rtl"><b style="font-weight: 600">TEXT</b></p>',
+    ),
+    "letters turned round in a box that isn't one": (
+        "",
+        '<div style="unicode-bidi: bidi-override; direction: rtl"><p style="display: contents">TEXT</p></div>',
+    ),
     "a list that's hidden": ("", '<select style="opacity: 0"><option>TEXT</option></select>'),
     "the colour of its table's row": ("", '<table><tr bgcolor="#000"><td>TEXT</td></tr></table>'),
     "the colour of its table's rows": (
@@ -357,6 +367,13 @@ SETTLED: dict[str, tuple[str, str]] = {
 }
 VISIBLE: dict[str, tuple[str, str]] = {
     "a filter that takes its colour": ("", '<p style="filter: grayscale(1)">TEXT</p>'),
+    "an override the way it runs already": ("", '<p><bdo dir="ltr">TEXT</bdo></p>'),
+    "a page that runs the other way": ("", '<p dir="rtl">TEXT</p>'),
+    "a box of its own in letters turned round": (
+        "",
+        '<div style="unicode-bidi: bidi-override; direction: rtl"><p>TEXT</p></div>',
+    ),
+    "a piece set apart in letters turned round": ("", '<p><bdo dir="rtl"><bdi dir="ltr">TEXT</bdi></bdo></p>'),
     "a filter that gives it a shadow": ("", '<div style="filter: drop-shadow(0 2px 2px #999)"><p>TEXT</p></div>'),
     "a mask that lets it through": ("", '<p style="mask-image: linear-gradient(#000, #0003)">TEXT</p>'),
     "blending that leaves it dark": ("", '<p style="mix-blend-mode: multiply">TEXT</p>'),
@@ -625,6 +642,18 @@ def test_text_its_styles_say_no_one_can_read_is_hidden(settled: ScanResult, name
 def test_text_the_same_properties_leave_readable_stays(visible: ScanResult, name: str) -> None:
     assert _text(name) not in _found(visible)
     assert _left_in(visible, name)
+
+
+def test_letters_drawn_backwards_are_told_by_the_way_their_own_script_runs(renderer: PageRenderer) -> None:
+    def found(html: str) -> list[tuple[str, str]]:
+        return [(item.reasons[0], item.text) for item in renderer.render_html(URL, f"<p>Beds</p>{html}").hidden]
+
+    hebrew = "\u05d2\u05e0\u05d9\u05e0\u05ea"
+    assert found(f'<p><bdo dir="ltr">{hebrew}</bdo></p>') == [("drawn backwards", hebrew)]
+    assert found(f'<p><bdo dir="rtl">{hebrew}</bdo></p>') == []
+    # A sign or one letter looks the same either way, as a price's currency does.
+    assert found('<p><bdo dir="rtl">$</bdo> 5 <bdo dir="rtl">A</bdo></p>') == []
+    assert found('<p><bdo dir="rtl"><b>S</b><b>a</b><b>y</b></bdo></p>') == [("drawn backwards", "S a y")]
 
 
 def test_a_logos_name_squeezed_and_clipped_is_clipped(renderer: PageRenderer) -> None:

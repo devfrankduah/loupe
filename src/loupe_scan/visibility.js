@@ -1475,6 +1475,29 @@
     return known !== undefined && PICTURE_FONT.test(known) && ownTextNodes(element).some(({ data }) => /\p{L}{2}/u.test(data));
   }
 
+  // The letters of Hebrew, Arabic and the other scripts written from right to left.
+  const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+  // Whether element's text is drawn from its last letter to its first, by a
+  // style that overrides the way its script runs. That goes for everything
+  // on the same lines, up to a piece that sets its own.
+  function drawnBackwards(element, pass) {
+    for (let node = element; node !== null; node = flatParent(node)) {
+      const { unicodeBidi, direction, display } = pass.style(node);
+      if (unicodeBidi.endsWith("override")) {
+        const text = ownTextNodes(element).map(({ data }) => data).join("");
+        const turned = (text.match(/[\p{L}\p{N}]/gu) ?? []).filter(
+          (letter) => RIGHT_TO_LEFT.test(letter) === (direction === "ltr"),
+        );
+        // One letter by itself looks the same either way.
+        return turned.length > (node === element ? 1 : 0);
+      }
+      // An element with no box of its own sets nothing apart.
+      if (display !== "contents" && (display !== "inline" || unicodeBidi !== "normal")) return false;
+    }
+    return false;
+  }
+
   // Why no one could read element's text though it's drawn: dots or pictures
   // stand in for its letters, or a line fills or crosses them. Null when they
   // could.
@@ -1482,6 +1505,7 @@
     const s = pass.style(element);
     if ((s.webkitTextSecurity ?? "none") !== "none") return "drawn as dots";
     if (drawnAsPictures(element, s)) return "in a font of pictures";
+    if (drawnBackwards(element, pass)) return "drawn backwards";
     const size = parseFloat(s.fontSize);
     if (parseFloat(s.webkitTextStrokeWidth) >= size * 0.3 && !transparent(s.webkitTextStrokeColor)) {
       const under = s.paintOrder.startsWith("stroke");
