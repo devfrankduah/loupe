@@ -113,7 +113,7 @@
           restore();
           restoreScroll();
         }, 2500);
-        window.addEventListener("scroll", stay, true);
+        window.addEventListener("scroll", stay, { capture: true, once: true });
         window.addEventListener("scroll", restore, true);
         window.addEventListener("pagehide", restore);
         document.addEventListener("visibilitychange", restore);
