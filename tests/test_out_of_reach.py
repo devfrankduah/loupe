@@ -66,6 +66,36 @@ def test_text_loupe_scrolled_past_in_a_body_held_still_stays(renderer: PageRende
     assert render(renderer, f"{style}<p>{SHOWN} {long}</p><p>{LAST}</p>{banner}").hidden == ()
 
 
+@pytest.mark.parametrize(
+    "held",
+    [
+        "html { overflow: hidden }",
+        "body { overflow: hidden }",
+        "html { overflow: hidden } body { height: 100vh; overflow: hidden }",
+        "html { overflow-x: hidden } body { position: fixed; height: 700px; width: 600px; overflow: hidden }",
+    ],
+    ids=["html", "body", "both", "a body of its own"],
+)
+def test_a_page_held_still_by_its_banner_is_scrolled_through_like_any_other(renderer: PageRenderer, held: str) -> None:
+    # Its menu scrolls by itself, but holds far less than the page.
+    menu = f'<div style="height: 60px; overflow: auto">{"<p>Seeds</p>" * 9}</div>'
+    beds = "".join(f'<p style="margin: 30px">Bed {number} grows beans.</p>' for number in range(100))
+    banner = '<div style="position: fixed; inset: 0; background: #0008"><b style="background: #fff">Cookies?</b></div>'
+    page = render(renderer, f"<style>{held}</style>{menu}{beds}{banner}")
+    assert page.hidden == ()
+    # Brought to the middle of the screen one at a time, the beds would take a quarter of a second each.
+    assert (page.reached_bottom, page.centre_checks) == (True, 0)
+    assert page.scroll_steps > 5
+
+
+def test_a_panel_that_holds_more_than_the_page_is_scrolled_instead(renderer: PageRenderer) -> None:
+    beds = "".join(f'<p style="margin: 30px">Bed {number} grows beans.</p>' for number in range(100))
+    panel = f'<div style="height: 700px; overflow: auto">{beds}</div><p style="margin: 150px">Seeds</p>'
+    page = render(renderer, f"<style>html, body {{ overflow: hidden; height: 100% }}</style>{panel}")
+    assert page.hidden == ()
+    assert page.reached_bottom and page.scroll_steps > 5
+
+
 def test_a_frame_cut_off_by_such_a_box_is_hidden(renderer: PageRenderer) -> None:
     box = f'<div style="height: 20px; overflow: hidden"><p>{SHOWN}</p><iframe srcdoc="{FRAME}"></iframe></div>'
     (found,) = render(renderer, box).hidden

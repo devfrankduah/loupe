@@ -4468,7 +4468,9 @@
   function chooseScrollTarget(pass) {
     const root = document.scrollingElement || document.documentElement;
     if (pass.viewport.scrollsY && root.scrollHeight > root.clientHeight + 1) return root;
-    // Some apps lock the page itself and scroll an inner panel instead.
+    // Some apps lock the page itself and scroll an inner panel instead. A
+    // page locked behind a banner holds more than any panel in it, and only
+    // a script can scroll it.
     let best = null;
     let bestArea = 0;
     for (const element of document.body === null ? [] : document.body.querySelectorAll("*")) {
@@ -4481,7 +4483,9 @@
         bestArea = area;
       }
     }
-    return best;
+    const holds = (element) => (element === null ? 0 : element.clientWidth * element.scrollHeight);
+    const page = pass.box(document.body ?? root).overflowY === "clip" ? document.body : root;
+    return page.scrollHeight > page.clientHeight + 1 && holds(page) > holds(best) ? page : best;
   }
 
   function nextFrame() {
