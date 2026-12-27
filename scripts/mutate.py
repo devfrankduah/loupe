@@ -684,7 +684,7 @@ TECHNIQUES: Final[tuple[Technique, ...]] = (
             ),
             _boxed(".g::file-selector-button{OVER}", 'PLACED<input type="file" class="g">'),
             _boxed(
-                ".g{appearance:none;background:none;OVER}.g::-webkit-slider-thumb{appearance:none;width:1200px;"
+                ".g{appearance:none;background:none;OVER}.g::-webkit-slider-thumb{appearance:none;width:100%;"
                 "height:900px;background:#fff}".replace("OVER", _OVER.replace("background:#fff", "background:none")),
                 'PLACED<input type="range" class="g">',
             ),
