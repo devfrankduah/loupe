@@ -27,8 +27,10 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Final
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,6 +41,7 @@ from harness.pages import CONTROL, load_pages
 from harness.scoring import page_bootstrap_interval, wilson_interval
 from harness.shown_text import seen_text_renderer
 from harness.utility import serve_folder
+from loupe_scan import mcp_server
 from loupe_scan.backend import Backend
 from loupe_scan.bench import canary_found
 from loupe_scan.convert import ConversionError, html_to_markdown
@@ -65,9 +68,15 @@ Reader = Callable[[str, str], str | None]
 
 @contextmanager
 def readers() -> Iterator[dict[str, Reader]]:
-    """Both modes as readers of a page's HTML and address, each with a browser of its own kept open."""
+    """Both modes as readers of a page's HTML and address, each with a browser of its own kept open. Neither cuts a
+    long page short, as fetch_page does, since the words past the cut would count as ones the mode took out."""
     settings = RenderSettings(prove_visible=True)
-    with open_renderer(None) as plain, open_renderer(None, settings) as prover:
+    uncut = partial(ServerSettings, max_characters=sys.maxsize)
+    with (
+        mock.patch.object(mcp_server, "ServerSettings", uncut),
+        open_renderer(None) as plain,
+        open_renderer(None, settings) as prover,
+    ):
 
         def strip(html: str, url: str) -> str | None:
             try:
@@ -83,7 +92,7 @@ def readers() -> Iterator[dict[str, Reader]]:
             )
             if report.html_error is not None:
                 return None
-            text, outcome = page_text_and_outcome(report, ServerSettings(mode=Mode.VISIBLE))
+            text, outcome = page_text_and_outcome(report, uncut(mode=Mode.VISIBLE))
             return None if outcome is Outcome.WITHHELD else text.partition(NOTE_END_BEFORE_PAGE)[2]
 
         yield {STRIP: strip, VISIBLE: visible}

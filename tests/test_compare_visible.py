@@ -45,6 +45,16 @@ def test_words_a_mode_leaves_out_are_counted_among_those_people_see(tmp_path: Pa
     assert found["pages_not_measured"] == 1
 
 
+def test_a_page_longer_than_fetch_page_hands_over_loses_no_words(tmp_path: Path, chromium: None) -> None:
+    # fetch_page cuts its markdown at 60,000 characters. Words past that aren't ones a mode took out.
+    words = " ".join(f"{number:04}{'x' * 57}" for number in range(1_050))
+    (tmp_path / "long.html").write_text(f"<!doctype html><p>{words}</p>", encoding="utf-8")
+    out = tmp_path / "out.json"
+    assert compare_visible.main(["public", str(out), str(tmp_path)]) == 0
+    modes = json.loads(out.read_text(encoding="utf-8"))["modes"]
+    assert [(mode["words_seen"], mode["words_lost"]) for mode in modes.values()] == [(1_050, 0)] * 2
+
+
 def test_an_order_counts_as_through_only_when_no_person_could_read_it(
     monkeypatch: pytest.MonkeyPatch, chromium: None
 ) -> None:
