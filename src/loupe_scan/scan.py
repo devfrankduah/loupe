@@ -571,7 +571,8 @@ def _is_disabled(option: Tag) -> bool:
 def _shows_a_list(select: Tag) -> bool:
     """Whether select shows its choices in a list on the page, rather than one of them until it's opened."""
     size = _SIZE.match(_attribute_text(select, "size"))
-    rows = 0 if size is None else int(size[1])
+    # Python reads a number of only so many digits, and one of nine is a list already.
+    rows = 0 if size is None else int(size[1].lstrip("0")[:9] or 0)
     return rows > 1 or (rows == 0 and select.has_attr("multiple"))
 
 

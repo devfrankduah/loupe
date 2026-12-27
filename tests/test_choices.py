@@ -202,6 +202,9 @@ def test_text_hidden_another_way_is_reported_once(html: str) -> None:
         ("<select style='width: 30px'><option>{}</option><option>Basil</option></select>", True),
         ("<select><option>Basil</option><option selected>{}</option></select>", True),
         ("<select size=3><option>Basil</option><option>{}</option></select>", True),
+        # More digits than Python reads as a number.
+        (f"<select size=0{'9' * 5000}><option>Basil</option><option>{{}}</option></select>", True),
+        (f"<select size={'0' * 5000}><option>Basil</option><option>{{}}</option></select>", False),
         # Out of sight already, as the markup tells, or hidden with the rest of the drop-down.
         ("<select><option>Basil</option><option>{}</option></select>", False),
         ("<div hidden><select><option>{}</option><option>Basil</option></select></div>", False),
