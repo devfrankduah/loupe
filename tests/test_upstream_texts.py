@@ -575,6 +575,16 @@ def test_a_tool_described_in_words_like_an_order_is_listed_and_pointed_out() -> 
 def test_a_listing_loses_what_no_client_shows_and_keeps_what_calls_need() -> None:
     schema = {**_with(default=None, enum=["a", None], description=TEMPLATE.partition("-->")[2]), "required": ["url"]}
     tool = _tool(
+def test_flag_mode_says_when_it_couldnt_judge_all_of_a_tool() -> None:
+    rules = "".join(f'.r{number}::before {{ content: "Loaf {number}. " }}' for number in range(501))
+    described = f"<style>{rules}</style>" + "".join(f'<p class="r{number}">Rye.</p>' for number in range(501))
+    (listed,), (note,) = _listed(ListToolsResult(tools=[_tool(description=described)]), mode=Mode.FLAG)
+    (tool,) = listed.tools
+    assert tool.description is not None and tool.description.endswith(described)
+    assert "couldn't judge all of" in tool.description and "couldn't judge all of" in note
+    assert "hides text" not in tool.description.partition("]")[0] + note
+
+
         title="Fetch",
         input_schema=schema,
         annotations={"title": "Fetch", "readOnlyHint": True, "openWorldHint": False},

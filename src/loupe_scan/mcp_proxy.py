@@ -992,6 +992,10 @@ FLAGGED_TOOL_NOTE: Final[str] = (
     "description follows]\n\n"
 )
 # What in a tool's schema is only words about it. A call depends on the rest, such as an argument's name or a choice.
+UNJUDGED_TOOL_NOTE: Final[str] = (
+    "[note from loupe: the upstream server's listing of this tool holds styles loupe couldn't judge all of, so it may "
+    "hold text a person wouldn't see. Its own description follows]\n\n"
+)
 _SCHEMA_WORDS: Final[frozenset[str]] = frozenset({"title", "description", "$comment"})
 
 
@@ -1058,8 +1062,9 @@ def read_tool(tool: Tool, settings: ServerSettings) -> tuple[Tool | None, str | 
             return tool, "is worded like instructions to an AI. The agent reads it, and a client may not show it to you"
         return tool, None
     if settings.mode is Mode.FLAG:
-        flagged = FLAGGED_TOOL_NOTE + (tool.description or "")
-        return tool.model_copy(update={"description": flagged}), f"hides text: {pieces}, left in and pointed out"
+        said = f"hides text: {pieces}" if number else "holds styles loupe couldn't judge all of"
+        flagged = (FLAGGED_TOOL_NOTE if number else UNJUDGED_TOOL_NOTE) + (tool.description or "")
+        return tool.model_copy(update={"description": flagged}), f"{said}, left in and pointed out"
     if (
         texts.stuck
         or unjudged
