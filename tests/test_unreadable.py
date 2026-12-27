@@ -659,6 +659,7 @@ def test_a_number_in_the_room_of_one_upright_letter_stays(renderer: PageRenderer
         return [item.text for item in renderer.render_html(URL, page).hidden]
 
     assert found(16, "2026") == [] and found(12, "31") == []
+    assert found(16, "Gardens") == [] and found(16, f"\n{' ' * 40}2026\n{' ' * 40}") == []
     assert found(16, "31 December 2026") == ["31 December 2026"]
     # Letters big enough to make out, though they're squeezed.
     assert found(60, "December") == []
