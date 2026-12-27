@@ -3206,7 +3206,7 @@ def _add_alternative(resolved: _Resolved, name: str, key: _CascadeKey, value: st
 # What HTML set with attributes before stylesheets, and browsers still apply, ahead of a page's first rule.
 _HINT_KEY: Final[_CascadeKey] = (False, False, (0, 0, 0), 0, 0)
 _HINTED_BACKGROUNDS: Final[frozenset[str]] = frozenset(
-    {"body", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "marquee"}
+    {"body", "table", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th", "marquee"}
 )
 _SIX_DIGITS: Final[re.Pattern[str]] = re.compile(r"#?([0-9a-f]{6})")
 

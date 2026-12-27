@@ -254,6 +254,8 @@ def test_nothing_written_where_a_browser_reads_text_runs_or_is_a_frame() -> None
             Signal.STYLES,
         ),
         ('<table><col style="background: #000"><tr><td>Fresh bread every morning.</td></tr></table>', Signal.COLOURS),
+        ('<table><col bgcolor="#000"><tr><td>Fresh bread every morning.</td></tr></table>', Signal.COLOURS),
+        ('<table><colgroup bgcolor="black"></colgroup><tr><td>Rye.</td></tr></table>', Signal.COLOURS),
         # Colours set the way HTML did before stylesheets.
         ('<font color="white">Fresh bread every morning.</font>', Signal.COLOURS),
         ('<font color="fff">Fresh bread every morning.</font>', Signal.COLOURS),
