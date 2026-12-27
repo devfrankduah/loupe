@@ -3,6 +3,8 @@ nothing of is refused."""
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from tests.route_site import Route, html_route, serve_routes
 
@@ -206,6 +208,7 @@ def test_a_browser_gets_the_headers_that_bear_on_what_shows_and_no_others() -> N
     [
         ("0;url=/a", True),
         (" 5, /a", True),
+        (" 9, /a", False),
         ("6;/a", False),
         (";/a", True),
         ("5", False),
@@ -215,3 +218,9 @@ def test_a_browser_gets_the_headers_that_bear_on_what_shows_and_no_others() -> N
 )
 def test_a_refresh_counts_when_it_goes_elsewhere_before_the_page_is_read(refresh: str, leaves: bool) -> None:
     assert moves_on(refresh) is leaves
+
+
+def test_a_refresh_of_only_spaces_is_read_at_once() -> None:
+    started = time.process_time()
+    assert not moves_on("\xa0" * 1300)
+    assert time.process_time() - started < 0.25

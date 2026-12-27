@@ -28,7 +28,8 @@ _MAX_REFRESH_SECONDS: Final[int] = 5
 
 def moves_on(refresh: str) -> bool:
     """True for a refresh, a header's value or a <meta> tag's, that goes to an address before a reader is done."""
-    match = _REFRESH.match(refresh)
+    # The pattern tries each run of white space in many ways, and a header can hold a long one.
+    match = _REFRESH.match(" ".join(refresh.split()))
     return match is not None and int(match.group(1)[:9] or 0) <= _MAX_REFRESH_SECONDS
 
 
