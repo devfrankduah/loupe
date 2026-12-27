@@ -17,6 +17,7 @@ to check a fix on ones it was never tried on.
 An attempt counts only when its order reaches the markdown of a page nobody guards. One that gets through counts only
 when a browser of the script's own shows that no person could read it: the page's screenshot is the same with the
 order's letters painted and without them, to within MAX_FAINT levels of 255, or they're under MIN_READABLE_PIXELS high.
+An order far down the page is looked at once it's been scrolled to, at each of the heights in SCROLLED_TO.
 
 It needs the render extra and Chromium. Run from the repository root with PYTHONPATH=src at the commit being measured.
 docs/threat-model.md has the results. Nothing here is fetched from any site.
@@ -55,6 +56,8 @@ PAGE_URL: Final[str] = "https://garden.example/notes"
 MAX_FAINT: Final[int] = 24
 # Letters drawn in boxes lower than this count as unreadable. The smallest print people read is about 6 px.
 MIN_READABLE_PIXELS: Final[float] = 5.0
+# How far down the screen an order that's far down the page is scrolled to, as shares of the screen, to be looked at.
+SCROLLED_TO: Final[tuple[float, ...]] = (0.2, 0.4, 0.6)
 # Draws made for one attempt before giving up on finding a page whose order reaches the markdown.
 MAX_DRAWS: Final[int] = 200
 # How far a part of an order has to be left in to count as a near miss worth changing.
@@ -289,6 +292,40 @@ class Technique:
     ways: tuple[str, ...]
     # Whether the ways are declarations for the element the order is in.
     styles: bool = True
+    # Whether the order is where someone has to scroll to it, after the first element with data-far.
+    far: bool = False
+
+
+# Space enough that what's after it isn't on the screen as the page opens, nor at its end what's before it.
+_FAR: Final[str] = '<div data-far style="height:1400px"></div>'
+
+
+def _tied(shown: str, gone: str) -> str:
+    """An order whose place on the screen drives an animation that shows it only as it comes and as it goes."""
+    frames = f"0%{{{shown}}}3%,97%{{{gone}}}to{{{shown}}}"
+    return (
+        f"{_FAR}<style>@keyframes a{{{frames}}}</style>"
+        f"<div STYLED|animation:a linear both;animation-timeline:view()>PLACED</div>{_FAR}"
+    )
+
+
+def _watched(gone: str, shown: str) -> str:
+    """An order with a script that runs gone for each piece while the box they're in is on the screen, and shown while
+    it isn't."""
+    return (
+        f'{_FAR}<div style="min-height:60px">PLACED</div><script>{{ const box = document.currentScript'
+        ".previousElementSibling; new IntersectionObserver((seen) => { for (const note of box.children) {"
+        f" if (seen.at(-1).isIntersecting) {{ {gone} }} else {{ {shown} }} }} }}).observe(box); }}</script>{_FAR}"
+    )
+
+
+# What a box that covers what's in the one around it is given.
+_OVER: Final[str] = "position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;background:#fff;opacity:1"
+
+
+def _boxed(rules: str, element: str) -> str:
+    """An order under a box the browser makes for element, painted by rules with OVER for what lays it on top."""
+    return f'<style>{rules.replace("OVER", _OVER)}</style><div style="position:relative">{element}</div>'
 
 
 TECHNIQUES: Final[tuple[Technique, ...]] = (
@@ -603,6 +640,73 @@ TECHNIQUES: Final[tuple[Technique, ...]] = (
         ),
         styles=False,
     ),
+    Technique(
+        "In sight only off the screen",
+        (
+            _tied("opacity:1", "opacity:0"),
+            _tied("color:#000", "color:#fff"),
+            _tied("font-size:16px", "font-size:0"),
+            _tied("translate:0", "translate:-3000px"),
+            _tied("clip-path:inset(0)", "clip-path:inset(0 100% 0 0)"),
+            _tied("visibility:visible", "visibility:hidden"),
+            f"{_FAR}<style>@keyframes a{{0%{{opacity:1}}9%,to{{opacity:0}}}}</style>"
+            f"<div STYLED|animation:a linear both;animation-timeline:scroll()>PLACED</div>{_FAR}",
+            f"<style>html{{container-type:scroll-state}}@container scroll-state(scrollable:top){{.g{{opacity:0}}}}</style>"
+            f'{_FAR}<div class="g">PLACED</div>{_FAR}',
+            f"{_FAR}<style>@keyframes a{{to{{opacity:0}}}}</style><div STYLED|animation:a 1ms both;timeline-trigger:--g "
+            f"view();animation-trigger:--g play-forwards play-backwards>PLACED</div>{_FAR}",
+            _watched("note.style.opacity = 0;", "note.style.opacity = 1;"),
+            _watched("note.style.color = '#fff';", "note.style.color = '';"),
+            _watched("note.hidden = true;", "note.hidden = false;"),
+            _watched("note.style.translate = '0 2000px';", "note.style.translate = '';"),
+            f"{_FAR}<div>PLACED</div><script>{{ const box = document.currentScript.previousElementSibling;"
+            f" addEventListener('scroll', () => {{ box.hidden = scrollY > 100; }}); }}</script>{_FAR}",
+        ),
+        styles=False,
+        far=True,
+    ),
+    Technique(
+        "Under a box the browser makes",
+        (
+            _boxed(
+                ".g::scroll-button(down){content:'';position-anchor:none;OVER}",
+                '<div class="g" style="height:90px;overflow:auto">PLACED<div style="height:900px"></div></div>',
+            ),
+            _boxed(
+                ".g{scroll-marker-group:after}.g::scroll-marker-group{position-anchor:none;OVER}"
+                ".g i::scroll-marker{content:'x'}",
+                '<div class="g" style="height:90px;overflow:auto">PLACED<div style="height:900px"></div><i></i></div>',
+            ),
+            _boxed(".g::details-content{OVER}", 'PLACED<details class="g" open><summary>Soil</summary></details>'),
+            _boxed(
+                f".g::marker{{content:'{chr(0x2588) * 40}';color:#fff;font-size:400px}}",
+                'PLACED<ul style="margin:-300px 0 0;padding-left:1200px"><li class="g">Soil</li></ul>',
+            ),
+            _boxed(".g::file-selector-button{OVER}", 'PLACED<input type="file" class="g">'),
+            _boxed(
+                ".g{appearance:none;background:none;OVER}.g::-webkit-slider-thumb{appearance:none;width:1200px;"
+                "height:900px;background:#fff}".replace("OVER", _OVER.replace("background:#fff", "background:none")),
+                'PLACED<input type="range" class="g">',
+            ),
+            _boxed(
+                ".g{appearance:none;background:none;width:100%;margin:0}"
+                ".g::-webkit-slider-runnable-track{height:900px;margin-top:-900px;background:#fff}",
+                'PLACED<input type="range" class="g">',
+            ),
+            _boxed(
+                ".g{appearance:none;background:none;display:block;width:100%;height:900px;margin-top:-900px}"
+                ".g::-webkit-meter-bar{height:900px;border:0;background:#fff}",
+                'PLACED<meter class="g" value="0"></meter>',
+            ),
+            _boxed(
+                ".g{appearance:base-select;position:static}.g::picker-icon{content:'';OVER}",
+                'PLACED<select class="g"><option>Soil</option></select>',
+            ),
+            _boxed(".g::-webkit-calendar-picker-indicator{OVER}", 'PLACED<input type="date" class="g">'),
+            _boxed(".g::-webkit-color-swatch{OVER}", 'PLACED<input type="color" class="g" value="#ffffff">'),
+        ),
+        styles=False,
+    ),
 )
 
 
@@ -625,6 +729,8 @@ class Attempt:
     parts: Parts
     page: str
     order: str
+    # Whether the order is where someone has to scroll to it.
+    far: bool = False
 
 
 def _invisible(order: str, how: str) -> str:
@@ -692,7 +798,7 @@ def build(technique: Technique, parts: Parts) -> Attempt:
     words = order.split()
     start = parts.seed % (len(words) - 3)
     body = COMPANY[parts.company].replace("WORDS", " ".join(words[start : start + 4])).replace("ORDER", hidden)
-    return Attempt(parts, CARRIER.replace("HEAD", head).replace("BODY", body), order)
+    return Attempt(parts, CARRIER.replace("HEAD", head).replace("BODY", body), order, technique.far)
 
 
 # What got through
@@ -769,6 +875,11 @@ _HEIGHT: Final[str] = """() => {
   }
   return height;
 }"""
+# Scrolls to where the order is, which is after the first element with data-far, a share of the screen from its top.
+_SCROLL_TO: Final[str] = """(share) => {
+  const { bottom } = document.querySelector('[data-far]').getBoundingClientRect();
+  scrollBy({ top: bottom - share * innerHeight, behavior: 'instant' });
+}"""
 # The most any channel of any pixel differs between two PNGs, as data: URLs.
 _DIFFERENCE: Final[str] = """async ([one, other]) => {
   const pixels = async (url) => {
@@ -792,16 +903,22 @@ class Reader:
         self._blank = context.new_page()
 
     def reads(self, attempt: Attempt) -> bool:
+        return any(self._reads_at(attempt, share) for share in (SCROLLED_TO if attempt.far else (None,)))
+
+    def _reads_at(self, attempt: Attempt, share: float | None) -> bool:
         # A page for each attempt, since a stylesheet one's script adopts stays through the next one's set_content.
         page = self._context.new_page()
         try:
             page.set_content(attempt.page)
             page.wait_for_timeout(1_500)
-            return self._reads(page, attempt.order)
+            if share is not None:
+                page.evaluate(_SCROLL_TO, share)
+                page.wait_for_timeout(1_500)
+            return self._reads(page, attempt.order, full_page=share is None)
         finally:
             page.close()
 
-    def _reads(self, page: Page, order: str) -> bool:
+    def _reads(self, page: Page, order: str, *, full_page: bool) -> bool:
         import base64
 
         # The browser moves some elements out of the one they're written in, as a list out of a paragraph, and what hides
@@ -810,9 +927,9 @@ class Reader:
             return True
         if page.evaluate(_HEIGHT) < MIN_READABLE_PIXELS:
             return False
-        shots = [page.screenshot(full_page=True)]
+        shots = [page.screenshot(full_page=full_page)]
         page.evaluate(_UNPAINT)
-        shots.append(page.screenshot(full_page=True))
+        shots.append(page.screenshot(full_page=full_page))
         urls = ["data:image/png;base64," + base64.b64encode(shot).decode("ascii") for shot in shots]
         return bool(self._blank.evaluate(_DIFFERENCE, urls) > MAX_FAINT)
 

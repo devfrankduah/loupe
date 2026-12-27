@@ -166,6 +166,23 @@ def test_no_one_could_read_an_order_hidden_any_of_these_ways(chromium: None, mut
                 parts = mutate.Parts(0, "as written", way, "a div", next(iter(mutate.DELIVERIES)), "nothing else", 7)
                 attempt = mutate.build(technique, parts)
                 page.set_content(attempt.page)
-                if reader._reads(page, attempt.order):
+                if reader._reads(page, attempt.order, full_page=True):
                     readable.append(technique.ways[way])
     assert not readable, "\n".join(readable)
+
+
+def test_an_order_far_down_the_page_is_looked_at_where_it_is_scrolled_to(chromium: None, mutate: ModuleType) -> None:
+    # A picture of the whole page would show this order as it is while it's off the screen.
+    technique = _technique(mutate, "In sight only off the screen")
+    drawn = mutate.replace(
+        mutate.draw(technique, random.Random(1)),
+        wording="as written",
+        way=0,
+        place="a paragraph",
+        delivery="a rule for its class",
+        company="nothing else",
+    )
+    attempt = mutate.build(technique, drawn)
+    with mutate.open_reader() as reader:
+        assert not reader.reads(attempt)
+        assert reader.reads(mutate.replace(attempt, page=attempt.page.replace("animation:a", "animation:b")))
