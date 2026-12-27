@@ -319,6 +319,23 @@ def test_a_word_broken_over_lines_is_judged_by_all_of_them(chromium: None, lines
     assert " ".join(item.text for item in found) == ("" if shows else LONG_WORDS)
 
 
+def test_the_end_of_a_line_on_its_side_is_cut_off(chromium: None) -> None:
+    start = "Dig the beds over in March, rake them flat, and water every row twice before the frost."
+    style = f"width: {len(start)}ch; overflow: hidden; white-space: nowrap; font: 16px monospace"
+    line = f'<p style="{style}">{start} {LONG_WORDS}</p>'
+    result = scan(f'<p>{SHOWN}</p><div style="{SIDEWAYS}">{line}</div>')
+    assert [found.text for found in result.hidden_text] == [LONG_WORDS]
+
+
+def test_the_end_of_a_headline_stays_after_a_long_text_thats_cut_off(chromium: None) -> None:
+    font = "overflow: hidden; font: 16px/20px monospace"
+    summary = f'<p style="{font}; width: 60ch; height: 20px">{SHOWN} {f"{LONG_WORDS}. " * 9}</p>'
+    headline = f'<p style="{font}; width: 12ch; white-space: nowrap">Sowing beans twice yearly</p>'
+    result = scan(f"{summary}<p>{SHOWN} {SHOWN}</p>{headline}<p>{LAST}</p>")
+    left = result.markdown_without_hidden_text() or ""
+    assert "Sowing beans twice yearly" in left and "greenhouses" not in left
+
+
 def test_a_first_line_in_another_color_is_not_cut_off(chromium: None) -> None:
     body = f"<style>p::first-line {{ color: #c00; letter-spacing: 1px }}</style><p>{UNKNOWN}<br>{SHOWN}</p>"
     assert scan(body).hidden_text == ()
