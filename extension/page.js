@@ -28,8 +28,10 @@
 
   // Chrome gives an extension any shadow root through chrome.dom. Firefox gives a content script the same as the
   // element's openOrClosedShadowRoot property instead, and has no chrome.dom.
+  // chrome.dom throws for an element that isn't HTML, such as a drawing's,
+  // which can't have a shadow root.
   const openOrClosedShadowRoot = globalThis.chrome?.dom?.openOrClosedShadowRoot
-    ? (element) => chrome.dom.openOrClosedShadowRoot(element) ?? null
+    ? (element) => (element instanceof HTMLElement ? (chrome.dom.openOrClosedShadowRoot(element) ?? null) : null)
     : (element) => element.openOrClosedShadowRoot ?? null;
 
   // Closed shadow roots, which the page's own scripts keep to themselves, so

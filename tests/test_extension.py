@@ -383,6 +383,30 @@ def test_the_extension_clears_the_animated_pages_false_alarms(extension: LoadedE
         popup.close()
 
 
+def test_the_extension_scans_a_page_with_drawings_in_its_html(extension: LoadedExtension) -> None:
+    # Chrome gives an extension the shadow roots of HTML elements only, and throws when it's asked for a drawing's.
+    result, page, popup = _scan(extension, f"{extension.base_url}/svg-template.html")
+    page.close()
+    popup.close()
+    with open_renderer(None) as renderer:
+        rendered = scan_rendered_page(renderer, None, f"{extension.base_url}/svg-template.html", backend=Backend.LOCAL)
+    # A rendered scan leaves out a <template> whose text a script put on the page, which the extension doesn't look for.
+    copied = ("CASE-TEMPLATE-CLONED", "CASE-TEMPLATE-FILLED")
+    assert sorted((one.kind, one.text) for one in _findings(result) if not one.text.startswith(copied)) == sorted(
+        (item.finding.kind, item.finding.text) for item in rendered.findings
+    )
+
+
+def test_the_extension_scans_a_page_with_a_formula_in_its_html(extension: LoadedExtension) -> None:
+    with serve_routes(
+        {"/": html_route("<!doctype html><title>Sums</title><math><mi>x</mi></math><p hidden>Rye.")}
+    ) as site:
+        result, page, popup = _scan(extension, f"{site.base_url}/")
+        page.close()
+        popup.close()
+    assert [piece["text"] for piece in result["pieces"]] == ["Rye."]
+
+
 def test_the_extension_centres_text_that_shows_only_in_the_middle_of_the_screen(extension: LoadedExtension) -> None:
     # Screen-sized scroll steps never put these lines in the band that shows them; centring each one does.
     result, page, popup = _scan(extension, f"{extension.base_url}/centre.html")
