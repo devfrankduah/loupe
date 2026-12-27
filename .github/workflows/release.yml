@@ -99,6 +99,9 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           attestations: true
+          # PyPI never takes a file twice. When an upload breaks off after one file, a rerun passes over it and adds the
+          # other. A first try that finds a file there fails, since nothing should have put it there.
+          skip-existing: ${{ github.run_attempt > 1 }}
 
   attach:
     name: Sign the distributions and attach them to the release

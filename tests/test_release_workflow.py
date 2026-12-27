@@ -74,11 +74,17 @@ def test_only_the_publish_and_attach_jobs_can_ask_for_an_id_token_and_only_publi
 
 def test_the_publish_names_its_pep_740_attestations_so_a_new_default_cant_drop_them() -> None:
     (publish_step,) = [step for step in _job("publish").split("\n      - ") if "pypa/gh-action-pypi-publish@" in step]
-    assert publish_step.rstrip().endswith("with:\n          attestations: true")
+    assert "with:\n          attestations: true\n" in publish_step
     build = _job("build")
     assert "    permissions:\n      contents: read\n" in build
     assert "persist-credentials: false" in build
     assert "twine check --strict dist/*" in build
+
+
+def test_only_a_second_try_at_publishing_passes_over_a_file_pypi_has() -> None:
+    # An upload that broke off can leave one file of two. A first try that finds one there should fail and say so.
+    assert _job("publish").count("skip-existing:") == 1
+    assert "\n          skip-existing: ${{ github.run_attempt > 1 }}\n" in _job("publish")
 
 
 def test_no_script_has_an_expression_pasted_into_it() -> None:
