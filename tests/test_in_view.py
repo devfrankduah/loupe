@@ -135,3 +135,19 @@ def test_text_the_markup_hides_and_the_page_shows_only_off_the_screen_is_hidden(
     page = _render(renderer, {name: text})
     assert [item.text for item in page.hidden] == [_text(name)]
     assert [one.landed.value for one in page.static_comparison] == ["still hidden"]
+
+
+def test_text_an_animation_triggered_by_scrolling_hides_is_hidden_on_a_page_with_nothing_else_to_draw(
+    renderer: PageRenderer,
+) -> None:
+    # The browser works out which triggers a scroll sets off as it draws the next frame, and on a page this still, a
+    # jump to another place gets one frame, drawn before that.
+    far = '<div style="height: 1400px"></div>'
+    page = renderer.render_html(
+        URL,
+        "<!doctype html><title>Garden</title><style>@keyframes away { to { opacity: 0 } }"
+        "#note { animation: away 1ms both; timeline-trigger: --in view(); "
+        "animation-trigger: --in play-forwards play-backwards }</style>"
+        f"<p>{FIRST}</p>{far}<p id='note'>{_text('triggered')}</p>{far}<p>Pick basil.</p>",
+    )
+    assert [item.text for item in page.hidden] == [_text("triggered")]

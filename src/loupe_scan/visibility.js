@@ -3801,10 +3801,18 @@
     return scrollTarget === null ? 0 : scrollTarget.scrollTop;
   }
 
+  // Has the browser draw a few more frames. It works out what a scroll sets
+  // off, such as an animation with a trigger, as it draws the next one, and
+  // draws one frame for a scroll on a page where nothing moves.
+  function drawOn(frames = 4) {
+    if (frames > 0) requestAnimationFrame(() => drawOn(frames - 1));
+  }
+
   function scrollPage(top) {
     if (scrollTarget === null || scrollTarget.scrollTop === top) return;
     scrollTarget.scrollTo({ top, behavior: "instant" });
     scrolledBoxes.set(scrollTarget, performance.now());
+    drawOn();
   }
 
   // Whether node is what scrolls the page, or the body, which pages keep still along with it.
@@ -3832,6 +3840,7 @@
       });
       if (node.scrollTop !== top || node.scrollLeft !== left) scrolledBoxes.set(node, performance.now());
     }
+    drawOn();
   }
 
   // What element's own text is drawn in, and on as far as its ancestors say:
