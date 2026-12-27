@@ -44,7 +44,7 @@ The report has the same verdict sentence loupe gives a rendered scan whose markd
 
 `python3 scripts/build_extension.py --browser firefox` builds a copy for Firefox in `build/extension-firefox`, and with `--zip`, `dist/loupe-extension-firefox-VERSION.zip`. It's the same extension with Firefox's own keys added. They give it an id and make Firefox 140 the oldest it installs in, the first to read `data_collection_permissions`, which says it collects nothing. Where Chrome gives the extension closed shadow roots through `chrome.dom`, it reads Firefox's `openOrClosedShadowRoot` instead.
 
-The extension, including its screenshot checks, hasn't been tested in Firefox. The tests check what the build writes for Firefox but run only the Chrome build, in Chromium, so nothing yet shows the extension working in Firefox.
+The tests check what the build writes for Firefox but run only the Chrome build, in Chromium. The Firefox build was run by hand in Firefox 155 on 27 December 2026, on 20 of the tests' pages, with the Chrome build scanning the same pages beside it. On 17 they found the same text. On two they differed by six texts: five the extension ran out of time to judge in Chromium, which allows two screenshots a second, and one that a fixed header covers only in a window as tall as Chromium's was. The last page moves to another address while it's being scanned. That ends the scan with an error in Chromium, and in Firefox the scan never ends, so close the popup and open it again.
 
 ## How it differs from a rendered scan
 

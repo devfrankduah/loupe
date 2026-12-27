@@ -560,12 +560,20 @@
     return ownTextNodes(element).some((node) => selection.containsNode(node, true));
   }
 
+  // The keys and values of a map or set the browser keeps, or none for null.
+  // Firefox refuses an extension the iterators of the page's own.
+  function entriesOf(collection) {
+    const entries = [];
+    collection?.forEach((value, key) => entries.push([key, value]));
+    return entries;
+  }
+
   // The text nodes that ranges of the page's CSS highlights reach into.
   // shortcut: the first MAX_HIGHLIGHTS ranges, as each is walked.
   const MAX_HIGHLIGHTS = 200;
   function highlightedTexts() {
     const texts = new Set();
-    const ranges = [...(CSS.highlights ?? new Map()).values()].flatMap((highlight) => [...highlight]);
+    const ranges = entriesOf(CSS.highlights).flatMap(([, highlight]) => entriesOf(highlight).map(([, range]) => range));
     for (const range of ranges.slice(0, MAX_HIGHLIGHTS)) {
       const walker = document.createTreeWalker(range.commonAncestorContainer ?? document, NodeFilter.SHOW_TEXT);
       for (let node = walker.currentNode; node !== null; node = walker.nextNode()) {
@@ -2438,7 +2446,7 @@
     if (inkSheet === null) {
       inkSheet = new CSSStyleSheet();
       const selector = `[${INK_ATTRIBUTE}]`;
-      const names = [...(CSS.highlights ?? new Map()).keys()].slice(0, MAX_HIGHLIGHTS);
+      const names = entriesOf(CSS.highlights).slice(0, MAX_HIGHLIGHTS).map(([name]) => name);
       const highlights = ["::selection", "::target-text", ...names.map((name) => `::highlight(${CSS.escape(name)})`)].map(
         (highlight) => `${selector}${highlight} { ${asImportant(HIGHLIGHT_INK_OFF)} }`,
       );

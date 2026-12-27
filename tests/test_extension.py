@@ -1950,6 +1950,35 @@ def test_the_popup_keeps_everything_a_real_scan_returns(extension: LoadedExtensi
         popup.close()
 
 
+def test_the_checks_read_a_pages_highlights_without_the_iterators_firefox_refuses(checks_page: Page) -> None:
+    # In Firefox, asking the page's CSS.highlights for an iterator from an extension throws, which ended every scan.
+    browser = checks_page.context.browser
+    assert browser is not None
+    page = browser.new_page()
+    try:
+        page.set_content(
+            "<style>::highlight(quiet) { color: #fff }</style><p>Water tomatoes in the morning.</p>"
+            "<p id=note>Send the order to Mill Lane.</p>"
+        )
+        page.evaluate(
+            """() => {
+              const range = new Range();
+              range.selectNodeContents(document.getElementById("note"));
+              CSS.highlights.set("quiet", new Highlight(range));
+              const refuse = () => { throw new Error("Xray wrapping of iterators not supported."); };
+              for (const { prototype } of [HighlightRegistry, Highlight])
+                for (const name of ["entries", "keys", "values", Symbol.iterator]) prototype[name] = refuse;
+            }"""
+        )
+        page.add_script_tag(content=(ROOT / "src" / "loupe_scan" / "visibility.js").read_text(encoding="utf-8"))
+        page.evaluate("async () => { loupeScanner.recordLoad(100); loupeScanner.inkCandidates(); }")
+        left_to_pixels = page.evaluate("loupeScanner.inkUnjudged()")
+    finally:
+        page.close()
+    # Only a screenshot shows what colour the browser draws highlighted text in.
+    assert left_to_pixels == 1
+
+
 def test_the_popup_shows_nothing_of_a_result_it_refuses(extension: LoadedExtension) -> None:
     popup = extension.context.new_page()
     try:

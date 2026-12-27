@@ -11,7 +11,7 @@ Content-Security-Policy from the package the same way.
 Run from the repository root:
   python3 scripts/build_extension.py              # build/extension, to load unpacked
   python3 scripts/build_extension.py --zip        # and dist/loupe-extension-VERSION.zip
-  python3 scripts/build_extension.py --browser firefox --zip   # Firefox's, untested in Firefox
+  python3 scripts/build_extension.py --browser firefox --zip   # Firefox's, which the tests don't run
 docs/extension.md describes the extension.
 """
 

@@ -71,7 +71,12 @@
   }
 
   function viewport() {
-    return [scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio, visualViewport.scale].join();
+    return [scrollX, scrollY, innerWidth, innerHeight, devicePixelRatio, visualViewport.scale];
+  }
+
+  // Whether the view hasn't changed from one to other, or by more than slack pixels of scrolling.
+  function sameView(one, other, slack = 0) {
+    return one.every((value, index) => Math.abs(value - other[index]) <= (index < 2 ? slack : 0));
   }
 
   async function* takeLooks(scanner, prepare, compare, budget) {
@@ -83,12 +88,14 @@
         if (!look) break;
         if (!look.clip) continue;
         // Let the scanner's own scroll events arrive before watching for movement.
-        const initial = viewport();
+        const before = viewport();
         await delay(50);
-        if (cancelled || document.hidden || visualViewport.scale !== 1 || initial !== viewport()) break;
+        // Firefox draws a page scrolled to half a pixel at a whole one, so it can move by one on its own.
+        const initial = viewport();
+        if (cancelled || document.hidden || visualViewport.scale !== 1 || !sameView(before, initial, 1)) break;
         // A page may be fading the text in, and Chrome's limit puts half a second between the two screenshots.
         scanner.inkNoteArriving();
-        const valid = () => !document.hidden && viewport() === initial && performance.now() < deadline;
+        const valid = () => !document.hidden && sameView(viewport(), initial) && performance.now() < deadline;
         const restore = () => {
           clearTimeout(timer);
           window.removeEventListener("scroll", restore, true);
