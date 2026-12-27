@@ -301,6 +301,17 @@ def test_a_choice_a_script_brought_into_sight_is_left_alone(renderer: PageRender
     assert (order in markdown) is (order == LONG)
 
 
+def test_a_choice_in_separate_elements_a_script_brought_into_sight_is_left_alone(renderer: PageRenderer) -> None:
+    # The HTML's scan reads its words apart, and the browser joined up.
+    found, markdown = _rendered(
+        renderer,
+        f"<p>Pick a herb.</p><select id=s><option>Basil</option><option><ul>{_in_items(LONG)}</ul></option></select>"
+        "<script>s.selectedIndex = 1</script>",
+    )
+    assert found == []
+    assert all(word in markdown for word in LONG.split())
+
+
 @pytest.mark.parametrize("order", [WORDED, LONG])
 @pytest.mark.parametrize(
     "style",

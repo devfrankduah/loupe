@@ -385,7 +385,8 @@ class RenderedPage:
     # The same page's text nodes, shadow roots' included, each with whether a reader saw it, for placing hidden text in
     # the HTML as served. None when the page's text wasn't read in full.
     drawn_texts: tuple[DrawnText, ...] | None = field(default=None, repr=False)
-    # The text in drop-downs that could be an order: what no one sees as the page stands, and what they do.
+    # The text in drop-downs that could be an order: what no one sees as the page stands, and what they do, both ways
+    # its words can be joined.
     unseen_choices: tuple[RenderedText, ...] = ()
     seen_choices: tuple[str, ...] = ()
     # Frames whose text was checked, the page's own document not counted.
@@ -1527,7 +1528,7 @@ def _judge_choices(
         for choice in texts:
             if choice.nodes[0] in in_sight:
                 marks |= dict.fromkeys(choice.nodes, Seen.SHOWN)
-                seen.append(choice.text)
+                seen.extend(dict.fromkeys(choice.readings))
         for choice in unseen_choices(texts, check_time):
             marks |= dict.fromkeys(choice.nodes, Seen.HIDDEN)
             unseen.append(RenderedText("select", choice.text, (choice.unseen or CUT_OFF_CHOICE,), drop_down.where))
