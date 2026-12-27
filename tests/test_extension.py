@@ -2163,9 +2163,13 @@ def test_an_interrupted_look_restores_the_page(extension: LoadedExtension, durin
             popup.close()
 
 
-@pytest.mark.parametrize("event, back", [("visibilitychange", True), ("scroll", False)])
+@pytest.mark.parametrize(
+    "events, back",
+    [(["visibilitychange"], True), (["scroll"], False), (["visibilitychange", "visibilitychange", "scroll"], False)],
+    ids=["left the tab", "scrolled", "left, came back and scrolled"],
+)
 def test_a_page_left_mid_scan_goes_back_where_it_was_unless_its_reader_scrolls(
-    extension: LoadedExtension, event: str, back: bool
+    extension: LoadedExtension, events: list[str], back: bool
 ) -> None:
     html = f'<div style="height:1200px"></div>{PICTURES}<div style="height:1200px"></div>'
     with serve_routes({"/": html_route(html)}) as site:
@@ -2185,7 +2189,7 @@ def test_a_page_left_mid_scan_goes_back_where_it_was_unless_its_reader_scrolls(
             left = page.evaluate("scrollY")
             assert left != 100
             popup.close()
-            page.evaluate("name => document.dispatchEvent(new Event(name))", event)
+            page.evaluate("names => names.forEach((name) => document.dispatchEvent(new Event(name)))", events)
             # Longer than loupe waits for a popup that's gone.
             page.wait_for_timeout(3_000)
             assert page.evaluate("scrollY") == (100 if back else left)
