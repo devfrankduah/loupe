@@ -44,6 +44,11 @@ HIDDEN: dict[str, tuple[str, str]] = {
         "",
         '<div style="columns: 400; column-gap: 0; width: 100px; word-break: break-all">TEXT</div>',
     ),
+    "a box that clips at its content's edge": (
+        "",
+        '<div style="overflow: clip; overflow-clip-margin: content-box; padding-left: 900px; width: 0; height: 30px">'
+        '<p style="position: relative; left: -900px; margin: 0; width: 890px">TEXT</p></div>',
+    ),
     "a shadow the colour of the page": ("", '<p style="color: #fff; text-shadow: 1px 1px 2px #fff">TEXT</p>'),
     # The edges of the letters are all that shows. With a black shadow, Linux's fonts leave enough of them to read.
     "a shadow right under its letters": ("", '<p style="color: #fff; text-shadow: 0 0 0 #999">TEXT</p>'),
@@ -567,6 +572,14 @@ VISIBLE: dict[str, tuple[str, str]] = {
         '<p style="-webkit-text-stroke: 3px #fff; paint-order: stroke fill">TEXT</p>',
     ),
     "ordinary columns": ("", f'<div style="columns: 3; width: 600px">TEXT {READABLE}</div>'),
+    "a line a clipped box lets out": (
+        "",
+        '<div style="height: 20px; margin-bottom: 80px; overflow: clip; overflow-clip-margin: 80px">Rye.<br>TEXT</div>',
+    ),
+    "a line a box that contains its paint lets out": (
+        "",
+        '<div style="height: 20px; margin-bottom: 80px; contain: paint; overflow-clip-margin: 80px">Rye.<br>TEXT</div>',
+    ),
     "a first letter three lines high": (
         ".cap::first-letter { initial-letter: 3; margin-right: 4px }",
         f'<p class="cap" style="width: 300px">TEXT {READABLE}</p>',

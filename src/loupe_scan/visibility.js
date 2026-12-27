@@ -789,7 +789,9 @@
       const { border, turned, sideways, drawn, moved } = asDrawn(element, matrix);
       const left = parseFloat(s.borderLeftWidth) || 0;
       const top = parseFloat(s.borderTopWidth) || 0;
-      info.padding = drawn({ left, top, right: left + element.clientWidth, bottom: top + element.clientHeight });
+      const padding = { left, top, right: left + element.clientWidth, bottom: top + element.clientHeight };
+      const clips = s.overflowX === "clip" || s.overflowY === "clip" || (paintContained && s.overflow === "visible");
+      info.padding = drawn(clips && !cut ? letOut(s, border, padding) : padding);
       // The start edges of a box that's turned are on other sides, and how far it scrolls says enough there.
       const { scrollLeft, scrollTop } = element;
       const start = turned ? null : drawn({ left: left - scrollLeft, top: top - scrollTop, right: left, bottom: top });
@@ -806,6 +808,26 @@
       info.clipPathRect = clipPath && drawn(clipPath);
     }
     return info;
+  }
+
+  // How far what's in a box that clips without scrolling is drawn, which its
+  // overflow-clip-margin says: to an edge of the box, its padding's unless
+  // it names another, and so many pixels past it.
+  function letOut(s, border, padding) {
+    const margin = s.overflowClipMargin ?? "0px";
+    const past = parseFloat(/[\d.]+(?=px)/.exec(margin)?.[0] ?? "0");
+    const px = (side) => parseFloat(s[`padding${side}`]) || 0;
+    let edge = padding;
+    if (margin.includes("border-box")) edge = border;
+    else if (margin.includes("content-box")) {
+      edge = {
+        left: padding.left + px("Left"),
+        top: padding.top + px("Top"),
+        right: padding.right - px("Right"),
+        bottom: padding.bottom - px("Bottom"),
+      };
+    }
+    return { left: edge.left - past, top: edge.top - past, right: edge.right + past, bottom: edge.bottom + past };
   }
 
   // The legacy clip property, which applies only to absolutely positioned boxes.
