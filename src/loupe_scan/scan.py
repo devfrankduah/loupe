@@ -807,7 +807,7 @@ def scan_markup(
     limits = _ScanLimits()
     soup = _LimitedSoup(html, limits)
     tree = read_browser_tree(html, limits.check_time)
-    styles = read_page_styles(soup, page_url, stylesheets, limits.check_time)
+    styles = read_page_styles(soup, page_url, stylesheets, limits.check_time, quirks=tree.quirks)
     findings: list[Finding] = []
     hidden_containers = _Group()
     # The hidden containers a reader can't see, aria-hidden ones aside.

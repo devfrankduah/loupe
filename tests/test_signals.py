@@ -394,6 +394,47 @@ def test_text_that_could_be_shown_inside_whats_hidden_opens_a_browser(name: str)
     assert _signals(f"{TEXT}{SHOWN_AGAIN[name]}") & {Signal.PLACED, Signal.STYLES}
 
 
+# On a page with no doctype, or an old one, a table takes its text's colour from the body and its size from the browser,
+# whatever it's in.
+OLD_PAGE = "<html><body {body}><div {around}>x<table><tr><td>Rye.</td></tr></table></div></body></html>"
+WHITE = 'style="color: #fff"'
+IN_BLACK = OLD_PAGE.format(body=WHITE, around='style="color: #000"')
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        IN_BLACK,
+        OLD_PAGE.format(body='text="white"', around='style="color: #000"'),
+        f'<html {WHITE}><p style="color: #000">x</p><table style="color: #000"><tr><td><table><td>Rye.</table></table></html>',
+        '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">' + IN_BLACK,
+        # In sight, where the text around it isn't.
+        OLD_PAGE.format(body="", around='style="font-size: 0"'),
+        OLD_PAGE.format(body="", around='style="color: #fff; background: #fff"'),
+        '<div style="font-size: 0">x<table><tr><td>Rye.</td></tr></table></div>',
+    ],
+)
+def test_a_table_on_an_old_page_opens_a_browser_when_the_body_or_the_browser_styles_its_text(html: str) -> None:
+    assert _signals(html) & {Signal.COLOURS, Signal.STYLES}
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<!doctype html>" + IN_BLACK,
+        IN_BLACK.replace("<table>", '<table style="color: #000">'),
+        IN_BLACK.replace("<td>", '<td style="color: #000">'),
+        OLD_PAGE.format(body='style="color: #222"', around='style="color: #000"'),
+        OLD_PAGE.format(body="", around='style="color: #fff; background: #000"').replace(
+            "<table>", '<table style="color: #fff">'
+        ),
+        "<table><tr><td>Rye.</td></tr></table>",
+    ],
+)
+def test_a_table_whose_text_shows_opens_none(html: str) -> None:
+    assert _signals(html) == set()
+
+
 # What a browser draws nothing of, whatever is in it.
 NEVER_DRAWN = {
     "not displayed": f'<div style="display: none">x<div style="{LID}"></div></div>',
