@@ -637,9 +637,9 @@ def test_the_popup_says_how_many_texts_the_overlay_check_had_no_room_to_try(
             assert [piece["instruction_phrases"] != [] for piece in listed].count(True) == 1
             assert popup.inner_text("#overlaid") == ONE_OVERLAID
             note = (
-                f"{unchecked} text elements seen only under an overlay were past the limit of "
-                f"{RenderSettings().max_overlay_checks} or 3 s for trying other scroll positions, so whether an "
-                "overlay always covers them wasn't judged."
+                f"{unchecked} text elements seen only under an overlay, or covered in a box that scrolls, were past the "
+                f"limit of {RenderSettings().max_overlay_checks} or 3 s for trying other scroll positions, so whether "
+                "something always covers them wasn't judged."
             )
             assert popup.inner_text("#overlay-unchecked") == note and popup.locator("#overlay-unchecked").is_visible()
             shown = popup.locator("#under-overlay pre").first.inner_text()

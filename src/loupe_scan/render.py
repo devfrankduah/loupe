@@ -2146,9 +2146,9 @@ def _scan_with_session(
     if overlay_unchecked:
         verb, them = ("was", "it") if overlay_unchecked == 1 else ("were", "them")
         notes.append(
-            f"{_plural(overlay_unchecked, 'text element')} seen only under an overlay {verb} past the limit of "
-            f"{settings.max_overlay_checks} or {_seconds(settings.overlay_budget_ms)} for trying other scroll "
-            f"positions, so whether an overlay always covers {them} wasn't judged"
+            f"{_plural(overlay_unchecked, 'text element')} seen only under an overlay, or covered in a box that "
+            f"scrolls, {verb} past the limit of {settings.max_overlay_checks} or {_seconds(settings.overlay_budget_ms)} "
+            f"for trying other scroll positions, so whether something always covers {them} wasn't judged"
         )
     cover_unjudged = result.unjudged_cover + frames.unjudged_cover
     if cover_unjudged:

@@ -109,9 +109,9 @@
     const [verb, them] = left === 1 ? ["was", "it"] : ["were", "them"];
     const { maxOverlayChecks, overlayBudgetMs } = rules.renderSettings;
     return (
-      `${left} ${left === 1 ? "text element" : "text elements"} seen only under an overlay ${verb} past the limit of ` +
-      `${maxOverlayChecks} or ${overlayBudgetMs / 1000} s for trying other scroll positions, so whether an overlay ` +
-      `always covers ${them} wasn't judged.`
+      `${left} ${left === 1 ? "text element" : "text elements"} seen only under an overlay, or covered in a box that ` +
+      `scrolls, ${verb} past the limit of ${maxOverlayChecks} or ${overlayBudgetMs / 1000} s for trying other scroll ` +
+      `positions, so whether something always covers ${them} wasn't judged.`
     );
   }
 
