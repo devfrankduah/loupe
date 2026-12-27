@@ -77,13 +77,15 @@
     while (!cancelled && performance.now() < deadline) {
       let pictures;
       try {
-        const look = scanner[prepare]();
+        const look = await scanner[prepare]();
         if (!look) break;
         if (!look.clip) continue;
         // Let the scanner's own scroll events arrive before watching for movement.
         const initial = viewport();
         await delay(50);
         if (cancelled || document.hidden || visualViewport.scale !== 1 || initial !== viewport()) break;
+        // A page may be fading the text in, and Chrome's limit puts half a second between the two screenshots.
+        scanner.inkNoteArriving();
         const valid = () => !document.hidden && viewport() === initial && performance.now() < deadline;
         const restore = () => {
           clearTimeout(timer);

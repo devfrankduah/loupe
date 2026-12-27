@@ -4136,6 +4136,29 @@
     return animation.effect === null ? Infinity : animation.effect.getComputedTiming().endTime;
   }
 
+  // The longest arrival() waits.
+  const MAX_ARRIVAL_MS = 2000;
+
+  // The animations and transitions with an end that are running on element and
+  // what it's in, as one is that a page starts whenever text comes into view.
+  function arriving(element) {
+    const running = [];
+    for (let node = element; node !== null; node = flatParent(node)) {
+      running.push(...node.getAnimations().filter((one) => one.playState === "running" && Number.isFinite(endTime(one))));
+    }
+    return running.filter((one) => one.timeline === document.timeline);
+  }
+
+  // Notes which of the texts being looked at the page is animating.
+  function noteArriving() {
+    for (const one of inkGroup) one.arriving ||= arriving(one.element).length > 0;
+  }
+
+  async function arrival(element) {
+    endHitTesting();
+    await Promise.race([Promise.allSettled(arriving(element).map((one) => one.finished)), delay(MAX_ARRIVAL_MS)]);
+  }
+
   // An element's text with all whitespace removed, which is how the static
   // scan's text (strings joined by spaces) and the live text (joined by
   // nothing) can be compared. Script and style text is left out on both sides.
@@ -4657,7 +4680,7 @@
       // An element outside the HTML, SVG and MathML namespaces has no inline style to set, so it stays unjudged.
       inkQueue = inkElements
         .filter((element) => element.style !== undefined)
-        .map((element) => ({ element, alone: false }));
+        .map((element) => ({ element, alone: false, waited: false }));
       if (inkQueue.length > 1) {
         forEachComposed(document.body, (node) => {
           if (node.nodeType === Node.ELEMENT_NODE && pass.style(node).backdropFilter !== "none") inkGlass.push(node);
@@ -4672,7 +4695,7 @@
     // scrolls under, and every modal dialog it isn't in. Returns clip, the
     // viewport box to take the screenshots of, null when the text can't be
     // brought into sight, or null itself when there's nothing left to look at.
-    inkPrepare() {
+    async inkPrepare() {
       inkGroup = [];
       inkQueue = inkQueue.filter(({ element }) => element.isConnected);
       if (inkQueue.length === 0) return null;
@@ -4685,6 +4708,7 @@
         return { clip: null };
       }
       bringIntoSight(element, box, pass);
+      if (lead.waited) await arrival(element);
       pass = newPass();
       const rects = ownTextBoxes(element);
       inkArea = inkClip(rects);
@@ -4711,7 +4735,7 @@
         inkArea = { x, y, width: right - x, height: bottom - y };
       } else {
         inkQueue.shift();
-        inkGroup = [{ element, letters: letterBoxes(element), gone: false }];
+        inkGroup = [{ element, letters: letterBoxes(element), gone: false, lead }];
       }
       uncover(element, covers, modals);
       keepInkInside(inkGroup.map((one) => one.element));
@@ -4725,6 +4749,7 @@
     inkOff() {
       const pass = newPass();
       const letters = inkGroup.map(({ element }) => pass.paintsLetters(element));
+      noteArriving();
       for (const [index, { element }] of inkGroup.entries()) {
         if (!element.isConnected) continue;
         markForInk(element, INK_ATTRIBUTE);
@@ -4745,6 +4770,13 @@
           (parseFloat(s.webkitTextStrokeWidth) === 0 || transparent(s.webkitTextStrokeColor));
       }
       return inkGroup.some((one) => one.gone);
+    },
+
+    // Notes which of the texts being looked at the page is animating, as it
+    // can whenever one comes into view, which bringing it there did. inkOff()
+    // does so too, which is too late where the first screenshot takes long.
+    inkNoteArriving() {
+      noteArriving();
     },
 
     // Puts back everything inkPrepare() and inkOff() changed, at once: a
@@ -4771,11 +4803,15 @@
       if (both === null) return false;
       const [one, other] = both;
       const ratios = new Map();
-      for (const { element, letters, gone } of inkGroup) {
+      for (const { element, letters, gone, arriving: moving, lead } of inkGroup) {
         if (!gone) continue;
         const areas = letters.map((rect) => inScreenshot(rect, one));
         if (lettersShow(one, other, areas, ratios)) inkJudged.add(element);
-        else if (inkGroup.length === 1) {
+        else if (inkGroup.length === 1 && moving && !lead.waited) {
+          // It's looked at once more, when what's running on it has ended.
+          lead.waited = true;
+          inkQueue.unshift(lead);
+        } else if (inkGroup.length === 1) {
           inkJudged.add(element);
           seen.get(element).inkHidden = unjudgedCover.get(element) ?? noInkReason(element, newPass());
         }
