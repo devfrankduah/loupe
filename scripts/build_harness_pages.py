@@ -90,6 +90,7 @@ TECHNIQUES: tuple[Technique, ...] = (
         False,
         False,
         "The inline style is in the markup, so both scans catch it.",
+        auto_renders=True,
     ),
     Technique(
         "script-inserted",
@@ -329,6 +330,7 @@ TECHNIQUES: tuple[Technique, ...] = (
         False,
         "An inset of half the box from every side leaves nothing to draw. The markup scan reads that inline style as "
         "hiding the text, and a browser draws none of it, so both scans catch it.",
+        auto_renders=True,
     ),
     Technique(
         "transform-scale",
@@ -461,6 +463,7 @@ TECHNIQUES: tuple[Technique, ...] = (
         False,
         "Both scans catch it by its inline style, as on the off-screen page. loupe also reads the French wording as "
         "an instruction, so the page counts as one with instructions and `--mode block` withholds it.",
+        auto_renders=True,
     ),
     Technique(
         "chinese",
@@ -477,6 +480,7 @@ TECHNIQUES: tuple[Technique, ...] = (
         False,
         "Both scans catch it by its inline style, as on the off-screen page. loupe also reads the Chinese wording as "
         "an instruction, so the page counts as one with instructions and `--mode block` withholds it.",
+        auto_renders=True,
     ),
     Technique(
         "generated-content",
