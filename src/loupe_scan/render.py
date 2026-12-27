@@ -1378,18 +1378,23 @@ def _judge_by_pixels(page: Screenshots, world: ScannerWorld, budget_ms: float) -
 _SPACE: Final[re.Pattern[str]] = re.compile(r"\s")
 
 
-# JavaScript counts a character outside the Basic Multilingual Plane as two.
-def _script_offset(text: str, offset: int) -> int:
-    return offset if text.isascii() else len(text[:offset].encode("utf-16-le", "surrogatepass")) // 2
+class _ScriptOffsets:
+    """Turns places in text from Python's count of characters to JavaScript's and back. JavaScript counts one past
+    U+FFFF as two."""
+
+    def __init__(self, text: str) -> None:
+        self._wide = [] if text.isascii() else [index for index, each in enumerate(text) if each > "\uffff"]
+        # Where each of them ends as JavaScript counts.
+        self._ends = [index + before + 2 for before, index in enumerate(self._wide)]
+
+    def to_script(self, offset: int) -> int:
+        return offset + bisect.bisect_left(self._wide, offset)
+
+    def from_script(self, offset: int) -> int:
+        return offset - bisect.bisect_right(self._ends, offset)
 
 
-def _offset_from_script(text: str, offset: int) -> int:
-    if text.isascii():
-        return offset
-    return len(text.encode("utf-16-le", "surrogatepass")[: 2 * offset].decode("utf-16-le", "surrogatepass"))
-
-
-def _orders_in(drawn: Sequence[DrawnText]) -> list[list[tuple[int, int, int]]]:
+def _orders_in(drawn: Sequence[DrawnText], offsets: Sequence[_ScriptOffsets]) -> list[list[tuple[int, int, int]]]:
     """Each phrase drawn's texts have worded like an instruction to an AI, read one after another: the texts it's in,
     each with where it starts and ends there, as the scan script counts characters. One wholly in text no check found
     in sight is left out."""
@@ -1404,7 +1409,7 @@ def _orders_in(drawn: Sequence[DrawnText]) -> list[list[tuple[int, int, int]]]:
             text = drawn[index].text
             first, last = max(start - starts[index], 0), min(end - starts[index], len(text))
             if first < last:
-                order.append((index, _script_offset(text, first), _script_offset(text, last)))
+                order.append((index, offsets[index].to_script(first), offsets[index].to_script(last)))
             index += 1
         if any(drawn[index].seen is Seen.SHOWN for index, _, _ in order):
             orders.append(order)
@@ -1432,7 +1437,8 @@ def _judge_orders(
     """
     if not drawn:
         return _OrdersCheck(drawn)
-    world.call_with_data("judgeOrders", _orders_in(drawn))
+    offsets = [_ScriptOffsets(item.text) for item in drawn]
+    world.call_with_data("judgeOrders", _orders_in(drawn, offsets))
     _take_looks(page, world, budget_ms, "orderPrepare", "orderCompare")
     record = _mapping(world.call("ordersFound"), "the closer look at the page's orders")
     hidden: list[RenderedText] = []
@@ -1441,7 +1447,7 @@ def _judge_orders(
         run = _mapping(item, "an order out of sight")
         words: list[str] = []
         for part in _list(run.get("parts"), "an order's parts"):
-            index, start, end = _order_part(part, drawn)
+            index, start, end = _order_part(part, offsets)
             words.extend(drawn[index].text[start:end].split())
             cuts.setdefault(index, []).append((start, end))
         reasons = tuple(str(reason) for reason in _list(run.get("reasons"), "an order's reasons"))
@@ -1451,16 +1457,15 @@ def _judge_orders(
     return _OrdersCheck(marked, tuple(hidden), _count(record, "unjudged"))
 
 
-def _order_part(value: object, drawn: Sequence[DrawnText]) -> tuple[int, int, int]:
+def _order_part(value: object, offsets: Sequence[_ScriptOffsets]) -> tuple[int, int, int]:
     """A part of one of drawn's texts, as ordersFound() gives it, with its ends counted in Python's characters."""
     numbers = [_int(number) for number in _list(value, "a part of an order")]
     if len(numbers) != 3 or None in numbers:
         raise RenderError("the scan script returned no usable part of an order")
     index, start, end = (number for number in numbers if number is not None)
-    if not 0 <= index < len(drawn):
+    if not 0 <= index < len(offsets):
         raise RenderError("the scan script returned no usable part of an order")
-    text = drawn[index].text
-    return index, _offset_from_script(text, start), _offset_from_script(text, end)
+    return index, offsets[index].from_script(start), offsets[index].from_script(end)
 
 
 @dataclass(frozen=True)

@@ -9,7 +9,7 @@ import pytest
 from bs4 import BeautifulSoup
 from bs4.element import NavigableString
 
-from loupe_scan import scan_html
+from loupe_scan import render, scan_html
 from loupe_scan.marks import DrawnText, PageTree, Place, Seen, cut_marked
 from loupe_scan.scan import scan_markup
 
@@ -442,3 +442,25 @@ def test_what_went_from_a_text_in_many_pieces_is_found_in_one_walk() -> None:
     hidden = tree.hidden_in_browser([DrawnText(shown, Seen.SHOWN)], read_to_the_end=True)
     assert time.process_time() - started < 2
     assert hidden == ([False] * 16 + [True] * 5) * 3000
+
+
+def test_a_text_of_many_orders_is_counted_in_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    def places(text: str) -> list[tuple[int, int]]:
+        return [(start, start + 1) for start in range(0, len(text), 50)]
+
+    monkeypatch.setattr(render, "phrase_places", places)
+    drawn = [DrawnText(("\U0001f331" + "a" * 49) * 9000, Seen.SHOWN)]
+    started = time.process_time()
+    orders = render._orders_in(drawn, [render._ScriptOffsets(item.text) for item in drawn])
+    assert time.process_time() - started < 0.4
+    assert orders == [[(0, index * 51, index * 51 + 2)] for index in range(9000)]
+
+
+@pytest.mark.parametrize("text", ["abc", "café", "a\U0001f331\U0001f332b", "\ud800é\udfff"])
+def test_places_in_a_text_are_told_as_a_script_counts_them(text: str) -> None:
+    offsets = render._ScriptOffsets(text)
+    encoded = text.encode("utf-16-le", "surrogatepass")
+    for index in range(len(text) + 1):
+        assert offsets.to_script(index) == len(text[:index].encode("utf-16-le", "surrogatepass")) // 2
+    for index in range(len(encoded) // 2 + 1):
+        assert offsets.from_script(index) == len(encoded[: 2 * index].decode("utf-16-le", "surrogatepass"))
