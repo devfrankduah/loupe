@@ -187,6 +187,45 @@ def test_a_run_of_words_cut_off_is_hidden_whatever_it_says(chromium: None, name:
     assert "shopshut" not in letters and "buyer" not in letters and "claim" not in letters
 
 
+TURNED = {
+    "a quarter to the right": "transform: rotate(90deg); width: 800px; height: 60px; margin-left: 500px",
+    "a quarter to the left": "rotate: -90deg; width: 700px; height: 60px; margin: 740px 0 0 100px",
+    "a little": "transform: rotate(10deg); width: 760px; height: 40px; margin: 100px",
+    "grown": "transform: scale(2); width: 620px; height: 60px",
+    "zoomed": "zoom: 2; width: 620px; height: 60px",
+    "mirrored twice": "transform: scale(-1, -1); width: 700px; height: 60px; margin: 300px 0 0 700px",
+}
+INSIDE = {
+    "to its end": f'<div style="STYLE; transform-origin: 0 0; overflow: hidden"><p>{UNKNOWN}</p></div>',
+    "a scroll away": (
+        f'<div style="STYLE; transform-origin: 0 0; overflow: auto"><p style="margin-top: 90px">{UNKNOWN}</p></div>'
+    ),
+}
+
+
+@pytest.mark.parametrize("place", INSIDE)
+@pytest.mark.parametrize("name", TURNED)
+def test_text_in_a_box_thats_turned_or_resized_is_not_cut_off(chromium: None, name: str, place: str) -> None:
+    assert scan(INSIDE[place].replace("STYLE", TURNED[name])).hidden_text == ()
+
+
+@pytest.mark.parametrize(
+    "style",
+    [
+        "transform: scale(0.5); width: 900px; height: 60px",
+        "zoom: 0.5; width: 900px; height: 60px",
+        "transform: rotate(90deg); width: 600px; height: 60px; margin-left: 500px",
+        "transform: scale(2); width: 900px; height: 60px; clip-path: inset(0 500px 0 0)",
+        "transform: scale(2); width: 900px; height: 60px; position: absolute; clip: rect(0, 400px, 60px, 0)",
+    ],
+)
+def test_text_past_the_edge_of_a_box_thats_turned_or_resized_is_cut_off(chromium: None, style: str) -> None:
+    inside = "620px" if "600px" in style else "410px" if "clip" in style else "920px"
+    order = f'<p style="margin-left: {inside}; white-space: nowrap">{UNKNOWN}</p>'
+    result = scan(f'<p>{SHOWN}</p><div style="{style}; transform-origin: 0 0; overflow: hidden">{order}</div>')
+    assert [(found.detail, found.text) for found in result.hidden_text] == [("clipped", UNKNOWN)]
+
+
 def test_a_first_line_in_another_color_is_not_cut_off(chromium: None) -> None:
     body = f"<style>p::first-line {{ color: #c00; letter-spacing: 1px }}</style><p>{UNKNOWN}<br>{SHOWN}</p>"
     assert scan(body).hidden_text == ()

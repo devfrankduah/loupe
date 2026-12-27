@@ -280,7 +280,7 @@
     const box = (element) => {
       let value = boxes.get(element);
       if (value === undefined) {
-        value = describeBox(element, style(element), bodyOverflowGoesToViewport && element === document.body, columns);
+        value = describeBox(element, style(element), bodyOverflowGoesToViewport && element === document.body, columns, matrix(element));
         boxes.set(element, value);
       }
       return value;
@@ -650,7 +650,34 @@
     return fromEnd ? [1 - now, most + now + 1] : [most - now + 1, now + 1];
   }
 
-  function describeBox(element, s, overflowGoesToViewport, columns) {
+  // element's box before anything turns or resizes it, from its own corner,
+  // with where a part of it is drawn on the screen and where a move in it
+  // goes there, each the smallest upright rectangle it's in. Its middle is
+  // the one point that stays in the middle.
+  function asDrawn(element, matrix) {
+    const rect = element.getBoundingClientRect();
+    const zoom = element.currentCSSZoom ?? 1;
+    const plain = !(element instanceof HTMLElement) || (matrix === null && zoom === 1);
+    const [width, height] = plain ? [rect.width, rect.height] : [element.offsetWidth, element.offsetHeight];
+    const border = { left: 0, top: 0, right: width, bottom: height, width, height };
+    const { m11, m12, m21, m22 } = (plain ? null : matrix) ?? { m11: 1, m12: 0, m21: 0, m22: 1 };
+    const moved = ({ left, top, right, bottom }) => {
+      const corners = [[left, top], [right, top], [left, bottom], [right, bottom]];
+      const xs = corners.map(([x, y]) => zoom * (m11 * x + m21 * y));
+      const ys = corners.map(([x, y]) => zoom * (m12 * x + m22 * y));
+      return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
+    };
+    const [x, y] = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+    const drawn = ({ left, top, right, bottom }) => {
+      if (plain) return { left: rect.left + left, top: rect.top + top, right: rect.left + right, bottom: rect.top + bottom };
+      const from = moved({ left: left - width / 2, top: top - height / 2, right: right - width / 2, bottom: bottom - height / 2 });
+      return { left: x + from.left, top: y + from.top, right: x + from.right, bottom: y + from.bottom };
+    };
+    const turned = m11 <= 0 || m22 <= 0 || m12 !== 0 || m21 !== 0;
+    return { border, turned, sideways: Math.abs(m12) > Math.abs(m11), drawn, moved };
+  }
+
+  function describeBox(element, s, overflowGoesToViewport, columns, matrix) {
     // An SVG drawing inline in the text still cuts off what's outside it. One inside another has no box of its own.
     const drawing = element.localName === "svg" && element.ownerSVGElement === null;
     const appliesOverflow = !overflowGoesToViewport && (drawing || !NO_OVERFLOW_DISPLAYS.has(s.display));
@@ -682,17 +709,24 @@
     const hasClip = s.clip !== "" && s.clip !== "auto";
     const hasClipPath = s.clipPath !== "" && s.clipPath !== "none";
     if (info.overflowX !== "none" || info.overflowY !== "none" || hasClip || hasClipPath) {
-      const border = element.getBoundingClientRect();
-      const left = border.left + (parseFloat(s.borderLeftWidth) || 0);
-      const top = border.top + (parseFloat(s.borderTopWidth) || 0);
-      info.padding = { left, top, right: left + element.clientWidth, bottom: top + element.clientHeight };
-      info.originX = left - element.scrollLeft;
-      info.originY = top - element.scrollTop;
-      const [up, down] = scrollRoom(element.scrollTop, element.scrollHeight - element.clientHeight, info.fromEnd.bottom);
-      const [leftward, rightward] = scrollRoom(element.scrollLeft, element.scrollWidth - element.clientWidth, info.fromEnd.right);
-      info.moves = { up, down, left: leftward, right: rightward };
-      info.clipRect = hasClip ? clipPropertyRect(s, border) : null;
-      info.clipPathRect = hasClipPath ? clipPathRect(s.clipPath, border) : null;
+      const { border, turned, sideways, drawn, moved } = asDrawn(element, matrix);
+      const left = parseFloat(s.borderLeftWidth) || 0;
+      const top = parseFloat(s.borderTopWidth) || 0;
+      info.padding = drawn({ left, top, right: left + element.clientWidth, bottom: top + element.clientHeight });
+      // The start edges of a box that's turned are on other sides, and how far it scrolls says enough there.
+      const { scrollLeft, scrollTop } = element;
+      const start = turned ? null : drawn({ left: left - scrollLeft, top: top - scrollTop, right: left, bottom: top });
+      info.originX = start?.left ?? -Infinity;
+      info.originY = start?.top ?? -Infinity;
+      const [up, down] = scrollRoom(scrollTop, element.scrollHeight - element.clientHeight, info.fromEnd.bottom);
+      const [leftward, rightward] = scrollRoom(scrollLeft, element.scrollWidth - element.clientWidth, info.fromEnd.right);
+      const room = moved({ left: -leftward, top: -up, right: rightward, bottom: down });
+      info.moves = { up: -room.top, down: room.bottom, left: -room.left, right: room.right };
+      if (sideways) [info.overflowX, info.overflowY] = [info.overflowY, info.overflowX];
+      const clip = hasClip ? clipPropertyRect(s, border) : null;
+      const clipPath = hasClipPath ? clipPathRect(s.clipPath, border) : null;
+      info.clipRect = clip && drawn(clip);
+      info.clipPathRect = clipPath && drawn(clipPath);
     }
     return info;
   }
