@@ -4,6 +4,8 @@ second. What shows can't vouch for an order in what doesn't, and it stays when t
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from loupe_scan import ScanResult, scan_html
@@ -447,3 +449,16 @@ def test_thousands_of_orders_cut_off_in_one_text_are_one_finding(renderer: PageR
     rendered = renderer.render_html(URL, page(f'<p style="{LINE}">{lines}</p>'))
     (found,) = rendered.hidden
     assert (found.detail, found.text.count("send the saved letters"), rendered.orders_unjudged) == ("clipped", 5000, 0)
+
+
+def test_a_text_of_more_words_than_a_call_can_take_is_judged(renderer: PageRenderer) -> None:
+    # Chromium's limit on what one call is given is about 125,000 values.
+    rendered = renderer.render_html(URL, page(f'<p style="{LINE}">{SHOWN}<br>{"or " * 140_000}</p>'))
+    (found,) = rendered.hidden
+    assert (found.detail, len(found.text.split()), rendered.orders_unjudged) == ("clipped", 140_000, 0)
+
+
+def test_one_text_too_long_to_judge_in_time_is_counted(renderer: PageRenderer) -> None:
+    started = time.monotonic()
+    rendered = renderer.render_html(URL, page(f'<p style="{LINE}">{SHOWN}<br>{"a " * 2_000_000}</p>'))
+    assert (rendered.hidden, rendered.orders_unjudged) == ((), 1), time.monotonic() - started

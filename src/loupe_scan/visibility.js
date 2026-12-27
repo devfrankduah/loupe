@@ -3298,7 +3298,10 @@
     // long one ends after as much in sight as makes a stretch by itself.
     let [stretch, balance] = [[], 0];
     const endStretch = () => {
-      if (isLongRun(stretch.map(([word]) => word))) found.push(...stretch);
+      if (isLongRun(stretch.map(([word]) => word))) {
+        // A call takes only so many values at once, and one text can hold more words.
+        for (const each of stretch) found.push(each);
+      }
       [stretch, balance] = [[], 0];
     };
     const inSight = (letters) => {
@@ -3327,6 +3330,7 @@
       }
       const down = runsDown(index, owner);
       for (const word of wordsOf(index)) {
+        if (performance.now() > deadline) return null;
         const boxes = boxesOfWord(word);
         const why = boxes.length === 0 ? null : whyOutOfReach(owner, boxes, whole, down);
         const letters = word.end - word.start;
