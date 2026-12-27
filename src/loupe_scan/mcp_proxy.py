@@ -668,13 +668,13 @@ def read_text(
             f"markdown: withheld, because it's longer than the {MAX_MARKDOWN_CHARACTERS:,} characters of markdown "
             "loupe reads"
         )
-        return page.put_back(_note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
+        return page.put_back(preface + _note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
     as_html = html or page.html
     report = scan_content(page.content, html=as_html, label=label, url=url)
     if report.html_error is not None:
         # Only a page too large to judge fails here, and its reason is loupe's own words.
         line = f"markdown: withheld, because loupe didn't judge it: {report.html_error}"
-        return page.put_back(_note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
+        return page.put_back(preface + _note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
     try:
         answer, outcome = page_text_and_outcome(
             report,
@@ -687,7 +687,7 @@ def read_text(
     except ToolError:
         # Only an HTML block can fail here: loupe couldn't make markdown from it.
         line = "markdown: withheld, because loupe couldn't make markdown from the HTML"
-        return page.put_back(_note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
+        return page.put_back(preface + _note_only(label, line)), ReadBlock(None, Outcome.WITHHELD)
     return page.put_back(preface + answer), ReadBlock(report, outcome)
 
 

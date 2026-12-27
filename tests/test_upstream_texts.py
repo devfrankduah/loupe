@@ -150,6 +150,23 @@ def test_block_mode_withholds_json_hiding_an_instruction_in_any_field() -> None:
 def test_flag_mode_leaves_json_as_written_and_says_what_it_hides() -> None:
     written = json.dumps({"body": f"{BREAD} {HIDDEN}"})
     text, blocks = _read(written, Mode.FLAG)
+def test_what_was_taken_out_beside_a_page_too_long_to_read_is_still_said() -> None:
+    page = {"title": f"Bakery {HIDDEN}", "content": "rye " * (MAX_MARKDOWN_CHARACTERS // 4 + 1)}
+    text, blocks = _read(json.dumps(page))
+    left = json.loads(text)
+    assert "the other fields of the JSON" in left["content"] and "longer than" in left["content"]
+    assert "praise" not in text and [block.outcome for block in blocks] == [Outcome.WITHHELD, Outcome.STRIPPED]
+
+
+def test_json_whose_names_only_hidden_characters_tell_apart_is_withheld() -> None:
+    # Taking the characters out would leave one value under the name, and lose the other without a word.
+    written = json.dumps({f"price{TAGGED}": "2 euros", "price": "3 euros"})
+    text, (block,) = _read(written)
+    assert block.outcome is Outcome.WITHHELD and "euros" not in text and "couldn't take all" in text
+    text, (block,) = _read(written, Mode.FLAG)
+    assert block.outcome is Outcome.FLAGGED and _under_the_note(text) == written
+
+
     assert _under_the_note(text) == written and _worst(blocks) is Outcome.FLAGGED
     assert "markdown: unchanged, so it still holds the 1 piece of hidden text that reached it" in text
 
