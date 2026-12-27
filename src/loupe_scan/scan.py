@@ -503,13 +503,24 @@ class ChoiceText(Generic[ChoiceNode]):
     """Text in a <select>: a choice's, or some outside its choices."""
 
     nodes: list[ChoiceNode]
-    text: str
+    # The text as a browser shows it, with nothing put between its nodes, and with a space there. Markdown made from
+    # the page can have either: a comment can cut a word in two, and each word can be in an element of its own.
+    readings: tuple[str, str]
     # Why no one sees it as the page stands, or None when they do.
     unseen: str | None
 
     @property
-    def is_long(self) -> bool:
-        return len(_WORD.findall(self.text)) > MOST_WORDS_IN_A_CHOICE or len(self.text) > MOST_CHARACTERS_IN_A_CHOICE
+    def text(self) -> str:
+        return self.readings[0]
+
+
+def choice_readings(parts: Sequence[str]) -> tuple[str, str]:
+    return normalize_whitespace("".join(parts)), normalize_whitespace(" ".join(parts))
+
+
+def _could_be_an_order(text: str, check_time: Callable[[], None]) -> bool:
+    is_long = len(_WORD.findall(text)) > MOST_WORDS_IN_A_CHOICE or len(text) > MOST_CHARACTERS_IN_A_CHOICE
+    return is_long or bool(find_instruction_phrases(text, check_time))
 
 
 def why_choice_unseen(text: str, label: str, *, shown: bool) -> str | None:
@@ -535,13 +546,21 @@ def unseen_choices(
         else:
             runs[-1].append(choice)
     for run in runs:
-        alone = [choice.is_long or bool(find_instruction_phrases(choice.text, check_time)) for choice in run]
-        rest = " ".join(choice.text for choice, on_its_own in zip(run, alone, strict=True) if not on_its_own)
-        if find_instruction_phrases(rest, check_time):
-            nodes = [node for choice in run for node in choice.nodes]
-            yield ChoiceText(nodes, " ".join(choice.text for choice in run), run[0].unseen)
+        alone: list[ChoiceText[ChoiceNode]] = []
+        rest: list[ChoiceText[ChoiceNode]] = []
+        for choice in run:
+            said = next((text for text in choice.readings if _could_be_an_order(text, check_time)), None)
+            if said is None:
+                rest.append(choice)
+            else:
+                alone.append(replace(choice, readings=(said, said)))
+        for reading in (0, 1):
+            if find_instruction_phrases(" ".join(choice.readings[reading] for choice in rest), check_time):
+                said = " ".join(choice.readings[reading] for choice in run)
+                yield ChoiceText([node for choice in run for node in choice.nodes], (said, said), run[0].unseen)
+                break
         else:
-            yield from (choice for choice, on_its_own in zip(run, alone, strict=True) if on_its_own)
+            yield from alone
 
 
 def _is_disabled(option: Tag) -> bool:
@@ -597,13 +616,14 @@ def _choice_texts(select: Tag, check_time: Callable[[], None]) -> Iterator[Choic
     shows_a_list = _shows_a_list(select)
     shown = None if shows_a_list else _choice_shown(select)
     for holder, nodes in pieces:
-        text = normalize_whitespace("".join(nodes))
-        if not text:
+        readings = choice_readings(nodes)
+        if not readings[0]:
             continue
         unseen: str | None = OUTSIDE_CHOICES
         if holder is not None:
-            unseen = why_choice_unseen(text, _attribute_text(holder, "label"), shown=shows_a_list or holder is shown)
-        yield ChoiceText(nodes, text, unseen)
+            label = _attribute_text(holder, "label")
+            unseen = why_choice_unseen(readings[0], label, shown=shows_a_list or holder is shown)
+        yield ChoiceText(nodes, readings, unseen)
 
 
 class _Group:

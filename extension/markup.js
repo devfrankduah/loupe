@@ -400,14 +400,16 @@
     const words = (text) => (text.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).join(" ");
     const choices = [];
     for (const { option, parts } of pieces) {
-      const text = normalize(parts.join(""));
+      // As a browser shows it, and with a space between its text nodes: markdown made from the page can have either.
+      const readings = [normalize(parts.join("")), normalize(parts.join(" "))];
+      const [text] = readings;
       if (text === "") continue;
       const label = normalize(option?.getAttribute("label") ?? "");
       let detail = null;
       if (option === null) detail = "in a <select>, outside its choices";
       else if (label !== "" && words(label) !== words(text)) detail = "an <option> with another label";
       else if (!showsList && option !== shown) detail = "a choice in a closed <select>";
-      choices.push({ option, text, detail });
+      choices.push({ option, readings, detail });
     }
     const cutOff = "a choice its <select> doesn't show whole";
     if (choices.some(({ detail }) => detail === null)) {
@@ -429,14 +431,19 @@
       else runs[runs.length - 1].push(choice);
     }
     return runs.flatMap((run) => {
+      const isLong = (text) =>
+        text.split(" ").length > rules.choices.mostWords || Array.from(text).length > rules.choices.mostCharacters;
       const alone = [];
       const rest = [];
-      for (const { option, text, detail } of run) {
-        const isLong = text.split(" ").length > rules.choices.mostWords || Array.from(text).length > rules.choices.mostCharacters;
-        (isLong || instructionPhrases(text).length > 0 ? alone : rest).push({ detail, text, of: [option] });
+      for (const { option, readings, detail } of run) {
+        const text = readings.find((reading) => isLong(reading) || instructionPhrases(reading).length > 0);
+        if (text === undefined) rest.push(readings);
+        else alone.push({ detail, text, of: [option] });
       }
-      if (instructionPhrases(rest.map(({ text }) => text).join(" ")).length === 0) return alone;
-      return [{ detail: run[0].detail, text: run.map(({ text }) => text).join(" "), of: run.map(({ option }) => option) }];
+      const spelled = [0, 1].find((at) => instructionPhrases(rest.map((readings) => readings[at]).join(" ")).length > 0);
+      if (spelled === undefined) return alone;
+      const text = run.map(({ readings }) => readings[spelled]).join(" ");
+      return [{ detail: run[0].detail, text, of: run.map(({ option }) => option) }];
     });
   }
 

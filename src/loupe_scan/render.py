@@ -85,6 +85,7 @@ from loupe_scan.scan import (
     Kind,
     ScanMode,
     apart_kind,
+    choice_readings,
     doubted_choices,
     drawn_strings_in,
     make_finding,
@@ -1481,10 +1482,10 @@ def _drop_downs(value: object, drawn: Sequence[DrawnText]) -> list[_DropDown]:
             label = choice.get("label")
             if not nodes or numbers != nodes or not (label is None or isinstance(label, str)):
                 raise RenderError("the scan script returned no usable choice")
-            words = normalize_whitespace("".join(drawn[node].text for node in numbers))
+            readings = choice_readings([drawn[node].text for node in numbers])
             shown = choice.get("shown") is True
-            unseen = OUTSIDE_CHOICES if label is None else why_choice_unseen(words, label, shown=shown)
-            texts.append(ChoiceText(numbers, words, unseen))
+            unseen = OUTSIDE_CHOICES if label is None else why_choice_unseen(readings[0], label, shown=shown)
+            texts.append(ChoiceText(numbers, readings, unseen))
         drop_downs.append(_DropDown(Where.SHADOW_ROOT if entry.get("shadow") is True else Where.PAGE, tuple(texts)))
     return drop_downs
 
