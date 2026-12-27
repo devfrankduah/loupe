@@ -70,18 +70,22 @@ The work that joined 0.17.0 on 22 December, after these timings, wasn't timed ag
 
 ## The baseline
 
-On 25 December 2026, the branch that will be the next release was measured in auto mode, the way `loupe mcp` scans, with Python 3.13.9 and Chromium 159 on the same Apple M5, running macOS 27.3. The 34 pages are the 28 canary pages, the two test pages and four large ones the script makes, each heavy on one part of a scan: a long article, a big stylesheet, 1,500 hidden paragraphs, and 3,000 paragraphs a script writes. Each was scanned three times and its median counts. The 77 saved pages are the ones from the sweep above, served from this machine with their scripts taken out, scanned once each, while other programs were running. Memory is the most loupe and its browser held at once, read ten times a second.
+On 27 December 2026, 0.17.2 and 0.18.0 were measured in auto mode, the way `loupe mcp` scans, with Python 3.13.9 and Chromium 159 on the same Apple M5, running macOS 27.3.1. The 34 pages are the 28 canary pages, the two test pages and four large ones the script makes, each heavy on one part of a scan: a long article, a big stylesheet, 1,500 hidden paragraphs, and 3,000 paragraphs a script writes. Each was scanned three times and its median counts. The saved pages are 84 ordinary public ones kept in December, served from this machine with their scripts taken out and scanned once each, the two versions side by side. Eight more of the 92 kept are a site's challenge page, which loupe doesn't scan. Memory is the most loupe and its browser held at once, read ten times a second.
 
-| Pages | Opened a browser | Time, p50 | p95 | Worst | Memory, p50 | p95 | Worst |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| All 34 | 15 | 0.32 s | 3.4 s | 19.6 s | 139 MB | 505 MB | 577 MB |
-| Markup only | 0 of 19 | 0.01 s | 0.59 s | 0.59 s | 135 MB | 141 MB | 141 MB |
-| In a browser | 15 of 15 | 2.0 s | 19.6 s | 19.6 s | 353 MB | 577 MB | 577 MB |
-| 77 saved pages | 73 | 9.5 s | 65.2 s | 87.9 s | 545 MB | 870 MB | 1,074 MB |
+| Pages | Version | Opened a browser | Time, p50 | p95 | Worst | Memory, p50 | p95 | Worst |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| All 34 | 0.17.2 | 14 | 0.006 s | 2.63 s | 18.5 s | 117 MB | 532 MB | 540 MB |
+| All 34 | 0.18.0 | 20 | 1.94 s | 3.40 s | 40.9 s | 342 MB | 513 MB | 526 MB |
+| Those it read from markup | 0.17.2 | 0 | 0.005 s | 0.21 s | 0.25 s | 116 MB | 119 MB | 119 MB |
+| Those it read from markup | 0.18.0 | 0 | 0.007 s | 0.53 s | 0.53 s | 125 MB | 131 MB | 131 MB |
+| Those it opened a browser for | 0.17.2 | 14 | 1.71 s | 18.5 s | 18.5 s | 323 MB | 540 MB | 540 MB |
+| Those it opened a browser for | 0.18.0 | 20 | 1.95 s | 3.40 s | 40.9 s | 347 MB | 513 MB | 526 MB |
+| 84 saved pages | 0.17.2 | 77 | 7.12 s | 54.7 s | 82.4 s | 491 MB | 793 MB | 1,172 MB |
+| 84 saved pages | 0.18.0 | 82 | 9.10 s | 64.0 s | 88.7 s | 573 MB | 890 MB | 1,275 MB |
 
-The browser is what costs. A page settled from its markup takes a few milliseconds, and up to 0.59 s when it's large, about half of that spent looking for text worded like instructions, while the smallest page that needs the browser takes 2 seconds. Real pages nearly all need it, 73 of the 77. The slowest of the 34 is the one whose script writes 3,000 paragraphs.
+0.18.0 opens a browser for 20 of the 34 pages, where 0.17.2 opened one for 14, and that's what most pages pay for: a page read from its markup takes a few milliseconds, or up to 0.53 s when it's large, and the smallest page that needs the browser takes 1.9 seconds. Real pages nearly all needed one before, 77 of the 84 against 82 now. Their median goes from 7.12 s to 9.10 s, and all of them together take 17% longer. A rendered scan looks at more than it did, and it waits for some of it: text far down a tall page, or along a box that scrolls, gets up to 20 seconds of scrolling. The page whose script writes 3,000 paragraphs is the one that shows it, at 40.9 s where 0.17.2 took 18.5 s.
 
-[results/speed-baseline.json](../results/speed-baseline.json) has each page's numbers. A test checks that auto still opens the browser for the same 15 pages, one of them only because it asks an AI for something in plain sight, since that decides what a scan costs and doesn't depend on the machine, and that reading the markup of all 34 stays under a minute.
+[results/speed-baseline.json](../results/speed-baseline.json) has each page's numbers for 0.18.0. A test checks that auto still opens the browser for the same 20 pages, since that decides what a scan costs and doesn't depend on the machine, and that reading the markup of all 34 stays under a minute.
 
 ## Measure them yourself
 
