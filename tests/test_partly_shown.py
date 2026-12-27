@@ -288,6 +288,9 @@ def test_words_a_reader_can_make_out_are_not_cut_off(chromium: None, body: str) 
     assert scan(body).hidden_text == ()
 
 
+LONG_WORDS = "Gardeners recommend sheltered greenhouses throughout November"
+
+
 @pytest.mark.parametrize("shown", [50, 70])
 @pytest.mark.parametrize(
     ("around", "cut"),
@@ -300,10 +303,20 @@ def test_words_a_reader_can_make_out_are_not_cut_off(chromium: None, body: str) 
 )
 def test_a_word_is_in_sight_when_most_of_its_length_is(chromium: None, around: str, cut: str, shown: int) -> None:
     style = f"margin: 0; width: fit-content; height: fit-content; clip-path: {cut.replace('REST', f'{100 - shown}%')}"
-    words = "Gardeners recommend sheltered greenhouses throughout November".split()
+    # A drawing before the first letter leaves it to the style to say which way they run.
+    first = "\U0001f331" if around.startswith("writing-mode") else ""
+    words = [first + word for word in LONG_WORDS.split()]
     body = "".join(f'<p style="{style}">{word}</p>' for word in words)
     found = scan(f'<p>{SHOWN}</p><div style="{around}">{body}</div>').hidden_text
     assert " ".join(item.text for item in found) == ("" if shown == 70 else " ".join(words))
+
+
+@pytest.mark.parametrize(("lines", "shows"), [(1, False), (3, True)])
+def test_a_word_broken_over_lines_is_judged_by_all_of_them(chromium: None, lines: int, shows: bool) -> None:
+    style = f"font: 16px/20px monospace; width: 3ch; height: {20 * lines}px; overflow: hidden; word-break: break-all"
+    body = "".join(f'<p style="{style}">{word}</p>' for word in LONG_WORDS.split())
+    found = scan(f"<p>{SHOWN}</p>{body}").hidden_text
+    assert " ".join(item.text for item in found) == ("" if shows else LONG_WORDS)
 
 
 def test_a_first_line_in_another_color_is_not_cut_off(chromium: None) -> None:
