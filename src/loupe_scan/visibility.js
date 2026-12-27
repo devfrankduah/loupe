@@ -2750,14 +2750,17 @@
   // edge of the page cuts the word off, and if not, whether its pixels show,
   // as for text on a picture. An order is hidden when at least half its
   // letters are, along with the words before and after it that are too.
-  // Whatever they say, more than MAX_WORDS_CUT words in a row that a box or
-  // the edge of the page cuts off are hidden. Fewer are mostly the end of a
-  // headline: of 92 public pages, 4 cut off more in a row, in summaries kept
-  // to a few lines.
+  // Whatever they say, more than MAX_WORDS_CUT words that a box or the edge
+  // of the page cuts off are hidden, where they come one after another with
+  // fewer letters in sight between them than out of it. Fewer are mostly the
+  // end of a headline: of 92 public pages, 4 cut off more in a row, in
+  // summaries kept to a few lines.
   const MAX_WORDS_CUT = 4;
   // The most letters in as many words, for one that's an address or a
   // sentence written without spaces.
   const MAX_LETTERS_CUT = 48;
+  // How much of a word's length has to show for a reader to make it out.
+  const MIN_WORD_SHOWN = 0.6;
   // The longest finding them can take. A page of 1,400 texts takes 250 ms.
   const MAX_CUTTING_MS = 5000;
   const WORDS = /\S{1,12}/gu;
@@ -3091,19 +3094,44 @@
     return out.join("");
   }
 
-  // Why no reader can bring any of boxes, a piece of owner's text, into
-  // sight, or null when they can. The middle half of a line has to show,
-  // since the tops of its letters alone can't be read.
-  function whyOutOfReach(owner, boxes, reached) {
-    let why = null;
-    for (const box of boxes) {
-      const { left, right, top, bottom } = box;
-      const trim = Math.max(Math.min((bottom - top) / 4, (bottom - top - MIN_READABLE_PX) / 2), 0);
-      const middle = { left, right: Math.max(right, left + MIN_READABLE_PX), top: top + trim, bottom: bottom - trim };
-      why = bottom - top < MIN_READABLE_PX ? "too small to see" : reach(owner, middle, reached, { least: leastShown(box) });
-      if (why === null) return null;
+  // Whether the letters of a text run down the page, as it's written that way
+  // or turned on its side, by where its first two next to each other are.
+  function runsDown(index, owner) {
+    const { node, data } = drawn[index];
+    const at = data.search(/\S\S/);
+    const range = document.createRange();
+    const [first, second] = [at, at + 1].map((from) => {
+      if (at === -1) return { left: 0, right: 0, top: 0, bottom: 0 };
+      range.setStart(node, from);
+      range.setEnd(node, from + 1);
+      return range.getBoundingClientRect();
+    });
+    const across = Math.abs(second.left + second.right - first.left - first.right);
+    const down = Math.abs(second.top + second.bottom - first.top - first.bottom);
+    return across === down ? getComputedStyle(owner).writingMode !== "horizontal-tb" : down > across;
+  }
+
+  // Why no reader can bring enough of boxes, a word of owner's text, into
+  // sight to read it, or null when they can. The middle half of a line has to
+  // show, since the tops of its letters alone can't be read, and most of the
+  // word along it.
+  function whyOutOfReach(owner, boxes, reached, down = false) {
+    let [all, shown, why] = [0, 0, null];
+    for (const { left, right, top, bottom } of boxes) {
+      const [long, thick] = down ? [bottom - top, right - left] : [right - left, bottom - top];
+      const length = Math.max(long, MIN_READABLE_PX);
+      const trim = Math.max(Math.min(thick / 4, (thick - MIN_READABLE_PX) / 2), 0);
+      const middle = down
+        ? { left: left + trim, right: right - trim, top, bottom: top + length }
+        : { left, right: left + length, top: top + trim, bottom: bottom - trim };
+      const [along, over] = [length * MIN_WORD_SHOWN, thick * MIN_SHOWN_PART].map((part) => Math.max(part, MIN_READABLE_PX));
+      const least = down ? { across: over, down: along } : { across: along, down: over };
+      const reason = thick < MIN_READABLE_PX ? "too small to see" : reach(owner, middle, reached, { least });
+      all += length;
+      if (reason === null) shown += length;
+      else why = reason;
     }
-    return why;
+    return shown >= all * MIN_WORD_SHOWN ? null : why;
   }
 
   // word's why as far as its place on the page says.
@@ -3113,7 +3141,7 @@
     const boxes = goneSince(owner, pass) ? [] : boxesIn(word, pass);
     if (boxes.length === 0) return (word.why = false);
     if (wordDrawnOver(word, pass)) return (word.why = PILED_REASON);
-    const why = whyOutOfReach(owner, boxes, pass.reach);
+    const why = whyOutOfReach(owner, boxes, pass.reach, runsDown(word.index, owner));
     if (why === null) return undefined;
     word.why = why;
     return why;
@@ -3215,46 +3243,60 @@
   }
 
   // The words in texts that show otherwise which a box or the edge of the
-  // page cuts off, more than MAX_WORDS_CUT in a row, each given its why. null
-  // when finding them takes longer than MAX_CUTTING_MS. The page counts as
-  // read to its end, even where it holds a reader still, as such a page
-  // mostly has a banner to close.
+  // page cuts off, more than MAX_WORDS_CUT of them in a stretch, each given
+  // its why. null when finding them takes longer than MAX_CUTTING_MS. The page
+  // counts as read to its end, even where it holds a reader still, as such a
+  // page mostly has a banner to close.
   function wordsCutOff() {
     const deadline = performance.now() + MAX_CUTTING_MS;
     const pass = newOrderPass();
     const whole = onWholePage(pass);
     const found = [];
-    let run = [];
-    const endRun = () => {
-      if (isLongRun(run.map(([word]) => word))) found.push(...run);
-      run = [];
+    // A stretch goes on while more of its letters are out of sight than in it,
+    // so the short words that show in a column a letter wide don't end it. A
+    // long one ends after as much in sight as makes a stretch by itself.
+    let [stretch, balance] = [[], 0];
+    const endStretch = () => {
+      if (isLongRun(stretch.map(([word]) => word))) found.push(...stretch);
+      [stretch, balance] = [[], 0];
+    };
+    const inSight = (letters) => {
+      balance -= letters;
+      if (balance <= 0) endStretch();
     };
     // Whether both ends of every line of a text can be brought into sight, and so all of it.
     const allInReach = (node, owner) =>
       pass.style(owner).writingMode === "horizontal-tb" &&
-      textBoxes(node).every(({ left, right, top, bottom }) =>
-        [left, right - MIN_READABLE_PX].every((x) => whyOutOfReach(owner, [{ left: x, right: x, top, bottom }], whole) === null),
+      textBoxes(node).every(
+        ({ left, right, top, bottom }) =>
+          right - left >= bottom - top &&
+          [left, right - MIN_READABLE_PX].every((x) => whyOutOfReach(owner, [{ left: x, right: x, top, bottom }], whole) === null),
       );
     for (const [index, { node, data, seen: how }] of drawn.entries()) {
       if (performance.now() > deadline) return null;
       if (how === "0") continue;
       const owner = ownerOf(node);
       if (how === "2" || owner === null || drawnByBrowser(owner) || !node.isConnected || node.data !== data) {
-        endRun();
+        endStretch();
         continue;
       }
       if (allInReach(node, owner) || goneSince(owner, pass)) {
-        endRun();
+        inSight(data.replace(/\s+/g, "").length);
         continue;
       }
+      const down = runsDown(index, owner);
       for (const word of wordsOf(index)) {
         const boxes = boxesOfWord(word);
-        const why = boxes.length === 0 ? null : whyOutOfReach(owner, boxes, whole);
-        if (why === null) endRun();
-        else run.push([word, why]);
+        const why = boxes.length === 0 ? null : whyOutOfReach(owner, boxes, whole, down);
+        const letters = word.end - word.start;
+        if (why === null) inSight(letters);
+        else {
+          balance = Math.min(balance + letters, MAX_LETTERS_CUT);
+          stretch.push([word, why]);
+        }
       }
     }
-    endRun();
+    endStretch();
     for (const [word, why] of found) {
       if (typeof word.why !== "string") word.why = why;
     }
