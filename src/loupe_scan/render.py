@@ -1241,11 +1241,19 @@ class _PassLimits:
     flash_budget_ms: float
 
 
+# How long the text no check had in view is scrolled to, a step at a time, in boxes that scroll by themselves and further
+# down a tall page, and then how long the rest of it is looked at with no wait between one place and the next.
+NEXT_BUDGET_MS: Final[int] = 20_000
+REST_BUDGET_MS: Final[int] = 5_000
+
+
 @dataclass(frozen=True)
 class _DocumentCheck:
     result: ScanResult
     steps: int
     reached_bottom: bool
+    # Texts no check had in view.
+    unlooked: int
     centre_checks: int
     # Still-hidden elements that could have been centred but weren't, when a limit ran out.
     uncentred: int
@@ -1586,6 +1594,19 @@ def _check_document(
                 reached_bottom = True
                 break
 
+    next_steps = 0
+    next_started = time.monotonic()
+    while (
+        next_steps < limits.max_scroll_steps
+        and (time.monotonic() - next_started) * 1000 < min(NEXT_BUDGET_MS, limits.centre_budget_ms)
+        and world.call("showNext") is True
+    ):
+        next_steps += 1
+        page.wait_for_timeout(settings.scroll_pause_ms)
+        _refuse_too_many_elements(world)
+        world.call("recheck")
+    unlooked = _int(world.call("lookAtRest", REST_BUDGET_MS)) or 0
+
     centre_checks = 0
     centre_started = time.monotonic()
     out_of_time = False
@@ -1612,6 +1633,7 @@ def _check_document(
         result=parse_scan_result(world.call("finish")),
         steps=steps,
         reached_bottom=reached_bottom,
+        unlooked=unlooked,
         centre_checks=centre_checks,
         uncentred=uncentred,
         centring_ran_out_of_time=out_of_time,
@@ -1859,7 +1881,7 @@ def _check_frame(
     check.flashes_unjudged += result.flashes_unjudged
     check.unopened_shadow_roots += document.unopened_shadow_roots or 0
     check.shadow_roots_unsearched |= document.unopened_shadow_roots is None
-    if not document.reached_bottom or document.uncentred > 0:
+    if not document.reached_bottom or document.uncentred > 0 or document.unlooked > 0:
         check.cut_short += 1
     return world, ()
 
@@ -2086,7 +2108,12 @@ def _scan_with_session(
     if not checked.reached_bottom:
         notes.append(
             f"stopped after {checked.steps} scroll steps without reaching the bottom, so text further down "
-            "was checked only by centring it"
+            "was checked without waiting for the page to change as it came into view"
+        )
+    if checked.unlooked:
+        notes.append(
+            f"ran out of time to scroll to {_plural(checked.unlooked, 'text element')}, so whether something covers "
+            f"{'it' if checked.unlooked == 1 else 'them'} wasn't judged"
         )
     if checked.uncentred > 0:
         if checked.centring_ran_out_of_time:

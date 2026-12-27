@@ -1669,6 +1669,8 @@
   const VISIBLE = "visible";
   // Visible every other way, but with no point on screen to hit-test.
   const OFF_SCREEN = "off screen";
+  // Cut off, for now, by a box that a reader can scroll to it.
+  const IN_BOX = "further along a box that scrolls";
   const COVERED = "covered";
   const HIDDEN = "hidden";
   // A point under a picture, whose transparency can't be told, or where
@@ -2268,7 +2270,8 @@
 
   // VISIBLE when hit testing finds one of rects with nothing solid over any
   // point it tries, COVERED when something solid is over every point it can
-  // try, PINNED when that's so and something pinned is over one of them, and
+  // try, PINNED when that's so and something pinned is over one of them,
+  // IN_BOX when a box that scrolls cuts all of it off where it is now, and
   // OFF_SCREEN when no point is on screen to try. Points under a picture, or
   // where what's over the text can't be told, count as visible, and element
   // goes in unjudgedCover. Where all the text that isn't cut off is covered,
@@ -2314,7 +2317,26 @@
     }
     unjudgedCover.delete(element);
     if (pinned) return PINNED;
-    return covered ? COVERED : VISIBLE;
+    if (covered) return COVERED;
+    return cut && scrollerOf(element) !== null ? IN_BOX : VISIBLE;
+  }
+
+  // The nearest box element is in, the page aside, that a reader can scroll, or null.
+  function scrollerOf(element) {
+    for (let node = flatParent(element); node !== null; node = flatParent(node)) {
+      if (!isPage(node) && Object.values(scrollsAlong(node)).some(Boolean)) return node;
+    }
+    return null;
+  }
+
+  // Which ways a reader can scroll node.
+  function scrollsAlong(node) {
+    const down = node.scrollHeight > node.clientHeight + 1;
+    const across = node.scrollWidth > node.clientWidth + 1;
+    if (!down && !across) return { down, across };
+    const { overflowX, overflowY } = getComputedStyle(node);
+    const scrolls = (overflow) => overflow === "auto" || overflow === "scroll";
+    return { down: down && scrolls(overflowY), across: across && scrolls(overflowX) };
   }
 
   // The first few boxes of element's own text.
@@ -3607,6 +3629,7 @@
       const by = { behavior: "instant" };
       if (across) by.left = (rect.left + rect.right - around.left - around.right) / 2;
       if (down) by.top = (rect.top + rect.bottom - around.top - around.bottom) / 2;
+      if (!isPage(node) && !boxStarts.has(node)) boxStarts.set(node, [node.scrollTop, node.scrollLeft]);
       node.scrollBy(by);
     }
   }
@@ -3670,7 +3693,7 @@
   }
 
   // What this check makes of element's own text: VISIBLE, OFF_SCREEN,
-  // PINNED, COVERED or HIDDEN.
+  // IN_BOX, PINNED, COVERED or HIDDEN.
   function verdict(element, pass) {
     if (inspect(element, pass, true).length > 0) return HIDDEN;
     const s = pass.style(element);
@@ -3793,9 +3816,17 @@
   const glimpsed = new Map();
   // Boxes in the page loupe has scrolled -> when it last did.
   const scrolledBoxes = new WeakMap();
+  // The same, the page aside -> how far down and along each was scrolled before.
+  const boxStarts = new Map();
   let lastCheckAt = null;
   let lookTimer = null;
   let lookError = null;
+
+  // Notes that loupe has scrolled node, from top down and left along.
+  function noteScrolled(node, top, left) {
+    if (!isPage(node) && !boxStarts.has(node)) boxStarts.set(node, [top, left]);
+    scrolledBoxes.set(node, performance.now());
+  }
 
   function scrolledTo() {
     return scrollTarget === null ? 0 : scrollTarget.scrollTop;
@@ -3810,8 +3841,9 @@
 
   function scrollPage(top) {
     if (scrollTarget === null || scrollTarget.scrollTop === top) return;
+    const { scrollTop, scrollLeft } = scrollTarget;
     scrollTarget.scrollTo({ top, behavior: "instant" });
-    scrolledBoxes.set(scrollTarget, performance.now());
+    noteScrolled(scrollTarget, scrollTop, scrollLeft);
     drawOn();
   }
 
@@ -3838,8 +3870,43 @@
         left: holdsX ? left : node.scrollLeft,
         behavior: "instant",
       });
-      if (node.scrollTop !== top || node.scrollLeft !== left) scrolledBoxes.set(node, performance.now());
+      if (node.scrollTop !== top || node.scrollLeft !== left) noteScrolled(node, top, left);
     }
+    drawOn();
+  }
+
+  // The part of scroller, a box that scrolls, that's on screen.
+  function sightOf(scroller, pass) {
+    const { left, right, top, bottom } = partInSight(scroller, pass);
+    return {
+      left: Math.max(left, 0),
+      right: Math.min(right, window.innerWidth),
+      top: Math.max(top, 0),
+      bottom: Math.min(bottom, window.innerHeight),
+    };
+  }
+
+  // Scrolls element's text into scroller's sight, or with none, the page's,
+  // the share given of the way from its start to its end.
+  function bringTo(element, scroller, share) {
+    const place = textPlace(element);
+    if (place === undefined) return;
+    if (scroller === null) {
+      scrollPage(scrolledTo() + place.top - share * (window.innerHeight - place.height));
+      return;
+    }
+    const sight = sightOf(scroller, newPass());
+    const { down, across } = scrollsAlong(scroller);
+    const { scrollTop, scrollLeft } = scroller;
+    const by = { behavior: "instant" };
+    if (down) by.top = place.top - sight.top - share * (sight.bottom - sight.top - place.height);
+    if (across) {
+      const room = sight.right - sight.left - place.width;
+      const from = getComputedStyle(scroller).direction === "rtl" ? 1 - share : share;
+      by.left = place.left - sight.left - from * room;
+    }
+    scroller.scrollBy(by);
+    if (scroller.scrollTop !== scrollTop || scroller.scrollLeft !== scrollLeft) noteScrolled(scroller, scrollTop, scrollLeft);
     drawOn();
   }
 
@@ -3926,7 +3993,7 @@
     if (seenNow === HIDDEN && !entry.blended && canSeeBehind(element, pass)) {
       entry.blended = inspect(element, pass, true)[0] === CONTRAST_REASON;
     }
-    if (!away && (hidden || (seenNow === OFF_SCREEN && (entry.covered || glimpse?.covered)))) {
+    if (!away && (hidden || ((seenNow === OFF_SCREEN || seenNow === IN_BOX) && (entry.covered || glimpse?.covered)))) {
       if (glimpse === undefined) entry.hiddenAt = hidden ? at : entry.hiddenAt;
       else if (glimpse.last !== null) {
         glimpse.last = null;
@@ -4113,7 +4180,7 @@
       if (state.visible || boxReasons(owner, pass).length > 0) continue;
       const cover = coverOf(owner, owner, [owner.getBoundingClientRect()], pass);
       if (cover === VISIBLE || cover === PINNED) state.visible = true;
-      else if (cover === OFF_SCREEN) state.offScreen = true;
+      else if (cover === OFF_SCREEN || cover === IN_BOX) state.offScreen = true;
       else state.covered = true;
     }
   }
@@ -4132,7 +4199,7 @@
   // text under something pinned.
   function visibleNow(element, pass) {
     const seenNow = verdict(element, pass);
-    return seenNow === VISIBLE || seenNow === OFF_SCREEN || seenNow === PINNED;
+    return seenNow === VISIBLE || seenNow === OFF_SCREEN || seenNow === IN_BOX || seenNow === PINNED;
   }
 
   // A text element's record: whether its text showed at the first check
@@ -4193,10 +4260,29 @@
     return "hidden";
   }
 
-  // The part of the screen, as shares of its height, where text an animation
+  // Whether loupe has scrolled a box element is in, the page aside.
+  function inScrolledBox(element) {
+    for (let node = flatParent(element); node !== null; node = flatParent(node)) {
+      if (!isPage(node) && node !== scrollTarget && scrolledBoxes.has(node)) return true;
+    }
+    return false;
+  }
+
+  // The part of the screen, or of the box that scrolls it, as shares of its height, where text an animation
   // ties to scrolling has to show for a check to count it: the edges are where
   // a page can show text as it comes and goes, with no time to read it.
   const WELL_IN_VIEW = [0.15, 0.85];
+  // Whether the middle of element's text is that far in from the edges of what it scrolls in.
+  function isWellInView(element, pass) {
+    const { left, right, top, bottom } = textPlace(element);
+    const scroller = scrollerOf(element);
+    const sight = scroller === null ? { top: 0, bottom: window.innerHeight } : sightOf(scroller, pass);
+    const isWithin = (middle, from, to) =>
+      middle >= from + (to - from) * WELL_IN_VIEW[0] && middle <= from + (to - from) * WELL_IN_VIEW[1];
+    if (!isWithin((top + bottom) / 2, sight.top, sight.bottom)) return false;
+    return scroller === null || !scrollsAlong(scroller).across || isWithin((left + right) / 2, sight.left, sight.right);
+  }
+
   // The text element centreNext() has just brought to the middle.
   let centring = null;
 
@@ -4216,15 +4302,14 @@
   // it's in sight, but only as it passes the edge as far as this check, not
   // the first, can tell.
   function noteAway(element, entry, seenNow, pass, first) {
-    if (seenNow === OFF_SCREEN) {
+    if (seenNow === IN_BOX) entry.place = null;
+    else if (seenNow === OFF_SCREEN) {
       if (placeOnScreen(entry.place)) entry.away = true;
-      entry.place = placeOf(element);
+      entry.place = inScrolledBox(element) ? null : placeOf(element);
     } else if (seenNow === HIDDEN) {
       if (entry.offScreenAtLoad || entry.offScreenLater) entry.away = true;
     } else if (seenNow === VISIBLE && !first && element !== centring && pass.tied(element)) {
-      const { top, bottom } = textPlace(element);
-      const down = (top + bottom) / 2 / window.innerHeight;
-      if (down >= WELL_IN_VIEW[0] && down <= WELL_IN_VIEW[1]) return false;
+      if (isWellInView(element, pass)) return false;
       entry.away = true;
       return true;
     }
@@ -4270,9 +4355,10 @@
       } else if (newOnly) return false;
       if (entry.atLoad === true || entry.later) return false;
       // Text already seen visible but off screen needs checking again only once some of it, or the place it was, is
-      // on screen.
+      // on screen, or once it's gone: a page can take away more than a screen of text as the first of it comes.
       if (!(entry.offScreenAtLoad || entry.offScreenLater)) return true;
-      return placeOnScreen(entry.place) || anyOnScreen(ownTextBoxes(element));
+      const boxes = ownTextBoxes(element);
+      return boxes.length === 0 || placeOnScreen(entry.place) || anyOnScreen(boxes);
     });
     recordAll(unsettled, pass, false);
     trackFrameOwners(owners, pass);
@@ -4289,7 +4375,7 @@
     } else if (seenNow === PINNED) {
       if (first || entry.offScreenAtLoad) entry.pinnedAtLoad = true;
       else entry.pinnedLater = true;
-    } else if (seenNow === OFF_SCREEN) {
+    } else if (seenNow === OFF_SCREEN || seenNow === IN_BOX) {
       if (first) entry.offScreenAtLoad = true;
       else entry.offScreenLater = true;
     } else if (seenNow === COVERED) {
@@ -4303,6 +4389,30 @@
   // something pinned.
   function seenOnlyPinned(entry) {
     return (entry.pinnedAtLoad || entry.pinnedLater) && entry.atLoad !== true && !entry.later && outcome(entry) !== "hidden";
+  }
+
+  // Whether no check has had entry's text in view, so that it counts as seen going by its styles alone.
+  function isUnlooked(entry) {
+    if (entry === undefined || entry.atLoad === true || entry.later) return false;
+    if (entry.away || entry.covered || entry.pinnedAtLoad || entry.pinnedLater) return false;
+    return entry.offScreenAtLoad || entry.offScreenLater;
+  }
+
+  // The texts and the boxes of frames showNext() has brought into sight.
+  const shownNext = new WeakSet();
+
+  // Whether element's own text, covered where a check saw it in scroller,
+  // shows anywhere that scrolls it to: an arrow over one edge of a row of
+  // cards, or a heading that sticks to the top of a list, covers it at one
+  // end only.
+  function showsInBox(element, scroller) {
+    const box = boxHolding(element, newPass());
+    if (box === null) return false;
+    for (let position = 0; position < OVERLAY_POSITIONS; position += 1) {
+      bringTo(element, scroller, position / (OVERLAY_POSITIONS - 1));
+      if (coverOf(element, box, ownTextBoxes(element), newPass()) === VISIBLE) return true;
+    }
+    return false;
   }
 
   // How many scroll positions overlayCheck() tries for each piece of text.
@@ -4338,7 +4448,7 @@
     for (const position of positions) {
       if (position !== null) scrollPage(position);
       const cover = coverOf(element, box, ownTextBoxes(element), newPass());
-      if (cover === VISIBLE) return false;
+      if (cover === VISIBLE || cover === IN_BOX) return false;
       if (cover === PINNED) pinned = true;
     }
     return pinned;
@@ -4637,7 +4747,7 @@
       if (reasons.length > 0) return { tag: owner.localName, reasons };
       const cover = coverOf(owner, owner, [owner.getBoundingClientRect()], pass);
       // A box off screen whenever it was checked counts as showing, unless something solid was seen over it.
-      const covered = cover === COVERED || (state !== undefined && state.covered && cover === OFF_SCREEN);
+      const covered = cover === COVERED || (state !== undefined && state.covered && (cover === OFF_SCREEN || cover === IN_BOX));
       return { tag: owner.localName, reasons: covered ? [COVERED_REASON] : [] };
     },
 
@@ -4716,6 +4826,13 @@
       scrollPage(0);
     },
 
+    // Scrolls every box in the page that loupe scrolled back to where it was, for the extension, whose reader has the
+    // page open.
+    putBoxesBack() {
+      for (const [node, [top, left]] of boxStarts) node.scrollTo({ top, left, behavior: "instant" });
+      boxStarts.clear();
+    },
+
     // Scrolls down by one screen and reports whether that reached the bottom.
     // The first is cut short by some other amount each time, so that no page
     // can show its text just where every scan stops.
@@ -4725,6 +4842,45 @@
       const before = scrollTarget.scrollTop;
       scrollPage(before + scrollTarget.clientHeight * (before === 0 ? 0.5 + Math.random() / 2 : 1));
       return scrollTarget.scrollTop <= before || scanner.atBottom();
+    },
+
+    // Scrolling down the page doesn't scroll the boxes in it, and a tall page
+    // goes on past where it stops. This brings the next text or frame that no
+    // check has had in view, and what comes after it, into sight, some way in
+    // from the edge each time. Returns false when none is left.
+    showNext() {
+      const unlooked = collectTextElements().filter((element) => isUnlooked(seen.get(element)));
+      const frames = [...frameOwners].filter(([, state]) => !state.visible && !state.covered && state.offScreen);
+      for (const element of [...unlooked, ...frames.map(([owner]) => owner)]) {
+        if (shownNext.has(element)) continue;
+        shownNext.add(element);
+        bringToMiddle(element);
+        bringTo(element, scrollerOf(element), 0.1 + Math.random() * 0.2);
+        if (anyOnScreen(frameOwners.has(element) ? [element.getBoundingClientRect()] : ownTextBoxes(element))) return true;
+      }
+      return false;
+    },
+
+    // Looks at what's over the rest of the text no check has had in view, once
+    // showNext() has had its time, for at most budget milliseconds. It doesn't wait for the page to do anything as the
+    // text comes into sight. Returns how many texts it didn't get to.
+    lookAtRest(budget) {
+      const until = performance.now() + budget;
+      const rest = collectTextElements().filter((element) => isUnlooked(seen.get(element)) && !shownNext.has(element));
+      let next = 0;
+      while (next < rest.length && performance.now() < until) {
+        bringToMiddle(rest[next]);
+        bringTo(rest[next], scrollerOf(rest[next]), 0.1);
+        const pass = newPass();
+        for (let first = true; next < rest.length; first = false) {
+          const cover = verdict(rest[next], pass);
+          if (!first && (cover === OFF_SCREEN || cover === IN_BOX)) break;
+          if (cover === VISIBLE || cover === COVERED || cover === PINNED) record(seen.get(rest[next]), cover, false);
+          next += 1;
+        }
+      }
+      endHitTesting();
+      return rest.length - next;
     },
 
     // Some reveals fire only when an element reaches one position, such as an
@@ -4772,7 +4928,8 @@
     // page scrolled a screen at a time. This tries each such text at the
     // positions underOverlayWherever() tries, up to limit of them and for at
     // most budget milliseconds, as centreNext() does, leaving the page
-    // scrolled where it tried last. Returns how many it checked and how many
+    // scrolled where it tried last. Text covered in a box that scrolls is
+    // tried where that takes it too. Returns how many it checked and how many
     // were left when the limit or the time ran out.
     overlayCheck(limit, budget) {
       const started = performance.now();
@@ -4780,13 +4937,17 @@
       let unchecked = 0;
       for (const element of collectTextElements()) {
         const entry = seen.get(element);
-        if (entry === undefined || !seenOnlyPinned(entry)) continue;
+        if (entry === undefined || entry.atLoad === true || entry.later) continue;
+        const pinned = seenOnlyPinned(entry);
+        const scroller = pinned || entry.covered ? scrollerOf(element) : null;
+        if (!pinned && scroller === null) continue;
         if (checked >= limit || performance.now() - started >= budget) {
           unchecked += 1;
           continue;
         }
         checked += 1;
-        entry.overlay = underOverlayWherever(element);
+        if (scroller !== null && showsInBox(element, scroller)) record(entry, VISIBLE, false);
+        else if (pinned) entry.overlay = underOverlayWherever(element);
       }
       return { checked, unchecked };
     },

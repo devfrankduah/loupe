@@ -157,6 +157,13 @@
         if (scanner.atBottom() === true) break;
       }
     }
+    const nextUntil = performance.now() + settings.nextBudgetMs;
+    for (let step = 0; step < settings.maxScrollSteps && performance.now() < nextUntil; step += 1) {
+      if (scanner.showNext() !== true) break;
+      await delay(settings.scrollPauseMs);
+      scanner.recheck();
+    }
+    scanner.lookAtRest(settings.restBudgetMs);
     const started = performance.now();
     let centred = 0;
     while (centred < settings.maxCentreSteps && performance.now() - started < settings.centreBudgetMs) {
@@ -247,7 +254,10 @@
     const scanner = globalThis.loupeScanner;
     const startX = window.scrollX;
     const startY = window.scrollY;
-    restoreScroll = () => window.scrollTo({ left: startX, top: startY, behavior: "instant" });
+    restoreScroll = () => {
+      scanner.putBoxesBack();
+      window.scrollTo({ left: startX, top: startY, behavior: "instant" });
+    };
     let visibility;
     let marked;
     try {

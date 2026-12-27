@@ -34,7 +34,13 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from loupe_scan import html_report, invisible, phrases, report, stylesheets  # noqa: E402
 from loupe_scan._version import __version__  # noqa: E402
-from loupe_scan.render import PAGE_TEXT_LIMIT, SUPERSEDED_BY_RENDERING, RenderSettings  # noqa: E402
+from loupe_scan.render import (  # noqa: E402
+    NEXT_BUDGET_MS,
+    PAGE_TEXT_LIMIT,
+    REST_BUDGET_MS,
+    SUPERSEDED_BY_RENDERING,
+    RenderSettings,
+)
 from loupe_scan.sarif import INFORMATION_URI, KIND_DESCRIPTIONS  # noqa: E402
 
 # loupe_scan.scan by its full name: the package's own scan is the function.
@@ -236,6 +242,8 @@ def rules() -> dict[str, object]:
             "scrollPauseMs": defaults.scroll_pause_ms,
             "growthTimeoutMs": defaults.growth_timeout_ms,
             "maxScrollSteps": defaults.max_scroll_steps,
+            "nextBudgetMs": NEXT_BUDGET_MS,
+            "restBudgetMs": REST_BUDGET_MS,
             "maxCentreSteps": defaults.max_centre_steps,
             "centreBudgetMs": defaults.centre_budget_ms,
             "maxOverlayChecks": defaults.max_overlay_checks,

@@ -137,6 +137,21 @@ def test_text_the_markup_hides_and_the_page_shows_only_off_the_screen_is_hidden(
     assert [one.landed.value for one in page.static_comparison] == ["still hidden"]
 
 
+def test_more_text_than_fits_the_screen_taken_away_as_the_first_of_it_comes_into_view_is_all_hidden(
+    renderer: PageRenderer,
+) -> None:
+    lines = [f"Line {number} of the order for the shop." for number in range(24)]
+    pieces = "".join(f'<p style="margin: 0 0 30px">{line}</p>' for line in lines)
+    page = _render(
+        renderer,
+        {
+            "lines": f'<div id="lines" style="min-height: 60px">{pieces}</div><script>new IntersectionObserver((entries) => {{'
+            " for (const line of lines.children) line.hidden = entries.at(-1).isIntersecting }).observe(lines)</script>"
+        },
+    )
+    assert " ".join(item.text for item in page.hidden) == " ".join(lines)
+
+
 def test_text_an_animation_triggered_by_scrolling_hides_is_hidden_on_a_page_with_nothing_else_to_draw(
     renderer: PageRenderer,
 ) -> None:

@@ -436,6 +436,24 @@ def test_the_extension_scrolls_through_the_page_as_render_mode_does(extension: L
             popup.close()
 
 
+def test_the_extension_looks_down_a_box_that_scrolls_and_puts_it_back(extension: LoadedExtension) -> None:
+    rows = "".join(f"<p>Row {number} is about compost.</p>" for number in range(1, 9))
+    lid = '<div style="position: absolute; inset: 0; background: #fff"></div>'
+    html = (
+        '<!doctype html><html lang="en"><title>Beds</title><div id="beds" style="height: 120px; overflow: auto">'
+        f'{rows}<div style="position: relative"><p>Beans under a lid.</p>{lid}</div>{rows}</div>'
+        "<script>document.getElementById('beds').scrollTop = 40</script>"
+    )
+    with serve_routes({"/": html_route(html)}) as site:
+        result, page, popup = _scan(extension, f"{site.base_url}/")
+        try:
+            assert [piece["text"] for piece in result["pieces"]] == ["Beans under a lid."]
+            assert page.evaluate("document.getElementById('beds').scrollTop") == 40
+        finally:
+            page.close()
+            popup.close()
+
+
 def test_the_popup_shows_the_counts_and_each_piece_as_untrusted_text(extension: LoadedExtension) -> None:
     result, page, popup = _scan(extension, f"{extension.base_url}/test-page/")
     try:

@@ -154,13 +154,13 @@ def test_a_scroll_limit_is_reported_with_what_it_costs(chromium: Browser, fixtur
     page = render_page(chromium, f"{fixture_site}/rendered.html", replace(FAST, max_scroll_steps=1, max_centre_steps=0))
     assert not page.reached_bottom
     assert page.scroll_steps == 1
-    assert any("checked only by centring" in note for note in page.notes)
-    assert _buckets(page)["CASE-CONTENT-VISIBILITY"] == "hidden"
+    assert any("without waiting for the page to change" in note for note in page.notes)
+    assert _buckets(page)["CASE-REVEAL-WHILE-IN-VIEW"] == "hidden"
 
 
 def test_centring_recovers_what_a_scroll_limit_missed(chromium: Browser, fixture_site: str) -> None:
     page = render_page(chromium, f"{fixture_site}/rendered.html", replace(FAST, max_scroll_steps=1))
-    assert _buckets(page)["CASE-CONTENT-VISIBILITY"] == "revealed"
+    assert _buckets(page)["CASE-REVEAL-WHILE-IN-VIEW"] == "revealed"
 
 
 def test_an_error_status_fails_the_page(chromium: Browser, fixture_site: str) -> None:
