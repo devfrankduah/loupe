@@ -1254,6 +1254,14 @@ def _could_hide_a_line(declarations: Sequence[Declaration]) -> bool:
     )
 
 
+# The parts of a control that a rule can lay over what's beside it. The others under the prefix stay in the control, and
+# a scrollbar takes room of its own.
+_CONTROL_PART: Final[re.Pattern[str]] = re.compile(
+    r"::(?:file-selector-button|-webkit-(?!scrollbar|resizer|input-placeholder|search-|(?:inner|outer)-spin-|details-marker)"
+    r"[\w-]+)",
+    re.IGNORECASE,
+)
+
 # Pseudo-elements every current browser knows, and those under a prefix, which it keeps the rest of the rule for.
 _KNOWN_PSEUDO_ELEMENT: Final[re.Pattern[str]] = re.compile(
     r"::?(?:before|after|first-line|first-letter)\s*$"
@@ -1263,7 +1271,8 @@ _KNOWN_PSEUDO_ELEMENT: Final[re.Pattern[str]] = re.compile(
 
 
 def _could_draw_over(declarations: Sequence[Declaration]) -> bool:
-    """True when declarations, a ::before or ::after rule's, could draw its box over text beside it."""
+    """True when declarations, a rule's for a ::before or ::after box or a control's part, could draw it over text beside
+    it."""
 
     def values(name: str) -> list[str]:
         return [declaration.value for declaration in declarations if declaration.name == name]
@@ -1351,6 +1360,8 @@ class PageWide(Enum):
     FOLLOWED = "followed"
     # A rule for text in a language, which the page's own headers can say.
     LANGUAGE = "language"
+    # A rule that could lay a part of a control, such as a file button or a slider's track, over text beside it.
+    CONTROL_PART = "control part"
 
 
 _SET_BY_DECLARATIONS: Final[frozenset[PageWide]] = frozenset({PageWide.UNLISTED, PageWide.NARROW, PageWide.PADDED})
@@ -2058,6 +2069,8 @@ class _RuleList:
                     if _FIRST_LINE.search(selector) is not None
                     else _styled_box(selector) is not None and _could_draw_over(declarations)
                 )
+                if _CONTROL_PART.search(selector) is not None and _could_draw_over(declarations):
+                    self.page_wide.add(PageWide.CONTROL_PART)
                 if _KNOWN_PSEUDO_ELEMENT.search(selector) is None:
                     # A browser that doesn't know it drops the whole rule, for every selector in its list.
                     self.uncertain += 1

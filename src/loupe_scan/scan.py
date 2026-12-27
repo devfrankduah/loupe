@@ -1059,10 +1059,21 @@ def scan_markup(
 _CHOOSES_STYLES: Final[frozenset[str]] = frozenset({"content-security-policy", "default-style"})
 
 
+# The types of <input> a browser makes of parts that a rule can lay over what's beside it.
+_PARTED_INPUTS: Final[frozenset[str]] = frozenset(
+    {"color", "date", "datetime-local", "file", "month", "range", "time", "week"}
+)
+
+
 def _laid_out_past_judging(soup: BeautifulSoup, styles: PageStyles) -> bool:
     """True when something in a page's markup, or a property its styles set, could put its text where nobody can read
     it, in a way no check of one element's styles sees. Looked for only on a page with nothing else for a browser."""
     if PageWide.UNLISTED in styles.page_wide:
+        return True
+    if PageWide.CONTROL_PART in styles.page_wide and any(
+        node.name.lower() != "input" or _attribute_text(node, "type").lower() in _PARTED_INPUTS
+        for node in soup.find_all(("input", "meter", "progress"))
+    ):
         return True
     # Of the stylesheets with a title a browser reads one set, and a policy can turn off any of them. It reads none in
     # MathML.

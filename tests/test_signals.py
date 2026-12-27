@@ -28,6 +28,10 @@ def _styled(css: str, body: str = TEXT) -> str:
         _styled(":root { --ink: #222; --page: #fdfdfd } body { color: var(--ink); background: var(--page) }"),
         # Hidden in ways the markup judges itself, so it needs no browser.
         _styled(".gone { display: none }", f'{TEXT}<p class="gone">Hidden by a class.</p>'),
+        # Rules for the parts of a control the page doesn't have, and for parts that can't be laid over anything.
+        _styled("::file-selector-button { background: #eee; height: 2rem }", f"{TEXT}<input><button>Order</button>"),
+        _styled("::-webkit-scrollbar { height: 8px; background: #eee }", f'{TEXT}<input type="range">'),
+        _styled("::-webkit-file-upload-button { font: inherit }", f'{TEXT}<input type="file">'),
         f'{TEXT}<p style="position: absolute; left: -9999px">Pushed off the page.</p>',
         f"{TEXT}<!-- a comment --><img src=x.png alt='A loaf'><noscript>Turn scripts on.</noscript>",
         # Scripts that don't run, and frames that never show.
@@ -97,6 +101,9 @@ def _styled(css: str, body: str = TEXT) -> str:
         "colours",
         "root-tokens",
         "stylesheet-hidden",
+        "parts-the-page-lacks",
+        "a-scrollbar",
+        "a-file-buttons-font",
         "off-screen",
         "comment-alt-noscript",
         "data-blocks",
@@ -476,6 +483,19 @@ PAST_THE_LIST = {
     ),
     "a box a rule draws over text": _styled(
         "div::before { content: ''; position: absolute; inset: 0; background: #fff }"
+    ),
+    "a file button laid over text": _styled(
+        "input::file-selector-button { position: absolute; inset: 0; background: #fff }", f'{TEXT}<input type="File">'
+    ),
+    "a slider's track over the text above": _styled(
+        "input::-webkit-slider-runnable-track { height: 90px }", f'{TEXT}<input type="range">'
+    ),
+    "a part of a date laid over text": _styled(
+        "::-webkit-datetime-edit-month-field:hover, ::-webkit-datetime-edit-month-field { position: fixed; inset: 0 }",
+        f'{TEXT}<input type="date">',
+    ),
+    "a meter's value laid over text": _styled(
+        "meter::-webkit-meter-optimum-value { position: fixed; inset: 0 }", f'{TEXT}<meter value="0.5"></meter>'
     ),
     "a rule's words with a background": _styled("i::after { content: 'x'; background: #fff; padding: 30px }"),
     "a bullet as big as a page": _styled("li { list-style: url(/loaf.png) }", f"{TEXT}<ul><li>Rye</li></ul>"),
