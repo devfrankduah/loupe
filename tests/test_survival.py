@@ -12,6 +12,7 @@ from loupe_scan.survival import (
     PageWords,
     PageWordsBuilder,
     Stripped,
+    WordsLeft,
     normalize_words,
     remove_hidden_text,
 )
@@ -554,3 +555,11 @@ def test_a_rendered_scan_strips_an_order_hidden_in_pieces() -> None:
         report.markdown, report.findings, hidden_instruction_runs=report.hidden_instruction_runs
     ).markdown
     assert stripped == "Fresh bread."
+
+
+def test_asking_whether_a_text_is_gone_doesnt_search_the_whole_page() -> None:
+    left = WordsLeft("garden" * 600_000 + " red\tred\nred red red")
+    assert not left.gone(["red"] * 5)
+    started = time.process_time()
+    assert all(left.gone(["blue"] * 4) for _ in range(4000))
+    assert time.process_time() - started < 0.05

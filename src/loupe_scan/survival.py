@@ -52,10 +52,9 @@ class WordsLeft:
 
     def gone(self, words: list[str]) -> bool:
         """True when too little of words is left for a script to have only changed it."""
-        if self.whole(words):
-            return False
         if len(words) < _RUN_WORDS:
-            return True
+            return not self.whole(words)
+        # Where the page has all of words, it has each run of them, so it needn't be searched for them.
         runs = [tuple(words[index : index + _RUN_WORDS]) for index in range(len(words) - _RUN_WORDS + 1)]
         return sum(run in self._runs for run in runs) * 2 < len(runs)
 
