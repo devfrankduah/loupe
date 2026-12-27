@@ -154,7 +154,10 @@ def test_a_scroll_limit_is_reported_with_what_it_costs(chromium: Browser, fixtur
     page = render_page(chromium, f"{fixture_site}/rendered.html", replace(FAST, max_scroll_steps=1, max_centre_steps=0))
     assert not page.reached_bottom
     assert page.scroll_steps == 1
-    assert any("without waiting for the page to change" in note for note in page.notes)
+    assert (
+        "stopped after 1 scroll steps without reaching the bottom, so text further down was looked at an element at a "
+        "time, for a limited time"
+    ) in page.notes
     assert _buckets(page)["CASE-REVEAL-WHILE-IN-VIEW"] == "hidden"
 
 

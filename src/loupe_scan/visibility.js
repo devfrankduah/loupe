@@ -4403,7 +4403,11 @@
     return entry.offScreenAtLoad || entry.offScreenLater;
   }
 
-  // The texts and the boxes of frames showNext() has brought into sight.
+  function unlookedTexts() {
+    return collectTextElements().filter((element) => isUnlooked(seen.get(element)));
+  }
+
+  // The texts and the boxes of frames showNext() has tried to bring into sight.
   const shownNext = new WeakSet();
 
   // Whether element's own text, covered where a check saw it in scroller,
@@ -4413,12 +4417,12 @@
   function showsInBox(element, scroller) {
     const box = boxHolding(element, newPass());
     if (box === null) return false;
+    // The page may have left the box itself off the screen, where nothing in it can be hit.
+    bringToMiddle(element);
     for (let position = 0; position < OVERLAY_POSITIONS; position += 1) {
       bringTo(element, scroller, position / (OVERLAY_POSITIONS - 1));
       if (coverOf(element, box, ownTextBoxes(element), newPass()) === VISIBLE) return true;
     }
-    // The page may have left the box itself off the screen, where nothing in it can be hit.
-    bringToMiddle(element);
     return false;
   }
 
@@ -4854,12 +4858,14 @@
     // Scrolling down the page doesn't scroll the boxes in it, and a tall page
     // goes on past where it stops. This brings the next text or frame that no
     // check has had in view, and what comes after it, into sight, some way in
-    // from the edge each time. Returns false when none is left.
-    showNext() {
-      const unlooked = collectTextElements().filter((element) => isUnlooked(seen.get(element)));
+    // from the edge each time. Returns false when none is left, or budget
+    // milliseconds have gone on ones that can't be brought there.
+    showNext(budget) {
+      const until = performance.now() + budget;
       const frames = [...frameOwners].filter(([, state]) => !state.visible && !state.covered && state.offScreen);
-      for (const element of [...unlooked, ...frames.map(([owner]) => owner)]) {
+      for (const element of [...unlookedTexts(), ...frames.map(([owner]) => owner)]) {
         if (shownNext.has(element)) continue;
+        if (performance.now() >= until) return false;
         shownNext.add(element);
         bringToMiddle(element);
         bringTo(element, scrollerOf(element), 0.1 + Math.random() * 0.2);
@@ -4869,17 +4875,17 @@
     },
 
     // Looks at what's over the rest of the text no check has had in view, once
-    // showNext() has had its time, for at most budget milliseconds. It doesn't wait for the page to do anything as the
-    // text comes into sight. Returns how many texts it didn't get to.
+    // showNext() has had its time, for at most budget milliseconds. It doesn't
+    // wait for the page to do anything as the text comes into sight.
     lookAtRest(budget) {
       const until = performance.now() + budget;
-      const rest = collectTextElements().filter((element) => isUnlooked(seen.get(element)) && !shownNext.has(element));
+      const rest = unlookedTexts();
       let next = 0;
       while (next < rest.length && performance.now() < until) {
         bringToMiddle(rest[next]);
         bringTo(rest[next], scrollerOf(rest[next]), 0.1);
         const pass = newPass();
-        for (let first = true; next < rest.length; first = false) {
+        for (let first = true; next < rest.length && performance.now() < until; first = false) {
           const cover = verdict(rest[next], pass);
           if (!first && (cover === OFF_SCREEN || cover === IN_BOX)) break;
           if (cover === VISIBLE || cover === COVERED || cover === PINNED) record(seen.get(rest[next]), cover, false);
@@ -4887,7 +4893,11 @@
         }
       }
       endHitTesting();
-      return rest.length - next;
+    },
+
+    // How many texts count as seen by their styles alone, as no check has had them in view.
+    unlookedCount() {
+      return unlookedTexts().length;
     },
 
     // Some reveals fire only when an element reaches one position, such as an

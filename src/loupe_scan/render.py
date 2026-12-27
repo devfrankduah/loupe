@@ -1594,18 +1594,15 @@ def _check_document(
                 reached_bottom = True
                 break
 
-    next_steps = 0
-    next_started = time.monotonic()
-    while (
-        next_steps < limits.max_scroll_steps
-        and (time.monotonic() - next_started) * 1000 < min(NEXT_BUDGET_MS, limits.centre_budget_ms)
-        and world.call("showNext") is True
-    ):
-        next_steps += 1
+    next_until = time.monotonic() + min(NEXT_BUDGET_MS, limits.centre_budget_ms) / 1000
+    for _ in range(limits.max_scroll_steps):
+        remaining = int((next_until - time.monotonic()) * 1000)
+        if remaining <= 0 or world.call("showNext", remaining) is not True:
+            break
         page.wait_for_timeout(settings.scroll_pause_ms)
         _refuse_too_many_elements(world)
         world.call("recheck")
-    unlooked = _int(world.call("lookAtRest", REST_BUDGET_MS)) or 0
+    world.call("lookAtRest", REST_BUDGET_MS)
 
     centre_checks = 0
     centre_started = time.monotonic()
@@ -1621,6 +1618,7 @@ def _check_document(
         world.call("arrived")
         world.call("recheck")
     uncentred = _int(world.call("uncentredCount")) or 0
+    unlooked = _int(world.call("unlookedCount")) or 0
     overlay_unchecked = _overlay_unchecked(
         world.call("overlayCheck", settings.max_overlay_checks, int(settings.overlay_budget_ms))
     )
@@ -2108,11 +2106,11 @@ def _scan_with_session(
     if not checked.reached_bottom:
         notes.append(
             f"stopped after {checked.steps} scroll steps without reaching the bottom, so text further down "
-            "was checked without waiting for the page to change as it came into view"
+            "was looked at an element at a time, for a limited time"
         )
     if checked.unlooked:
         notes.append(
-            f"ran out of time to scroll to {_plural(checked.unlooked, 'text element')}, so whether something covers "
+            f"couldn't bring {_plural(checked.unlooked, 'text element')} into view, so whether something covers "
             f"{'it' if checked.unlooked == 1 else 'them'} wasn't judged"
         )
     if checked.uncentred > 0:

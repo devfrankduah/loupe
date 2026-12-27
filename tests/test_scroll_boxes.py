@@ -121,3 +121,15 @@ def test_text_covered_at_one_end_of_a_box_the_page_has_scrolled_past_stays(chrom
     cards = f'<div style="{SIDEWAYS}">{gap}<span>{_text("an arrow")}</span>{gap}</div>'
     page = _page(f'<div style="position: relative; width: 400px">{cards}{arrow}</div>{further}')
     assert _left_in(scan_html(page, URL, render=True), _text("an arrow"))
+
+
+def test_text_no_scrolling_brings_into_sight_is_counted(chromium: None) -> None:
+    # The box snaps back to its only snap point, so the scan never has in view what isn't there from the start.
+    snaps = f"{BOX}; scroll-snap-type: y mandatory"
+    body = f'<div style="{snaps}"><p style="scroll-snap-align: start">Beds.</p>{ROWS}{{}}</div>'
+    with open_renderer(None) as renderer:
+        for texts, note in [("<p>One.</p>", "6 text elements"), ("", "5 text elements")]:
+            notes = renderer.render_html(URL, _page(body.format(texts))).notes
+            assert [each for each in notes if "into view" in each] == [
+                f"couldn't bring {note} into view, so whether something covers them wasn't judged"
+            ]

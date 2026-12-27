@@ -162,7 +162,7 @@
     }
     const nextUntil = performance.now() + settings.nextBudgetMs;
     for (let step = 0; step < settings.maxScrollSteps && performance.now() < nextUntil; step += 1) {
-      if (scanner.showNext() !== true) break;
+      if (scanner.showNext(nextUntil - performance.now()) !== true) break;
       await delay(settings.scrollPauseMs);
       scanner.recheck();
     }
