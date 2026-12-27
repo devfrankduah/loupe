@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
+from bs4 import BeautifulSoup
 
 from loupe_scan.scan import scan_markup
 from loupe_scan.signals import Signal, describe
-from loupe_scan.stylesheets import CustomProperties
+from loupe_scan.stylesheets import CustomProperties, read_page_styles
 
 TEXT = "<p>Fresh bread every morning, baked before the shop opens.</p>"
 PAGE = "https://bakery.example/menu"
@@ -431,10 +434,37 @@ def test_a_table_on_an_old_page_opens_a_browser_when_the_body_or_the_browser_sty
             "<table>", '<table style="color: #fff">'
         ),
         "<table><tr><td>Rye.</td></tr></table>",
+        '<!doctype html><div style="font-size: 0">x<table><tr><td>Rye.</td></tr></table></div>',
+        '<div style="visibility: hidden">x<table><tr><td>Rye.</td></tr></table></div>',
     ],
 )
 def test_a_table_whose_text_shows_opens_none(html: str) -> None:
     assert _signals(html) == set()
+
+
+@pytest.mark.parametrize("colour", ["", ' style="color: #fff"'])
+def test_a_body_inside_a_table_on_an_old_page_is_read_to_its_end(colour: str) -> None:
+    # A browser never nests them so, but loupe's tree does as the tags are written.
+    html = f"<table{colour}><body><p>Rye.</p><table><tr><td>Oat.</td></tr></table>"
+    assert scan_markup(html).findings == []
+
+
+def test_shadow_roots_dont_each_search_the_page_for_its_body() -> None:
+    searches = 0
+
+    class Counted(BeautifulSoup):
+        def find(self, *args: Any, **kwargs: Any) -> Any:
+            nonlocal searches
+            searches += 1
+            return super().find(*args, **kwargs)
+
+    root = '<div><template shadowrootmode="open"><p>Rye</p></template></div>'
+    counts = []
+    for roots in (1, 50):
+        searches = 0
+        read_page_styles(Counted(root * roots, "html.parser"), None, None)
+        counts.append(searches)
+    assert counts[0] == counts[1]
 
 
 # Text in a colour, or on one, that nothing on the page sets: a link's, a highlight's and a control's are the browser's own.
@@ -449,6 +479,7 @@ BROWSERS_COLOURS = {
     '<a href="/">Rye</a></td></tr></table></body>',
     "a followed link in the body's colour for them": f'<body vlink="#fff" bgcolor="black" {ON_BLACK}><table bgcolor="white">'
     '<tr><td><a href="/">Rye</a></td></tr></table></body>',
+    "a link in a colour loupe can't read": f'<body link="notacolour" {ON_BLACK}><p>x</p><a href="/">Rye</a></body>',
     "yellow on a highlight": f'<div {ON_BLACK}><mark style="color: #ff0">Rye</mark></div>',
     "words in yellow on a highlight": '<mark>Rye <b style="color: #ff0">bread</b></mark>',
     "a highlight on black": f'<div {ON_BLACK}><mark style="background: #000">Rye</mark></div>',
@@ -472,7 +503,9 @@ BROWSERS_COLOURS_SHOWN = {
     "a link of its own colour on blue": f'<div {ON_BLUE}><a href="/" style="color: #fff">Rye</a></div>',
     "words of their own colour in a link on blue": f'<div {ON_BLUE}><a href="/"><b style="color: #fff">Rye</b></a></div>',
     "a place to link to, on blue": f'<div {ON_BLUE}><a id="rye">Rye</a></div>',
+    "what isn't a link, on blue": f'<div {ON_BLUE}><b href="/">Rye</b></div>',
     "a highlight": f"<div {ON_BLACK}><mark>Rye</mark></div>",
+    "yellow on a highlight with no colour behind it": f'<div {ON_BLACK}><mark style="color: #ff0; background: none">Rye</mark></div>',
     "a button": f"<div {ON_BLACK}><button>Rye</button></div>",
     "a button of its own colours": f"<button {ON_BLACK}>Rye</button>",
     "a text box": f"<div {ON_BLACK}><textarea>Rye</textarea></div>",

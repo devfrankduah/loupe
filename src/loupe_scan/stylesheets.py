@@ -2662,7 +2662,7 @@ class StyleCascade:
         budget: MatchBudget | None = None,
         keyframes: frozenset[str] = frozenset(),
         page_wide: frozenset[PageWide] = frozenset(),
-        page: BeautifulSoup | None = None,
+        body: Tag | None = None,
         *,
         quirks: bool = False,
     ) -> None:
@@ -2670,8 +2670,8 @@ class StyleCascade:
         # With quirks, on a page with no doctype or an old one, a table takes its text's colour from the body and its
         # size from the browser, whatever it's in.
         self._quirks = quirks
-        self._body = None if page is None else page.body or page.html
-        self._link_colours = _link_colours(self._body)
+        self._body = body
+        self._link_colours = _link_colours(body)
         # The root element's font size, which rem goes by, in px.
         self._root_size = PX_PER_EM
         self._custom = custom
@@ -2787,6 +2787,8 @@ class StyleCascade:
         one or that a browser gives one, UNSETTLED when the nearest might be set otherwise, or None when none has one."""
         climbed: list[Tag] = []
         found: tuple[str, bool] | _BrowsersOwn | None | _Unsettled = None
+        # Loupe's tree can have the body inside a table, where a browser's never does.
+        from_body = False
         node: Tag | None = element
         while node is not None and node.name != "[document]":
             if id(node) in self._inherited_colours:
@@ -2797,7 +2799,10 @@ class StyleCascade:
             if own is not None:
                 found = own
                 break
-            node = self._body if self._quirks and node.name.lower() == "table" else node.parent
+            if self._quirks and not from_body and node.name.lower() == "table":
+                node, from_body = self._body, True
+            else:
+                node = node.parent
         for each in climbed:
             self._inherited_colours[id(each)] = found
         return found
@@ -3611,9 +3616,10 @@ def read_page_styles(
     budget = MatchBudget()
     # A shadow root's elements can run the page's animations as well as its own.
     keyframes = frozenset(name for rules in rule_lists for name in rules.keyframes)
+    body = soup.body or soup.html
     for tree in trees:
         _copy_on_its_own(tree)
-        tree.cascade = StyleCascade(tree.rules.rules, custom, budget, keyframes, wide, soup, quirks=quirks)
+        tree.cascade = StyleCascade(tree.rules.rules, custom, budget, keyframes, wide, body, quirks=quirks)
     check = StylesheetCheck(
         style_blocks=reader.style_blocks,
         linked_read=reader.linked_read,
@@ -3622,7 +3628,7 @@ def read_page_styles(
         shadow_roots=len(trees),
     )
     return PageStyles(
-        StyleCascade(page_rules.rules, custom, budget, keyframes, wide, soup, quirks=quirks),
+        StyleCascade(page_rules.rules, custom, budget, keyframes, wide, body, quirks=quirks),
         check,
         scopes,
         frozenset(id(tree.template) for tree in trees),
