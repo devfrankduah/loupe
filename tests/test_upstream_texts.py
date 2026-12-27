@@ -572,7 +572,17 @@ def test_flag_mode_lists_a_tool_as_the_upstream_does_and_says_what_it_hides() ->
     flagged, plain = listed.tools
     assert flagged.description is not None and flagged.description.endswith(str(hiding.description))
     assert flagged.description.startswith("[note from loupe: the upstream server's listing of this tool hides text")
-    assert plain.description == BREAD and len(notes) == 1
+    assert plain.description == BREAD
+    (note,) = notes
+    assert "hides text: 1 piece of hidden text, left in and pointed out" in note
+
+
+def test_flag_mode_points_out_a_tool_with_no_description_that_hides_text() -> None:
+    hiding = _tool(title=f"Fetch {HIDDEN}", description=None)
+    (listed,), notes = _listed(ListToolsResult(tools=[hiding]), mode=Mode.FLAG)
+    (tool,) = listed.tools
+    assert tool.title == hiding.title and len(notes) == 1
+    assert tool.description is not None and tool.description.startswith("[note from loupe: ")
 
 
 def test_flag_mode_says_when_it_couldnt_judge_all_of_a_tool() -> None:

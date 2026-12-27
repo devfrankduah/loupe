@@ -178,6 +178,13 @@ def test_two_hidden_pieces_spell_an_order_unless_a_reader_sees_words_between_the
     assert _left_with_only_orders_out(body, [(piece, False) for piece in pieces]) == left
 
 
+def test_a_hidden_text_isnt_counted_twice_for_starting_as_long_as_another() -> None:
+    # Its first tag holds as many letters as the other text does.
+    tree = _tree(f"<p hidden><b>Water the</b> <i>roses at noon</i></p><p>{FIRST}</p><p hidden>Pick leaf</p>")
+    assert tree.mark(tree.hidden_by_markup(), [("Water the roses at noon", False), ("Pick leaf", False)])
+    assert cut_marked(str(tree.soup), orders_only=False, cut="")[1] == 2
+
+
 def test_a_page_with_nothing_hidden_gets_no_marks() -> None:
     tree = _tree(f"<p>{FIRST}</p>")
     assert not tree.mark(tree.hidden_by_markup(), [])
