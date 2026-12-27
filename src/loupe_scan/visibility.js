@@ -51,6 +51,9 @@
   const MIN_LETTER_GAP = 0.17;
   // Lines of text that have more than this of their height in common are too.
   const MAX_LINE_OVERLAP = 0.65;
+  // Where columns set text side by side, so are words with more than this of
+  // the shorter in common.
+  const MAX_COLUMN_OVERLAP = 0.35;
   // The letters and lines of a text that are compared.
   const MAX_LETTERS_COMPARED = 60;
   const MAX_LINES_COMPARED = 20;
@@ -430,6 +433,18 @@
       }
       return value;
     };
+    // Whether element, or something it's in, sets its text in columns.
+    const columnedCache = new Map();
+    const inColumns = (element) => {
+      let value = columnedCache.get(element);
+      if (value === undefined) {
+        const { columnCount, columnWidth } = style(element);
+        const parent = flatParent(element);
+        value = columnCount !== "auto" || columnWidth !== "auto" || (parent !== null && inColumns(parent));
+        columnedCache.set(element, value);
+      }
+      return value;
+    };
     // Whether an animation tied to how far something is scrolled, rather than
     // to time, runs on element or on something it's in.
     const tiedIn = new Map();
@@ -509,6 +524,7 @@
       generated,
       animations,
       tied,
+      inColumns,
       viewport,
       repainted,
       matrix,
@@ -1063,18 +1079,19 @@
       if (piledUp(letters)) return true;
     }
     const { fontSize, lineHeight } = pass.style(element);
-    if (!(parseFloat(lineHeight) < parseFloat(fontSize) / 2)) return false;
+    const most = pass.inColumns(element) ? MAX_COLUMN_OVERLAP : MAX_LINE_OVERLAP;
+    if (most === MAX_LINE_OVERLAP && !(parseFloat(lineHeight) < parseFloat(fontSize) / 2)) return false;
     const lines = ownTextBoxes(element).slice(0, MAX_LINES_COMPARED);
-    const over = lines.filter((one) => lines.some((other) => other !== one && mostlyOver(one, other)));
+    const over = lines.filter((one) => lines.some((other) => other !== one && partlyOver(one, other, most)));
     return over.length > 0 && over.length * 2 >= lines.length;
   }
 
-  // Whether two boxes of text have most of the smaller one in common.
-  function mostlyOver(one, other) {
+  // Whether two boxes of text have more than most of the smaller one in common.
+  function partlyOver(one, other, most) {
     const across = Math.min(one.right, other.right) - Math.max(one.left, other.left);
     const down = Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top);
     const least = Math.min(one.width * one.height, other.width * other.height);
-    return across > 0 && down > 0 && across * down > least * MAX_LINE_OVERLAP;
+    return across > 0 && down > 0 && across * down > least * most;
   }
 
   function geometryReason(element, pass) {
@@ -3080,7 +3097,7 @@
       let other = word;
       for (let steps = 0; steps < 2 && other !== null; steps += 1) {
         other = besideWord(other, step);
-        if (other !== null && boxesIn(other, pass).some((one) => boxes.some((two) => mostlyOver(one, two)))) return true;
+        if (other !== null && boxesIn(other, pass).some((one) => boxes.some((two) => partlyOver(one, two, MAX_LINE_OVERLAP)))) return true;
       }
       return false;
     });
