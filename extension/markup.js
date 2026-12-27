@@ -432,7 +432,9 @@
     }
     return runs.flatMap((run) => {
       const isLong = (text) =>
-        text.split(" ").length > rules.choices.mostWords || Array.from(text).length > rules.choices.mostCharacters;
+        // Words joined by hyphens or underscores, as in an address, are words apart.
+        (text.match(/[\p{L}\p{N}]+/gu) ?? []).length > rules.choices.mostWords ||
+        Array.from(text).length > rules.choices.mostCharacters;
       const alone = [];
       const rest = [];
       for (const { option, readings, detail } of run) {
