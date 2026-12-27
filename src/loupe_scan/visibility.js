@@ -319,14 +319,29 @@
       }
       return value;
     };
+    // Whether element is in a scroller that has a group of markers, where a
+    // ::scroll-marker box of its own would be.
+    const markedCache = new Map();
+    const marked = (element) => {
+      let value = markedCache.get(element);
+      if (value === undefined) {
+        const parent = flatParent(element);
+        value = (style(element).scrollMarkerGroup ?? "none") !== "none" || (parent !== null && marked(parent));
+        markedCache.set(element, value);
+      }
+      return value;
+    };
     // element's ::before and ::after boxes, those it has that hit testing can
-    // find, and an open modal dialog's ::backdrop: what each paints, whether
-    // it's fixed or sticky, and whether it's drawn under element's own text.
+    // find, the ::backdrop of an open modal dialog or popover, and any other
+    // box the browser makes for it that could be painted over text: what each
+    // paints, whether it's fixed or sticky, whether it's drawn under
+    // element's own text, and whether it's one of the others, whose place
+    // among what's painted the styles don't say.
     const generatedCache = new Map();
     const generated = (element) => {
       let value = generatedCache.get(element);
       if (value === undefined) {
-        value = (element.matches(":modal") ? ["::before", "::after", "::backdrop"] : ["::before", "::after"])
+        value = (element.matches(":modal, :popover-open") ? ["::before", "::after", "::backdrop"] : ["::before", "::after"])
           .map((name) => [name, getComputedStyle(element, name)])
           .filter(
             ([name, s]) =>
@@ -343,7 +358,9 @@
             pinned: s.position === "fixed" || s.position === "sticky",
             underneath: name === "::backdrop" || parseFloat(s.zIndex) < 0,
             style: s,
-          }));
+            other: false,
+          }))
+          .concat(otherBoxes(element, style(element), marked));
         generatedCache.set(element, value);
       }
       return value;
@@ -371,6 +388,15 @@
     const modals = once(() => inEveryRoot(":modal"));
     const modalPainters = once(() => paintersIn(modals(), pass));
     const inertPainters = once(() => paintersIn(inEveryRoot("[inert]"), pass, true));
+    // The backdrops of the open popovers that paint something. The pointer
+    // goes through them to what they cover.
+    const popoverBackdrops = once(() =>
+      inEveryRoot(":popover-open").flatMap((node) =>
+        generated(node)
+          .filter(({ name, paint }) => name === "::backdrop" && paint !== null)
+          .map((box) => ({ node, paint: box.paint, rect: generatedRect(node, box, pass) })),
+      ),
+    );
     const pagePainters = once(() => paintersIn([document.documentElement], pass));
     // The animations running on element and on what it's inside. A
     // transition moves once from one style to another, and an animation tied
@@ -491,6 +517,7 @@
       modal,
       modals,
       modalPainters,
+      popoverBackdrops,
       inertPainters,
       pagePainters,
     };
@@ -1188,6 +1215,16 @@
   // but a custom element's callback for a change to its style attribute.
   let restoreHitTesting = null;
   let hitTestingSheet = null;
+  // The boxes besides ::before and ::after that a page can keep out of hit testing with a rule of their own.
+  const OTHER_BOXES = [
+    "scroll-button(*)", "scroll-marker", "scroll-marker-group", "details-content", "file-selector-button",
+    "picker-icon", "checkmark", "-webkit-slider-container", "-webkit-slider-runnable-track", "-webkit-slider-thumb",
+    "-webkit-meter-inner-element", "-webkit-meter-bar", "-webkit-meter-optimum-value",
+    "-webkit-meter-suboptimum-value", "-webkit-meter-even-less-good-value", "-webkit-progress-inner-element",
+    "-webkit-progress-bar", "-webkit-progress-value", "-webkit-color-swatch-wrapper", "-webkit-color-swatch",
+    "-webkit-calendar-picker-indicator", "-webkit-datetime-edit", "-webkit-date-and-time-value",
+    "-webkit-media-controls", "-webkit-media-controls-enclosure", "-webkit-media-controls-panel",
+  ].map((name) => `::${name}`);
 
   // The document and every shadow root in it, open or closed, nested ones
   // too, and every element in them.
@@ -1218,9 +1255,11 @@
       // :host and ::slotted() reach a shadow root's host and the elements
       // slotted into it, which the shadow root's own rules would outrank. A
       // ::before or ::after box takes the pointer or not by itself.
+      const takesPointer = (selector) =>
+        `@layer loupe-hit-testing { ${selector} { pointer-events: auto !important; interactivity: auto !important; } }`;
+      // Each other box in a rule of its own, as a browser drops the whole rule for a name it doesn't know.
       hitTestingSheet.replaceSync(
-        "@layer loupe-hit-testing { *, *::before, *::after, :host, ::slotted(*) " +
-          "{ pointer-events: auto !important; interactivity: auto !important; } }",
+        ["*, *::before, *::after, :host, ::slotted(*)", ...OTHER_BOXES.map((name) => `*${name}`)].map(takesPointer).join(" "),
       );
     }
     const { roots, elements } = everyRootAndElement();
@@ -1631,6 +1670,51 @@
     return s.borderImageSource !== "none" || shadedInside(s) || (parseFloat(s.outlineWidth) >= MIN_BORDER_PX && parseFloat(s.outlineOffset) < 0);
   }
 
+  // The controls whose parts a page can style, and so paint over text, though
+  // no script can ask how: getComputedStyle() answers for the control itself.
+  const PARTED = "meter, progress, audio, input:is([type=range], [type=color], [type=date], [type=datetime-local], [type=month], [type=week], [type=time])";
+  // The boxes the browser makes for some elements only when a rule gives them content.
+  const NEEDS_CONTENT = /^::(?:scroll-button|scroll-marker$|picker-icon|checkmark)/;
+
+  // The boxes the browser makes for element, styled s, besides ::before,
+  // ::after and ::backdrop, that paint something, as generated() lists them.
+  // Nothing says where all of them are painted, so none counts as solid:
+  // what's under one is left to its pixels. marked says whether one can have
+  // a ::scroll-marker.
+  function otherBoxes(element, s, marked) {
+    const names = [];
+    if (element.localName === "details") names.push("::details-content");
+    if (element.localName === "input" && element.type === "file") names.push("::file-selector-button");
+    if (element.localName === "select") names.push("::picker-icon");
+    if (element.localName === "option") names.push("::checkmark");
+    if (s.display.includes("list-item")) names.push("::marker");
+    if (s.overflowX !== "visible" || s.overflowY !== "visible") {
+      for (const side of ["up", "down", "left", "right"]) names.push(`::scroll-button(${side})`);
+    }
+    if (marked(element)) names.push("::scroll-marker", ...((s.scrollMarkerGroup ?? "none") === "none" ? [] : ["::scroll-marker-group"]));
+    const boxes = [];
+    for (const name of names) {
+      const own = getComputedStyle(element, name);
+      if (own.display === "none" || own.display === "contents" || own.visibility !== "visible") continue;
+      if (NEEDS_CONTENT.test(name) && (own.content === "none" || own.content === "normal")) continue;
+      const drawn = name === "::marker" ? paintsAsMarker(own, s) : anyPaint(own) !== null || hasLetters(own);
+      if (!drawn || parseFloat(own.opacity) < MIN_VEIL_ALPHA) continue;
+      boxes.push({ name, paint: "picture", letters: false, pinned: false, underneath: false, style: own, other: true });
+    }
+    if (element.matches(PARTED)) {
+      boxes.push({ name: null, paint: "picture", letters: false, pinned: false, underneath: false, style: s, other: true });
+    }
+    return boxes;
+  }
+
+  // Whether the marker styled own of a list item styled s could cover text: a
+  // picture, letters a rule gives it, which can be solid blocks, or an
+  // ordinary bullet or number much bigger than the item's own letters.
+  function paintsAsMarker(own, s) {
+    if (own.content === "none") return false;
+    return s.listStyleImage !== "none" || own.content !== "normal" || parseFloat(own.fontSize) > 2 * parseFloat(s.fontSize);
+  }
+
   // Whether a ::before or ::after box styled s has letters of its own, which
   // can be solid blocks.
   function hasLetters(s) {
@@ -1683,6 +1767,8 @@
   // when some of the boxes that may be at the point paint a solid colour and
   // others don't. pinned says one of the ::before and ::after boxes that
   // paint a solid colour is fixed or sticky, unless element's own box covers.
+  // A point that's in none of element's boxes loupe knows of is in some other
+  // box of it, which could paint anything.
   function coverPaint(element, x, y, again, pass) {
     const nothing = { paint: null, pinned: false };
     const opacity = combinedOpacity(element, pass);
@@ -1705,7 +1791,8 @@
       return { paint: paints.every((paint) => paint === "solid") ? "solid" : "mixed", pinned };
     }
     // Its own letters can be solid blocks.
-    const drawn = paints.some((paint) => paint !== null) || ownTextBoxes(element).some((box) => holdsPoint(box, x, y));
+    const drawn =
+      paints.length === 0 || paints.some((paint) => paint !== null) || ownTextBoxes(element).some((box) => holdsPoint(box, x, y));
     return drawn ? { paint: "picture", pinned: false } : nothing;
   }
 
@@ -1752,7 +1839,9 @@
   // by a transform, or out of its place in the text, is somewhere within its
   // own size of there, and sure is false. null for a box left in its place,
   // beside the text.
-  function generatedRect(element, name, s, pass) {
+  function generatedRect(element, { name, style: s, other }, pass) {
+    // Where a page puts a control's parts no script can ask.
+    if (name === null) return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight, sure: false };
     const px = (value) => parseFloat(value) || 0;
     const sides = (...lengths) => (s.boxSizing === "border-box" ? 0 : lengths.reduce((sum, length) => sum + px(length), 0));
     const width = px(s.width) + sides(s.paddingLeft, s.paddingRight, s.borderLeftWidth, s.borderRightWidth);
@@ -1778,7 +1867,7 @@
       return around(left, top, left + width, top + height, moved);
     }
     const margins = [s.marginTop, s.marginRight, s.marginBottom, s.marginLeft];
-    if (s.position === "static" && !moved && margins.every((margin) => px(margin) >= 0)) return null;
+    if (!other && s.position === "static" && !moved && margins.every((margin) => px(margin) >= 0)) return null;
     const { left, top, right, bottom } = element.getBoundingClientRect();
     return around(left, top, right, bottom, true);
   }
@@ -1809,21 +1898,24 @@
       }
       return value;
     };
-    const add = (node, name, s, rect, paint, hasLetters) => {
+    const add = (node, { name, style: s, paint, letters: hasLetters, other }, rect) => {
       const letters = withLetters && paint === null && hasLetters;
-      if (!(paintsAnything(node, s) || letters) || rect === null || !anyOnScreen([rect])) return;
+      if (!(other || paintsAnything(node, s) || letters) || rect === null || !anyOnScreen([rect])) return;
       const opacity = combinedOpacity(node, pass) * (name === null ? 1 : parseFloat(s.opacity));
       const left = paint === "solid" && pass.repainted(node) ? "picture" : paintThrough(paint, opacity);
       const sure = rect.sure !== false && upright(node);
-      painters.push({ node, name, style: s, rect, sure, letters, paint: name === "::backdrop" ? paint : left });
+      painters.push({ node, name, style: s, rect, sure, letters, other, paint: name === "::backdrop" ? paint : left });
     };
     const visit = (node) => {
       if (node.nodeType !== Node.ELEMENT_NODE || !node.checkVisibility()) return;
       const s = pass.style(node);
       const paint = PICTURES.has(node.localName) ? "picture" : anyPaint(s);
-      if (s.visibility === "visible") add(node, null, s, node.getBoundingClientRect(), paint, ownTextNodes(node).some(({ data }) => /\S/.test(data)));
+      if (s.visibility === "visible") {
+        const letters = ownTextNodes(node).some(({ data }) => /\S/.test(data));
+        add(node, { name: null, style: s, paint, letters, other: false }, node.getBoundingClientRect());
+      }
       for (const box of pass.generated(node)) {
-        add(node, box.name, box.style, generatedRect(node, box.name, box.style, pass), box.paint, box.letters);
+        add(node, box, generatedRect(node, box, pass));
       }
     };
     for (const root of roots) forEachComposed(root, visit);
@@ -1831,9 +1923,9 @@
   }
 
   // Whether the viewport point x, y is in painter's box, as much of it as shows.
-  function paintsAt({ node, name, rect }, x, y, pass) {
+  function paintsAt({ node, name, rect, other }, x, y, pass) {
     if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return false;
-    return name !== null || (inOwnBox(node, x, y) && !cutOff(node, x, y, pass, true));
+    return name !== null || other || (inOwnBox(node, x, y) && !cutOff(node, x, y, pass, true));
   }
 
   // Whether painter, whose box is at the viewport point x, y, surely paints
@@ -1994,8 +2086,11 @@
   function underText(node, box, pass) {
     const text = textPath(box, pass);
     const own = { node, name: null, style: null };
-    const boxes = pass.generated(node).map(({ name, style }) => ({ node, name, style }));
-    return [own, ...boxes].every((painter) => paintedOver(painterPath(painter, pass), text) === false);
+    const boxes = pass.generated(node);
+    if (boxes.some(({ other }) => other)) return false;
+    return [own, ...boxes.map(({ name, style }) => ({ node, name, style }))].every(
+      (painter) => paintedOver(painterPath(painter, pass), text) === false,
+    );
   }
 
   // Those of painters at the viewport point x, y that aren't what box is in,
@@ -2008,11 +2103,11 @@
       (painter) =>
         paintsAt(painter, x, y, pass) &&
         pass.modal(painter.node) === modal &&
-        !(painter.name === null && isFlatAncestor(painter.node, box)),
+        !(painter.name === null && !painter.other && isFlatAncestor(painter.node, box)),
     );
     if (there.length === 0) return there;
     const text = textPath(box, pass);
-    return there.map((painter) => ({ painter, over: paintedOver(painterPath(painter, pass), text) }));
+    return there.map((painter) => ({ painter, over: painter.other ? null : paintedOver(painterPath(painter, pass), text) }));
   }
 
   // Whether what node paints, something the text at the viewport point x, y
@@ -2072,6 +2167,24 @@
   // popover, gives PINNED rather than COVERED: the page scrolls under it, so
   // what a header, a banner or a dialog covers at one step shows at another.
   function pointCover(box, x, y, pass) {
+    const behind = backdropOver(box, x, y, pass);
+    return behind === VISIBLE ? coverAt(box, x, y, pass) : behind;
+  }
+
+  // What the open popovers' backdrops do to box at the viewport point x, y:
+  // PINNED under a solid one, as a reader closes the popover to see on, and
+  // UNKNOWN under a picture, or when box is in the top layer too, where the
+  // last to open is over the others.
+  function backdropOver(box, x, y, pass) {
+    const over = pass.popoverBackdrops().filter(
+      ({ node, rect }) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom && !isFlatAncestor(node, box),
+    );
+    if (over.length === 0) return VISIBLE;
+    if (composedClosest(box, ":modal, :popover-open") !== null) return UNKNOWN;
+    return over.some(({ paint }) => paint === "solid") ? PINNED : UNKNOWN;
+  }
+
+  function coverAt(box, x, y, pass) {
     const stack = stackAt(box, x, y);
     const index = stack.indexOf(box);
     if (index < 0) return unfoundCover(box, x, y, pass);
