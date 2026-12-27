@@ -45,6 +45,7 @@ from loupe_scan.mcp_proxy import (  # noqa: E402
     Upstream,
     build_proxy_server,
     call_url,
+    PART_BYTES,
     result_bytes,
     read_text,
     run_proxy,
@@ -433,7 +434,7 @@ def test_a_results_size_counts_all_it_holds() -> None:
         ],
         structured_content={"a": 1},
     )
-    assert result_bytes(result) == 5 + (12 + 9) + (4 + 24) + (3 + 3 + 10) + 8
+    assert result_bytes(result) == 4 * PART_BYTES + 5 + (12 + 9) + (4 + 24) + (3 + 3 + 10) + 8
 
 
 @pytest.mark.parametrize(

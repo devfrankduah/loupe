@@ -130,6 +130,9 @@ MAX_MARKDOWN_CHARACTERS: Final[int] = 2_000_000
 # The most strings of one JSON text loupe reads that hold markup or invisible characters. Each is a scan of its own.
 MAX_JSON_TEXTS: Final[int] = 10_000
 # The most tools loupe keeps the last listing of, to say when one changes.
+# What each part of a result counts for beside what it holds, about the length of loupe's note on it, so that a result
+# in a great many empty parts comes to its size.
+PART_BYTES: Final[int] = 500
 MAX_TOOLS_KEPT: Final[int] = 10_000
 NOT_NAMED: Final[str] = "not named in the call"
 NOTE_START: Final[str] = "[note from loupe on the upstream tool's result, not part of the page]"
@@ -182,8 +185,11 @@ def _utf8(*texts: str | None) -> int:
 
 
 def result_bytes(result: CallToolResult) -> int:
-    """How much a result holds: each text in UTF-8 and each binary content as the base64 it's sent in."""
-    total = 0 if result.structured_content is None else _utf8(json.dumps(result.structured_content, default=str))
+    """How much a result holds: each text in UTF-8, each binary content as the base64 it's sent in, and PART_BYTES for
+    each part of it."""
+    total = PART_BYTES * len(result.content)
+    if result.structured_content is not None:
+        total += _utf8(json.dumps(result.structured_content, default=str))
     for block in result.content:
         if isinstance(block, TextContent):
             total += _utf8(block.text)
