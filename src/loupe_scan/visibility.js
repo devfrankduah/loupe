@@ -1264,13 +1264,16 @@
   let hitTestingSheet = null;
   // The boxes besides ::before and ::after that a page can keep out of hit testing with a rule of their own.
   const OTHER_BOXES = [
-    "scroll-button(*)", "scroll-marker", "scroll-marker-group", "details-content", "file-selector-button",
+    "scroll-button(*)", "scroll-marker", "scroll-marker-group", "file-selector-button",
     "picker-icon", "checkmark", "-webkit-slider-container", "-webkit-slider-runnable-track", "-webkit-slider-thumb",
     "-webkit-meter-inner-element", "-webkit-meter-bar", "-webkit-meter-optimum-value",
     "-webkit-meter-suboptimum-value", "-webkit-meter-even-less-good-value", "-webkit-progress-inner-element",
     "-webkit-progress-bar", "-webkit-progress-value", "-webkit-color-swatch-wrapper", "-webkit-color-swatch",
-    "-webkit-calendar-picker-indicator", "-webkit-datetime-edit", "-webkit-date-and-time-value",
+    "-webkit-calendar-picker-indicator", "-webkit-datetime-edit", "-webkit-datetime-edit-fields-wrapper",
+    "-webkit-datetime-edit-text", "-webkit-date-and-time-value",
+    ...["year", "month", "week", "day", "hour", "minute", "second", "millisecond", "ampm"].map((part) => `-webkit-datetime-edit-${part}-field`),
     "-webkit-media-controls", "-webkit-media-controls-enclosure", "-webkit-media-controls-panel",
+    ...["details-content", "picker(select)", "permission-icon"].flatMap((name) => [name, `${name}::before`, `${name}::after`]),
   ].map((name) => `::${name}`);
 
   // The document and every shadow root in it, open or closed, nested ones
@@ -1720,6 +1723,15 @@
   // The controls whose parts a page can style, and so paint over text, though
   // no script can ask how: getComputedStyle() answers for the control itself.
   const PARTED = "meter, progress, audio, input:is([type=range], [type=color], [type=date], [type=datetime-local], [type=month], [type=week], [type=time])";
+  // Whether element, styled s, has boxes a page can style and no script can
+  // ask after: a control's parts, or a ::before or ::after within the content
+  // of a <details> or the list of a <select>, which a rule can hold open.
+  function hasUnnamed(element, s) {
+    if (element.localName === "details") return getComputedStyle(element, "::details-content").contentVisibility !== "hidden";
+    if (element.localName === "select") return s.appearance === "base-select";
+    return element.localName === "geolocation" || element.matches(PARTED);
+  }
+
   // The boxes the browser makes for some elements only when a rule gives them content.
   const NEEDS_CONTENT = /^::(?:scroll-button|scroll-marker$|picker-icon|checkmark)/;
 
@@ -1748,7 +1760,7 @@
       if (!drawn || parseFloat(own.opacity) < MIN_VEIL_ALPHA) continue;
       boxes.push({ name, paint: "picture", letters: false, pinned: false, underneath: false, style: own, other: true });
     }
-    if (element.matches(PARTED)) {
+    if (hasUnnamed(element, s)) {
       boxes.push({ name: null, paint: "picture", letters: false, pinned: false, underneath: false, style: s, other: true });
     }
     return boxes;
@@ -1815,7 +1827,7 @@
   // others don't. pinned says one of the ::before and ::after boxes that
   // paint a solid colour is fixed or sticky, unless element's own box covers.
   // A point that's in none of element's boxes loupe knows of is in some other
-  // box of it, which could paint anything.
+  // box of it, which could paint anything. unnamed says so.
   function coverPaint(element, x, y, again, pass) {
     const nothing = { paint: null, pinned: false };
     const opacity = combinedOpacity(element, pass);
@@ -1838,9 +1850,9 @@
       return { paint: paints.every((paint) => paint === "solid") ? "solid" : "mixed", pinned };
     }
     // Its own letters can be solid blocks.
-    const drawn =
-      paints.length === 0 || paints.some((paint) => paint !== null) || ownTextBoxes(element).some((box) => holdsPoint(box, x, y));
-    return drawn ? { paint: "picture", pinned: false } : nothing;
+    const lettered = ownTextBoxes(element).some((box) => holdsPoint(box, x, y));
+    const unnamed = paints.length === 0 && !lettered;
+    return unnamed || lettered || paints.some((paint) => paint !== null) ? { paint: "picture", pinned: false, unnamed } : nothing;
   }
 
   // Whether the viewport point x, y is in one of element's own boxes.
@@ -2239,8 +2251,8 @@
     let pinned = false;
     for (let above = 0; above < index; above += 1) {
       const node = stack[above];
-      const { paint, pinned: generatedPinned } = coverPaint(node, x, y, stack.lastIndexOf(node) > above, pass);
-      if (paint === null || underText(node, box, pass)) continue;
+      const { paint, pinned: generatedPinned, unnamed } = coverPaint(node, x, y, stack.lastIndexOf(node) > above, pass);
+      if (paint === null || (!unnamed && underText(node, box, pass))) continue;
       if (generatedPinned || pinnedOver(node, box, pass)) {
         if (paint === "solid" || paint === "mixed") pinned = true;
         continue;

@@ -74,6 +74,28 @@ BOXES: dict[str, tuple[str, str]] = {
         ".swatch::-webkit-color-swatch { BOX }",
         'TEXT<input class="swatch" type="color" value="#ffffff">',
     ),
+    "a part of a date": (
+        ".part::-webkit-datetime-edit-month-field { BOX }",
+        'TEXT<input class="part" type="month">',
+    ),
+    # Boxes in those boxes, which no script can ask after by name.
+    "a box in the content of open details": (
+        ".within::details-content::before { content: ''; BOX }",
+        'TEXT<details class="within" open><summary>More</summary>Rye.</details>',
+    ),
+    "a box in the content of details laid over the page": (
+        ".across { position: absolute; inset: 0 } .across::details-content::after { content: ''; BOX }",
+        'TEXT<details class="across" open><summary></summary></details>',
+    ),
+    "a select's list held open": (
+        f"{SELECT} .list::picker(select) {{ appearance: base-select; display: block; position-anchor: none; BOX }}",
+        'TEXT<select class="list"><option>Rye</option></select>',
+    ),
+    "a box in a select's list held open": (
+        f"{SELECT} .lists::picker(select) {{ appearance: base-select; display: block; position: static }}"
+        ".lists::picker(select)::before { content: ''; BOX }",
+        'TEXT<select class="lists"><option>Rye</option></select>',
+    ),
 }
 # How the box and the text are left out of hit testing, or not.
 WAYS = {"": ("", ""), " the pointer goes through": ("; pointer-events: none", ""), " over inert text": ("", " inert")}
