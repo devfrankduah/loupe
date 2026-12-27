@@ -412,6 +412,8 @@ NEVER_DRAWN = {
     "text in its box's colour, by a gradient": '<p style="color: #fff; background: linear-gradient(#fff, #fff)">Rye.</p>',
     "sized the same": '<div style="font-size: 0">x<p style="font-size: 0px">y</p><b>z</b></div>',
     "hidden the same": '<div style="visibility: hidden">x<p style="visibility: hidden">y</p></div>',
+    "hidden as what it's in is": '<div style="visibility: hidden">x<p style="visibility: inherit">y</p></div>',
+    "sized as what it's in is": '<div style="font-size: 0">x<p style="font-size: unset">y</p></div>',
 }
 
 

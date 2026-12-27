@@ -2523,6 +2523,8 @@ _UNDONE_BY: Final[dict[str, tuple[str, ...]]] = {
     "colour": ("color", "background-color", "background-image"),
 }
 _LETTERS_OF_THEIR_OWN: Final[frozenset[str]] = frozenset({"button", "input", "select", "textarea"})
+# What a browser's own styles leave as it is in the element around it.
+_AS_AROUND_IT: Final[frozenset[str]] = frozenset({"inherit", "unset", "revert"})
 
 
 _VAR: Final[re.Pattern[str]] = re.compile(r"var\(\s*(--[^\s,()]+)\s*(?:,\s*([^()]*))?\)")
@@ -2891,6 +2893,7 @@ class StyleCascade:
             not any(reason.family == family for reason in hiding_reasons({name: value}))
             for name in names
             for value in values(name)
+            if value not in _AS_AROUND_IT
         )
 
     # What a browser has to judge
