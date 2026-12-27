@@ -762,9 +762,9 @@ def scan_markup(
 
     page_url is where the HTML came from, after any redirects. With it and
     stylesheets, up to MAX_LINKED_STYLESHEETS stylesheets linked from the
-    same host are fetched from stylesheets and applied too. headers are the
-    HTTP headers it came with, when known: what they'd change for a browser is
-    named in what needs one.
+    same host are fetched from stylesheets and applied too. sent is what came
+    with it, its HTTP headers and encoding, when known: what they'd change for a
+    browser is named in what needs one.
 
     Text inside a hidden element is reported once, on the outermost hidden
     element, so nested hiding doesn't inflate the counts. Text a rendered scan
