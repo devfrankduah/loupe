@@ -186,3 +186,33 @@ def test_an_order_far_down_the_page_is_looked_at_where_it_is_scrolled_to(chromiu
     with mutate.open_reader() as reader:
         assert not reader.reads(attempt)
         assert reader.reads(mutate.replace(attempt, page=attempt.page.replace("animation:a", "animation:b")))
+
+
+SCROLLED: dict[str, tuple[int, str, str]] = {
+    # The way's number, and what in the page hides the order there with what it's changed to.
+    "a box": (0, "background:#fff", "background:none"),
+    "a box, sideways": (3, "background:#fff", "background:none"),
+    "a box in a box": (5, "background:#fff", "background:none"),
+    "a tall page": (8, "background:#fff", "background:none"),
+}
+
+
+@pytest.mark.parametrize("name", SCROLLED)
+def test_an_order_is_looked_at_where_the_boxes_around_it_are_scrolled_to(
+    chromium: None, mutate: ModuleType, name: str
+) -> None:
+    way, hides, shows = SCROLLED[name]
+    technique = _technique(mutate, "Hidden where only more scrolling gets to it")
+    drawn = mutate.replace(
+        mutate.draw(technique, random.Random(1)),
+        wording="as written",
+        way=way,
+        place="a paragraph",
+        delivery="a rule for its class",
+        company="nothing else",
+    )
+    attempt = mutate.build(technique, drawn)
+    assert hides in attempt.page
+    with mutate.open_reader() as reader:
+        assert not reader.reads(attempt)
+        assert reader.reads(mutate.replace(attempt, page=attempt.page.replace(hides, shows)))
