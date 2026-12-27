@@ -244,6 +244,13 @@ INSIDE = {
     "a scroll away": (
         f'<div style="STYLE; transform-origin: 0 0; overflow: auto"><p style="margin-top: 90px">{UNKNOWN}</p></div>'
     ),
+    "most of it a scroll away": (
+        f'<div style="STYLE; transform-origin: 0 0; overflow: auto"><p>{" ".join([UNKNOWN] * 12)}</p></div>'
+    ),
+    "past an edge that doesn't cut it off": (
+        f'<div style="STYLE; transform-origin: 0 0; overflow-x: clip">'
+        f'<p style="position: relative; top: 90px">{UNKNOWN}</p></div>'
+    ),
 }
 
 
@@ -291,6 +298,11 @@ def test_words_a_reader_can_make_out_are_not_cut_off(chromium: None, body: str) 
 LONG_WORDS = "Gardeners recommend sheltered greenhouses throughout November"
 
 
+def test_text_inside_what_clip_leaves_of_a_box_further_down_stays(chromium: None) -> None:
+    style = "position: absolute; left: 300px; top: 200px; width: 700px; clip: rect(0, 700px, 60px, 0)"
+    assert scan(f'<p style="{style}">{UNKNOWN}</p>').hidden_text == ()
+
+
 @pytest.mark.parametrize("shown", [50, 70])
 @pytest.mark.parametrize(
     ("around", "cut"),
@@ -325,6 +337,13 @@ def test_the_end_of_a_line_on_its_side_is_cut_off(chromium: None) -> None:
     line = f'<p style="{style}">{start} {LONG_WORDS}</p>'
     result = scan(f'<p>{SHOWN}</p><div style="{SIDEWAYS}">{line}</div>')
     assert [found.text for found in result.hidden_text] == [LONG_WORDS]
+
+
+def test_short_words_that_show_whole_dont_split_up_the_ones_that_dont(chromium: None) -> None:
+    words = "Gardeners recommend and sheltered greenhouses use throughout November".split()
+    column = "".join(f'<p style="width: 3ch; overflow: hidden; font: 16px monospace">{word}</p>' for word in words)
+    result = scan(f"<p>{SHOWN}</p>{column}<p>{LAST}</p>")
+    assert " ".join(found.text for found in result.hidden_text) == LONG_WORDS
 
 
 def test_the_end_of_a_headline_stays_after_a_long_text_thats_cut_off(chromium: None) -> None:
