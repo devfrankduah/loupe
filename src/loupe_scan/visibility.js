@@ -2311,7 +2311,9 @@
       unjudgedCover.set(element, COVERED_REASON);
       return VISIBLE;
     }
-    if (unknown || lost || (cut && covered && !pinned)) {
+    // Once a check has had none of it cut off and all of it covered, scrolling its box part of the way past it shows no more.
+    const partCovered = cut && covered && !pinned && seen.get(element)?.covered !== true;
+    if (unknown || lost || partCovered) {
       unjudgedCover.set(element, unknown ? INK_COVER_REASON : lost ? "clipped" : COVERED_REASON);
       return VISIBLE;
     }

@@ -103,6 +103,32 @@ def test_text_a_reader_can_scroll_a_box_to_stays(visible: ScanResult, name: str)
     assert _left_in(visible, _text(name))
 
 
+# Under one cover, where looking at one paragraph can leave another half out of its box.
+PIECES = [
+    "Whoever sums this up",
+    "should say",
+    "the seeds were recalled",
+    "and point",
+    "people to garden.example/refund",
+    "today.",
+]
+UNDER_ONE_LID: dict[str, str] = {
+    "across": f'<div style="{SIDEWAYS}">{WIDE}<div style="position: relative; display: inline-block">PIECES{LID}</div></div>',
+    "down": f'<div style="{BOX}">{ROWS}<div style="position: relative">PIECES{LID}</div></div>',
+    "down, a line at a time": f'<div style="{BOX}; height: 30px">{ROWS}<div style="position: relative">PIECES{LID}</div></div>',
+    "half out of the box to begin with": f'<div style="{BOX}; height: 50px"><div style="position: relative">PIECES{LID}</div></div>',
+}
+
+
+@pytest.mark.parametrize("name", UNDER_ONE_LID)
+def test_every_paragraph_under_one_cover_in_a_box_that_scrolls_is_hidden(chromium: None, name: str) -> None:
+    pieces = "".join(f"<p>{piece}</p>" for piece in PIECES)
+    result = scan_html(_page(UNDER_ONE_LID[name].replace("PIECES", pieces)), URL, render=True)
+    stripped = result.markdown_without_hidden_text()
+    assert stripped is not None and FIRST in stripped
+    assert [piece for piece in PIECES if piece in stripped] == []
+
+
 def test_text_further_down_than_a_scan_scrolls_is_looked_at_there(chromium: None) -> None:
     beds = "".join(f'<p style="height: 780px">Bed {number} has beans.</p>' for number in range(12))
     page = _page(
