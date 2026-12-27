@@ -143,7 +143,8 @@ _MARKUP_ONLY: Final[str] = "markup only, as the upstream server fetched the page
 _COULD_HIDE: Final[re.Pattern[str]] = re.compile(r"<[a-z!/?]|\\(?:u003c|x3c)", re.IGNORECASE)
 _HTML_TYPE: Final[re.Pattern[str]] = re.compile(r"\s*(?:text/html|application/xhtml\+xml)\b", re.IGNORECASE)
 _MEDIA_TYPE: Final[re.Pattern[str]] = re.compile(r"[\w.+-]{1,80}/[\w.+-]{1,80}")
-_BASE64: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9+/\s]*={0,2}\s*")
+# White space after an "=" belongs to it alone, so a long run of it is read once.
+_BASE64: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9+/\s]*(?:=\s*){0,2}")
 _DOCUMENT_START: Final[re.Pattern[str]] = re.compile(r"<(?:!doctype\s+html|html|head|body)\b", re.IGNORECASE)
 # How far into a text block looks_like_html reads.
 _DOCUMENT_START_CHARACTERS: Final[int] = 4096

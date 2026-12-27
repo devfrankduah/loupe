@@ -457,6 +457,18 @@ class _Listing:
 
 
 def _listed(
+def test_spaces_sent_as_a_picture_are_refused_at_once() -> None:
+    started = time.process_time()
+    result = _proxied(_of(ImageContent(type="image", data=f"iVBO{' ' * 60_000}!", mime_type="image/png")))
+    assert "it isn't what it says it is" in _sent(result)
+    assert time.process_time() - started < 1.5
+
+
+def test_a_result_in_a_great_many_empty_parts_is_past_the_size_limit() -> None:
+    parts = _of(*[TextContent(type="text", text="")] * 25_000)
+    assert result_bytes(parts) > ProxyLimits().max_result_bytes
+
+
     *pages: ListToolsResult | Exception, mode: Mode = Mode.STRIP, times: int = 1, limits: ProxyLimits = ProxyLimits()
 ) -> tuple[list[ListToolsResult], list[str]]:
     """The tool lists an agent gets from loupe in mode, asking times times, and loupe's notes to whoever runs it."""
