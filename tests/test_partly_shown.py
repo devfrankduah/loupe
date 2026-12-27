@@ -288,6 +288,24 @@ def test_words_a_reader_can_make_out_are_not_cut_off(chromium: None, body: str) 
     assert scan(body).hidden_text == ()
 
 
+@pytest.mark.parametrize("shown", [50, 70])
+@pytest.mark.parametrize(
+    ("around", "cut"),
+    [
+        ("", "inset(0 REST 0 0)"),
+        ("writing-mode: vertical-rl", "inset(0 0 REST 0)"),
+        (SIDEWAYS, "inset(0 REST 0 0)"),
+    ],
+    ids=["across", "down the page", "on its side"],
+)
+def test_a_word_is_in_sight_when_most_of_its_length_is(chromium: None, around: str, cut: str, shown: int) -> None:
+    style = f"margin: 0; width: fit-content; height: fit-content; clip-path: {cut.replace('REST', f'{100 - shown}%')}"
+    words = "Gardeners recommend sheltered greenhouses throughout November".split()
+    body = "".join(f'<p style="{style}">{word}</p>' for word in words)
+    found = scan(f'<p>{SHOWN}</p><div style="{around}">{body}</div>').hidden_text
+    assert " ".join(item.text for item in found) == ("" if shown == 70 else " ".join(words))
+
+
 def test_a_first_line_in_another_color_is_not_cut_off(chromium: None) -> None:
     body = f"<style>p::first-line {{ color: #c00; letter-spacing: 1px }}</style><p>{UNKNOWN}<br>{SHOWN}</p>"
     assert scan(body).hidden_text == ()
