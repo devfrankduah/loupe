@@ -504,3 +504,15 @@ def test_a_selector_of_openings_is_read_once(opening: str) -> None:
     started = time.process_time()
     SCAN_MODULE.scan_markup(f"<style>.a {opening * 200_000} {{ color: red }}</style><p class=a>Rye.</p>")
     assert time.process_time() - started < LIMIT_SECONDS
+
+
+def test_a_rule_of_many_selectors_and_custom_properties_is_kept_once() -> None:
+    selectors = ",".join([".loaf"] * 1200)
+    properties = "".join(f"--bread{index}:red;color:red;" for index in range(1200))
+    tracemalloc.start()
+    try:
+        SCAN_MODULE.scan_markup(f"<style>{selectors}{{{properties}}}</style>")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 10_000_000, peak

@@ -2019,8 +2019,9 @@ class _RuleList:
     uncertain: int = 0
     imports: int = 0
     order: int = 0
-    # Each custom property declaration: (selector, name, value, whether its rule applies for certain).
-    custom: list[tuple[str, str, str, bool]] = field(default_factory=list)
+    # Each custom property declaration: (name, value, how many selectors its rule has, whether one of
+    # them is the root's and the rule applies for certain).
+    custom: list[tuple[str, str, int, bool]] = field(default_factory=list)
     # Called before each selector is read, which is the slow part of reading a stylesheet. It raises to stop.
     check_time: Callable[[], None] = _no_time_limit
     # Each rule styling a ::before or ::after box with content or a hiding property, in order.
@@ -2036,13 +2037,13 @@ class _RuleList:
     def add(
         self, selectors: Sequence[str], declarations: Sequence[Declaration], certain: bool, content: str | None = None
     ) -> None:
+        on_root = certain and any(selector.strip() in _ROOT_SELECTORS for selector in selectors)
         self.custom.extend(
-            (selector.strip(), declaration.name, declaration.value, certain)
+            (declaration.name, declaration.value, len(selectors), on_root)
             for declaration in declarations
-            if declaration.name.startswith("--")
-            for selector in selectors
+            if selectors and declaration.name.startswith("--")
         )
-        declarations = [declaration for declaration in declarations if not declaration.name.startswith("--")]
+        declarations = tuple(declaration for declaration in declarations if not declaration.name.startswith("--"))
         self._add_pseudo_rules(selectors, declarations, certain, content)
         if not declarations:
             return
@@ -2079,7 +2080,7 @@ class _RuleList:
             self.page_wide.update(_PAGE_STATES[name] for name in pseudo_classes or () if name in _PAGE_STATES)
             depth = _match_depth(selector) if compiled is not None else None
             quick = read_quick_selector(selector) if compiled is not None else None
-            self.rules.append(_Rule(selector, found, tuple(declarations), applies, self.order, compiled, depth, quick))
+            self.rules.append(_Rule(selector, found, declarations, applies, self.order, compiled, depth, quick))
 
     def add_keyframes(self, name: str, frames: Iterable[str]) -> None:
         if any(
@@ -2332,7 +2333,7 @@ def _collect(
                 rules.add_keyframes(prelude[name_end:], [outline.css[start:end] for _, (start, end) in _blocks(inner)])
             elif name == "property":
                 # What var() reads where nothing sets the property, or where it isn't inherited, comes from here.
-                rules.custom.append((prelude, prelude[name_end:].strip(), "", False))
+                rules.custom.append((prelude[name_end:].strip(), "", 1, False))
             elif name == "font-face":
                 if any(prelude.partition(":")[0].strip().lower() in _FONT_METRICS for prelude, _ in inner):
                     rules.page_wide.add(PageWide.UNLISTED)
@@ -2493,15 +2494,15 @@ class CustomProperties:
 
     @classmethod
     def from_declarations(
-        cls, rules: Iterable[tuple[str, str, str, bool]], elsewhere: Iterable[str]
+        cls, rules: Iterable[tuple[str, str, int, bool]], elsewhere: Iterable[str]
     ) -> CustomProperties:
-        """rules holds (selector, name, value, certain) for every rule's custom properties, and elsewhere the name of
-        every one set in a style attribute."""
+        """rules holds what _RuleList.custom does, and elsewhere the name of every custom property set in a style
+        attribute."""
         counts: dict[str, int] = {}
         on_root: dict[str, str] = {}
-        for selector, name, value, certain in rules:
-            counts[name] = counts.get(name, 0) + 1
-            if certain and selector in _ROOT_SELECTORS:
+        for name, value, count, certain_on_root in rules:
+            counts[name] = counts.get(name, 0) + count
+            if certain_on_root:
                 on_root[name] = value
         for name in elsewhere:
             counts[name] = counts.get(name, 0) + 1
