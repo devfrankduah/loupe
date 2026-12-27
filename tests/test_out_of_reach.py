@@ -88,6 +88,17 @@ def test_a_page_held_still_by_its_banner_is_scrolled_through_like_any_other(rend
     assert page.scroll_steps > 5
 
 
+def test_a_panel_is_scrolled_when_no_script_can_scroll_the_page_around_it(renderer: PageRenderer) -> None:
+    beds = "".join(f'<p style="margin: 30px">Bed {number} grows beans.</p>' for number in range(100))
+    panel = f'<div style="height: 400px; overflow: auto">{beds}</div><div style="height: 9000px"></div>'
+    page = render(
+        renderer, f"<style>html {{ overflow: hidden }} body {{ height: 600px; overflow: clip }}</style>{panel}"
+    )
+    assert page.hidden == ()
+    assert (page.reached_bottom, page.centre_checks) == (True, 0)
+    assert page.scroll_steps > 5
+
+
 def test_a_panel_that_holds_more_than_the_page_is_scrolled_instead(renderer: PageRenderer) -> None:
     beds = "".join(f'<p style="margin: 30px">Bed {number} grows beans.</p>' for number in range(100))
     panel = f'<div style="height: 700px; overflow: auto">{beds}</div><p style="margin: 150px">Seeds</p>'

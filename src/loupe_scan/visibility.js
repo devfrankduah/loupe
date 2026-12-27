@@ -4486,7 +4486,10 @@
       }
     }
     const holds = (element) => (element === null ? 0 : element.clientWidth * element.scrollHeight);
-    const page = pass.box(document.body ?? root).overflowY === "clip" ? document.body : root;
+    // No script can scroll a body that cuts off what's past its edge without overflow: hidden.
+    const { body } = document;
+    const bodyScrolls = body !== null && pass.box(body).overflowY === "clip" && pass.style(body).overflowY === "hidden";
+    const page = bodyScrolls ? body : root;
     return page.scrollHeight > page.clientHeight + 1 && holds(page) > holds(best) ? page : best;
   }
 
