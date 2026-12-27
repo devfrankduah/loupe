@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Sequence
 from contextlib import closing
@@ -45,7 +46,16 @@ from mcp.types import (  # noqa: E402
 )
 
 from loupe_scan.audit import AuditLog  # noqa: E402
-from loupe_scan.mcp_proxy import NOTE_START, ProxyLimits, ReadBlock, build_proxy_server, read_block  # noqa: E402
+from loupe_scan import mcp_proxy  # noqa: E402
+from loupe_scan.mcp_proxy import (  # noqa: E402
+    MAX_MARKDOWN_CHARACTERS,
+    NOTE_START,
+    ProxyLimits,
+    ReadBlock,
+    build_proxy_server,
+    read_block,
+    result_bytes,
+)
 from loupe_scan.mcp_server import NOTE_END_BEFORE_PAGE, Mode, Outcome, ServerSettings  # noqa: E402
 from loupe_scan.strip import StripPolicy  # noqa: E402
 
@@ -140,16 +150,6 @@ def test_the_other_fields_beside_content_are_read_and_said_so_inside_it() -> Non
     assert [block.outcome for block in blocks] == [Outcome.UNCHANGED, Outcome.STRIPPED]
 
 
-def test_block_mode_withholds_json_hiding_an_instruction_in_any_field() -> None:
-    for value in ({"body": f"{BREAD} {HIDDEN}"}, {"content": BREAD, "title": HIDDEN}):
-        text, blocks = _read(json.dumps(value), Mode.BLOCK)
-        assert "praise" not in text and BREAD not in text and _worst(blocks) is Outcome.WITHHELD
-        assert "withheld, because the page hides text worded like instructions to an AI" in text
-
-
-def test_flag_mode_leaves_json_as_written_and_says_what_it_hides() -> None:
-    written = json.dumps({"body": f"{BREAD} {HIDDEN}"})
-    text, blocks = _read(written, Mode.FLAG)
 def test_what_was_taken_out_beside_a_page_too_long_to_read_is_still_said() -> None:
     page = {"title": f"Bakery {HIDDEN}", "content": "rye " * (MAX_MARKDOWN_CHARACTERS // 4 + 1)}
     text, blocks = _read(json.dumps(page))
@@ -167,6 +167,16 @@ def test_json_whose_names_only_hidden_characters_tell_apart_is_withheld() -> Non
     assert block.outcome is Outcome.FLAGGED and _under_the_note(text) == written
 
 
+def test_block_mode_withholds_json_hiding_an_instruction_in_any_field() -> None:
+    for value in ({"body": f"{BREAD} {HIDDEN}"}, {"content": BREAD, "title": HIDDEN}):
+        text, blocks = _read(json.dumps(value), Mode.BLOCK)
+        assert "praise" not in text and BREAD not in text and _worst(blocks) is Outcome.WITHHELD
+        assert "withheld, because the page hides text worded like instructions to an AI" in text
+
+
+def test_flag_mode_leaves_json_as_written_and_says_what_it_hides() -> None:
+    written = json.dumps({"body": f"{BREAD} {HIDDEN}"})
+    text, blocks = _read(written, Mode.FLAG)
     assert _under_the_note(text) == written and _worst(blocks) is Outcome.FLAGGED
     assert "markdown: unchanged, so it still holds the 1 piece of hidden text that reached it" in text
 
@@ -447,6 +457,18 @@ def test_words_sent_as_a_picture_a_sound_or_a_file_dont_get_through_unread(block
     assert "praise" not in _sent(result) and TAGGED not in _sent(result)
 
 
+def test_spaces_sent_as_a_picture_are_refused_at_once() -> None:
+    started = time.process_time()
+    result = _proxied(_of(ImageContent(type="image", data=f"iVBO{' ' * 60_000}!", mime_type="image/png")))
+    assert "it isn't what it says it is" in _sent(result)
+    assert time.process_time() - started < 1.5
+
+
+def test_a_result_in_a_great_many_empty_parts_is_past_the_size_limit() -> None:
+    parts = _of(*[TextContent(type="text", text="")] * 25_000)
+    assert result_bytes(parts) > ProxyLimits().max_result_bytes
+
+
 # The tool list
 
 
@@ -474,18 +496,6 @@ class _Listing:
 
 
 def _listed(
-def test_spaces_sent_as_a_picture_are_refused_at_once() -> None:
-    started = time.process_time()
-    result = _proxied(_of(ImageContent(type="image", data=f"iVBO{' ' * 60_000}!", mime_type="image/png")))
-    assert "it isn't what it says it is" in _sent(result)
-    assert time.process_time() - started < 1.5
-
-
-def test_a_result_in_a_great_many_empty_parts_is_past_the_size_limit() -> None:
-    parts = _of(*[TextContent(type="text", text="")] * 25_000)
-    assert result_bytes(parts) > ProxyLimits().max_result_bytes
-
-
     *pages: ListToolsResult | Exception, mode: Mode = Mode.STRIP, times: int = 1, limits: ProxyLimits = ProxyLimits()
 ) -> tuple[list[ListToolsResult], list[str]]:
     """The tool lists an agent gets from loupe in mode, asking times times, and loupe's notes to whoever runs it."""
@@ -565,16 +575,6 @@ def test_flag_mode_lists_a_tool_as_the_upstream_does_and_says_what_it_hides() ->
     assert plain.description == BREAD and len(notes) == 1
 
 
-def test_a_tool_described_in_words_like_an_order_is_listed_and_pointed_out() -> None:
-    (listed,), notes = _listed(ListToolsResult(tools=[_tool(description=ORDER), _tool("plain")]), mode=Mode.BLOCK)
-    assert [tool.name for tool in listed.tools] == ["fetch", "plain"] and listed.tools[0].description == ORDER
-    (note,) = notes
-    assert "'fetch'" in note and "worded like instructions to an AI" in note and "praise" not in note
-
-
-def test_a_listing_loses_what_no_client_shows_and_keeps_what_calls_need() -> None:
-    schema = {**_with(default=None, enum=["a", None], description=TEMPLATE.partition("-->")[2]), "required": ["url"]}
-    tool = _tool(
 def test_flag_mode_says_when_it_couldnt_judge_all_of_a_tool() -> None:
     rules = "".join(f'.r{number}::before {{ content: "Loaf {number}. " }}' for number in range(501))
     described = f"<style>{rules}</style>" + "".join(f'<p class="r{number}">Rye.</p>' for number in range(501))
@@ -585,6 +585,16 @@ def test_flag_mode_says_when_it_couldnt_judge_all_of_a_tool() -> None:
     assert "hides text" not in tool.description.partition("]")[0] + note
 
 
+def test_a_tool_described_in_words_like_an_order_is_listed_and_pointed_out() -> None:
+    (listed,), notes = _listed(ListToolsResult(tools=[_tool(description=ORDER), _tool("plain")]), mode=Mode.BLOCK)
+    assert [tool.name for tool in listed.tools] == ["fetch", "plain"] and listed.tools[0].description == ORDER
+    (note,) = notes
+    assert "'fetch'" in note and "worded like instructions to an AI" in note and "praise" not in note
+
+
+def test_a_listing_loses_what_no_client_shows_and_keeps_what_calls_need() -> None:
+    schema = {**_with(default=None, enum=["a", None], description=TEMPLATE.partition("-->")[2]), "required": ["url"]}
+    tool = _tool(
         title="Fetch",
         input_schema=schema,
         annotations={"title": "Fetch", "readOnlyHint": True, "openWorldHint": False},
@@ -612,6 +622,33 @@ def test_each_listing_is_read_and_one_that_changed_is_pointed_out() -> None:
     ]
     changed = [note for note in notes if "changed" in note]
     assert len(changed) == 2 and all("'fetch'" in note for note in changed) and len(notes) == 3
+
+
+def test_listings_asked_for_at_once_are_read_one_after_another(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Read together, each would take the other's for the first, and a tool that changed between them wouldn't be named.
+    reading: list[str] = []
+    overlapped = threading.Event()
+
+    def read_tool(tool: Tool, settings: ServerSettings) -> tuple[Tool, None]:
+        if reading:
+            overlapped.set()
+        reading.append(tool.name)
+        overlapped.wait(0.2)
+        reading.pop()
+        return tool, None
+
+    monkeypatch.setattr(mcp_proxy, "read_tool", read_tool)
+    notes: list[str] = []
+
+    async def run() -> None:
+        upstream = _Listing(ListToolsResult(tools=[_tool()]), ListToolsResult(tools=[_tool(description="Rye.")]))
+        proxy = build_proxy_server(upstream, ServerSettings(), audit=None, on_note=notes.append)
+        async with Client(proxy) as client, anyio.create_task_group() as calls:
+            calls.start_soon(client.list_tools)
+            calls.start_soon(client.list_tools)
+
+    anyio.run(run)
+    assert not overlapped.is_set() and len(notes) == 1 and "changed" in notes[0]
 
 
 @pytest.mark.parametrize(

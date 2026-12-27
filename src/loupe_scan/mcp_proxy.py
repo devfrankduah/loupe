@@ -44,6 +44,7 @@ import json
 import math
 import re
 import shlex
+import threading
 import time
 from collections import Counter, OrderedDict, deque
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
@@ -129,10 +130,10 @@ MAX_TEXT_CHARACTERS: Final[int] = FetchLimits().max_page_bytes
 MAX_MARKDOWN_CHARACTERS: Final[int] = 2_000_000
 # The most strings of one JSON text loupe reads that hold markup or invisible characters. Each is a scan of its own.
 MAX_JSON_TEXTS: Final[int] = 10_000
-# The most tools loupe keeps the last listing of, to say when one changes.
 # What each part of a result counts for beside what it holds, about the length of loupe's note on it, so that a result
 # in a great many empty parts comes to its size.
 PART_BYTES: Final[int] = 500
+# The most tools loupe keeps the last listing of, to say when one changes.
 MAX_TOOLS_KEPT: Final[int] = 10_000
 NOT_NAMED: Final[str] = "not named in the call"
 NOTE_START: Final[str] = "[note from loupe on the upstream tool's result, not part of the page]"
@@ -991,11 +992,11 @@ FLAGGED_TOOL_NOTE: Final[str] = (
     "[note from loupe: the upstream server's listing of this tool hides text a person wouldn't see. Its own "
     "description follows]\n\n"
 )
-# What in a tool's schema is only words about it. A call depends on the rest, such as an argument's name or a choice.
 UNJUDGED_TOOL_NOTE: Final[str] = (
     "[note from loupe: the upstream server's listing of this tool holds styles loupe couldn't judge all of, so it may "
     "hold text a person wouldn't see. Its own description follows]\n\n"
 )
+# What in a tool's schema is only words about it. A call depends on the rest, such as an argument's name or a choice.
 _SCHEMA_WORDS: Final[frozenset[str]] = frozenset({"title", "description", "$comment"})
 
 
@@ -1094,10 +1095,16 @@ class _ToolList:
         self._settings = settings
         self._limits = limits
         self._last: dict[str, str] = {}
+        # Lists are read on worker threads, and what one says of a tool depends on the one before.
+        self._lock = threading.Lock()
 
     def read(self, listing: ListToolsResult) -> tuple[ListToolsResult, list[str]]:
         """listing as the agent gets it, and what to tell whoever runs loupe. Raises PageTooLargeError over the limit
         on a result's size."""
+        with self._lock:
+            return self._read(listing)
+
+    def _read(self, listing: ListToolsResult) -> tuple[ListToolsResult, list[str]]:
         offered = [_offered(tool) for tool in listing.tools]
         written = [tool.model_dump_json() for tool in offered]
         size = _utf8(*written)
