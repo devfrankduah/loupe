@@ -240,7 +240,7 @@ _META: Final[re.Pattern[bytes]] = re.compile(rb"<meta" + _ATTRIBUTES, re.IGNOREC
 _META_ATTRIBUTE: Final[re.Pattern[bytes]] = re.compile(
     rb"%s([a-z][\w:.-]*)(?:%s*=%s*(%s))?" % (_SPACE, _SPACE, _SPACE, _VALUE), re.IGNORECASE
 )
-_IN_CONTENT: Final[re.Pattern[str]] = re.compile(r"[^;]*;\s*charset\s*=\s*([\w:.+-]+)\s*;?\s*", re.IGNORECASE)
+_IN_CONTENT: Final[re.Pattern[str]] = re.compile(r"[^;]*;\s*charset\s*=\s*([\w:.+-]+)\s*(?:;\s*)?", re.IGNORECASE)
 
 
 def _known_in_markup(label: str) -> str:

@@ -452,6 +452,7 @@ def test_an_encoding_loupe_settles_on_is_the_one_a_browser_shows_the_page_in(chr
 @pytest.mark.parametrize(
     "body",
     [
+        b'<meta http-equiv="content-type" content="text/html; charset=utf-8' + b" " * 115_000 + b'!">\xe9',
         b"<!--" * 500_000,
         b"<script>" + b"<" * 2_000_000,
         b"<meta " + b"a " * 1_000_000,
