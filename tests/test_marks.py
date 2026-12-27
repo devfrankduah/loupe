@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 from bs4 import BeautifulSoup
@@ -399,3 +400,45 @@ def test_a_word_left_in_an_element_of_its_own_goes_with_the_order_it_ended() -> 
 def test_an_order_a_script_changed_a_word_of_and_then_hid_is_hidden() -> None:
     tree = _tree(f"<p>{FIRST}</p><p>{ORDER}</p>")
     assert _hidden(tree, [(FIRST, Seen.SHOWN), (ORDER.replace("buyer", "reader"), Seen.HIDDEN)]) == [ORDER]
+
+
+def test_a_long_run_that_never_spells_a_finding_is_read_once() -> None:
+    place = Place(NavigableString(FIRST), None, FIRST, True)
+    tree = PageTree(BeautifulSoup("", "html.parser"), [place] * 40_000)
+    finding = place.letters * len(tree.places)
+    indexes = list(range(len(tree.places)))
+    started = time.process_time()
+    assert tree._groups(indexes, {finding: True}, {len(finding)}) == [(finding, indexes)]
+    assert time.process_time() - started < 0.5
+
+
+def test_copies_that_cant_be_told_apart_are_looked_at_once() -> None:
+    count = 9000
+    tree = _tree(f"<p>{FIRST}</p>" * count)
+    drawn = [DrawnText(FIRST, Seen.SHOWN, ((0, 5),))] * (count + 1)
+    started = time.process_time()
+    assert tree.hidden_in_browser(drawn, read_to_the_end=False) == [True, False] * count
+    assert time.process_time() - started < 1.5
+
+
+def test_copies_that_differ_in_white_space_are_looked_at_once() -> None:
+    # Each cut elsewhere, and one more of them drawn than the HTML has.
+    spaced = [f"{' ' * (index % 70)}Water{' ' * (index // 70)} tomatoes in the morning." for index in range(4000)]
+    tree = _tree("".join(f"<p>{text}</p>" for text in spaced))
+    drawn = [DrawnText(text, Seen.SHOWN, ((index % 70, index % 70 + 5),)) for index, text in enumerate(spaced)]
+    started = time.process_time()
+    hidden = tree.hidden_in_browser([*drawn, drawn[0]], read_to_the_end=False)
+    assert time.process_time() - started < 2
+    assert [place.text for place, out in zip(tree.places, hidden, strict=True) if out] == ["Water"] * len(spaced)
+
+
+def test_what_went_from_a_text_in_many_pieces_is_found_in_one_walk() -> None:
+    shown = "red " * 16
+    missing = "blue " * 5
+    words = (shown + missing).split()
+    places = [Place(NavigableString(word), None, word, True) for word in words] * 3000
+    tree = PageTree(BeautifulSoup("", "html.parser"), places)
+    started = time.process_time()
+    hidden = tree.hidden_in_browser([DrawnText(shown, Seen.SHOWN)], read_to_the_end=True)
+    assert time.process_time() - started < 2
+    assert hidden == ([False] * 16 + [True] * 5) * 3000

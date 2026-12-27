@@ -65,23 +65,6 @@ class DrawnText:
         ends = [0, *itertools.chain.from_iterable(self.cut), len(self.text)]
         return [self.text[start:end] for start, end in zip(ends[::2], ends[1::2], strict=True)]
 
-    def cut_in(self, text: str) -> list[tuple[int, int]]:
-        """Where cut is in text, the same words as the page's HTML has them: all of it where they're spelled in
-        another way than with other white space between them."""
-        if not self.cut or text == self.text:
-            return list(self.cut)
-        here, there = (
-            [index for index, character in enumerate(each) if not character.isspace()] for each in (self.text, text)
-        )
-        if [self.text[index] for index in here] != [text[index] for index in there]:
-            return [(0, len(text))]
-        moved = []
-        for start, end in self.cut:
-            first, last = bisect.bisect_left(here, start), bisect.bisect_left(here, end)
-            if first < last:
-                moved.append((there[first], there[last - 1] + 1))
-        return moved
-
 
 def _merged(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
     """spans in order, with those that meet as one."""
@@ -92,6 +75,47 @@ def _merged(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
         else:
             merged.append((start, end))
     return merged
+
+
+class _Copies:
+    """Copies of a text on the page that can't be told apart, each perhaps the one a place in the HTML is drawn as."""
+
+    def __init__(self, copies: Iterable[DrawnText]) -> None:
+        self.shown = 0
+        self._exact: dict[str, set[tuple[int, int]]] = {}
+        # The same cuts by the text without its white space, and counted in it, so that copies that differ only in
+        # white space are looked at once.
+        self._spelled: dict[str, set[tuple[int, int]]] = {}
+        self._parts: dict[str, list[tuple[int, int]]] = {}
+        for copy in copies:
+            self.shown += copy.seen is Seen.SHOWN
+            if copy.cut:
+                self._exact.setdefault(copy.text, set()).update(copy.cut)
+        for text, cuts in self._exact.items():
+            letters = _letter_indexes(text)
+            spelled = self._spelled.setdefault("".join(text.split()), set())
+            for start, end in cuts:
+                first, last = bisect.bisect_left(letters, start), bisect.bisect_left(letters, end)
+                if first < last:
+                    spelled.add((first, last))
+
+    def cut_in(self, text: str) -> list[tuple[int, int]]:
+        """Where any copy is cut in text, the same words as the page's HTML has them: all of it where one is spelled
+        in another way than with other white space between them."""
+        if text not in self._parts:
+            self._parts[text] = _merged([*self._exact.get(text, ()), *self._moved_to(text)])
+        return self._parts[text]
+
+    def _moved_to(self, text: str) -> list[tuple[int, int]]:
+        if not self._spelled.keys() <= {"".join(text.split())}:
+            return [(0, len(text))]
+        letters = _letter_indexes(text)
+        return [(letters[first], letters[last - 1] + 1) for cuts in self._spelled.values() for first, last in cuts]
+
+
+def _letter_indexes(text: str) -> list[int]:
+    """Where text's characters other than white space are."""
+    return [index for index, character in enumerate(text) if not character.isspace()]
 
 
 @dataclass
@@ -148,6 +172,7 @@ class PageTree:
                 unjudged.add(letters_of(text.text))
             else:
                 copies.setdefault(letters_of(text.text), []).append(text)
+        templates: dict[str, _Copies] = {}
         served: dict[str, list[int]] = {}
         hidden: list[bool | None] = [None] * len(self.places)
         parts: dict[int, list[tuple[int, int]]] = {}
@@ -156,9 +181,12 @@ class PageTree:
                 hidden[index] = True
             elif place.never_drawn:
                 # A template a script copied onto the page shows through the copy.
-                hidden[index] = not any(text.seen is Seen.SHOWN for text in copies.get(place.letters, ()))
-                if not hidden[index]:
-                    parts[index] = self._cut_in(index, copies[place.letters])
+                if place.letters not in templates:
+                    templates[place.letters] = _Copies(copies.get(place.letters, []))
+                template = templates[place.letters]
+                hidden[index] = not template.shown
+                if template.shown:
+                    parts[index] = template.cut_in(place.text)
             elif not place.letters or (
                 place.letters in unjudged and place.letters not in copies and place.is_drawn_apart
             ):
@@ -166,10 +194,10 @@ class PageTree:
             else:
                 served.setdefault(place.letters, []).append(index)
         for letters, indexes in served.items():
-            for index, seen in self._matched(indexes, copies.get(letters, [])):
-                hidden[index] = not seen
-                if seen:
-                    parts[index] = self._cut_in(index, seen)
+            for index, spans in self._matched(indexes, copies.get(letters, [])):
+                hidden[index] = spans is None
+                if spans:
+                    parts[index] = spans
         if read_to_the_end:
             parts |= self._judge_unmatched(hidden, drawn)
         hidden = self._cut(hidden, {index: spans for index, spans in parts.items() if spans})
@@ -177,25 +205,21 @@ class PageTree:
 
     def _matched(
         self, indexes: Sequence[int], copies: Sequence[DrawnText]
-    ) -> Iterator[tuple[int, Sequence[DrawnText]]]:
-        """The places at indexes, all with the same letters, each with the copies of it the browser shows that it may
-        be, or none when it's hidden."""
+    ) -> Iterator[tuple[int, list[tuple[int, int]] | None]]:
+        """The places at indexes, all with the same letters, each with where it's cut in any of the copies the browser
+        shows that it may be, or None when it's hidden."""
         if not copies:
             return
         if len(copies) == len(indexes):
             for index, text in zip(indexes, copies, strict=True):
-                yield index, [text] if text.seen is Seen.SHOWN else []
+                yield index, _Copies([text]).cut_in(self.places[index].text) if text.seen is Seen.SHOWN else None
             return
-        shown = [text for text in copies if text.seen is Seen.SHOWN]
-        count = min(len(shown), len(indexes))
+        candidates = _Copies([text for text in copies if text.seen is Seen.SHOWN])
+        count = min(candidates.shown, len(indexes))
         guessed = [index for index in indexes if self.places[index].shown]
         kept = set(guessed if len(guessed) == count else indexes[:count])
         for index in indexes:
-            yield index, shown if index in kept else []
-
-    def _cut_in(self, index: int, copies: Iterable[DrawnText]) -> list[tuple[int, int]]:
-        """Where the place at index has text out of sight in any of copies, as which of them it is can't be told."""
-        return _merged(span for text in copies for span in text.cut_in(self.places[index].text))
+            yield index, candidates.cut_in(self.places[index].text) if index in kept else None
 
     def _judge_unmatched(
         self, hidden: list[bool | None], drawn: Sequence[DrawnText]
@@ -245,11 +269,20 @@ class PageTree:
                         verdict = True
                 elif verdict is None:
                     lost = sight_for(group)[1].lost(" ".join(texts))
-                    if len(group) == 1 and lost:
+                    if not lost:
+                        continue
+                    if len(group) == 1:
                         parts[group[0]] = lost
+                        continue
+                    spans = iter(lost)
+                    span = next(spans, None)
                     start = 0
                     for index, text in zip(group, texts, strict=True):
-                        if len(group) > 1 and any(first < start + len(text) and start < last for first, last in lost):
+                        while span is not None and span[1] <= start:
+                            span = next(spans, None)
+                        if span is None:
+                            break
+                        if span[0] < start + len(text):
                             hidden[index] = True
                         start += len(text) + 1
                     continue
@@ -311,6 +344,7 @@ class PageTree:
         for text, order in findings:
             letters = letters_of(text)
             is_order[letters] = is_order.get(letters, False) or order
+        lengths = set(map(len, is_order))
         number = 0
         for place in self.places:
             _clean(place)
@@ -318,7 +352,7 @@ class PageTree:
             length = len(normalize_words(" ".join(self.places[index].text for index in run)))
             if length < MIN_COMPARABLE_CHARACTERS:
                 run = [index for index in run if not self.places[index].is_picture_label]
-            groups = self._groups(run, is_order)
+            groups = self._groups(run, is_order, lengths)
             orders = [is_order.get(letters, False) or bool(find_phrases_in_letters(letters)) for letters, _ in groups]
             rest = "".join(letters for (letters, _), order in zip(groups, orders, strict=True) if not order)
             spelled = bool(find_phrases_in_letters(rest))
@@ -340,14 +374,14 @@ class PageTree:
         if run:
             yield run
 
-    def _groups(self, run: Sequence[int], findings: dict[str, bool]) -> list[tuple[str, list[int]]]:
+    def _groups(self, run: Sequence[int], findings: dict[str, bool], lengths: set[int]) -> list[tuple[str, list[int]]]:
         """run cut after each stretch of it that spells a finding, each part with its letters."""
         groups: list[tuple[str, list[int]]] = []
         letters, indexes = "", []
         for index in run:
             letters += self.places[index].letters
             indexes.append(index)
-            if letters in findings:
+            if len(letters) in lengths and letters in findings:
                 groups.append((letters, indexes))
                 letters, indexes = "", []
         if indexes:
