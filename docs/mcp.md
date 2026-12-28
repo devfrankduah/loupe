@@ -239,6 +239,8 @@ Bright Data's [MCP server](https://github.com/brightdata/brightdata-mcp) runs lo
 
 A client that adds servers from its command line takes the same arguments after `loupe mcp`, as the sections below show. Either way the token is stored in the client's configuration in plain text. If your client doesn't find `npx`, give its full path inside the quotes.
 
+Since a page can try to change an agent's MCP settings, Bright Data's server asks the person at the client before it returns one that mentions them, `npx -y` or `mcpServers` for instance. loupe can't pass that question on, so behind loupe such a page never arrives, and the agent gets the server's refusal in its place. `"env": {"API_TOKEN": "...", "CONTENT_GATE": "off"}` turns that check off, and leaves the page to loupe's.
+
 How loupe reads the upstream's list of tools, each time a client asks for it:
 
 - A client hands an agent the whole of a tool's listing, and may show a person only its name. So loupe reads every string in it as it reads a page: the name, title and description, and all of the argument schema. In strip mode it takes hidden text out of the words, and leaves a tool off the list when the text is where a call depends on it, such as an argument's name or a default. Block mode leaves off any tool that hides an instruction. Flag mode lists each tool as the upstream does, with a note before the description of one that hides text.

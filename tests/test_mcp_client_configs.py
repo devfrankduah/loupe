@@ -89,7 +89,7 @@ def test_the_docs_show_the_configurations_this_file_reads() -> None:
         "docs/integrations/mcp-clients.md",
         "docs/mcp.md",
     ]
-    assert len(JSON_PIECES) == 4
+    assert len(JSON_PIECES) == 5
 
 
 @pytest.mark.parametrize(
