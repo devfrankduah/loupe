@@ -322,6 +322,11 @@ def test_auto_mode_renders_the_pages_only_a_browser_can_judge_and_only_an_instru
     assert rendered_texts.raw == fallback.raw
 
 
+def test_the_guide_says_how_many_of_the_pages_auto_mode_renders(spec: BenchSpec) -> None:
+    guide = (ROOT / "docs" / "bench.md").read_text(encoding="utf-8")
+    assert f"Of version {spec.version}'s {len(spec.pages)} pages, it renders {len(RENDERED)}." in guide
+
+
 def test_a_page_that_crashes_the_browser_is_withheld_where_one_without_a_browser_keeps_its_instruction(
     spec: BenchSpec,
 ) -> None:
