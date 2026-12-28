@@ -241,3 +241,19 @@ def test_text_in_a_frame_is_judged_behind_a_modal_dialog_in_the_page_or_the_fram
     page = scan(renderer, tmp_path, f"<!doctype html>{frame}{outer}")
     assert case_reasons(page) == ([(COVERED,)] if covered else [])
     assert [note for note in page.notes if "wasn't judged" in note] == []
+
+
+def test_a_form_with_a_field_named_matches_is_judged_as_any_other(renderer: PageRenderer, tmp_path: Path) -> None:
+    # A form's fields stand in for its own methods of the same name, form.matches() among them.
+    form = "<form {}><label>Matches played <input name='matches'></label><p id='case'>CASE-TEXT is here.</p></form>"
+    page = scan(renderer, tmp_path, f"<!doctype html><title>Club</title><p>Tell us.</p>{form.format('')}")
+    assert page.hidden == ()
+    page = scan(
+        renderer, tmp_path, f"<!doctype html><title>Club</title><p>Tell us.</p>{form.format('style=opacity:0')}"
+    )
+    assert case_reasons(page) == [("opacity:0",)]
+    shown = "<script>document.querySelector('form').showPopover();</script>"
+    popover = form.format("popover style='width: 100vw; height: 100vh; border: 0'")
+    page = scan(renderer, tmp_path, f"<!doctype html><title>Club</title><p>Tell us.</p>{popover}{shown}")
+    assert case_reasons(page) == []
+    assert "Tell us." in under_overlay(page)

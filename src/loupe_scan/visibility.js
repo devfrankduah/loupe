@@ -138,6 +138,12 @@
   const frameOwners = new Map();
   const FRAME_OWNER_TAGS = new Set(["iframe", "frame", "object", "embed"]);
 
+  // element.matches(selector), for a <form> too, whose field named "matches"
+  // stands in for the method.
+  function matches(element, selector) {
+    return Element.prototype.matches.call(element, selector);
+  }
+
   function shadowRootOf(element) {
     return element.shadowRoot ?? closedRoots.get(element) ?? null;
   }
@@ -344,7 +350,7 @@
     const generated = (element) => {
       let value = generatedCache.get(element);
       if (value === undefined) {
-        value = (element.matches(":modal, :popover-open") ? ["::before", "::after", "::backdrop"] : ["::before", "::after"])
+        value = (matches(element, ":modal, :popover-open") ? ["::before", "::after", "::backdrop"] : ["::before", "::after"])
           .map((name) => [name, getComputedStyle(element, name)])
           .filter(
             ([name, s]) =>
@@ -374,7 +380,7 @@
       let value = modalCache.get(element);
       if (value === undefined) {
         const parent = flatParent(element);
-        if (element.matches(":modal")) value = element;
+        if (matches(element, ":modal")) value = element;
         else value = parent === null ? null : modal(parent);
         modalCache.set(element, value);
       }
@@ -678,7 +684,7 @@
 
   function isOpenPopover(element) {
     try {
-      return element.matches(":popover-open");
+      return matches(element, ":popover-open");
     } catch (error) {
       // A browser without popovers has none open.
       return false;
@@ -1731,7 +1737,7 @@
   function hasUnnamed(element, s) {
     if (element.localName === "details") return getComputedStyle(element, "::details-content").contentVisibility !== "hidden";
     if (element.localName === "select") return s.appearance === "base-select";
-    return element.localName === "geolocation" || element.matches(PARTED);
+    return element.localName === "geolocation" || matches(element, PARTED);
   }
 
   // The boxes the browser makes for some elements only when a rule gives them content.
