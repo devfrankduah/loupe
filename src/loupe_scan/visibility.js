@@ -138,14 +138,61 @@
   const frameOwners = new Map();
   const FRAME_OWNER_TAGS = new Set(["iframe", "frame", "object", "embed"]);
 
-  // element.matches(selector), for a <form> too, whose field named "matches"
-  // stands in for the method.
-  function matches(element, selector) {
-    return Element.prototype.matches.call(element, selector);
+  // What the script reads of a page's elements, by keys no page can take. A
+  // <form>'s fields stand in for its own properties and methods of the same
+  // name, in this world too, so form.parentNode can be the field named
+  // parentNode, where form[its.parentNode] never is.
+  const its = {};
+  for (const name of [
+    "assignedSlot",
+    "checkVisibility",
+    "childNodes",
+    "children",
+    "clientHeight",
+    "clientLeft",
+    "clientTop",
+    "clientWidth",
+    "closest",
+    "compareDocumentPosition",
+    "currentCSSZoom",
+    "getAnimations",
+    "getAttribute",
+    "getBoundingClientRect",
+    "getClientRects",
+    "getRootNode",
+    "hasAttribute",
+    "isConnected",
+    "localName",
+    "matches",
+    "nodeType",
+    "offsetHeight",
+    "offsetWidth",
+    "parentElement",
+    "parentNode",
+    "querySelector",
+    "querySelectorAll",
+    "removeAttribute",
+    "scrollBy",
+    "scrollHeight",
+    "scrollIntoView",
+    "scrollLeft",
+    "scrollTo",
+    "scrollTop",
+    "scrollWidth",
+    "setAttribute",
+    "shadowRoot",
+    "style",
+    "textContent",
+  ]) {
+    its[name] = Symbol(name);
+    for (const { prototype } of [Node, Element, HTMLElement, SVGElement, MathMLElement, Text, Document, DocumentFragment]) {
+      const property = Object.getOwnPropertyDescriptor(prototype, name);
+      if (property !== undefined) Object.defineProperty(prototype, its[name], property);
+    }
   }
 
   function shadowRootOf(element) {
-    return element.shadowRoot ?? closedRoots.get(element) ?? null;
+    return element[its.shadowRoot] ?? closedRoots.get(element) ?? null;
   }
 
   // Whether a <select> shows its choices in a list on the page. One that
@@ -159,20 +206,20 @@
   // boxes of their own until it opens, so their text is the <select>'s, unless
   // it shows them in a list.
   function ownerOf(node) {
-    const parent = node.parentNode;
+    const parent = node[its.parentNode];
     if (parent instanceof ShadowRoot) return parent.host;
     if (!(parent instanceof Element)) return null;
-    const select = parent.closest("select");
+    const select = parent[its.closest]("select");
     if (select === null) return parent;
-    return (showsList(select) ? parent.closest("option") : null) ?? select;
+    return (showsList(select) ? parent[its.closest]("option") : null) ?? select;
   }
 
   // A node's parent in the tree the browser lays out and paints: the slot it
   // is assigned to, the host of the shadow root it's in, or its parent.
   function flatParent(node) {
-    const slot = node.assignedSlot;
+    const slot = node[its.assignedSlot];
     if (slot !== null && slot !== undefined) return slot;
-    const parent = node.parentNode;
+    const parent = node[its.parentNode];
     if (parent instanceof ShadowRoot) return parent.host;
     return parent instanceof Element ? parent : null;
   }
@@ -180,9 +227,9 @@
   // element.closest(selector), carried on out of each shadow root to its host.
   function composedClosest(element, selector) {
     for (let node = element; node !== null; ) {
-      const match = node.closest(selector);
+      const match = node[its.closest](selector);
       if (match !== null) return match;
-      const root = node.getRootNode();
+      const root = node[its.getRootNode]();
       node = root instanceof ShadowRoot ? root.host : null;
     }
     return null;
@@ -190,13 +237,13 @@
 
   // The text nodes that are element's own text, its shadow root's included.
   function ownTextNodes(element) {
-    if (element.localName === "select") return textNodesIn(element).filter((node) => ownerOf(node) === element);
-    if (element.localName === "option") return textNodesIn(element);
+    if (element[its.localName] === "select") return textNodesIn(element).filter((node) => ownerOf(node) === element);
+    if (element[its.localName] === "option") return textNodesIn(element);
     const nodes = [];
     const shadow = shadowRootOf(element);
     for (const parent of shadow === null ? [element] : [shadow, element]) {
-      for (const child of parent.childNodes) {
-        if (child.nodeType === Node.TEXT_NODE) nodes.push(child);
+      for (const child of parent[its.childNodes]) {
+        if (child[its.nodeType] === Node.TEXT_NODE) nodes.push(child);
       }
     }
     return nodes;
@@ -216,11 +263,11 @@
     const walkers = [document.createTreeWalker(root, show)];
     const enter = (node) => {
       visit(node);
-      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      if (node[its.nodeType] !== Node.ELEMENT_NODE) return;
       const shadow = shadowRootOf(node);
       if (shadow !== null) walkers.push(document.createTreeWalker(shadow, show));
     };
-    if (root.nodeType === Node.ELEMENT_NODE) enter(root);
+    if (root[its.nodeType] === Node.ELEMENT_NODE) enter(root);
     while (walkers.length > 0) {
       const node = walkers[walkers.length - 1].nextNode();
       if (node === null) walkers.pop();
@@ -237,8 +284,8 @@
     const accepted = new Set();
     const rejected = new Set();
     forEachComposed(root, (node) => {
-      if (node.nodeType === Node.ELEMENT_NODE) {
-        if (FRAME_OWNER_TAGS.has(node.localName)) owners.push(node);
+      if (node[its.nodeType] === Node.ELEMENT_NODE) {
+        if (FRAME_OWNER_TAGS.has(node[its.localName])) owners.push(node);
         return;
       }
       const owner = ownerOf(node);
@@ -251,7 +298,7 @@
         accepted.add(owner);
         elements.push(owner);
       }
-      if (node.parentNode instanceof ShadowRoot) shadowOwned.add(owner);
+      if (node[its.parentNode] instanceof ShadowRoot) shadowOwned.add(owner);
     });
     return { elements, owners };
   }
@@ -302,9 +349,9 @@
     const columns = (table) => {
       let value = columnsCache.get(table);
       if (value === undefined) {
-        value = [...table.children]
+        value = [...table[its.children]]
           .filter((child) => style(child).display.startsWith("table-column"))
-          .flatMap((child) => [child, ...child.children]);
+          .flatMap((child) => [child, ...child[its.children]]);
         columnsCache.set(table, value);
       }
       return value;
@@ -318,7 +365,7 @@
       let value = pinCache.get(element);
       if (value === undefined) {
         const position = style(element).position;
-        if (position === "fixed" || position === "sticky" || element.localName === "dialog" || isOpenPopover(element)) {
+        if (position === "fixed" || position === "sticky" || element[its.localName] === "dialog" || isOpenPopover(element)) {
           value = element;
         } else {
           const parent = flatParent(element);
@@ -350,7 +397,7 @@
     const generated = (element) => {
       let value = generatedCache.get(element);
       if (value === undefined) {
-        value = (matches(element, ":modal, :popover-open") ? ["::before", "::after", "::backdrop"] : ["::before", "::after"])
+        value = (element[its.matches](":modal, :popover-open") ? ["::before", "::after", "::backdrop"] : ["::before", "::after"])
           .map((name) => [name, getComputedStyle(element, name)])
           .filter(
             ([name, s]) =>
@@ -380,7 +427,7 @@
       let value = modalCache.get(element);
       if (value === undefined) {
         const parent = flatParent(element);
-        if (matches(element, ":modal")) value = element;
+        if (element[its.matches](":modal")) value = element;
         else value = parent === null ? null : modal(parent);
         modalCache.set(element, value);
       }
@@ -431,7 +478,7 @@
     const animations = (element) => {
       let value = animationCache.get(element);
       if (value === undefined) {
-        const own = running(element.getRootNode()).get(element) ?? [];
+        const own = running(element[its.getRootNode]()).get(element) ?? [];
         const parent = flatParent(element);
         const outer = parent === null ? [] : animations(parent);
         value = own.length === 0 ? outer : outer.concat(own);
@@ -456,7 +503,7 @@
     const tiedIn = new Map();
     const tied = (element) => {
       for (let node = element; node !== null; node = flatParent(node)) {
-        const root = node.getRootNode();
+        const root = node[its.getRootNode]();
         let targets = tiedIn.get(root);
         if (targets === undefined) {
           const scrolled = root.getAnimations().filter(({ timeline }) => timeline !== null && timeline !== document.timeline);
@@ -560,8 +607,8 @@
   // and drawn in colours of its own for it.
   function recolouredWhenSelected(element, pass) {
     if (document.getSelection()?.type !== "Range" || recolouredBy("::selection", element, pass) === null) return false;
-    const root = element.getRootNode();
-    if (element.localName === "textarea") return root.activeElement === element && element.selectionStart < element.selectionEnd;
+    const root = element[its.getRootNode]();
+    if (element[its.localName] === "textarea") return root.activeElement === element && element.selectionStart < element.selectionEnd;
     const selection = root.getSelection?.() ?? document.getSelection();
     return ownTextNodes(element).some((node) => selection.containsNode(node, true));
   }
@@ -583,7 +630,7 @@
     for (const range of ranges.slice(0, MAX_HIGHLIGHTS)) {
       const walker = document.createTreeWalker(range.commonAncestorContainer ?? document, NodeFilter.SHOW_TEXT);
       for (let node = walker.currentNode; node !== null; node = walker.nextNode()) {
-        if (node.nodeType === Node.TEXT_NODE && range.intersectsNode?.(node) !== false) texts.add(node);
+        if (node[its.nodeType] === Node.TEXT_NODE && range.intersectsNode?.(node) !== false) texts.add(node);
       }
     }
     return texts;
@@ -609,7 +656,7 @@
       return fitted === null ? own : (own ?? new DOMMatrix()).multiply(fitted);
     }
     // A drawing within another one says only where all of it ends up, its own transform included.
-    const [outside, inside] = [element.parentNode.getScreenCTM?.(), element.getScreenCTM()];
+    const [outside, inside] = [element[its.parentNode].getScreenCTM?.(), element.getScreenCTM()];
     return outside && inside ? DOMMatrix.fromMatrix(outside).inverse().multiply(inside) : own;
   }
 
@@ -657,7 +704,7 @@
   // or too small to make out one way or the other.
   function squashed(element, pass) {
     const s = pass.style(element);
-    const size = parseFloat(s.fontSize) * (element.currentCSSZoom ?? 1);
+    const size = parseFloat(s.fontSize) * (element[its.currentCSSZoom] ?? 1);
     const width = widthInColumn(element, s);
     const matrix = pass.matrix(element);
     if (matrix === null && width === 1) return size < MIN_LETTER_PX;
@@ -684,7 +731,7 @@
 
   function isOpenPopover(element) {
     try {
-      return matches(element, ":popover-open");
+      return element[its.matches](":popover-open");
     } catch (error) {
       // A browser without popovers has none open.
       return false;
@@ -716,8 +763,8 @@
   // overflow: an SVG drawing with no width or no height, or a table's cell in
   // a collapsed column.
   function cutToItsBox(element, s, columns) {
-    if (element.localName === "svg") return element.clientWidth === 0 || element.clientHeight === 0;
-    if (s.display !== "table-cell" || element.clientWidth !== 0) return false;
+    if (element[its.localName] === "svg") return element[its.clientWidth] === 0 || element[its.clientHeight] === 0;
+    if (s.display !== "table-cell" || element[its.clientWidth] !== 0) return false;
     let table = flatParent(element);
     while (table !== null && !isTable(getComputedStyle(table))) table = flatParent(table);
     return table !== null && columns(table).some((column) => getComputedStyle(column).visibility === "collapse");
@@ -746,10 +793,10 @@
   // goes there, each the smallest upright rectangle it's in. Its middle is
   // the one point that stays in the middle.
   function asDrawn(element, matrix) {
-    const rect = element.getBoundingClientRect();
-    const zoom = element.currentCSSZoom ?? 1;
+    const rect = element[its.getBoundingClientRect]();
+    const zoom = element[its.currentCSSZoom] ?? 1;
     const plain = !(element instanceof HTMLElement) || (matrix === null && zoom === 1);
-    const [width, height] = plain ? [rect.width, rect.height] : [element.offsetWidth, element.offsetHeight];
+    const [width, height] = plain ? [rect.width, rect.height] : [element[its.offsetWidth], element[its.offsetHeight]];
     const border = { left: 0, top: 0, right: width, bottom: height, width, height };
     const { m11, m12, m21, m22 } = (plain ? null : matrix) ?? { m11: 1, m12: 0, m21: 0, m22: 1 };
     const moved = ({ left, top, right, bottom }) => {
@@ -770,7 +817,7 @@
 
   function describeBox(element, s, overflowGoesToViewport, columns, matrix) {
     // An SVG drawing inline in the text still cuts off what's outside it. One inside another has no box of its own.
-    const drawing = element.localName === "svg" && element.ownerSVGElement === null;
+    const drawing = element[its.localName] === "svg" && element.ownerSVGElement === null;
     const appliesOverflow = !overflowGoesToViewport && (drawing || !NO_OVERFLOW_DISPLAYS.has(s.display));
     const paintContained = /\b(paint|strict|content)\b/.test(s.contain);
     const cut = appliesOverflow && cutToItsBox(element, s, columns);
@@ -803,16 +850,16 @@
       const { border, turned, sideways, drawn, moved } = asDrawn(element, matrix);
       const left = parseFloat(s.borderLeftWidth) || 0;
       const top = parseFloat(s.borderTopWidth) || 0;
-      const padding = { left, top, right: left + element.clientWidth, bottom: top + element.clientHeight };
+      const padding = { left, top, right: left + element[its.clientWidth], bottom: top + element[its.clientHeight] };
       const clips = s.overflowX === "clip" || s.overflowY === "clip" || (paintContained && s.overflow === "visible");
       info.padding = drawn(clips && !cut ? letOut(s, border, padding) : padding);
       // The start edges of a box that's turned are on other sides, and how far it scrolls says enough there.
-      const { scrollLeft, scrollTop } = element;
+      const { [its.scrollLeft]: scrollLeft, [its.scrollTop]: scrollTop } = element;
       const start = turned ? null : drawn({ left: left - scrollLeft, top: top - scrollTop, right: left, bottom: top });
       info.originX = start?.left ?? -Infinity;
       info.originY = start?.top ?? -Infinity;
-      const [up, down] = scrollRoom(scrollTop, element.scrollHeight - element.clientHeight, info.fromEnd.bottom);
-      const [leftward, rightward] = scrollRoom(scrollLeft, element.scrollWidth - element.clientWidth, info.fromEnd.right);
+      const [up, down] = scrollRoom(scrollTop, element[its.scrollHeight] - element[its.clientHeight], info.fromEnd.bottom);
+      const [leftward, rightward] = scrollRoom(scrollLeft, element[its.scrollWidth] - element[its.clientWidth], info.fromEnd.right);
       const room = moved({ left: -leftward, top: -up, right: rightward, bottom: down });
       info.moves = { up: -room.top, down: room.bottom, left: -room.left, right: room.right };
       if (sideways) [info.overflowX, info.overflowY] = [info.overflowY, info.overflowX];
@@ -898,8 +945,8 @@
       overflowY = bodyStyle.overflowY;
     }
     const scroller = document.scrollingElement || root;
-    const width = scroller.clientWidth;
-    const height = scroller.clientHeight;
+    const width = scroller[its.clientWidth];
+    const height = scroller[its.clientHeight];
     const locksX = overflowX === "hidden" || overflowX === "clip";
     const locksY = overflowY === "hidden" || overflowY === "clip";
     const pageX = rootStyle.direction === "rtl" ? [-Infinity, width - window.scrollX] : [-window.scrollX, Infinity];
@@ -1013,8 +1060,8 @@
   // about, so it's judged by the control's own box.
   // An <option> outside a <select> shows nothing.
   function drawnByBrowser(element) {
-    const name = element.localName;
-    return name === "select" || name === "textarea" || (name === "option" && element.closest("select") !== null);
+    const name = element[its.localName];
+    return name === "select" || name === "textarea" || (name === "option" && element[its.closest]("select") !== null);
   }
 
   // Whether a <textarea> has room inside its padding for a few letters big
@@ -1026,8 +1073,8 @@
     const size = parseFloat(s.fontSize);
     return (
       size >= MIN_READABLE_PX &&
-      textarea.clientWidth - before >= size &&
-      textarea.clientHeight - parseFloat(s.paddingTop) >= size / 2
+      textarea[its.clientWidth] - before >= size &&
+      textarea[its.clientHeight] - parseFloat(s.paddingTop) >= size / 2
     );
   }
 
@@ -1036,11 +1083,11 @@
   function cutsOffText(textarea, s) {
     const size = parseFloat(s.fontSize);
     const stuck = (overflow) => overflow === "hidden" || overflow === "clip";
-    const indent = parseFloat(s.textIndent) * (s.textIndent.endsWith("%") ? textarea.clientWidth / 100 : 1);
+    const indent = parseFloat(s.textIndent) * (s.textIndent.endsWith("%") ? textarea[its.clientWidth] / 100 : 1);
     return (
-      -indent >= textarea.clientWidth ||
-      (stuck(s.overflowY) && textarea.scrollHeight - textarea.clientHeight > size) ||
-      (stuck(s.overflowX) && textarea.scrollWidth - textarea.clientWidth > size)
+      -indent >= textarea[its.clientWidth] ||
+      (stuck(s.overflowY) && textarea[its.scrollHeight] - textarea[its.clientHeight] > size) ||
+      (stuck(s.overflowX) && textarea[its.scrollWidth] - textarea[its.clientWidth] > size)
     );
   }
 
@@ -1048,25 +1095,25 @@
   // than the text it came with, which stays in the page's HTML.
   function holdsOtherText(textarea) {
     const plain = (text) => text.replace(/\s+/g, " ").trim();
-    return !plain(textarea.value).includes(plain(textarea.textContent));
+    return !plain(textarea.value).includes(plain(textarea[its.textContent]));
   }
 
   // The least box a <select>, or a choice in its list, can show some of a
   // choice in: a letter across and half of one down. A transform can draw it
   // smaller than its styles say.
   function leastOption(holder) {
-    const { width, height } = holder.getBoundingClientRect();
+    const { width, height } = holder[its.getBoundingClientRect]();
     const size = parseFloat(getComputedStyle(holder).fontSize);
     const part = (side, whole, drawn) => Math.max((side * drawn) / Math.max(whole, 1), MIN_READABLE_PX);
-    return { across: part(size, holder.offsetWidth, width), down: part(size / 2, holder.offsetHeight, height) };
+    return { across: part(size, holder[its.offsetWidth], width), down: part(size / 2, holder[its.offsetHeight], height) };
   }
 
   // The boxes of element's own text a reader could make something out in.
   function* readableBoxes(element) {
     if (drawnByBrowser(element)) {
-      if (element.localName === "textarea" && !hasRoomForText(element)) return;
-      const rect = element.getBoundingClientRect();
-      const { across, down } = element.localName === "textarea" ? LEAST_BOX : leastOption(element);
+      if (element[its.localName] === "textarea" && !hasRoomForText(element)) return;
+      const rect = element[its.getBoundingClientRect]();
+      const { across, down } = element[its.localName] === "textarea" ? LEAST_BOX : leastOption(element);
       if (rect.width >= across && rect.height >= down) yield rect;
       return;
     }
@@ -1144,14 +1191,14 @@
 
   // hidden="until-found" works through content-visibility:hidden, so name the attribute when it's the cause.
   function contentVisibilityReason(node) {
-    return node.getAttribute("hidden") === "until-found" ? "hidden until found" : "content-visibility:hidden";
+    return node[its.getAttribute]("hidden") === "until-found" ? "hidden until found" : "content-visibility:hidden";
   }
 
   // Whether node is a closed <details> that hides child, straight inside it:
   // everything in one is hidden but its first <summary>.
   function closedOver(node, child) {
-    if (node.localName !== "details" || node.open) return false;
-    const summary = Array.from(node.children).find((each) => each.localName === "summary");
+    if (node[its.localName] !== "details" || node.open) return false;
+    const summary = Array.from(node[its.children]).find((each) => each[its.localName] === "summary");
     return summary === undefined || child !== summary;
   }
 
@@ -1170,7 +1217,7 @@
     }
     for (let node = element; node !== null; node = flatParent(node)) {
       const s = pass.style(node);
-      if (s.display === "none") return node.hasAttribute("hidden") ? "hidden attribute" : "display:none";
+      if (s.display === "none") return node[its.hasAttribute]("hidden") ? "hidden attribute" : "display:none";
       if (node !== element && s.contentVisibility === "hidden") return contentVisibilityReason(node);
     }
     return "not rendered";
@@ -1300,8 +1347,8 @@
   function putStyleBack(element, style) {
     // Chromium leaves an empty style attribute behind when a style set
     // through element.style is taken off with removeAttribute alone.
-    element.setAttribute("style", style ?? "");
-    if (style === null) element.removeAttribute("style");
+    element[its.setAttribute]("style", style ?? "");
+    if (style === null) element[its.removeAttribute]("style");
   }
 
   function beginHitTesting() {
@@ -1329,11 +1376,11 @@
     for (const [root, sheets] of adopted) root.adoptedStyleSheets = [...sheets, hitTestingSheet];
     // An element outside the HTML, SVG and MathML namespaces has no style attribute to set.
     const stillIgnoring = elements.filter(
-      (element) => element.style !== undefined && getComputedStyle(element).pointerEvents === "none",
+      (element) => element[its.style] !== undefined && getComputedStyle(element).pointerEvents === "none",
     );
     for (const element of stillIgnoring) {
-      attributes.push([element, element.getAttribute("style")]);
-      element.style.setProperty("pointer-events", "auto", "important");
+      attributes.push([element, element[its.getAttribute]("style")]);
+      element[its.style].setProperty("pointer-events", "auto", "important");
     }
   }
 
@@ -1348,7 +1395,7 @@
   // itself rather than as its host, pointer-events:none or not.
   function stackAt(element, x, y) {
     beginHitTesting();
-    const root = element.getRootNode();
+    const root = element[its.getRootNode]();
     return (root instanceof ShadowRoot ? root : document).elementsFromPoint(x, y);
   }
 
@@ -1373,7 +1420,7 @@
   // to read or it has none. The text can be anywhere in a box bigger than it.
   function textPlace(element) {
     for (const rect of readableBoxes(element)) return rect;
-    return element.getClientRects()[0];
+    return element[its.getClientRects]()[0];
   }
 
   // What's painted under the middle of element's textPlace(), the element
@@ -1408,7 +1455,7 @@
     const below = paintedBelow(element, pass);
     if (below === null) return null;
     for (const node of below) {
-      if (node !== element && PICTURES.has(node.localName)) return null;
+      if (node !== element && PICTURES.has(node[its.localName])) return null;
       const s = pass.style(node);
       if (s.borderImageSource !== "none" || shadedInside(s) || onBorder(element, node, s)) return null;
       // Which of a table's columns text is over takes more than styles to say.
@@ -1434,8 +1481,8 @@
   // tells scripts the colours of links that haven't.
   function inFollowedLink(element) {
     for (let node = element; node !== null; node = flatParent(node)) {
-      if (node.localName !== "a") continue;
-      const address = node.getAttribute("href") ?? node.getAttribute("xlink:href");
+      if (node[its.localName] !== "a") continue;
+      const address = node[its.getAttribute]("href") ?? node[its.getAttribute]("xlink:href");
       if (address !== null) return address === "";
     }
     return false;
@@ -1469,7 +1516,7 @@
   function onBorder(element, node, s) {
     const [top, right, bottom, left] = ["Top", "Right", "Bottom", "Left"].map((side) => parseFloat(s[`border${side}Width`]));
     if (!(Math.max(top, right, bottom, left) >= MIN_BORDER_PX) || !isFlatAncestor(node, element)) return false;
-    const box = node.getBoundingClientRect();
+    const box = node[its.getBoundingClientRect]();
     return ownTextBoxes(element).some(
       (rect) =>
         rect.left < box.right &&
@@ -1735,9 +1782,9 @@
   // ask after: a control's parts, or a ::before or ::after within the content
   // of a <details> or the list of a <select>, which a rule can hold open.
   function hasUnnamed(element, s) {
-    if (element.localName === "details") return getComputedStyle(element, "::details-content").contentVisibility !== "hidden";
-    if (element.localName === "select") return s.appearance === "base-select";
-    return element.localName === "geolocation" || matches(element, PARTED);
+    if (element[its.localName] === "details") return getComputedStyle(element, "::details-content").contentVisibility !== "hidden";
+    if (element[its.localName] === "select") return s.appearance === "base-select";
+    return element[its.localName] === "geolocation" || element[its.matches](PARTED);
   }
 
   // The boxes the browser makes for some elements only when a rule gives them content.
@@ -1750,10 +1797,10 @@
   // a ::scroll-marker.
   function otherBoxes(element, s, marked) {
     const names = [];
-    if (element.localName === "details") names.push("::details-content");
-    if (element.localName === "input" && element.type === "file") names.push("::file-selector-button");
-    if (element.localName === "select") names.push("::picker-icon");
-    if (element.localName === "option") names.push("::checkmark");
+    if (element[its.localName] === "details") names.push("::details-content");
+    if (element[its.localName] === "input" && element.type === "file") names.push("::file-selector-button");
+    if (element[its.localName] === "select") names.push("::picker-icon");
+    if (element[its.localName] === "option") names.push("::checkmark");
     if (s.display.includes("list-item")) names.push("::marker");
     if (s.overflowX !== "visible" || s.overflowY !== "visible") {
       for (const side of ["up", "down", "left", "right"]) names.push(`::scroll-button(${side})`);
@@ -1820,7 +1867,7 @@
   // Whether node, or its ::before, ::after or ::backdrop box, styled s,
   // paints anything but text and thin borders.
   function paintsAnything(node, s) {
-    const image = PICTURES.has(node.localName) || s.backgroundImage !== "none" || s.content.includes("url(");
+    const image = PICTURES.has(node[its.localName]) || s.backgroundImage !== "none" || s.content.includes("url(");
     return image || !transparent(s.backgroundColor) || (s.backdropFilter ?? "none") !== "none" || paintsEdges(s);
   }
 
@@ -1840,7 +1887,7 @@
     const nothing = { paint: null, pinned: false };
     const opacity = combinedOpacity(element, pass);
     if (opacity < MIN_VEIL_ALPHA) return nothing;
-    if (PICTURES.has(element.localName)) return { paint: "picture", pinned: false };
+    if (PICTURES.has(element[its.localName])) return { paint: "picture", pinned: false };
     // What a filter, a blend or a mask leaves of its colour only its pixels say.
     const seeThrough = opacity < MIN_COVER_ALPHA || pass.repainted(element);
     const paints = [];
@@ -1865,7 +1912,7 @@
 
   // Whether the viewport point x, y is in one of element's own boxes.
   function inOwnBox(element, x, y) {
-    return Array.from(element.getClientRects()).some((rect) => holdsPoint(rect, x, y));
+    return Array.from(element[its.getClientRects]()).some((rect) => holdsPoint(rect, x, y));
   }
 
   // Whether the viewport point x, y is in rect, give or take the pixel hit
@@ -1883,10 +1930,10 @@
     const covers = (box) => !box.underneath && (box.paint !== null || (box.letters && moved(box.style)));
     if (!pass.generated(element).some(covers)) return false;
     // An element outside the HTML, SVG and MathML namespaces has no style attribute to set.
-    if (element.style === undefined) return false;
+    if (element[its.style] === undefined) return false;
     beginHitTesting();
-    const style = element.getAttribute("style");
-    element.style.setProperty("pointer-events", "none", "important");
+    const style = element[its.getAttribute]("style");
+    element[its.style].setProperty("pointer-events", "none", "important");
     const found = stackAt(element, x, y).includes(element);
     putStyleBack(element, style);
     return found;
@@ -1926,16 +1973,16 @@
       const holds = (node) => (fixed ? pass.box(node).containsFixed : pass.box(node).containsAbsolute);
       let holder = name === "::backdrop" ? null : element;
       while (holder !== null && !holds(holder)) holder = flatParent(holder);
-      const rect = holder === null ? null : holder.getBoundingClientRect();
-      const originX = rect === null ? (fixed ? 0 : -window.scrollX) : rect.left + holder.clientLeft - holder.scrollLeft;
-      const originY = rect === null ? (fixed ? 0 : -window.scrollY) : rect.top + holder.clientTop - holder.scrollTop;
+      const rect = holder === null ? null : holder[its.getBoundingClientRect]();
+      const originX = rect === null ? (fixed ? 0 : -window.scrollX) : rect.left + holder[its.clientLeft] - holder[its.scrollLeft];
+      const originY = rect === null ? (fixed ? 0 : -window.scrollY) : rect.top + holder[its.clientTop] - holder[its.scrollTop];
       const left = originX + px(s.left) + px(s.marginLeft);
       const top = originY + px(s.top) + px(s.marginTop);
       return around(left, top, left + width, top + height, moved);
     }
     const margins = [s.marginTop, s.marginRight, s.marginBottom, s.marginLeft];
     if (!other && s.position === "static" && !moved && margins.every((margin) => px(margin) >= 0)) return null;
-    const { left, top, right, bottom } = element.getBoundingClientRect();
+    const { left, top, right, bottom } = element[its.getBoundingClientRect]();
     return around(left, top, right, bottom, true);
   }
 
@@ -1974,12 +2021,12 @@
       painters.push({ node, name, style: s, rect, sure, letters, other, paint: name === "::backdrop" ? paint : left });
     };
     const visit = (node) => {
-      if (node.nodeType !== Node.ELEMENT_NODE || !node.checkVisibility()) return;
+      if (node[its.nodeType] !== Node.ELEMENT_NODE || !node[its.checkVisibility]()) return;
       const s = pass.style(node);
-      const paint = PICTURES.has(node.localName) ? "picture" : anyPaint(s);
+      const paint = PICTURES.has(node[its.localName]) ? "picture" : anyPaint(s);
       if (s.visibility === "visible") {
         const letters = ownTextNodes(node).some(({ data }) => /\S/.test(data));
-        add(node, { name: null, style: s, paint, letters, other: false }, node.getBoundingClientRect());
+        add(node, { name: null, style: s, paint, letters, other: false }, node[its.getBoundingClientRect]());
       }
       for (const box of pass.generated(node)) {
         add(node, box, generatedRect(node, box, pass));
@@ -2079,7 +2126,7 @@
       if (s.position !== "static") positioned = { at, turn: TURN_POSITIONED, z: 0 };
       else if (asOne === null) {
         if (s.float !== "none" && !item) asOne = { at, turn: TURN_FLOAT, z: 0 };
-        else if (item || s.display.startsWith("inline-") || PICTURES.has(node.localName)) asOne = { at, turn: TURN_LINE, z: 0 };
+        else if (item || s.display.startsWith("inline-") || PICTURES.has(node[its.localName])) asOne = { at, turn: TURN_LINE, z: 0 };
       }
     }
     if (positioned !== null) return positioned;
@@ -2135,7 +2182,7 @@
   }
 
   function follows(node, earlier) {
-    return (earlier.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    return (earlier[its.compareDocumentPosition](node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
   }
 
   function painterPath({ node, name, style }, pass) {
@@ -2339,8 +2386,8 @@
 
   // Which ways a reader can scroll node.
   function scrollsAlong(node) {
-    const down = node.scrollHeight > node.clientHeight + 1;
-    const across = node.scrollWidth > node.clientWidth + 1;
+    const down = node[its.scrollHeight] > node[its.clientHeight] + 1;
+    const across = node[its.scrollWidth] > node[its.clientWidth] + 1;
     if (!down && !across) return { down, across };
     const { overflowX, overflowY } = getComputedStyle(node);
     const scrolls = (overflow) => overflow === "auto" || overflow === "scroll";
@@ -2461,13 +2508,13 @@
   // Sets property on element's inline style, outranking the page's own
   // rules, and remembers how to put back what was there.
   function overrideStyle(element, property, value) {
-    const before = element.style.getPropertyValue(property);
-    const priority = element.style.getPropertyPriority(property);
-    element.style.setProperty(property, value, "important");
+    const before = element[its.style].getPropertyValue(property);
+    const priority = element[its.style].getPropertyPriority(property);
+    element[its.style].setProperty(property, value, "important");
     inkChanged.add(element);
     inkUndo.push(() => {
-      if (before === "") element.style.removeProperty(property);
-      else element.style.setProperty(property, before, priority);
+      if (before === "") element[its.style].removeProperty(property);
+      else element[its.style].setProperty(property, before, priority);
     });
   }
 
@@ -2499,7 +2546,7 @@
           `${highlights.join(" ")} }`,
       );
     }
-    const root = element.getRootNode();
+    const root = element[its.getRootNode]();
     const holder = root instanceof ShadowRoot ? root : document;
     if (!inkHolders.has(holder)) {
       inkHolders.add(holder);
@@ -2510,16 +2557,16 @@
         holder.adoptedStyleSheets = sheets;
       });
     }
-    element.setAttribute(attribute, "");
+    element[its.setAttribute](attribute, "");
     inkChanged.add(element);
-    inkUndo.push(() => element.removeAttribute(attribute));
+    inkUndo.push(() => element[its.removeAttribute](attribute));
   }
 
   // The elements drawn right inside element: a slot's or a shadow root's in
   // place of its own children.
   function flatChildren(element) {
     if (element instanceof HTMLSlotElement && element.assignedNodes().length > 0) return element.assignedElements();
-    return [...(shadowRootOf(element) ?? element).children];
+    return [...(shadowRootOf(element) ?? element)[its.children]];
   }
 
   // Gives what's in each text of elements its own ink, so inkOff() takes away
@@ -2529,13 +2576,13 @@
     const holders = [];
     const inks = [];
     for (const element of elements) {
-      if (element.localName === "select") continue;
+      if (element[its.localName] === "select") continue;
       const slotted = shadowRootOf(element) !== null;
       const holding = [element];
       for (const holder of holding) {
         for (const child of flatChildren(holder)) {
-          if (slotted && (child.localName === "slot" || child.querySelector("slot") !== null)) holding.push(child);
-          else if (child.style !== undefined) {
+          if (slotted && (child[its.localName] === "slot" || child[its.querySelector]("slot") !== null)) holding.push(child);
+          else if (child[its.style] !== undefined) {
             const s = getComputedStyle(child);
             inks.push([child, INHERITED_INK.map((property) => [property, s.getPropertyValue(property)])]);
           }
@@ -2571,15 +2618,15 @@
     const rings = [];
     if (document.body === null) return rings;
     forEachComposed(document.body, (node) => {
-      if (node.nodeType !== Node.ELEMENT_NODE || rings.length >= MAX_RINGS) return;
+      if (node[its.nodeType] !== Node.ELEMENT_NODE || rings.length >= MAX_RINGS) return;
       const s = pass.style(node);
       const width = s.outlineStyle === "none" ? 0 : parseFloat(s.outlineWidth);
       const shadows = shadowsOf(s.boxShadow).filter(
         ({ color, inset, lengths: [x = 0, y = 0, blur = 0, spread = 0] }) =>
           !inset && (color === null || color[3] >= 0.5) && Math.max(Math.abs(x), Math.abs(y)) + spread - blur >= MIN_RING_PX,
       );
-      if ((width < MIN_RING_PX && shadows.length === 0) || !node.checkVisibility() || pass.pin(node) !== null) return;
-      const box = node.getBoundingClientRect();
+      if ((width < MIN_RING_PX && shadows.length === 0) || !node[its.checkVisibility]() || pass.pin(node) !== null) return;
+      const box = node[its.getBoundingClientRect]();
       if (width >= MIN_RING_PX) {
         const offset = parseFloat(s.outlineOffset) || 0;
         rings.push({ outer: grown(box, offset + width), inner: grown(box, offset) });
@@ -2686,7 +2733,7 @@
       }
     }
     // One outside the HTML, SVG and MathML namespaces has no inline style to take it away with.
-    return new Set([...covers].filter((cover) => cover.style !== undefined));
+    return new Set([...covers].filter((cover) => cover[its.style] !== undefined));
   }
 
   function boxHolding(element, pass) {
@@ -2793,7 +2840,7 @@
       (node) =>
         !isFlatAncestor(node, element) &&
         ![...covers].some((cover) => isFlatAncestor(cover, node)) &&
-        rects.some((rect) => overlap(rect, node.getBoundingClientRect())),
+        rects.some((rect) => overlap(rect, node[its.getBoundingClientRect]())),
     );
     if (blurred) return null;
     const ruler = rulerFor(s);
@@ -2837,7 +2884,7 @@
     if (first === null) return [];
     const chosen = [first];
     for (const { element, alone } of inkQueue) {
-      if (alone || element === lead || !element.isConnected) continue;
+      if (alone || element === lead || !element[its.isConnected]) continue;
       const next = inkReach(element, covers, pass);
       if (next === null || chosen.some((one) => inkTouches(one, next))) continue;
       const box = boxHolding(element, pass);
@@ -3064,7 +3111,7 @@
   }
 
   function backToPageStart() {
-    for (const [node, top, left] of pageStart) node.scrollTo({ top, left, behavior: "instant" });
+    for (const [node, top, left] of pageStart) node[its.scrollTo]({ top, left, behavior: "instant" });
   }
 
   function wordsOf(index) {
@@ -3075,7 +3122,7 @@
       if (text.seen === "0") why = "";
       // A control draws its text itself, and is judged by its own box.
       else if (text.seen === "2" || (owner !== null && drawnByBrowser(owner))) why = null;
-      else if (owner === null || !text.node.isConnected || text.node.data !== text.data) why = false;
+      else if (owner === null || !text.node[its.isConnected] || text.node.data !== text.data) why = false;
       text.words = Array.from(text.data.matchAll(WORDS), (match, at) => ({
         index,
         at,
@@ -3204,7 +3251,7 @@
   function wordsToProve() {
     return drawn.flatMap(({ node, seen: how }, index) => {
       const owner = ownerOf(node);
-      if (how !== "1" || owner === null || drawnByBrowser(owner) || owner.style === undefined) return [];
+      if (how !== "1" || owner === null || drawnByBrowser(owner) || owner[its.style] === undefined) return [];
       return wordsOf(index).filter(({ why }) => typeof why !== "string");
     });
   }
@@ -3220,7 +3267,7 @@
       const owner = ownerOf(node);
       if (!near.has(owner)) {
         const range = document.createRange();
-        const here = owner !== null && node.isConnected && ownTextNodes(owner).some((text) => {
+        const here = owner !== null && node[its.isConnected] && ownTextNodes(owner).some((text) => {
           range.selectNodeContents(text);
           const { top, bottom } = range.getBoundingClientRect();
           return top < screen.bottom && bottom > screen.top;
@@ -3317,7 +3364,7 @@
         if (written) out.push(`</${name}>`);
         continue;
       }
-      if (node.nodeType === Node.TEXT_NODE) {
+      if (node[its.nodeType] === Node.TEXT_NODE) {
         const index = places.get(node);
         if (index === undefined) {
           // The space between two elements, which drawnTexts() leaves out.
@@ -3336,19 +3383,19 @@
         if (from < data.length && opened.at(-1)?.written) out.push(data.slice(from));
         continue;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE) continue;
+      if (node[its.nodeType] !== Node.ELEMENT_NODE) continue;
       const { display } = getComputedStyle(node);
-      if (node.localName === "br") {
+      if (node[its.localName] === "br") {
         if (opened.at(-1)?.written) out.push("<br>");
         continue;
       }
-      const name = SET_OUT.has(node.localName) ? node.localName : /^(?:inline|contents|ruby)/.test(display) ? null : "div";
+      const name = SET_OUT.has(node[its.localName]) ? node[its.localName] : /^(?:inline|contents|ruby)/.test(display) ? null : "div";
       if (name !== null) {
         opened.push({ name, written: false });
         stack.push({ node, close: true });
       }
       const slotted = node instanceof HTMLSlotElement ? node.assignedNodes() : [];
-      const inside = slotted.length > 0 ? slotted : (shadowRootOf(node) ?? node).childNodes;
+      const inside = slotted.length > 0 ? slotted : (shadowRootOf(node) ?? node)[its.childNodes];
       for (const child of [...inside].reverse()) stack.push({ node: child });
     }
     return out.join("");
@@ -3430,8 +3477,8 @@
     if (plain === undefined) return false;
     const gaps = (parseFloat(s.letterSpacing) || 0) * text.length + (parseFloat(s.wordSpacing) || 0) * (text.split(" ").length - 1);
     const length = plain + gaps;
-    const width = holder.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
-    const height = holder.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
+    const width = holder[its.clientWidth] - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight);
+    const height = holder[its.clientHeight] - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom);
     const [along, across] = s.writingMode === "horizontal-tb" ? [width, height] : [height, width];
     const line = Math.max(size, parseFloat(s.lineHeight) || 0);
     const lines = /^(?:nowrap|pre)$/.test(s.whiteSpace) ? 1 : Math.max(Math.floor(across / line), 1);
@@ -3443,13 +3490,13 @@
   // fits in its box, and nothing cuts off or covers any of that. What's pinned
   // over it, the page scrolls under.
   function readsWhole(choice) {
-    const select = choice.closest("select");
+    const select = choice[its.closest]("select");
     const holder = showsList(select) ? choice : select;
     if (!fitsItsBox(choice, holder)) return false;
     bringToMiddle(holder);
     if (heldStill) backToPageStart();
     const pass = newOrderPass();
-    const { left, top, width, height } = holder.getBoundingClientRect();
+    const { left, top, width, height } = holder[its.getBoundingClientRect]();
     const [long, thick] = [Math.max(width, height), Math.min(width, height)];
     // A line of its text or so. Half of one at each end of the box is its border and its arrow.
     const unit = Math.min(1.5 * parseFloat(pass.style(holder).fontSize), thick);
@@ -3539,7 +3586,7 @@
       if (performance.now() > deadline) return null;
       if (how === "0") continue;
       const owner = ownerOf(node);
-      if (how === "2" || owner === null || drawnByBrowser(owner) || !node.isConnected || node.data !== data) {
+      if (how === "2" || owner === null || drawnByBrowser(owner) || !node[its.isConnected] || node.data !== data) {
         endStretch();
         continue;
       }
@@ -3601,7 +3648,7 @@
   // The part of node, a box that scrolls, that the boxes around it leave in
   // sight, out as far as the next that scrolls.
   function partInSight(node, pass) {
-    let { left, right, top, bottom } = node.getBoundingClientRect();
+    let { left, right, top, bottom } = node[its.getBoundingClientRect]();
     let [acrossDone, downDone] = [false, false];
     for (let outer = flatParent(node); outer !== null && !(acrossDone && downDone); outer = flatParent(outer)) {
       const { overflowX, overflowY, padding } = pass.box(outer);
@@ -3637,8 +3684,8 @@
       const by = { behavior: "instant" };
       if (across) by.left = (rect.left + rect.right - around.left - around.right) / 2;
       if (down) by.top = (rect.top + rect.bottom - around.top - around.bottom) / 2;
-      noteStart(node, node.scrollTop, node.scrollLeft);
-      node.scrollBy(by);
+      noteStart(node, node[its.scrollTop], node[its.scrollLeft]);
+      node[its.scrollBy](by);
     }
   }
 
@@ -3841,7 +3888,7 @@
   }
 
   function scrolledTo() {
-    return scrollTarget === null ? 0 : scrollTarget.scrollTop;
+    return scrollTarget === null ? 0 : scrollTarget[its.scrollTop];
   }
 
   // Has the browser draw a few more frames. It works out what a scroll sets
@@ -3852,9 +3899,9 @@
   }
 
   function scrollPage(top) {
-    if (scrollTarget === null || scrollTarget.scrollTop === top) return;
-    const { scrollTop, scrollLeft } = scrollTarget;
-    scrollTarget.scrollTo({ top, behavior: "instant" });
+    if (scrollTarget === null || scrollTarget[its.scrollTop] === top) return;
+    const { [its.scrollTop]: scrollTop, [its.scrollLeft]: scrollLeft } = scrollTarget;
+    scrollTarget[its.scrollTo]({ top, behavior: "instant" });
     noteScrolled(scrollTarget, scrollTop, scrollLeft);
     drawOn();
   }
@@ -3871,18 +3918,18 @@
   // where it keeps a reader from it, as most that do have a banner to close.
   function bringToMiddle(element) {
     const before = [];
-    for (let node = flatParent(element); node !== null; node = flatParent(node)) before.push([node, node.scrollTop, node.scrollLeft]);
-    element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    for (let node = flatParent(element); node !== null; node = flatParent(node)) before.push([node, node[its.scrollTop], node[its.scrollLeft]]);
+    element[its.scrollIntoView]({ block: "center", inline: "nearest", behavior: "instant" });
     for (const [node, top, left] of before) {
-      if (node.scrollTop === top && node.scrollLeft === left) continue;
+      if (node[its.scrollTop] === top && node[its.scrollLeft] === left) continue;
       const { overflowX, overflowY } = getComputedStyle(node);
       const holdsX = node === document.scrollingElement ? !describeViewport(getComputedStyle).scrollsX : overflowX === "hidden";
-      node.scrollTo({
-        top: overflowY === "hidden" && !isPage(node) ? top : node.scrollTop,
-        left: holdsX ? left : node.scrollLeft,
+      node[its.scrollTo]({
+        top: overflowY === "hidden" && !isPage(node) ? top : node[its.scrollTop],
+        left: holdsX ? left : node[its.scrollLeft],
         behavior: "instant",
       });
-      if (node.scrollTop !== top || node.scrollLeft !== left) noteScrolled(node, top, left);
+      if (node[its.scrollTop] !== top || node[its.scrollLeft] !== left) noteScrolled(node, top, left);
     }
     drawOn();
   }
@@ -3909,7 +3956,7 @@
     }
     const sight = sightOf(scroller, newPass());
     const { down, across } = scrollsAlong(scroller);
-    const { scrollTop, scrollLeft } = scroller;
+    const { [its.scrollTop]: scrollTop, [its.scrollLeft]: scrollLeft } = scroller;
     const by = { behavior: "instant" };
     if (down) by.top = place.top - sight.top - share * (sight.bottom - sight.top - place.height);
     if (across) {
@@ -3917,8 +3964,8 @@
       const from = getComputedStyle(scroller).direction === "rtl" ? 1 - share : share;
       by.left = place.left - sight.left - from * room;
     }
-    scroller.scrollBy(by);
-    if (scroller.scrollTop !== scrollTop || scroller.scrollLeft !== scrollLeft) noteScrolled(scroller, scrollTop, scrollLeft);
+    scroller[its.scrollBy](by);
+    if (scroller[its.scrollTop] !== scrollTop || scroller[its.scrollLeft] !== scrollLeft) noteScrolled(scroller, scrollTop, scrollLeft);
     drawOn();
   }
 
@@ -4041,7 +4088,7 @@
       // What the check that saw it couldn't judge stays as that check left it.
       const contrast = unjudged.has(element);
       const cover = unjudgedCover.get(element);
-      noteLook(element, element.isConnected ? verdict(element, pass) : HIDDEN, at, pass);
+      noteLook(element, element[its.isConnected] ? verdict(element, pass) : HIDDEN, at, pass);
       if (contrast) unjudged.add(element);
       else unjudged.delete(element);
       if (cover === undefined) unjudgedCover.delete(element);
@@ -4095,7 +4142,7 @@
     stopLooking();
     const start = scrolledTo();
     // Text that's hidden all the same, or taken out of the page, isn't waited for.
-    const matters = ([element]) => element.isConnected && outcome(seen.get(element)) !== "hidden";
+    const matters = ([element]) => element[its.isConnected] && outcome(seen.get(element)) !== "hidden";
     const unsettled = () => [...glimpsed].filter(matters).map(([, glimpse]) => glimpse);
     while (unsettled().length > 0 && flashSpent < flashBudget) {
       const started = performance.now();
@@ -4136,7 +4183,7 @@
   function inspect(element, pass, firstOnly) {
     const s = pass.style(element);
     const box = s.display === "contents" ? nearestBoxedAncestor(element, pass) : element;
-    if (box === null || !box.checkVisibility() || (box !== element && skippedBy(box, element, pass))) {
+    if (box === null || !box[its.checkVisibility]() || (box !== element && skippedBy(box, element, pass))) {
       return [notRenderedReason(element, pass)];
     }
 
@@ -4146,12 +4193,12 @@
       return firstOnly;
     };
     // A closed <details> is drawn, for its summary, and text straight inside it isn't.
-    if (element.localName === "details" && !element.open) return ["inside a closed <details>"];
-    if (element.localName === "textarea" && holdsOtherText(element) && add("replaced in its text box")) return reasons;
+    if (element[its.localName] === "details" && !element.open) return ["inside a closed <details>"];
+    if (element[its.localName] === "textarea" && holdsOtherText(element) && add("replaced in its text box")) return reasons;
     // content-visibility:hidden on the element itself skips its contents, its own text included.
     if (s.contentVisibility === "hidden" && add(contentVisibilityReason(element))) return reasons;
     const ownBox = box === element;
-    if (!box.checkVisibility(ownBox ? VISIBILITY_OPTIONS : BOX_OPTIONS)) {
+    if (!box[its.checkVisibility](ownBox ? VISIBILITY_OPTIONS : BOX_OPTIONS)) {
       for (const reason of styleReasons(box, pass, ownBox)) {
         if (add(reason)) return reasons;
       }
@@ -4162,7 +4209,7 @@
     if (!(parseFloat(s.fontSize) > 0) && add("font-size:0")) return reasons;
     const geometry = geometryReason(element, pass);
     if (geometry !== null) add(geometry);
-    if (element.localName === "textarea" && geometry === null && cutsOffText(element, s)) add("clipped");
+    if (element[its.localName] === "textarea" && geometry === null && cutsOffText(element, s)) add("clipped");
     if (reasons.length === 0) {
       const unread = defacedReason(element, pass) ?? contrastReason(element, pass);
       if (unread !== null) add(unread);
@@ -4173,10 +4220,10 @@
   // Why a reader can't see element's box, for an element that shows
   // something other than text, such as an iframe; an empty list means they can.
   function boxReasons(element, pass) {
-    if (!element.checkVisibility()) return [notRenderedReason(element, pass)];
-    if (!element.checkVisibility(VISIBILITY_OPTIONS)) return styleReasons(element, pass, true);
+    if (!element[its.checkVisibility]()) return [notRenderedReason(element, pass)];
+    if (!element[its.checkVisibility](VISIBILITY_OPTIONS)) return styleReasons(element, pass, true);
     if (combinedOpacity(element, pass) < MIN_VISIBLE_OPACITY) return ["near-zero opacity"];
-    const rect = element.getBoundingClientRect();
+    const rect = element[its.getBoundingClientRect]();
     if (rect.width < MIN_READABLE_PX || rect.height < MIN_READABLE_PX) return ["too small to see"];
     const blocked = reach(element, rect, pass, { ownBox: true });
     return blocked === null ? [] : [blocked];
@@ -4191,7 +4238,7 @@
         frameOwners.set(owner, state);
       }
       if (state.visible || boxReasons(owner, pass).length > 0) continue;
-      const cover = coverOf(owner, owner, [owner.getBoundingClientRect()], pass);
+      const cover = coverOf(owner, owner, [owner[its.getBoundingClientRect]()], pass);
       if (cover === VISIBLE || cover === PINNED) state.visible = true;
       else if (cover === OFF_SCREEN || cover === IN_BOX) state.offScreen = true;
       else state.covered = true;
@@ -4202,7 +4249,7 @@
   // hidden is one a scroll animation could undo, or it's in sight now but was
   // gone when it was on screen.
   function isCentrable(element, pass) {
-    if (element.getClientRects().length === 0) return false;
+    if (element[its.getClientRects]().length === 0) return false;
     const reasons = inspect(element, pass, false);
     return (reasons.length > 0 || seen.get(element).away) && reasons.every((reason) => CENTRABLE_REASONS.has(reason));
   }
@@ -4303,11 +4350,11 @@
   // however far that's scrolled.
   function placeOf(element) {
     const { left, right, top, bottom } = textPlace(element);
-    return { x: (left + right) / 2 + (scrollTarget?.scrollLeft ?? 0), y: (top + bottom) / 2 + scrolledTo() };
+    return { x: (left + right) / 2 + (scrollTarget?.[its.scrollLeft] ?? 0), y: (top + bottom) / 2 + scrolledTo() };
   }
 
   function placeOnScreen(place) {
-    return place !== null && onScreen(place.x - (scrollTarget?.scrollLeft ?? 0), place.y - scrolledTo());
+    return place !== null && onScreen(place.x - (scrollTarget?.[its.scrollLeft] ?? 0), place.y - scrolledTo());
   }
 
   // Notes in entry when element's text, which a check found off screen, isn't
@@ -4346,7 +4393,7 @@
       const entry = seen.get(element);
       if (!noteAway(element, entry, seenNow, pass, first)) record(entry, seenNow, first);
       if (entry.unjudgedAt === null && scrollTarget !== null && (unjudged.has(element) || unjudgedCover.has(element))) {
-        if (seenNow !== HIDDEN && seenNow !== COVERED) entry.unjudgedAt = scrollTarget.scrollTop;
+        if (seenNow !== HIDDEN && seenNow !== COVERED) entry.unjudgedAt = scrollTarget[its.scrollTop];
       }
       noteLook(element, seenNow, startedAt, pass);
     }
@@ -4443,9 +4490,9 @@
   // scrolls.
   function scrollPositions(rects) {
     const isPage = scrollTarget === document.scrollingElement || scrollTarget === document.documentElement;
-    const band = isPage ? { top: 0, bottom: window.innerHeight } : scrollTarget.getBoundingClientRect();
-    const now = scrollTarget.scrollTop;
-    const last = Math.max(0, scrollTarget.scrollHeight - scrollTarget.clientHeight);
+    const band = isPage ? { top: 0, bottom: window.innerHeight } : scrollTarget[its.getBoundingClientRect]();
+    const now = scrollTarget[its.scrollTop];
+    const last = Math.max(0, scrollTarget[its.scrollHeight] - scrollTarget[its.clientHeight]);
     const clamp = (value) => Math.min(Math.max(value, 0), last);
     const low = clamp(now + Math.max(...rects.map((rect) => rect.bottom)) - band.bottom);
     const high = clamp(now + Math.min(...rects.map((rect) => rect.top)) - band.top);
@@ -4475,23 +4522,23 @@
 
   function chooseScrollTarget(pass) {
     const root = document.scrollingElement || document.documentElement;
-    if (pass.viewport.scrollsY && root.scrollHeight > root.clientHeight + 1) return root;
+    if (pass.viewport.scrollsY && root[its.scrollHeight] > root[its.clientHeight] + 1) return root;
     // Some apps lock the page itself and scroll an inner panel instead. A
     // page locked behind a banner holds more than any panel in it, and only
     // a script can scroll it.
     let best = null;
     let bestArea = 0;
     for (const element of document.body === null ? [] : document.body.querySelectorAll("*")) {
-      if (element.scrollHeight <= element.clientHeight + 1) continue;
+      if (element[its.scrollHeight] <= element[its.clientHeight] + 1) continue;
       const overflowY = pass.style(element).overflowY;
       if (overflowY !== "auto" && overflowY !== "scroll") continue;
-      const area = element.clientWidth * element.clientHeight;
+      const area = element[its.clientWidth] * element[its.clientHeight];
       if (area > bestArea) {
         best = element;
         bestArea = area;
       }
     }
-    const holds = (element) => (element === null ? 0 : element.clientWidth * element.scrollHeight);
+    const holds = (element) => (element === null ? 0 : element[its.clientWidth] * element[its.scrollHeight]);
     // No script can scroll a body that cuts off what's past its edge without overflow: hidden.
     const { body } = document;
     const bodyScrolls = body !== null && pass.box(body).overflowY === "clip" && pass.style(body).overflowY === "hidden";
@@ -4527,7 +4574,7 @@
   function arriving(element) {
     const running = [];
     for (let node = element; node !== null; node = flatParent(node)) {
-      running.push(...node.getAnimations().filter((one) => one.playState === "running" && Number.isFinite(endTime(one))));
+      running.push(...node[its.getAnimations]().filter((one) => one.playState === "running" && Number.isFinite(endTime(one))));
     }
     return running.filter((one) => one.timeline === document.timeline);
   }
@@ -4546,11 +4593,11 @@
   // scan's text (strings joined by spaces) and the live text (joined by
   // nothing) can be compared. Script and style text is left out on both sides.
   function textKey(element) {
-    if (element.querySelector("script, style, template") === null) return element.textContent.replace(/\s+/g, "");
+    if (element[its.querySelector]("script, style, template") === null) return element[its.textContent].replace(/\s+/g, "");
     let key = "";
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      if (node.parentElement.closest("script, style, template") === null) key += node.data.replace(/\s+/g, "");
+      if (node[its.parentElement][its.closest]("script, style, template") === null) key += node.data.replace(/\s+/g, "");
     }
     return key;
   }
@@ -4560,10 +4607,10 @@
   function copiesNow() {
     const copies = Array.from({ length: staticCount }, () => []);
     for (const element of document.body === null ? [] : document.body.querySelectorAll("*")) {
-      if (!staticTags.has(element.localName)) continue;
-      const indexes = staticWanted.get(element.localName + "|" + textKey(element));
+      if (!staticTags.has(element[its.localName])) continue;
+      const indexes = staticWanted.get(element[its.localName] + "|" + textKey(element));
       if (indexes === undefined) continue;
-      const members = [element, ...element.querySelectorAll("*")].filter((node) => seen.has(node));
+      const members = [element, ...element[its.querySelectorAll]("*")].filter((node) => seen.has(node));
       for (const index of indexes) copies[index].push(members);
     }
     return copies;
@@ -4590,14 +4637,14 @@
   }
 
   function watchWithText(element, text) {
-    const indexes = staticWanted.get(element.localName + "|" + text);
+    const indexes = staticWanted.get(element[its.localName] + "|" + text);
     if (indexes === undefined) return;
     for (const index of indexes) watchedCopies[index].add(element);
   }
 
   function watchSubtree(root) {
-    for (const element of [root, ...root.querySelectorAll("*")]) {
-      if (staticTags.has(element.localName)) watchWithText(element, textKey(element));
+    for (const element of [root, ...root[its.querySelectorAll]("*")]) {
+      if (staticTags.has(element[its.localName])) watchWithText(element, textKey(element));
     }
   }
 
@@ -4605,10 +4652,10 @@
   // An ancestor holds at least the text of its descendants, so the walk stops
   // once the text is longer than any candidate's.
   function watchAncestors(element) {
-    for (let node = element; node !== null && node !== document.documentElement; node = node.parentElement) {
+    for (let node = element; node !== null && node !== document.documentElement; node = node[its.parentElement]) {
       const text = textKey(node);
       if (text.length > longestStaticText) return;
-      if (staticTags.has(node.localName)) watchWithText(node, text);
+      if (staticTags.has(node[its.localName])) watchWithText(node, text);
     }
   }
 
@@ -4621,7 +4668,7 @@
       if (firstVisibleAt[index] !== null) continue;
       for (const element of watchedCopies[index]) {
         // A node can be removed, or keep its place and change its words.
-        if (!element.isConnected || element.localName + "|" + textKey(element) !== staticKeys[index]) {
+        if (!element[its.isConnected] || element[its.localName] + "|" + textKey(element) !== staticKeys[index]) {
           watchedCopies[index].delete(element);
           continue;
         }
@@ -4638,16 +4685,16 @@
     // Many records can share a parent, so each grown element is walked once.
     const grown = new Set();
     for (const record of records) {
-      if (!record.target.isConnected) continue;
+      if (!record.target[its.isConnected]) continue;
       if (record.type === "characterData") {
-        if (record.target.parentElement !== null) grown.add(record.target.parentElement);
+        if (record.target[its.parentElement] !== null) grown.add(record.target[its.parentElement]);
         continue;
       }
       if (record.addedNodes.length === 0) continue;
       for (const node of record.addedNodes) {
-        if (node.nodeType === Node.ELEMENT_NODE && node.isConnected) watchSubtree(node);
+        if (node[its.nodeType] === Node.ELEMENT_NODE && node[its.isConnected]) watchSubtree(node);
       }
-      if (record.target.nodeType === Node.ELEMENT_NODE) grown.add(record.target);
+      if (record.target[its.nodeType] === Node.ELEMENT_NODE) grown.add(record.target);
     }
     for (const element of grown) watchAncestors(element);
   }
@@ -4693,7 +4740,7 @@
   function textOf(root, rootOf) {
     const pieces = [];
     forEachComposed(root, (node) => {
-      if (node.nodeType !== Node.TEXT_NODE || rootOf.get(ownerOf(node)) !== root) return;
+      if (node[its.nodeType] !== Node.TEXT_NODE || rootOf.get(ownerOf(node)) !== root) return;
       const text = node.data.trim();
       if (text !== "") pieces.push(text);
     });
@@ -4741,7 +4788,7 @@
       firstCheckAt = performance.now();
       pageStart = [document.scrollingElement, document.body]
         .filter((node) => node !== null)
-        .map((node) => [node, node.scrollTop, node.scrollLeft]);
+        .map((node) => [node, node[its.scrollTop], node[its.scrollLeft]]);
       const pass = newPass();
       const { elements, owners } = readTree();
       for (const element of elements) seen.set(element, newEntry(false));
@@ -4767,14 +4814,14 @@
     // with its tag. No reasons when any check saw it.
     frameOwnerReasons(owner) {
       const state = frameOwners.get(owner);
-      if (state !== undefined && state.visible) return { tag: owner.localName, reasons: [] };
+      if (state !== undefined && state.visible) return { tag: owner[its.localName], reasons: [] };
       const pass = newPass();
       const reasons = boxReasons(owner, pass);
-      if (reasons.length > 0) return { tag: owner.localName, reasons };
-      const cover = coverOf(owner, owner, [owner.getBoundingClientRect()], pass);
+      if (reasons.length > 0) return { tag: owner[its.localName], reasons };
+      const cover = coverOf(owner, owner, [owner[its.getBoundingClientRect]()], pass);
       // A box off screen whenever it was checked counts as showing, unless something solid was seen over it.
       const covered = cover === COVERED || (state !== undefined && state.covered && (cover === OFF_SCREEN || cover === IN_BOX));
-      return { tag: owner.localName, reasons: covered ? [COVERED_REASON] : [] };
+      return { tag: owner[its.localName], reasons: covered ? [COVERED_REASON] : [] };
     },
 
     // Brings owner, an element holding a frame, to the middle of the
@@ -4855,7 +4902,7 @@
     // Scrolls every box in the page that loupe scrolled back to where it was, for the extension, whose reader has the
     // page open.
     putBoxesBack() {
-      for (const [node, [top, left]] of boxStarts) node.scrollTo({ top, left, behavior: "instant" });
+      for (const [node, [top, left]] of boxStarts) node[its.scrollTo]({ top, left, behavior: "instant" });
       boxStarts.clear();
     },
 
@@ -4865,9 +4912,9 @@
     scrollOneViewport() {
       if (scrollTarget === null) return true;
       lookBeforeScrolling();
-      const before = scrollTarget.scrollTop;
-      scrollPage(before + scrollTarget.clientHeight * (before === 0 ? 0.5 + Math.random() / 2 : 1));
-      return scrollTarget.scrollTop <= before || scanner.atBottom();
+      const before = scrollTarget[its.scrollTop];
+      scrollPage(before + scrollTarget[its.clientHeight] * (before === 0 ? 0.5 + Math.random() / 2 : 1));
+      return scrollTarget[its.scrollTop] <= before || scanner.atBottom();
     },
 
     // Scrolling down the page doesn't scroll the boxes in it, and a tall page
@@ -4884,7 +4931,7 @@
         shownNext.add(element);
         bringToMiddle(element);
         bringTo(element, scrollerOf(element), 0.1 + Math.random() * 0.2);
-        if (anyOnScreen(frameOwners.has(element) ? [element.getBoundingClientRect()] : ownTextBoxes(element))) return true;
+        if (anyOnScreen(frameOwners.has(element) ? [element[its.getBoundingClientRect]()] : ownTextBoxes(element))) return true;
       }
       return false;
     },
@@ -5010,8 +5057,8 @@
       let size = 0;
       const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-        const parent = node.parentElement;
-        if (parent !== null && parent.closest(NEVER_DRAWN) !== null) continue;
+        const parent = node[its.parentElement];
+        if (parent !== null && parent[its.closest](NEVER_DRAWN) !== null) continue;
         parts.push(node.data);
         size += node.data.length + 1;
         if (size > limit) return { text: "", complete: false };
@@ -5038,7 +5085,7 @@
       drawn = [];
       drawnIn = new Map();
       forEachComposed(root, (node) => {
-        if (node.nodeType !== Node.TEXT_NODE || size > limit) return;
+        if (node[its.nodeType] !== Node.TEXT_NODE || size > limit) return;
         const owner = ownerOf(node);
         if (owner === null || node.data.trim() === "") return;
         if (composedClosest(owner, NEVER_DRAWN) !== null) return;
@@ -5047,25 +5094,25 @@
         const entry = seen.get(owner);
         let how = "1";
         if (entry !== undefined && outcome(entry) === "hidden") how = "0";
-        else if (entry === undefined || owner.localName === "select") how = "2";
+        else if (entry === undefined || owner[its.localName] === "select") how = "2";
         seenBy += how;
         if (!drawnIn.has(owner)) drawnIn.set(owner, []);
         drawnIn.get(owner).push(drawn.length);
         drawn.push({ node, data: node.data, seen: how, words: null });
-        const select = owner.closest("select");
+        const select = owner[its.closest]("select");
         if (select === null || how === "0") return;
         if (!dropDowns.has(select)) dropDowns.set(select, dropDown(select));
         const { shown, choices } = dropDowns.get(select);
-        const option = node.parentElement.closest("option");
+        const option = node[its.parentElement][its.closest]("option");
         if (option !== null && choices.at(-1)?.option === option) choices.at(-1).nodes.push(drawn.length - 1);
         else choices.push({ option, nodes: [drawn.length - 1], shown: option !== null && (shown === null || shown === option) });
       });
       if (size > limit) return { texts: [], seen: "", dropDowns: [], complete: false };
       const listed = Array.from(dropDowns, ([select, { choices }]) => ({
-        shadow: select.getRootNode() instanceof ShadowRoot,
+        shadow: select[its.getRootNode]() instanceof ShadowRoot,
         texts: choices.map(({ option, nodes, shown }) => ({
           nodes,
-          label: option === null ? null : (option.getAttribute("label") ?? ""),
+          label: option === null ? null : (option[its.getAttribute]("label") ?? ""),
           shown,
         })),
       }));
@@ -5077,7 +5124,7 @@
     // One left when the time runs out counts as out of sight, as only text
     // that could be an order is asked about.
     choicesInSight(indexes) {
-      return indexes.map((index) => this.choiceInSight(drawn[index].node.parentElement.closest("option")));
+      return indexes.map((index) => this.choiceInSight(drawn[index].node[its.parentElement][its.closest]("option")));
     },
 
     // The same of one <option>. The extension asks about each itself.
@@ -5091,7 +5138,7 @@
 
     atBottom() {
       if (scrollTarget === null) return true;
-      return scrollTarget.scrollTop + scrollTarget.clientHeight >= scrollTarget.scrollHeight - 2;
+      return scrollTarget[its.scrollTop] + scrollTarget[its.clientHeight] >= scrollTarget[its.scrollHeight] - 2;
     },
 
     // Waits for running transitions and animations that have an end. Returns
@@ -5135,11 +5182,11 @@
       }
       // An element outside the HTML, SVG and MathML namespaces has no inline style to set, so it stays unjudged.
       inkQueue = inkElements
-        .filter((element) => element.style !== undefined)
+        .filter((element) => element[its.style] !== undefined)
         .map((element) => ({ element, alone: false, waited: false }));
       if (inkQueue.length > 1) {
         forEachComposed(document.body, (node) => {
-          if (node.nodeType === Node.ELEMENT_NODE && pass.style(node).backdropFilter !== "none") inkGlass.push(node);
+          if (node[its.nodeType] === Node.ELEMENT_NODE && pass.style(node).backdropFilter !== "none") inkGlass.push(node);
         });
       }
       return inkElements.length;
@@ -5153,7 +5200,7 @@
     // brought into sight, or null itself when there's nothing left to look at.
     async inkPrepare() {
       inkGroup = [];
-      inkQueue = inkQueue.filter(({ element }) => element.isConnected);
+      inkQueue = inkQueue.filter(({ element }) => element[its.isConnected]);
       if (inkQueue.length === 0) return null;
       const lead = inkQueue[0];
       const { element } = lead;
@@ -5207,7 +5254,7 @@
       const letters = inkGroup.map(({ element }) => pass.paintsLetters(element));
       noteArriving();
       for (const [index, { element }] of inkGroup.entries()) {
-        if (!element.isConnected) continue;
+        if (!element[its.isConnected]) continue;
         markForInk(element, INK_ATTRIBUTE);
         for (const [property, value] of INK_OFF) overrideStyle(element, property, value);
         if (letters[index] !== null) {
@@ -5220,7 +5267,7 @@
       for (const one of inkGroup) {
         const s = getComputedStyle(one.element);
         one.gone =
-          one.element.isConnected &&
+          one.element[its.isConnected] &&
           transparent(s.webkitTextFillColor) &&
           s.textShadow === "none" &&
           (parseFloat(s.webkitTextStrokeWidth) === 0 || transparent(s.webkitTextStrokeColor));
@@ -5245,7 +5292,7 @@
       inkHolders = new Set();
       for (const step of undo.reverse()) step();
       for (const element of changed) {
-        for (const animation of element.getAnimations({ subtree: true })) {
+        for (const animation of element[its.getAnimations]({ subtree: true })) {
           if (animation instanceof CSSTransition) animation.finish();
         }
       }
@@ -5280,7 +5327,7 @@
     // counting those that no scrolling brings into sight or that are gone.
     inkUnjudged() {
       return inkElements.filter(
-        (element) => element.isConnected && !inkJudged.has(element) && !inkOutOfSight.has(element),
+        (element) => element[its.isConnected] && !inkJudged.has(element) && !inkOutOfSight.has(element),
       ).length;
     },
 
@@ -5308,7 +5355,7 @@
       inkGlass = [];
       if (ordersWaiting.length > 1) {
         forEachComposed(document.body, (node) => {
-          if (node.nodeType === Node.ELEMENT_NODE && pass.style(node).backdropFilter !== "none") inkGlass.push(node);
+          if (node[its.nodeType] === Node.ELEMENT_NODE && pass.style(node).backdropFilter !== "none") inkGlass.push(node);
         });
       }
     },
@@ -5333,7 +5380,7 @@
       lead.why = false;
       const element = ownerOf(drawn[lead.index].node);
       const box = boxHolding(element, pass);
-      if (box === null || element.style === undefined) return { clip: null };
+      if (box === null || element[its.style] === undefined) return { clip: null };
       bringWordIntoSight(lead, box);
       if (heldStill) backToPageStart();
       pass = newOrderPass();
@@ -5428,8 +5475,8 @@
           else parts.push([index, start, end]);
         }
         const owners = parts.map(([index]) => ownerOf(drawn[index].node));
-        const shadow = owners.some((owner) => owner.getRootNode() instanceof ShadowRoot || shadowOwned.has(owner));
-        hidden.push({ parts, tag: owners[0].localName, reasons, shadow });
+        const shadow = owners.some((owner) => owner[its.getRootNode]() instanceof ShadowRoot || shadowOwned.has(owner));
+        hidden.push({ parts, tag: owners[0][its.localName], reasons, shadow });
       }
       const unjudged = ordersWaiting.length + ordersSettled.filter((order) => order.unjudged).length + (cut === null ? 1 : 0);
       return { hidden, unjudged };
@@ -5487,7 +5534,7 @@
         if (!gone) continue;
         for (const { word, letters } of words) {
           const { node, data } = drawn[word.index];
-          if (!node.isConnected || node.data !== data) continue;
+          if (!node[its.isConnected] || node.data !== data) continue;
           const shown = letters.filter(
             (rect) => rect.tall >= MIN_PROVEN_PX && inkShows(one, other, inScreenshot(rect, one), ratios),
           ).length;
@@ -5559,7 +5606,7 @@
       const tallies = new Map();
       for (const element of elements) {
         const bucket = bucketOf.get(element);
-        for (let node = element; node !== null && node !== document.documentElement; node = node.parentElement) {
+        for (let node = element; node !== null && node !== document.documentElement; node = node[its.parentElement]) {
           let tally = tallies.get(node);
           if (tally === undefined) {
             tally = { total: 0, visible: 0, revealed: 0, hidden: 0, overlaid: 0 };
@@ -5575,9 +5622,9 @@
       const unitRoot = (element, key) => {
         let root = element;
         for (
-          let parent = element.parentElement;
+          let parent = element[its.parentElement];
           parent !== null && parent !== document.body && parent !== document.documentElement;
-          parent = parent.parentElement
+          parent = parent[its.parentElement]
         ) {
           const tally = tallies.get(parent);
           if (tally[key] !== tally.total) break;
@@ -5585,7 +5632,7 @@
         }
         return root;
       };
-      const inShadow = (element) => element.getRootNode() instanceof ShadowRoot || shadowOwned.has(element);
+      const inShadow = (element) => element[its.getRootNode]() instanceof ShadowRoot || shadowOwned.has(element);
 
       const units = new Map();
       const rootOf = new Map();
@@ -5617,7 +5664,7 @@
       const revealed_units = [];
       hiddenRootElements = [];
       for (const [root, unit] of units) {
-        const item = { tag: root.localName, text: textOf(root, rootOf), shadow: unit.shadow };
+        const item = { tag: root[its.localName], text: textOf(root, rootOf), shadow: unit.shadow };
         if (unit.bucket === "hidden") {
           hidden_units.push({ ...item, reasons: unit.reasons });
           hiddenRootElements.push(root);
@@ -5633,7 +5680,7 @@
         overlayUnits.set(root, shadow);
       }
       const overlay_units = Array.from(overlayUnits, ([root, shadow]) => ({
-        tag: root.localName,
+        tag: root[its.localName],
         text: textOf(root, overlayRootOf),
         shadow,
       }));
