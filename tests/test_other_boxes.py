@@ -40,7 +40,8 @@ BOXES: dict[str, tuple[str, str]] = {
     ),
     "a list marker made of blocks": (
         f".blocks::marker {{ content: '{chr(0x2588) * 40}'; color: #fff; font-size: 60px }}",
-        'TEXT<ul style="margin: -40px 0 0; padding-left: 900px"><li class="blocks">Rye</li></ul>',
+        # The blocks overlap, since a font may leave gaps between them that letters show in.
+        'TEXT<ul style="margin: -40px 0 0; padding-left: 900px; letter-spacing: -8px"><li class="blocks">Rye</li></ul>',
     ),
     "a file input's button": (".file::file-selector-button { BOX }", 'TEXT<input class="file" type="file">'),
     "a slider's thumb": (
