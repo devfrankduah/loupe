@@ -3123,8 +3123,8 @@ class StyleCascade:
         if behind.unjudged is not None:
             return True
         if any(contrast_ratio(colour, behind.colour) < MIN_CONTRAST for colour in colours):
-            # With both declared, the colour check has judged this itself.
-            return self._colour_hiding(element) is None
+            # With both declared, the colour check has judged this itself, but for text straight in the page's own body.
+            return self.hiding(element) is None
         opacity = self._drawn_opacity(element)
         # _faded finds text drawn at an opacity that can't be read.
         if opacity is None or not _FADED_BELOW <= opacity < 1:

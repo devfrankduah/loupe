@@ -550,6 +550,21 @@ def test_what_a_browser_draws_nothing_of_opens_none(name: str) -> None:
     assert _signals(f"{TEXT}{NEVER_DRAWN[name]}") == set()
 
 
+@pytest.mark.parametrize(
+    "html",
+    [
+        f'<body style="color: #fff; background: #fff">Rye.{TEXT}</body>',
+        _styled("body { color: #fff; background: #fff }", f"Rye.{TEXT}"),
+        _styled("html { color: #fff; background: #fff }", f"Rye.{TEXT}"),
+        _styled("html { background: #fff } body { color: transparent }", f"Rye.{TEXT}"),
+        f'<body text="#fff" style="background: #fff">Rye.{TEXT}</body>',
+    ],
+)
+def test_text_straight_in_a_body_of_its_own_colour_opens_a_browser(html: str) -> None:
+    # The colour check leaves the whole page out, as a script often shows one again, so it lists no such text itself.
+    assert _signals(html.replace("<p>", '<p style="color: #000">')) == {Signal.COLOURS}
+
+
 def test_text_on_a_picture_is_a_reason_to_render() -> None:
     # No style says what colour a picture or a gradient of several colours is, and the rendered scan judges text on
     # one from its pixels.
