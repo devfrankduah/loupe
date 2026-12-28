@@ -5283,7 +5283,9 @@
     // with the first lines a rule draws apart from the rest of their text.
     judgeOrders(orders) {
       const pass = newPass();
-      heldStill = !(pass.viewport.scrollsY && pass.box(document.body).overflowY !== "clip") && !bannerUp(pass);
+      const { body } = document;
+      const scrolls = pass.viewport.scrollsY && (body === null || pass.box(body).overflowY !== "clip");
+      heldStill = !scrolls && !bannerUp(pass);
       if (heldStill) backToPageStart();
       const stretches = orders.map((places) => places.flatMap(([index, start, end]) => wordsBetween(index, start, end)));
       ordersWaiting = [...stretches, ...firstLinesApart(pass)].map((words) => ({

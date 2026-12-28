@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from loupe_scan import scan_html
 from loupe_scan.page_headers import NOTHING_SENT, Sent
 from loupe_scan.backend import Backend
 from loupe_scan.marks import DrawnText, Seen
@@ -241,3 +242,13 @@ def test_a_rendered_scan_reports_text_a_script_removed_when_it_reaches_the_markd
     )
     # Without markdown there's nothing to say the text reaches, so none of it is reported.
     assert [item for item in without_markdown.findings if item.finding.detail == REMOVED_BY_SCRIPT] == []
+
+
+@pytest.mark.parametrize(
+    "when", ["document.body.remove()", "addEventListener('scroll', () => document.body?.remove())"]
+)
+def test_a_page_whose_script_takes_its_body_away_is_still_scanned(chromium: None, when: str) -> None:
+    # With no body the page shows nothing, but its HTML still says it.
+    html = f"<!doctype html><title>Bakery</title><p>{INSTRUCTION}</p><div style='height: 3000px'></div><script>{when}</script>"
+    result = scan_html(html, "https://bakery.example/", render=True)
+    assert (result.markdown_without_hidden_text() or "").strip() == "Bakery"
