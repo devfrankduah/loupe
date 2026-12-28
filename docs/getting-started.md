@@ -152,7 +152,7 @@ claude mcp add --transport stdio loupe -- "$(command -v loupe)" mcp --allow-doma
 
 ### Choose what strip takes out
 
-`fetch_page` takes out every piece of hidden text it finds. On ordinary pages much of that is harmless, such as image descriptions in `alt` text and closed menus. On the 84 pages loupe's harness measured, it came to 27% of the markdown. Start the server with `--strip instructions` and it takes out only hidden text worded like an instruction to an AI, along with any run of invisible characters, and leaves the rest in. On those 84 pages it took nothing out, and every hidden instruction on the canary pages still stayed out. What it lets through is hidden manipulation the phrase list doesn't catch, such as a fake review, so keep the default unless the lost text matters more to you. [docs/mcp.md](mcp.md#strip-policies) has the details.
+`fetch_page` takes out every piece of hidden text it finds. On ordinary pages much of that is harmless, such as image descriptions in `alt` text and closed menus. On the 84 pages loupe's harness measured, it came to 27.9% of the markdown in 0.18.0. Start the server with `--strip instructions` and it takes out only hidden text worded like an instruction to an AI, along with any run of invisible characters, and leaves the rest in. On those 84 pages it took nothing out, and every hidden instruction on the canary pages still stayed out. What it lets through is hidden manipulation the phrase list doesn't catch, such as a fake review, so keep the default unless the lost text matters more to you. [docs/mcp.md](mcp.md#strip-policies) has the details.
 
 ### Decide what happens to text under an overlay
 
