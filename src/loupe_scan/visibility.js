@@ -2114,8 +2114,8 @@
   // colour that lets what's under it through. They stand in for hit
   // testing where it can't be asked: the browser takes no pointer events for
   // a page behind a modal dialog, or for an element with the inert
-  // attribute, and finds none of it at any point. withLetters adds boxes with
-  // nothing to them but letters, which can be solid blocks.
+  // attribute, and finds none of it at any point. withLetters adds the letters
+  // of each, which can be solid blocks and are painted apart from its box.
   function paintersIn(roots, pass, withLetters = false) {
     const painters = [];
     // Whether nothing turns or resizes element or what it's in.
@@ -2134,13 +2134,16 @@
       }
       return value;
     };
-    const add = (node, { name, style: s, paint, letters: hasLetters, other }, rect) => {
-      const letters = withLetters && paint === null && hasLetters;
-      if (!(other || paintsAnything(node, s) || letters) || rect === null || !anyOnScreen([rect])) return;
+    const add = (node, { name, style: s, paint, letters, other }, rect) => {
+      const paints = other || paintsAnything(node, s);
+      const lettered = withLetters && letters;
+      if (!(paints || lettered) || rect === null || !anyOnScreen([rect])) return;
       const opacity = combinedOpacity(node, pass) * (name === null ? 1 : parseFloat(s.opacity));
       const left = paint === "solid" && pass.repainted(node) ? "picture" : paintThrough(paint, opacity);
       const sure = rect.sure !== false && upright(node) && !(name === null && pass.broken(node));
-      painters.push({ node, name, style: s, rect, sure, letters, other, paint: name === "::backdrop" ? paint : left });
+      const painter = { node, name, style: s, rect, sure, letters: false, other, paint: name === "::backdrop" ? paint : left };
+      if (paints) painters.push(painter);
+      if (lettered) painters.push({ ...painter, paint: null, letters: true });
     };
     const visit = (node) => {
       if (node[its.nodeType] !== Node.ELEMENT_NODE || !node[its.checkVisibility]()) return;
@@ -2307,8 +2310,10 @@
     return (earlier[its.compareDocumentPosition](node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
   }
 
-  function painterPath({ node, name, style }, pass) {
-    return paintPath(node, name === null ? null : { node, name, style }, pass);
+  // The path of a painter's box, or of its letters when letters is true, which are painted after every box in the flow.
+  function painterPath({ node, name, style, letters }, pass) {
+    const path = paintPath(node, name === null ? null : { node, name, style }, pass);
+    return letters ? [...path, { node, name, style: null }] : path;
   }
 
   // The path of box's own text, a last step with no style.
@@ -2327,6 +2332,15 @@
     return [own, ...boxes.map(({ name, style }) => ({ node, name, style }))].every(
       (painter) => paintedOver(painterPath(painter, pass), text) === false,
     );
+  }
+
+  // Whether node's own letters are at the viewport point x, y, or one of its ::before and ::after boxes has any, and may
+  // be painted over box's own text.
+  function lettersOver(node, box, x, y, pass) {
+    const text = textPath(box, pass);
+    const over = (painter) => paintedOver(painterPath({ ...painter, letters: true }, pass), text) !== false;
+    const own = ownTextBoxes(node).some((rect) => holdsPoint(rect, x, y));
+    return (own && over({ node, name: null })) || pass.generated(node).some((painter) => painter.letters && over({ ...painter, node }));
   }
 
   // Those of painters at the viewport point x, y that aren't what box is in,
@@ -2429,7 +2443,12 @@
     for (let above = 0; above < index; above += 1) {
       const node = stack[above];
       const { paint, pinned: generatedPinned, unnamed } = coverPaint(node, x, y, stack.lastIndexOf(node) > above, pass);
-      if (paint === null || (!unnamed && underText(node, box, pass))) continue;
+      if (paint === null) continue;
+      if (!unnamed && underText(node, box, pass)) {
+        // Letters are painted after the boxes, and can be solid blocks.
+        unknown ||= lettersOver(node, box, x, y, pass);
+        continue;
+      }
       if (generatedPinned || pinnedOver(node, box, pass)) {
         if (paint === "solid" || paint === "mixed") pinned = true;
         continue;

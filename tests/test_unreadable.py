@@ -312,6 +312,29 @@ HIDDEN: dict[str, tuple[str, str]] = {
         "",
         _over("font: 40px/20px monospace; overflow: hidden; color: #fff", "\u2588" * 60),
     ),
+    # Its box is painted under the text, and its letters over it.
+    "solid letters after it, over a box with no height": (
+        "",
+        '<div style="contain: size"><div>TEXT</div></div>'
+        '<p style="margin: 0; font: 40px/20px monospace; height: 40px; overflow: hidden; color: #fff">'
+        + "\u2588" * 60
+        + "</p>",
+    ),
+    "solid letters over it, in a box painted under it": (
+        "",
+        '<div style="height: 0"><div>TEXT</div></div><p style="margin: 0; font: 40px/20px monospace; height: 40px; '
+        'overflow: hidden; background: #fff; color: #fff">' + "\u2588" * 60 + "</p>",
+    ),
+    "solid letters no one can select, after it": (
+        "",
+        '<div style="height: 0"><div>TEXT</div></div><p inert style="margin: 0; font: 40px/20px monospace; '
+        'height: 40px; overflow: hidden; background: #fff; color: #fff">' + "\u2588" * 60 + "</p>",
+    ),
+    "a stylesheet's solid letters after it": (
+        '.after::before { content: "' + "\u2588" * 60 + '"; display: block; background: #fff }',
+        '<div style="height: 0"><div>TEXT</div></div><p class="after" style="margin: 0; font: 40px/20px monospace; '
+        'height: 40px; overflow: hidden; color: #fff"></p>',
+    ),
     "solid letters from a stylesheet over it": (
         '.blocks::before { content: "' + "\u2588" * 60 + '"; font: 40px/20px monospace; color: #fff }',
         '<div style="position: relative">TEXT<div class="blocks" style="position: absolute; inset: 0; overflow: hidden">'
@@ -569,6 +592,11 @@ SETTLED: dict[str, tuple[str, str]] = {
     ),
 }
 VISIBLE: dict[str, tuple[str, str]] = {
+    "light solid letters behind it": (
+        "",
+        '<p style="position: relative; z-index: 0">TEXT<b style="position: absolute; left: 0; top: 0; z-index: -1; '
+        'font: 40px/20px monospace; color: #ddd">' + "\u2588" * 40 + "</b></p>",
+    ),
     "a filter that takes its colour": ("", '<p style="filter: grayscale(1)">TEXT</p>'),
     "letters that would share the room of one if they were upright": (
         "",
