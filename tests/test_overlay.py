@@ -15,7 +15,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from loupe_scan.render import RenderedPage, Where, open_renderer
+from loupe_scan.render import UNSANDBOXED_NOTE, RenderedPage, Where, open_renderer
 
 from .fixture_site import serve_fixtures
 
@@ -58,7 +58,8 @@ def test_text_under_an_overlay_counts_as_visible_and_the_overlays_own_text_as_sh
     assert rendered.revealed_on_scroll == ()
     assert not any("CASE-SHELL-TEXT" in item.text for item in rendered.under_overlay)
     assert rendered.frames_checked == 2
-    assert rendered.notes == ()
+    # In a container Chromium's sandbox may not start, which is all a note may say here.
+    assert set(rendered.notes) <= {UNSANDBOXED_NOTE}
 
 
 def test_text_under_an_overlay_over_the_panel_a_page_scrolls_is_reported(pages: dict[str, RenderedPage]) -> None:
