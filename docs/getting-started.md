@@ -68,7 +68,7 @@ Start with the instruction-like findings, then look at hidden text that reaches 
 
 The scan without `--render` found five instructions, where this one found six. The sixth is added by one of the page's scripts after it loads, so the HTML never holds its words and only a browser sees it. The markup scan's verdict warned of that: it ends by saying the page runs scripts, which a markup scan doesn't, and that `--render` does.
 
-loupe's last line, `loupe: exit 1: 1 page with hidden text worded like instructions to an AI`, explains its exit code. Run this straight after a scan to see the code itself:
+loupe's last line, `loupe: exit 1: 1 page with hidden text worded like instructions to an AI (--fail-on instructions)`, explains its exit code. Run this straight after a scan to see the code itself:
 
 ```bash
 echo $?
