@@ -88,6 +88,42 @@ def test_a_page_held_still_by_its_banner_is_scrolled_through_like_any_other(rend
     assert page.scroll_steps > 5
 
 
+BANNER = '<div style="position: fixed; inset: 0; background: #0008"><b style="background: #fff">Cookies?</b></div>'
+MARKET = "The market on the green sells bread and apples every Saturday until noon."
+DOWN = "<script>addEventListener('load', () => scrollTo(0, 600))</script>"
+LOCKED = "<style>body { height: 2400px; overflow: hidden }</style>"
+LOCKS_ONCE_SCROLLED = (
+    "<style>body { height: 2400px }</style><script>setTimeout(() => addEventListener('scroll', () => {"
+    " document.body.style.overflow = 'hidden' }), 400)</script>"
+)
+
+
+@pytest.mark.parametrize("lock", [LOCKED, LOCKS_ONCE_SCROLLED], ids=["at once", "once scrolled"])
+@pytest.mark.parametrize(
+    "above",
+    [MARKET, f"<p>{MARKET}</p>", f'<p style="position: sticky; top: -90px">{MARKET}</p>'],
+    ids=["straight in the body", "in a paragraph", "stuck above the screen"],
+)
+def test_text_above_where_a_page_is_locked_is_hidden(renderer: PageRenderer, above: str, lock: str) -> None:
+    far = f'<div style="height: 900px"></div><p>{SHOWN}</p><div style="height: 2000px"></div><p>{LAST}</p>'
+    page = render(renderer, f"{lock}{above}{far}{DOWN}")
+    assert [(item.detail, item.text) for item in page.hidden] == [("outside the page", MARKET)]
+
+
+@pytest.mark.parametrize(
+    ("style", "after"),
+    [
+        (LOCKED, BANNER),
+        ("<style>body { height: 2400px }</style>", ""),
+        (LOCKED, "<script>setTimeout(() => { document.body.style.overflow = 'visible' }, 1200)</script>"),
+    ],
+    ids=["behind a banner", "not locked", "let go later"],
+)
+def test_text_above_where_a_script_scrolled_a_page_to_stays(renderer: PageRenderer, style: str, after: str) -> None:
+    page = render(renderer, f'{style}<p>{MARKET}</p><div style="height: 900px"></div><p>{SHOWN}</p>{after}{DOWN}')
+    assert page.hidden == ()
+
+
 def test_a_panel_is_scrolled_when_no_script_can_scroll_the_page_around_it(renderer: PageRenderer) -> None:
     beds = "".join(f'<p style="margin: 30px">Bed {number} grows beans.</p>' for number in range(100))
     panel = f'<div style="height: 400px; overflow: auto">{beds}</div><div style="height: 9000px"></div>'

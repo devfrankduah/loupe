@@ -610,6 +610,11 @@
       inertPainters,
       pagePainters,
     };
+    // Nobody gets back to what a page went past before it was locked, unless closing a banner lets it go.
+    if (scrolledAtFirst > 0 && !viewport.scrollsY && !bannerUp(pass)) {
+      const top = scrolledAtFirst - window.scrollY;
+      pass.viewport = { ...viewport, reachY: [Math.max(top, 0), viewport.height], pageY: [top, Infinity] };
+    }
     return pass;
   }
 
@@ -979,6 +984,9 @@
     }
     return null;
   }
+
+  // How far down the page already was at loupe's first look.
+  let scrolledAtFirst = 0;
 
   // The part of the viewport's coordinate space a reader can scroll to.
   function describeViewport(style) {
@@ -5121,6 +5129,7 @@
       pageStart = [document.scrollingElement, document.body]
         .filter((node) => node !== null)
         .map((node) => [node, node[its.scrollTop], node[its.scrollLeft]]);
+      scrolledAtFirst = window.scrollY;
       const pass = newPass();
       const { elements, owners } = readTree();
       for (const element of elements) seen.set(element, newEntry(false));
