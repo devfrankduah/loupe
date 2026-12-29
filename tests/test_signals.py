@@ -433,7 +433,7 @@ def test_a_table_on_an_old_page_opens_a_browser_when_the_body_or_the_browser_sty
         IN_BLACK.replace("<table>", '<table style="color: #000">'),
         IN_BLACK.replace("<td>", '<td style="color: #000">'),
         OLD_PAGE.format(body='style="color: #222"', around='style="color: #000"'),
-        OLD_PAGE.format(body="", around='style="color: #fff; background: #000"').replace(
+        OLD_PAGE.format(body='style="background: #000"', around='style="color: #fff"').replace(
             "<table>", '<table style="color: #fff">'
         ),
         "<table><tr><td>Rye.</td></tr></table>",
@@ -503,21 +503,22 @@ def test_text_that_blends_into_a_colour_of_the_browsers_own_opens_one(name: str)
 BROWSERS_COLOURS_SHOWN = {
     "a link": '<a href="/">Rye</a>',
     "a link on black": f'<div {ON_BLACK}><a href="/">Rye</a></div>',
-    "a link of its own colour on blue": f'<div {ON_BLUE}><a href="/" style="color: #fff">Rye</a></div>',
-    "words of their own colour in a link on blue": f'<div {ON_BLUE}><a href="/"><b style="color: #fff">Rye</b></a></div>',
-    "a place to link to, on blue": f'<div {ON_BLUE}><a id="rye">Rye</a></div>',
-    "what isn't a link, on blue": f'<div {ON_BLUE}><b href="/">Rye</b></div>',
-    "a highlight": f"<div {ON_BLACK}><mark>Rye</mark></div>",
-    "yellow on a highlight with no colour behind it": f'<div {ON_BLACK}><mark style="color: #ff0; background: none">Rye</mark></div>',
-    "a button": f"<div {ON_BLACK}><button>Rye</button></div>",
-    "a button of its own colours": f"<button {ON_BLACK}>Rye</button>",
-    "a text box": f"<div {ON_BLACK}><textarea>Rye</textarea></div>",
+    "a link of its own colour on blue": f'<body {ON_BLUE}><a href="/" style="color: #fff">Rye</a></body>',
+    "words of their own colour in a link on blue": f'<body {ON_BLUE}><a href="/"><b style="color: #fff">Rye</b></a></body>',
+    "a place to link to, on blue": f'<body {ON_BLUE}><a id="rye">Rye</a></body>',
+    "what isn't a link, on blue": f'<body {ON_BLUE}><b href="/">Rye</b></body>',
+    "a highlight": "<mark>Rye</mark>",
+    "yellow on a highlight with no colour behind it": f'<body {ON_BLACK}><mark style="color: #ff0; background: none">Rye</mark></body>',
+    "a button": "<button>Rye</button>",
+    "a button of its own colours": f'<body {ON_BLACK}><button style="color: #fff; background: #222">Rye</button></body>',
+    "a text box": "<textarea>Rye</textarea>",
 }
 
 
 @pytest.mark.parametrize("name", BROWSERS_COLOURS_SHOWN)
 def test_text_that_shows_in_a_colour_of_the_browsers_own_opens_none(name: str) -> None:
-    assert _signals(f"{TEXT}{BROWSERS_COLOURS_SHOWN[name]}") == set()
+    html = BROWSERS_COLOURS_SHOWN[name]
+    assert _signals(f"<!doctype html><html>{html}</html>" if "<body" in html else f"{TEXT}{html}") == set()
 
 
 def test_a_link_in_what_its_text_would_blend_into_isnt_called_hidden() -> None:
@@ -566,6 +567,50 @@ def test_what_a_browser_draws_nothing_of_opens_none(name: str) -> None:
 def test_text_straight_in_a_body_of_its_own_colour_opens_a_browser(html: str) -> None:
     # The colour check leaves the whole page out, as a script often shows one again, so it lists no such text itself.
     assert _signals(html.replace("<p>", '<p style="color: #000">')) == {Signal.COLOURS}
+
+
+# White text that shows only where the browser paints the black background declared around it.
+ON_BLACK = 'style="color: #fff; background: #000"'
+LEANING_ON_A_BACKGROUND = {
+    "a block in an inline box": f"<a href='/' {ON_BLACK}><div>Rye.</div></a>",
+    "a table in one": f"<span {ON_BLACK}><table><tr><td>Rye.</td></tr></table></span>",
+    "a box with no box of its own": "<div style='display: contents; color: #fff; background: #000'><p>Rye.</p></div>",
+    "a body with none": "<html><body style='display: contents; color: #fff; background: #000'><p>Rye.</p></body></html>",
+    "a caption": f"<table {ON_BLACK}><caption>Rye.</caption><tr><td>Loaves</td></tr></table>",
+    "a legend": f"<fieldset {ON_BLACK}><legend>Rye.</legend></fieldset>",
+    "raised off it": f"<span {ON_BLACK}>Loaves <sup>Rye.</sup></span>",
+    "a paragraph that could be moved off it": f"<div {ON_BLACK}><p>Rye.</p></div>",
+    "on white, on black": f"<div {ON_BLACK}><p style='color: #000; background: #fff'>Rye.</p></div>",
+    "on white, on a picture": "<div style='background: url(rye.png)'><p style='background: #fff'>Rye.</p></div>",
+    "on a page with a colour of its own behind its body": "<html style='background: #fff'><body "
+    f"{ON_BLACK}><p>Rye.</p></body></html>",
+    "under more colours than a page has": "".join(
+        f"<div style='background: #ff{shade:02x}ff'>" for shade in range(200, 240)
+    )
+    + "<p>Rye.</p>"
+    + "</div>" * 40,
+}
+
+
+@pytest.mark.parametrize("name", LEANING_ON_A_BACKGROUND)
+def test_text_that_shows_only_on_a_background_around_it_opens_a_browser(name: str) -> None:
+    assert Signal.COLOURS in _signals(LEANING_ON_A_BACKGROUND[name])
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        f"<html><body {ON_BLACK}><p>Rye.</p></body></html>",
+        f"<html {ON_BLACK}><body><p>Rye.</p></body></html>",
+        f"<html><body {ON_BLACK}><div style='background: #222'><p style='background: #333'>Rye.</p></div></body></html>",
+        "<div style='background: #eee'><p style='color: #333; background: #ddd'>Rye.</p></div>",
+        "<p>Rye and <mark>wheat</mark>.</p><button>Order</button>",
+        # Hidden whatever is painted behind it.
+        "<p style='color: #fff; background: #fff'>Rye.</p>",
+    ],
+)
+def test_text_that_shows_on_all_its_backgrounds_opens_none(html: str) -> None:
+    assert _signals(html) == set()
 
 
 def test_text_on_a_picture_is_a_reason_to_render() -> None:
@@ -788,7 +833,7 @@ LIMITS = [
     ("font: 16px 'Wing Sans', serif", "font: 16px 'Wingdings 3', serif"),
     ("opacity: 0.3", "opacity: 0.24"),
     ("color: #8a8a8a; opacity: 0.6", "color: #8a8a8a; opacity: 0.5"),
-    ("color: #fff; background: #888; opacity: 0.6", "color: #fff; background: #888; opacity: 0.4"),
+    ("color: #222; background: #999; opacity: 0.4", "color: #222; background: #999; opacity: 0.35"),
 ]
 
 

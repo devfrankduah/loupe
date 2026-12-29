@@ -2851,30 +2851,50 @@ class StyleCascade:
     def _behind_text(self, element: Tag) -> _Behind:
         """What's behind element's text: its own and its ancestors' backgrounds, up to the first whose top layer is
         opaque, blended over white from the highest down, as a browser paints them."""
-        climbed: list[tuple[Tag, list[Colour], bool, bool]] = []
-        base = _NOTHING_BEHIND
+        climbed: list[Tag] = []
+        behind = _NOTHING_BEHIND
         node: Tag | None = element
         while node is not None and node.name != "[document]":
             if id(node) in self._behind:
-                base = self._behind[id(node)]
+                behind = self._behind[id(node)]
                 break
-            own = self._own_background(node)
-            if isinstance(own, _Unjudged):
-                base = _Behind(_WHITE, False, False, own)
-                self._behind[id(node)] = base
-                break
-            climbed.append((node, *own))
-            if own[0] and own[0][-1][3] >= 1:
-                break
+            climbed.append(node)
             node = node.parent
-        for each, layers, from_stylesheet, declared in reversed(climbed):
-            if base.unjudged is None:
-                colour = base.colour
-                for layer in reversed(layers):
-                    colour = _blend(layer, colour)
-                base = _Behind(colour, base.from_stylesheet or from_stylesheet, base.layered or declared, None)
-            self._behind[id(each)] = base
-        return base
+        for each in reversed(climbed):
+            behind = self._painted_on(behind, each)
+            self._behind[id(each)] = behind
+        return behind
+
+    def _painted_on(self, under: _Behind, element: Tag) -> _Behind:
+        """What's behind the text in element, given what's under element."""
+        own = self._own_background(element)
+        if isinstance(own, _Unjudged):
+            return _Behind(_WHITE, False, False, own, None)
+        layers, from_stylesheet, declared = own
+        if not layers:
+            return under
+        if self._paints_the_page(element, under):
+            fallback: tuple[Colour, ...] | None = ()
+        elif under.unjudged is not None or under.fallback is None or len(under.fallback) == _MAX_FALLBACKS:
+            fallback = None
+        else:
+            fallback = (*under.fallback, under.colour) if under.colour not in under.fallback else under.fallback
+        if layers[-1][3] < 1:
+            if under.unjudged is not None:
+                return under
+            from_stylesheet, declared = under.from_stylesheet or from_stylesheet, under.layered or declared
+        colour = under.colour
+        for layer in reversed(layers):
+            colour = _blend(layer, colour)
+        return _Behind(colour, from_stylesheet, declared, None, fallback)
+
+    def _paints_the_page(self, element: Tag, under: _Behind) -> bool:
+        """True when a browser paints element's background behind the whole page: the <html>'s, or the <body>'s when
+        the <html> has none."""
+        name = element.name.lower()
+        if name != "html" and not (name == "body" and under is _NOTHING_BEHIND):
+            return False
+        return "contents" not in self._values(self._resolve(element))("display")
 
     def _background(self, element: Tag) -> tuple[Colour, bool] | None:
         """The colour behind element's text, from its own and its ancestors' backgrounds, or None when it can't be told."""
@@ -3108,8 +3128,9 @@ class StyleCascade:
         return opacity is None or opacity < _FADED_BELOW
 
     def _colours_unjudged(self, element: Tag) -> bool:
-        """True when element's text colour or what's behind it is set in a way the colour check can't read, or when
-        only one of them is declared and, against the browser's default for the other, they'd be too close to see."""
+        """True when element's text colour or what's behind it is set in a way the colour check can't read, when only
+        one of them is declared and, against the browser's default for the other, they'd be too close to see, or when
+        they would be if one of the backgrounds around the text weren't painted there."""
         colours: tuple[Colour, ...] = (_BLACK,)
         settled = self._inherited_colour(element)
         if settled is UNSETTLED:
@@ -3128,6 +3149,11 @@ class StyleCascade:
         if any(contrast_ratio(colour, behind.colour) < MIN_CONTRAST for colour in colours):
             # With both declared, the colour check has judged this itself, but for text straight in the page's own body.
             return self.hiding(element) is None
+        # A browser doesn't paint every background where the text in its element is: a table's isn't behind its caption.
+        if behind.fallback is None or any(
+            contrast_ratio(colour, fallback) < MIN_CONTRAST for colour in colours for fallback in behind.fallback
+        ):
+            return True
         opacity = self._drawn_opacity(element)
         # _faded finds text drawn at an opacity that can't be read.
         if opacity is None or not _FADED_BELOW <= opacity < 1:
@@ -3184,15 +3210,19 @@ class _Unjudged(Enum):
 @dataclass(frozen=True)
 class _Behind:
     """What's behind an element's text: the blend of its backgrounds over white, whether a stylesheet set any of
-    them, and whether any is set at all, or why it can't be told."""
+    them, and whether any is set at all, or why it can't be told. Then what would be there instead were one of those
+    backgrounds, or more, painted somewhere else, None when that can't be told."""
 
     colour: Colour
     from_stylesheet: bool
     layered: bool
     unjudged: _Unjudged | None
+    fallback: tuple[Colour, ...] | None
 
 
-_NOTHING_BEHIND: Final[_Behind] = _Behind(_WHITE, False, False, None)
+_NOTHING_BEHIND: Final[_Behind] = _Behind(_WHITE, False, False, None, ())
+# More colours than a page puts under one another, so that no page can make loupe keep a long list for each element.
+_MAX_FALLBACKS: Final = 8
 
 
 @dataclass
