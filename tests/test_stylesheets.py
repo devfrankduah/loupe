@@ -1093,6 +1093,8 @@ def test_text_coloured_like_its_declared_background_is_found(html: str, kind: st
         '<style>body { background: #fff url(paper.png) } .a { color: #fff }</style><body><p class="a">{t}</p></body>',
         '<style>.b { background: linear-gradient(#fff, #000) } .a { color: #fff }</style><div class="b"><p class="a">{t}</p></div>',
         '<style>body { background: #fff, url(x.png) } .a { color: #fff }</style><body><p class="a">{t}</p></body>',
+        # A see-through white over a picture.
+        '<style>.b { background: url(paper.png) } .a { color: #fff; background: rgb(255 255 255 / .1) }</style><div class="b"><p class="a">{t}</p></div>',
         # A shorthand colour it can't read, over a page coloured like the text: the card may well be dark.
         '<style>body { background: #fff } .b { background: light-dark(#000, #fff) } .a { color: #fff }</style><body><div class="b"><p class="a">{t}</p></div></body>',
         '<style>body { background: #fff } .b { background: color-mix(in srgb, #000 80%, #fff) } .a { color: #fff }</style><body><div class="b"><p class="a">{t}</p></div></body>',

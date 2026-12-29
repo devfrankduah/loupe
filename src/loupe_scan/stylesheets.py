@@ -2875,7 +2875,7 @@ class StyleCascade:
             return under
         if self._paints_the_page(element, under):
             fallback: tuple[Colour, ...] | None = ()
-        elif under.unjudged is not None or under.fallback is None or len(under.fallback) == _MAX_FALLBACKS:
+        elif under.fallback is None or len(under.fallback) == _MAX_FALLBACKS:
             fallback = None
         else:
             fallback = (*under.fallback, under.colour) if under.colour not in under.fallback else under.fallback
