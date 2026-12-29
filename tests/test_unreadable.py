@@ -212,6 +212,16 @@ HIDDEN: dict[str, tuple[str, str]] = {
         f'color: #c00">{SOLID}</div><div style="position: absolute; left: 20px; top: 0; color: #fff; line-height: 20px">'
         f'Sow the beans in rows.<template shadowrootmode="open"><b><slot></slot><br>{LETTERS}</b></template></div></div>',
     ),
+    "a long title cut short in a bar of its colour": (
+        "",
+        '<p style="background: #222; color: #242424; width: 90px; white-space: nowrap; overflow: hidden; '
+        'text-overflow: ellipsis">TEXT</p>',
+    ),
+    "a long title cut short on a picture of its colour": (
+        "",
+        '<p style="background: linear-gradient(#222, #232323); color: #222; width: 90px; white-space: nowrap; '
+        'overflow: hidden">TEXT</p>',
+    ),
     "a picture's colour, with its own child's letters over it": (
         "",
         f'<div style="{ON_PICTURE}">TEXT<b style="{OVER_IT}">{READABLE}</b></div>',
@@ -758,6 +768,10 @@ VISIBLE: dict[str, tuple[str, str]] = {
     "a colour that shows, in a paragraph in a picture's colour": (
         "",
         f'<div style="{BESIDE_LETTERS}">Sow in May.<p style="color: #fff"><i style="color: #333">TEXT</i></p></div>',
+    ),
+    "a long line that starts in a dark box and runs out of it": (
+        "",
+        '<div style="background: #222; color: #fff; width: 150px; white-space: nowrap">TEXT</div>',
     ),
     "its first letter past the page's other edge, out of the dark box it's in": (
         "",

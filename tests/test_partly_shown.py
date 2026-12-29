@@ -300,6 +300,15 @@ def test_words_a_reader_can_make_out_are_not_cut_off(chromium: None, body: str) 
 LONG_WORDS = "Gardeners recommend sheltered greenhouses throughout November"
 
 
+# Most of the line is cut off, and its middle is past the edge of what's behind the start.
+@pytest.mark.parametrize("behind", ["#222", "linear-gradient(#222, #333)"], ids=["on a plain colour", "on a picture"])
+def test_the_start_of_a_long_title_cut_short_stays(chromium: None, behind: str) -> None:
+    style = f"width: 120px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: {behind}"
+    result = scan(f'<p style="{style}; color: #fff">Beans and peas {"grow well beside the garlic " * 8}</p>')
+    assert "Beans and peas" in (result.markdown_without_hidden_text() or "")
+    assert {found.detail for found in result.hidden_text} == {"clipped"}
+
+
 def test_text_inside_what_clip_leaves_of_a_box_further_down_stays(chromium: None) -> None:
     style = "position: absolute; left: 300px; top: 200px; width: 700px; clip: rect(0, 700px, 60px, 0)"
     assert scan(f'<p style="{style}">{UNKNOWN}</p>').hidden_text == ()

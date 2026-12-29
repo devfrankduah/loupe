@@ -1431,9 +1431,19 @@
     return pieces[0] ?? element[its.getClientRects]()[0];
   }
 
+  // Whether node paints anything where rect is, a box of text it holds.
+  function paintsPartOf(node, rect, pass) {
+    if (!paintsAnything(node, pass.style(node))) return false;
+    return Array.from(node[its.getClientRects]()).some(
+      (box) => box.left < rect.right && box.right > rect.left && box.top < rect.bottom && box.bottom > rect.top,
+    );
+  }
+
   // What's painted under the middle of element's textPlace(), the element
   // itself first, when it's on screen; its ancestors otherwise. null when
-  // something hit testing doesn't find is between element and its ancestors.
+  // something hit testing doesn't find is between element and its ancestors,
+  // or when one of them is behind only the rest of the text, which has run
+  // out of it or been cut off by it.
   function paintedBelow(element, pass) {
     const chain = [];
     for (let node = element; node !== null; node = flatParent(node)) chain.push(node);
@@ -1447,8 +1457,11 @@
         const painters = index >= 0 ? pass.inertPainters() : pass.pagePainters();
         if (!cutOff(element, x, y, pass) && somethingBetween(painters, element, x, y, pass)) return null;
         const between = (node) => paintsAnything(node, pass.style(node)) && underText(node, element, pass);
-        if (index >= 0) return [...stack.slice(0, index).filter(between), ...withRows(stack.slice(index), pass)];
-        return chain.filter((node) => isUnder(node, x, y, pass));
+        const under =
+          index >= 0
+            ? [...stack.slice(0, index).filter(between), ...withRows(stack.slice(index), pass)]
+            : chain.filter((node) => isUnder(node, x, y, pass));
+        return chain.some((node) => !under.includes(node) && paintsPartOf(node, rect, pass)) ? null : under;
       }
     }
     return chain;
@@ -2446,10 +2459,11 @@
     return boxes;
   }
 
-  // Some of the letters of element's own text, as letterBox() gives them, or
+  // Some of the letters of element's own text that nothing cuts off, as
+  // letterBox() gives them, or of all of them when everything is cut off, or
   // the boxes of its text where the browser doesn't say where they are, as
   // for a <select>'s options.
-  function letterBoxes(element) {
+  function letterBoxes(element, pass) {
     const places = [];
     for (const node of ownTextNodes(element)) {
       for (const letter of node.data.matchAll(/\S/gu)) {
@@ -2457,16 +2471,27 @@
         places.push([node, letter.index, letter.index + letter[0].length]);
       }
     }
-    const step = Math.ceil(places.length / MAX_LETTERS);
     const style = getComputedStyle(element);
     const range = document.createRange();
-    const boxes = [];
-    for (let index = 0; index < places.length; index += step) {
-      const [node, start, end] = places[index];
+    const rectOf = ([node, start, end]) => {
       range.setStart(node, start);
       range.setEnd(node, end);
-      const rect = range.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) boxes.push(letterBox(rect, node.data.slice(start, end), style));
+      return range.getBoundingClientRect();
+    };
+    const spread = (all) => all.filter((_, index) => index % Math.ceil(all.length / MAX_LETTERS) === 0);
+    const isCut = (place) => {
+      const rect = rectOf(place);
+      return cutOff(element, rect.left + rect.width / 2, rect.top + rect.height / 2, pass);
+    };
+    let chosen = spread(places);
+    if (chosen.some(isCut)) {
+      const whole = places.filter((place) => !isCut(place));
+      if (whole.length > 0) chosen = spread(whole);
+    }
+    const boxes = [];
+    for (const place of chosen) {
+      const rect = rectOf(place);
+      if (rect.width > 0 && rect.height > 0) boxes.push(letterBox(rect, place[0].data.slice(place[1], place[2]), style));
     }
     if (boxes.length > 0) return boxes;
     return ownTextBoxes(element).map(({ left, right, top, bottom }) => {
@@ -5352,7 +5377,7 @@
       // Hit testing puts back the style attributes it changed, which would take the opacity away again.
       endHitTesting();
       if (together.length > 1) {
-        inkGroup = together.map((one) => ({ element: one.element, letters: letterBoxes(one.element), gone: false }));
+        inkGroup = together.map((one) => ({ element: one.element, letters: letterBoxes(one.element, pass), gone: false }));
         // Any of them that doesn't show in these is looked at by itself.
         const chosen = new Set(inkGroup.map((one) => one.element));
         for (const waiting of inkQueue) waiting.alone ||= chosen.has(waiting.element);
@@ -5364,7 +5389,7 @@
         inkArea = { x, y, width: right - x, height: bottom - y };
       } else {
         inkQueue.shift();
-        inkGroup = [{ element, letters: letterBoxes(element), gone: false, lead }];
+        inkGroup = [{ element, letters: letterBoxes(element, pass), gone: false, lead }];
       }
       uncover(element, covers, modals);
       keepInkInside(inkGroup.map((one) => one.element));
