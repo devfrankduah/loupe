@@ -1435,6 +1435,31 @@
     return pieces[0] ?? element[its.getClientRects]()[0];
   }
 
+  // Where to look for what's behind element's text: the middle of the first
+  // of its first few pieces whose middle is on screen, or of as much of one
+  // as is. null when none of them is on screen at all.
+  function placeInSight(element) {
+    let partly = null;
+    let left = MAX_FIRST_PIECES;
+    const placed = (rect) => {
+      const [x, y] = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+      if (onScreen(x, y)) return { rect, x, y };
+      const [from, to] = [Math.max(rect.left, 0), Math.min(rect.right, window.innerWidth)];
+      const [top, bottom] = [Math.max(rect.top, 0), Math.min(rect.bottom, window.innerHeight)];
+      if (from < to && top < bottom) partly ??= { rect, x: (from + to) / 2, y: (top + bottom) / 2 };
+      return null;
+    };
+    for (const rect of readableBoxes(element)) {
+      const place = placed(rect);
+      if (place !== null) return place;
+      left -= 1;
+      if (left === 0) return partly;
+    }
+    if (left < MAX_FIRST_PIECES) return partly;
+    const own = element[its.getClientRects]()[0];
+    return own === undefined || !(own.width > 0 && own.height > 0) ? null : (placed(own) ?? partly);
+  }
+
   // Whether node paints anything where rect is, a box of text it holds.
   function paintsPartOf(node, rect, pass) {
     if (!paintsAnything(node, pass.style(node))) return false;
@@ -1443,32 +1468,27 @@
     );
   }
 
-  // What's painted under the middle of element's textPlace(), the element
-  // itself first, when it's on screen; its ancestors otherwise. null when
+  // What's painted under element's placeInSight(), the element itself first,
+  // when it's on screen; its ancestors otherwise. null when
   // something hit testing doesn't find is between element and its ancestors,
   // or when one of them is behind only the rest of the text, which has run
   // out of it or been cut off by it.
   function paintedBelow(element, pass) {
     const chain = [];
     for (let node = element; node !== null; node = flatParent(node)) chain.push(node);
-    const rect = textPlace(element);
-    if (rect !== undefined && rect.width > 0 && rect.height > 0) {
-      const x = rect.left + rect.width / 2;
-      const y = rect.top + rect.height / 2;
-      if (onScreen(x, y)) {
-        const stack = stackAt(element, x, y);
-        const index = stack.indexOf(element);
-        const painters = index >= 0 ? pass.inertPainters() : pass.pagePainters();
-        if (!cutOff(element, x, y, pass) && somethingBetween(painters, element, x, y, pass)) return null;
-        const between = (node) => paintsAnything(node, pass.style(node)) && underText(node, element, pass);
-        const under =
-          index >= 0
-            ? [...stack.slice(0, index).filter(between), ...withRows(stack.slice(index), pass)]
-            : chain.filter((node) => isUnder(node, x, y, pass));
-        return chain.some((node) => !under.includes(node) && paintsPartOf(node, rect, pass)) ? null : under;
-      }
-    }
-    return chain;
+    const place = placeInSight(element);
+    if (place === null) return chain;
+    const { rect, x, y } = place;
+    const stack = stackAt(element, x, y);
+    const index = stack.indexOf(element);
+    const painters = index >= 0 ? pass.inertPainters() : pass.pagePainters();
+    if (!cutOff(element, x, y, pass) && somethingBetween(painters, element, x, y, pass)) return null;
+    const between = (node) => paintsAnything(node, pass.style(node)) && underText(node, element, pass);
+    const under =
+      index >= 0
+        ? [...stack.slice(0, index).filter(between), ...withRows(stack.slice(index), pass)]
+        : chain.filter((node) => isUnder(node, x, y, pass));
+    return chain.some((node) => !under.includes(node) && paintsPartOf(node, rect, pass)) ? null : under;
   }
 
   // The colour behind element's text: the backgrounds painted under it,
@@ -3104,7 +3124,7 @@
   function bringIntoSight(element, box, pass) {
     bringToMiddle(box);
     const holder = pass.pin(box);
-    if (holder === null && !canSeeBehind(element, newPass())) centreInBoxes(box, () => textPlace(element));
+    if (holder === null && !startsInSight(element, newPass())) centreInBoxes(box, () => textPlace(element));
     const { unjudgedAt } = seen.get(element);
     if (holder === null || unjudgedAt === null || isFlatAncestor(holder, scrollTarget)) return;
     scrollPage(unjudgedAt);
@@ -4183,8 +4203,16 @@
   }
 
   // Whether hit testing can find what's behind element's own text now, as
-  // paintedBelow() needs to: it's on screen, and no box it's in cuts it off there.
+  // paintedBelow() needs to: some of it is on screen, and no box it's in cuts
+  // it off there.
   function canSeeBehind(element, pass) {
+    const place = placeInSight(element);
+    return place !== null && !cutOff(element, place.x, place.y, pass);
+  }
+
+  // Whether the middle of element's textPlace() is on screen, and no box it's
+  // in cuts it off there.
+  function startsInSight(element, pass) {
     const rect = textPlace(element);
     if (rect === undefined) return false;
     const x = rect.left + rect.width / 2;

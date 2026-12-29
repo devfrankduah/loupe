@@ -957,6 +957,18 @@ def test_letters_too_tall_for_one_screenshot_are_judged_by_what_they_draw(render
     assert found("#222") == ["rye"]
 
 
+def test_a_line_the_edge_of_the_screen_cuts_is_judged_by_the_part_that_shows(renderer: PageRenderer) -> None:
+    # Wherever the page is scrolled to, the edge of the screen cuts one of these in two.
+    rows = [f"Beans grow well with {number} rows of kale." for number in range(80)]
+    boxes = "".join(
+        f'<div style="background: #000; height: 4px; margin-bottom: 46px">'
+        f'<p style="margin: 0; position: relative; top: 20px; color: {"#fff" if number % 2 else "#222"}">{text}</p></div>'
+        for number, text in enumerate(rows)
+    )
+    hidden = {item.text for item in renderer.render_html("https://example.com/", f"<!doctype html>{boxes}").hidden}
+    assert hidden == set(rows[1::2])
+
+
 def test_a_number_in_the_room_of_one_upright_letter_stays(renderer: PageRenderer) -> None:
     def found(size: int, text: str) -> list[str]:
         style = f"writing-mode: vertical-rl; font: {size}px serif"
