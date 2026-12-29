@@ -627,6 +627,12 @@ VISIBLE: dict[str, tuple[str, str]] = {
         "found.selectNodeContents(document.getElementById('found')); "
         "CSS.highlights.set('found', new Highlight(found));</script>",
     ),
+    "a colour of its own that goes ahead of every other highlight": (
+        "::highlight(first) { color: #036; background-color: #ff0 }",
+        '<p id="first">TEXT</p><script>const first = new Range(); '
+        "first.selectNodeContents(document.getElementById('first')); const highlight = new Highlight(first); "
+        "highlight.priority = 2 ** 31 - 1; CSS.highlights.set('first', highlight);</script>",
+    ),
     "a soft edge": ("", '<p style="filter: blur(1px)">TEXT</p>'),
     "a big heading blurred as much as small print can't be": (
         "",
@@ -884,6 +890,29 @@ UNDER_ITS_SCROLL_MARKER = (
     '<div id="rows"><p style="margin: 0 0 90px">Sow in May.</p>'
     f'<p id="row" style="margin: 0; background: url({CLEAR_PICTURE})">SHOWN</p></div>'
 )
+# Words on an opaque box over the hidden line, inside a text whose own letters are taken away to look at it or beside it.
+WORDS = "Beans leeks chard mint kale thyme sage beets oats rye."
+WORDS_OVER_IT = (
+    '<b id="over" style="position: absolute; left: 0; top: 0; width: 600px; font: 20px/30px sans-serif; '
+    f'background: linear-gradient(#fff, #fefefe)">{WORDS}</b>'
+)
+OVER_ANOTHER = (
+    '<p style="margin: 0; font: 20px/30px sans-serif">HIDDEN</p>'
+    f'<div style="font: 20px/30px sans-serif; padding-top: 60px; background: url({CLEAR_PICTURE})">SHOWN{WORDS_OVER_IT}</div>'
+)
+OVER_ITS_OWN = (
+    f'<div style="font: 20px/30px sans-serif">HIDDEN{WORDS_OVER_IT}</div><p style="margin-top: 60px">SHOWN</p>'
+)
+HIGHLIGHTED_WORDS = (
+    "<style>::highlight(words) { text-decoration: none } RULE</style><script>const words = new Range(); "
+    "words.selectNodeContents(document.getElementById('over')); CSS.highlights.set('words', new Highlight(words));</script>"
+)
+SELECTED_WORDS = "<style>RULE</style><script>getSelection().selectAllChildren(document.getElementById('over'))</script>"
+# Drawn only in the colour the highlight gives them, under a selection that gives them none of its own.
+COLOURED_BY_IT = (
+    "#over { color: transparent; background: none !important } #over::highlight(words) { color: #000 } "
+    "#over::selection { background: transparent }"
+)
 A_WHITE_LINE = '<p style="margin: 0; color: #fff">HIDDEN</p>'
 A_COVERED_LINE = f'<p style="margin: 0">HIDDEN</p><div style="{OVER_A_LINE}"></div>'
 
@@ -899,6 +928,13 @@ TWO_ORDERS = {
     "covered, and under the line of its selection": A_COVERED_LINE + UNDER_IT_SELECTED,
     "under its scroll marker": A_WHITE_LINE + UNDER_ITS_SCROLL_MARKER,
     "covered, and under its scroll marker": A_COVERED_LINE + UNDER_ITS_SCROLL_MARKER,
+    "under highlighted words in another text": OVER_ANOTHER + HIGHLIGHTED_WORDS.replace("RULE", ""),
+    "under selected words in another text": OVER_ANOTHER + SELECTED_WORDS.replace("RULE", ""),
+    "under highlighted words of its own": OVER_ITS_OWN + HIGHLIGHTED_WORDS.replace("RULE", ""),
+    "under selected words of its own": OVER_ITS_OWN + SELECTED_WORDS.replace("RULE", ""),
+    "under selected letters a highlight colours": OVER_ITS_OWN.replace(WORDS, "\u2588" * 40)
+    + HIGHLIGHTED_WORDS.replace("RULE", COLOURED_BY_IT)
+    + SELECTED_WORDS.replace("RULE", ""),
 }
 
 

@@ -2540,7 +2540,8 @@
     ["transition", "none"],
   ];
   // A CSS highlight paints the letters it reaches in its own color, over any
-  // the element has, and so do ::selection and ::target-text.
+  // the element has, and so do SELECTED, which go over every highlight.
+  const SELECTED = ["::selection", "::target-text"];
   const HIGHLIGHT_INK_OFF = [
     ["color", "transparent"],
     ["-webkit-text-fill-color", "transparent"],
@@ -2556,10 +2557,11 @@
   const MARKED = `rgb(${crypto.getRandomValues(new Uint8Array(3)).join(", ")})`;
   const HELD = `--loupe-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
   // The custom property that holds what the ink of box, one element
-  // generates, has for property.
+  // generates or one of SELECTED, has for property.
   const inkHeld = (box, property) => `${HELD}${box.replace("::", "-")}-${property}`;
   const INK_ATTRIBUTE = "data-loupe-ink";
   const INK_KEPT_ATTRIBUTE = "data-loupe-ink-kept";
+  const INK_INSIDE_ATTRIBUTE = "data-loupe-ink-inside";
   const INK_CLEAR_ATTRIBUTE = "data-loupe-ink-clear";
   let inkSheet = null;
   // The elements inkCandidates() chose, the ones judged either way, and the
@@ -2608,10 +2610,10 @@
     if (inkSheet === null) {
       inkSheet = new CSSStyleSheet();
       const selector = `[${INK_ATTRIBUTE}]`;
-      const names = entriesOf(CSS.highlights).slice(0, MAX_HIGHLIGHTS).map(([name]) => name);
-      const highlights = ["::selection", "::target-text", ...names.map((name) => `::highlight(${CSS.escape(name)})`)].map(
-        (highlight) => `${selector}${highlight} { ${asImportant(HIGHLIGHT_INK_OFF)} }`,
-      );
+      const selected = SELECTED.map((box) => {
+        const held = HIGHLIGHT_INK_OFF.map(([property]) => [property, `var(${inkHeld(box, property)})`]);
+        return `[${INK_INSIDE_ATTRIBUTE}]${box} { ${asImportant(held)} } ${selector}${box} { ${asImportant(HIGHLIGHT_INK_OFF)} }`;
+      });
       const keepers = GENERATED_BOXES.map((box) => {
         const held = INHERITED_INK.map((property) => [property, `var(${inkHeld(box, property)})`]);
         return `[${INK_KEPT_ATTRIBUTE}]${box} { ${asImportant(held)} }`;
@@ -2620,7 +2622,7 @@
         `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${asImportant(INK_OFF)} } ` +
           `${keepers.join(" ")} ` +
           `[${INK_CLEAR_ATTRIBUTE}]::backdrop { opacity: 0 !important; transition: none !important; } ` +
-          `${highlights.join(" ")} }`,
+          `${selected.join(" ")} ::highlight(${HELD}) { ${asImportant(HIGHLIGHT_INK_OFF)} } }`,
       );
     }
     const root = element[its.getRootNode]();
@@ -2681,6 +2683,38 @@
     return drawn.flatMap((box) => inkOf(element, box).map((value, at) => [element, inkHeld(box, INHERITED_INK[at]), value]));
   }
 
+  // What to set on element, as [element, property, value], for its letters
+  // that are selected, or that a link marks, to keep their ink: what an
+  // element gives those passes to what's in it. Letters that seem clear can be
+  // in the colour of a highlight under the selection, which nothing tells, so
+  // they're taken for solid.
+  function inkOfSelected(element) {
+    return SELECTED.flatMap((box) => {
+      const s = getComputedStyle(element, box);
+      return HIGHLIGHT_INK_OFF.map(([property]) => {
+        const value = s.getPropertyValue(property);
+        const clear = property.endsWith("color") && !(parseColor(value)?.[3] === 1);
+        return [element, inkHeld(box, property), clear ? "#000" : value];
+      });
+    });
+  }
+
+  // Takes the letters of elements away from every highlight that reaches
+  // them, with one of loupe's own over them all. A rule for their elements'
+  // ::highlight() would pass to what's in those, and take its letters too.
+  function takeFromHighlights(elements) {
+    if (!(CSS.highlights?.size > 0)) return;
+    const ranges = elements.flatMap(ownTextNodes).map((node) => {
+      const range = new Range();
+      range.selectNodeContents(node);
+      return range;
+    });
+    const highlight = new Highlight(...ranges);
+    highlight.priority = 2 ** 31 - 1;
+    CSS.highlights.set(HELD, highlight);
+    inkUndo.push(() => CSS.highlights.delete(HELD));
+  }
+
   // What to set on each of elements, as [element, property, value], for it
   // and all that inherits its ink to keep what they have. Ink that follows an
   // element's colour follows that of whatever inherits it, and
@@ -2738,8 +2772,10 @@
     }
     const passedOn = inkPassedOn(children);
     const generated = holders.flatMap(inkOfGenerated);
+    const selected = children.flatMap(inkOfSelected);
     for (const holder of holders) markForInk(holder, INK_KEPT_ATTRIBUTE);
-    for (const [element, property, value] of [...generated, ...passedOn]) overrideStyle(element, property, value);
+    for (const child of children) markForInk(child, INK_INSIDE_ATTRIBUTE);
+    for (const [element, property, value] of [...generated, ...selected, ...passedOn]) overrideStyle(element, property, value);
   }
 
   // What a box draws outside its edges, over what's beside it, and hit
@@ -5432,6 +5468,7 @@
           overrideStyle(letters[index], "background-color", "transparent");
         }
       }
+      takeFromHighlights(inkGroup.map((one) => one.element).filter((element) => element[its.isConnected]));
       for (const one of inkGroup) {
         const s = getComputedStyle(one.element);
         one.gone =
