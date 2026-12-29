@@ -2729,7 +2729,7 @@
         `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${asImportant(INK_OFF)} } ` +
           `${keepers.join(" ")} ` +
           `[${INK_CLEAR_ATTRIBUTE}]::backdrop { opacity: 0 !important; transition: none !important; } ` +
-          `${selected.join(" ")} ::highlight(${HELD}) { ${asImportant(HIGHLIGHT_INK_OFF)} } }`,
+          `${selected.join(" ")} ${selector}::highlight(${HELD}) { ${asImportant(HIGHLIGHT_INK_OFF)} } }`,
       );
     }
     const root = element[its.getRootNode]();

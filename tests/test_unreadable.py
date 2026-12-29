@@ -907,6 +907,11 @@ VISIBLE: dict[str, tuple[str, str]] = {
         "",
         '<p style="color: #fff; background: linear-gradient(#000, #000) center / cover no-repeat">TEXT</p>',
     ),
+    # Any change to such an element's style has Chromium draw its first letter like the rest, and the text moves.
+    "a drop cap on letters with no box of their own": (
+        ".large::first-letter { font-size: 40px; color: #a00 }",
+        '<div class="large"><span style="display: contents; font: 13px monospace">TEXT</span></div>',
+    ),
 }
 
 
