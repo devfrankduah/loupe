@@ -280,6 +280,9 @@ def test_nothing_written_where_a_browser_reads_text_runs_or_is_a_frame() -> None
         (_styled("p { color: #fff }"), Signal.COLOURS),
         (_styled("p { color: transparent }"), Signal.COLOURS),
         (_styled("body { background: #000 }"), Signal.COLOURS),
+        # Black all through: a gradient's first stop in a colour the check can't read isn't its direction.
+        (_styled("p { background: linear-gradient(oklch(0 0 0) 100%, #fff 100%) }"), Signal.COLOURS),
+        (_styled("p { background: radial-gradient(color(srgb 0 0 0) 100%, #fff 100%) }"), Signal.COLOURS),
         (_styled("body { background-color: oklch(0.2 0 0) } p { color: #ddd }"), Signal.COLOURS),
         (_styled(":root { --ink: #fff } .x { --ink: #000 } p { color: var(--ink) }"), Signal.COLOURS),
         # example.com's own style: a background that follows the reader's colour scheme.

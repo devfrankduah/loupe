@@ -902,17 +902,20 @@ def parse_colour(value: str) -> Colour | None:
     return (red, green, blue, opacity)
 
 
+# How the first argument of a gradient starts when it says which way the gradient runs, or its shape, size and place.
+_GRADIENT_LINE: Final = re.compile(r"(?:to|from|at|in|circle|ellipse|closest|farthest)\b|[-+.\d]")
+
+
 def single_colour_gradient(value: str) -> Colour | None:
     """The one colour a gradient paints when all its stops are that colour, or None."""
     match = _GRADIENT.fullmatch(value.strip().lower())
     if match is None:
         return None
-    colours = [
-        parse_colour(_split_values(stop)[0]) for stop in _split_values(match.group(1), ",") if _split_values(stop)
-    ]
-    stops = [colour for colour in colours if colour is not None]
-    # The first argument may be a direction or a shape rather than a colour; any other non-colour leaves it unjudged.
-    if not stops or len(stops) < len(colours) - 1 or (len(stops) < len(colours) and colours[0] is not None):
+    arguments = [words[0] for stop in _split_values(match.group(1), ",") if (words := _split_values(stop))]
+    if arguments and _GRADIENT_LINE.match(arguments[0]):
+        arguments = arguments[1:]
+    stops = [parse_colour(argument) for argument in arguments]
+    if not stops or stops[0] is None:
         return None
     return stops[0] if all(stop == stops[0] for stop in stops) else None
 
