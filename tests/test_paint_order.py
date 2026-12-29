@@ -19,6 +19,9 @@ from .fixture_site import serve_fixtures
 
 # The box is .b, 300 by 40 pixels of white, over a text 40 pixels high. UP moves a box in the flow back over the text.
 UP = "margin-top:-40px"
+# A line wide enough to cover any of the names, and what puts a text over the line before it and under the one after.
+WIDE = '<span style="display:inline-block;width:400px"></span>'
+ONE_LINE_UP = "height:auto;line-height:18px;margin:-18px 0"
 CASES = {
     "SHOWN static box after it": f'<p>{{}}</p><div class="b" style="{UP}"></div>',
     "COVERED positioned box after it": f'<p>{{}}</p><div class="b" style="{UP};position:relative"></div>',
@@ -96,6 +99,17 @@ CASES = {
         f'<p>{{}}</p><div style="{UP};position:relative;opacity:0.3"><div class="b"></div></div>'
     ),
     "SHOWN box not shown": f'<p>{{}}</p><div class="b" style="{UP};position:relative;visibility:hidden"></div>',
+    # An inline box in several pieces: each line's background is painted over what's on the lines before.
+    "COVERED block before a line of its box": f'<div><b class="lines">Rye<p style="{ONE_LINE_UP}">{{}}</p>{WIDE}</b></div>',
+    "COVERED line before a line of its box": f'<div class="tight"><b class="lines"><i>{{}}</i><br>{WIDE}</b></div>',
+    "COVERED line before another of its own": f'<div class="tight"><b class="lines">{{}}<br>{WIDE}</b></div>',
+    "COVERED most of a line before a line of its box": (
+        f'<div class="tight" style="line-height:4px"><b class="lines"><i>{{}}</i><br>{WIDE}</b></div>'
+    ),
+    "SHOWN block after a line of its box": (
+        f'<div class="dark"><b class="lines">{WIDE}<p style="{ONE_LINE_UP}">{{}}</p></b></div>'
+    ),
+    "SHOWN line after a line of its box": f'<div class="tight dark"><b class="lines">{WIDE}<br><i>{{}}</i></b></div>',
 }
 STYLE = """body { margin: 0; background: #fff; color: #111; } section { height: 48px; }
 p { margin: 0; height: 40px; line-height: 40px; width: 300px; font-size: 13px; }
@@ -104,7 +118,8 @@ p { margin: 0; height: 40px; line-height: 40px; width: 300px; font-size: 13px; }
 .after::after { content: ""; position: absolute; left: 0; top: 0; width: 300px; height: 40px; background: #fff; }
 .moved::after { left: 50%; transform: translateX(-50%); }
 .behind { z-index: 0; } .behind::after { z-index: -1; }
-.beside::after { left: 310px; }"""
+.beside::after { left: 310px; }
+.lines { background: #fff; font-size: 13px; } .tight { line-height: 1px; padding: 16px 0; } .dark { background: #234; }"""
 DIALOG = """<style>dialog { border: 0; padding: 0; width: 0; height: 0; } dialog::backdrop { background: none; }</style>
 <dialog></dialog><script>document.querySelector("dialog").showModal();</script>"""
 

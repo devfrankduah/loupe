@@ -2338,6 +2338,27 @@
     return unknown ? UNKNOWN : inert;
   }
 
+  // The pieces of each inline box element's text is in that paints something,
+  // for those in several: on more than one line, or on both sides of a block.
+  // Each piece is painted over what's in the ones before it.
+  function paintedPieces(element, pass) {
+    const boxes = [];
+    for (let node = element; node !== null; node = flatParent(node)) {
+      const s = pass.style(node);
+      if (s.display !== "inline" || boxPaint(s) === null) continue;
+      const pieces = [...node[its.getClientRects]()];
+      if (pieces.length > 1) boxes.push(pieces);
+    }
+    return boxes;
+  }
+
+  // Whether two of a box's pieces are at the viewport point x, y, so that one
+  // may be painted over the text in the other.
+  function piecesMeet(boxes, x, y) {
+    const at = (rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    return boxes.some((pieces) => pieces.filter(at).length > 1);
+  }
+
   // VISIBLE when hit testing finds one of rects with nothing solid over any
   // point it tries, COVERED when something solid is over every point it can
   // try, PINNED when that's so and something pinned is over one of them,
@@ -2347,7 +2368,8 @@
   // goes in unjudgedCover. Where all the text that isn't cut off is covered,
   // or the browser finds none of it, its pixels decide too, as the rest may be
   // in sight in a box that scrolls. So do they where something solid leaves
-  // some points in sight, which can be a slit too thin to read through.
+  // some points in sight, which can be a slit too thin to read through, and
+  // where two pieces of a box the text is in meet.
   function coverOf(element, box, rects, pass) {
     let tried = false;
     let unknown = false;
@@ -2356,24 +2378,27 @@
     let cut = false;
     let lost = false;
     let shown = false;
+    const broken = paintedPieces(element, pass);
     for (const rect of rects) {
       let clear = false;
       let hidden = false;
+      let met = false;
       for (const [across, down] of COVER_POINTS) {
         const x = rect.left + rect.width * across;
         const y = rect.top + rect.height * down;
         if (!onScreen(x, y)) continue;
         tried = true;
         const cover = pointCover(box, x, y, pass);
-        if (cover === VISIBLE && !mayCoverItself(box, x, y, pass)) clear = true;
+        if (cover === VISIBLE && piecesMeet(broken, x, y)) met = true;
+        else if (cover === VISIBLE && !mayCoverItself(box, x, y, pass)) clear = true;
         else if (cover === VISIBLE || cover === UNKNOWN) unknown = true;
         else if (cover === PINNED) pinned = true;
         else if (cover === CUT_OFF) cut = true;
         else if (cover === LOST) lost = true;
         else hidden = true;
       }
-      if (clear && !hidden) return VISIBLE;
-      shown ||= clear;
+      if (clear && !hidden && !met) return VISIBLE;
+      shown ||= clear || met;
       covered ||= hidden;
     }
     if (!tried) return OFF_SCREEN;
