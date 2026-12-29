@@ -282,6 +282,11 @@ HIDDEN: dict[str, tuple[str, str]] = {
 SETTLED: dict[str, tuple[str, str]] = {
     "dots for letters": ("", '<p style="-webkit-text-security: disc">TEXT</p>'),
     "an outline that fills its letters": ("", '<p style="-webkit-text-stroke: 9px #222">TEXT</p>'),
+    "a line through all that's in the row it's in": (
+        "",
+        '<div style="text-decoration: line-through 20px #222; display: flex"><i style="display: contents">'
+        '<b style="float: left">TEXT</b></i></div>',
+    ),
     "a line through all of it": ("", '<p style="text-decoration: line-through 20px #222">TEXT</p>'),
     "upright letters squeezed into the room of one": (
         "",
@@ -604,6 +609,19 @@ VISIBLE: dict[str, tuple[str, str]] = {
         "",
         '<div style="position: relative; isolation: isolate; height: 1000px; color: #fff">TEXT'
         '<div style="position: absolute; z-index: -1; inset: 0 0 auto; height: 60px; background: #000"></div></div>',
+    ),
+    "a line through what it's in, as a box set in its line": (
+        "",
+        '<p style="text-decoration: line-through 20px #222"><b style="display: inline-block">TEXT</b></p>',
+    ),
+    "a line through what it's in, as a box set to one side": (
+        "",
+        '<div style="text-decoration: line-through 20px #222; overflow: hidden"><p style="float: left">TEXT</p></div>',
+    ),
+    "a line through what it's in, as a box set apart from it": (
+        "",
+        '<div style="text-decoration: line-through 20px #222; position: relative; height: 40px">'
+        '<p style="position: absolute; margin: 0">TEXT</p></div>',
     ),
     "a link that leads to the page itself": ("", '<p><a href="">TEXT</a></p>'),
     "a link in the colour of one that's been followed": (

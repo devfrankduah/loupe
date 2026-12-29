@@ -1549,6 +1549,20 @@
     });
   }
 
+  // The styles of whatever draws a line through element's text: itself and
+  // what it's in, up to a box that's set in a line of text, to one side or
+  // apart, which doesn't take the lines of what it's in.
+  function* linesThrough(element, pass) {
+    for (let node = element; node !== null; node = flatParent(node)) {
+      const s = pass.style(node);
+      if (s.textDecorationLine.includes("line-through")) yield s;
+      if (/^inline-./.test(s.display) || s.position === "absolute" || s.position === "fixed") return;
+      const around = nearestBoxedAncestor(node, pass);
+      // Nothing in a row or a grid is set to one side, whatever its float says.
+      if (s.float !== "none" && around !== null && !/flex|grid/.test(pass.style(around).display)) return;
+    }
+  }
+
   // Whether an outline or a line in another colour than fill is drawn over
   // the letters of element's own text, thick enough to leave little of them, or
   // shadows that may fill them in.
@@ -1563,9 +1577,7 @@
       return color === null || fill === null || (color[3] > 0 && contrast(color, fill) >= MIN_CONTRAST);
     };
     if (parseFloat(s.webkitTextStrokeWidth) >= least && !s.paintOrder.startsWith("stroke") && apart(s.webkitTextStrokeColor)) return true;
-    for (let node = element; node !== null; node = flatParent(node)) {
-      const line = pass.style(node);
-      if (!line.textDecorationLine.includes("line-through")) continue;
+    for (const line of linesThrough(element, pass)) {
       if (parseFloat(line.textDecorationThickness) >= least && apart(line.textDecorationColor)) return true;
     }
     const smears = shadowsOf(s.textShadow).filter(
@@ -1689,10 +1701,7 @@
       const apart = fill !== null && stroke !== null && contrast(blend(fill, stroke), stroke) >= MIN_CONTRAST;
       if (!under || !apart) return "filled in by its own outline";
     }
-    // Lines are drawn by whatever sets them, across the text of everything in it.
-    for (let node = element; node !== null; node = flatParent(node)) {
-      const line = pass.style(node);
-      if (!line.textDecorationLine.includes("line-through")) continue;
+    for (const line of linesThrough(element, pass)) {
       if (parseFloat(line.textDecorationThickness) >= size * MIN_STRUCK_OUT && !transparent(line.textDecorationColor)) {
         return "under a line drawn through it";
       }
