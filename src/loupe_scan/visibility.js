@@ -1309,23 +1309,20 @@
     return 0.2126 * linear(color[0]) + 0.7152 * linear(color[1]) + 0.0722 * linear(color[2]);
   }
 
-  // The size and the place of a background picture of no size of its own that
-  // cover all of the box they're set on, whether or not it repeats.
+  // The sizes at which a gradient that repeats covers all of its box.
   const WHOLE_BOX = /^(?:auto|cover|contain|100%)(?: (?:auto|100%))?$/;
-  const NOT_MOVED = /^[\d.]+% [\d.]+%$/;
 
   // The colour a box styled s is painted by a gradient with every stop that
   // colour, all over it. Anything else, an image, a gradient of several
   // colours or one that leaves some of the box bare, is null: what's behind
   // the text varies.
   function singleColourGradient(s) {
-    const { backgroundImage: value, backgroundOrigin } = s;
+    if (s.backgroundRepeat !== "repeat" || !WHOLE_BOX.test(s.backgroundSize)) return null;
+    const value = s.backgroundImage;
     const functions = value.match(/[a-z-]+\(/g) ?? [];
     if (!/^(?:repeating-)?(?:linear|radial|conic)-gradient\($/.test(functions[0]) || !value.startsWith(functions[0])) return null;
     // A colour written any other way isn't one parseColor() reads, and a second gradient is another layer.
     if (functions.slice(1).some((name) => name !== "rgb(" && name !== "rgba(" && name !== "calc(")) return null;
-    const covers = s.backgroundRepeat === "repeat" || (NOT_MOVED.test(s.backgroundPosition) && backgroundOrigin !== "content-box");
-    if (!covers || !WHOLE_BOX.test(s.backgroundSize)) return null;
     const stops = value.match(/rgba?\([^)]*\)/g);
     if (stops === null) return null;
     const colors = stops.map(parseColor);

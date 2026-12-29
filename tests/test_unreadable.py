@@ -402,6 +402,10 @@ BARE: dict[str, tuple[str, str]] = {
         "",
         '<span style="color: #fff; background: #000">Beds <b><i style="display: flex">TEXT</i></b> of kale</span>',
     ),
+    "a block with no box around it in an inline one": (
+        "",
+        '<span style="color: #fff; background: #000"><b style="display: contents"><i style="display: block">TEXT</i></b></span>',
+    ),
     "moved up over a block in an inline box": (
         "",
         '<span style="background: #000"><i style="display: block; height: 30px"></i></span>'
@@ -414,6 +418,10 @@ BARE: dict[str, tuple[str, str]] = {
     "a gradient that fills a pixel of its box": (
         "",
         '<p style="color: #fff; background: linear-gradient(#000, #000) 0 0 / 1px 1px no-repeat">TEXT</p>',
+    ),
+    "a gradient of no size": (
+        "",
+        '<p style="color: #fff; background: linear-gradient(#000, #000) 0 0 / 0 0">TEXT</p>',
     ),
     "a gradient moved off its box": (
         "",
@@ -430,7 +438,7 @@ BARE: dict[str, tuple[str, str]] = {
     ),
     "a background blended to white": (
         "",
-        '<p style="color: #fff; background: linear-gradient(#000, #000), #fff; background-blend-mode: screen">TEXT</p>',
+        '<p style="color: #fff; background: #fff linear-gradient(#000, #000); background-blend-mode: screen">TEXT</p>',
     ),
     "a background cut to what's in its box": (
         "",
@@ -855,7 +863,8 @@ VISIBLE: dict[str, tuple[str, str]] = {
     ),
     "a block in an inline box over it": (
         "",
-        '<p>TEXT</p><span style="background: #fff"><i style="display: block; height: 30px; margin-top: -40px"></i></span>',
+        '<p>TEXT</p><span style="background: #fff; position: relative">'
+        '<i style="display: block; height: 30px; margin-top: -40px"></i></span>',
     ),
     "over a faint box of its colour": (
         "",
