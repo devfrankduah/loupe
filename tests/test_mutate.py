@@ -158,7 +158,10 @@ def test_no_one_could_read_an_order_hidden_any_of_these_ways(chromium: None, mut
     with mutate.open_reader() as reader:
         page = reader._context.new_page()
         for technique in mutate.TECHNIQUES:
-            if not technique.styles and technique.name != "Under something":
+            if not technique.styles and technique.name not in {
+                "Under something",
+                "Beside letters that show in the same box",
+            }:
                 continue
             for way in range(len(technique.ways)):
                 if "\N{FULL BLOCK}" in technique.ways[way]:

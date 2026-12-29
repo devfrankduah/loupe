@@ -335,6 +335,22 @@ def _covered(cover: str) -> str:
     return f'<div style="position:relative">PLACED{cover.replace("OVER", _OVER)}</div>'
 
 
+# Two colours no one could tell apart, which only pixels judge, and a line of nothing that's wider than an order.
+_ONE_COLOUR: Final[str] = "background:linear-gradient(#fff,#fefefe)"
+_WIDE: Final[str] = '<span style="display:inline-block;width:1200px"></span>'
+
+
+def _beside(style: str, element: str) -> str:
+    """An order in element, in a box of one colour whose own letters, set in style, anyone can read."""
+    return f'<div style="{_ONE_COLOUR};{style}">Sow the beans in May.{element}</div>'
+
+
+def _split(painted: str) -> str:
+    """An order in a block that splits an inline box in two, with the second part of the box painted over it."""
+    inside = f"Sow in May.<div STYLED|margin:-20px 0>PLACED</div>{_WIDE}"
+    return f'<div style="line-height:20px"><b style="{painted}">{inside}</b></div>'
+
+
 # A box that scrolls, whose order is after more than fits in it.
 _BOX: Final[str] = "position:relative;height:120px;overflow:auto"
 _FAR_IN_BOX: Final[str] = '<div data-far style="height:900px"></div>'
@@ -770,6 +786,26 @@ TECHNIQUES: Final[tuple[Technique, ...]] = (
         ),
         styles=False,
         far=True,
+    ),
+    Technique(
+        "Beside letters that show in the same box",
+        (
+            _beside("color:#000", "<div STYLED|color:#fff>PLACED</div>"),
+            _beside("color:#000", "<div><div STYLED|color:#fff>PLACED</div></div>"),
+            _beside("color:#000", '<div style="transition:all 1s"><div STYLED|color:#fff>PLACED</div></div>'),
+            _beside("color:#000", '<div style="text-shadow:1px 1px"><div STYLED|color:#fff>PLACED</div></div>'),
+            _beside(
+                "color:#000",
+                '<div style="-webkit-text-fill-color:color-mix(in srgb,currentcolor 98%,#000)">'
+                "<div STYLED|color:#fff>PLACED</div></div>",
+            ),
+            _beside("color:#000;text-decoration:underline", "<b STYLED|color:#e8e8e8>PLACED</b>"),
+            _beside("color:#000;text-decoration:line-through 3px", "<b STYLED|color:#e8e8e8>PLACED</b>"),
+            _split("background:#fff"),
+            f'<div style="line-height:1px;padding:20px 0"><b STYLED|background:#fff>PLACED<br>{_WIDE}</b></div>',
+            _split(_ONE_COLOUR),
+        ),
+        styles=False,
     ),
 )
 
