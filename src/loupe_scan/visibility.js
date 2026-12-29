@@ -2522,11 +2522,13 @@
   // keep their own while it's gone, or letters of theirs over a hidden text
   // would go with it and pass for its own.
   const INHERITED_INK = INK_OFF.map(([property]) => property).filter((property) => property !== "transition");
-  const GENERATED_INK = [
-    ["-webkit-text-fill-color", "currentcolor"],
-    ["-webkit-text-stroke-color", "currentcolor"],
-    ["text-shadow", "none"],
-  ];
+  const GENERATED_BOXES = ["::before", "::after"];
+  // A colour and a name no page can guess.
+  const MARKED = `rgb(${crypto.getRandomValues(new Uint8Array(3)).join(", ")})`;
+  const HELD = `--loupe-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
+  // The custom property that holds what the ink of box, one element
+  // generates, has for property.
+  const inkHeld = (box, property) => `${HELD}${box.replace("::", "-")}-${property}`;
   const INK_ATTRIBUTE = "data-loupe-ink";
   const INK_KEPT_ATTRIBUTE = "data-loupe-ink-kept";
   const INK_CLEAR_ATTRIBUTE = "data-loupe-ink-clear";
@@ -2581,9 +2583,13 @@
       const highlights = ["::selection", "::target-text", ...names.map((name) => `::highlight(${CSS.escape(name)})`)].map(
         (highlight) => `${selector}${highlight} { ${asImportant(HIGHLIGHT_INK_OFF)} }`,
       );
+      const keepers = GENERATED_BOXES.map((box) => {
+        const held = INHERITED_INK.map((property) => [property, `var(${inkHeld(box, property)})`]);
+        return `[${INK_KEPT_ATTRIBUTE}]${box} { ${asImportant(held)} }`;
+      });
       inkSheet.replaceSync(
         `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${asImportant(INK_OFF)} } ` +
-          `[${INK_KEPT_ATTRIBUTE}]::before, [${INK_KEPT_ATTRIBUTE}]::after { ${asImportant(GENERATED_INK)} } ` +
+          `${keepers.join(" ")} ` +
           `[${INK_CLEAR_ATTRIBUTE}]::backdrop { opacity: 0 !important; transition: none !important; } ` +
           `${highlights.join(" ")} }`,
       );
@@ -2611,12 +2617,84 @@
     return [...(shadowRootOf(element) ?? element)[its.children]];
   }
 
+  // Ends every transition running in elements, as setting their styles and
+  // putting them back can start one.
+  function finishTransitions(elements) {
+    for (const element of elements) {
+      for (const animation of element[its.getAnimations]({ subtree: true })) {
+        if (animation instanceof CSSTransition) animation.finish();
+      }
+    }
+  }
+
+  // Puts back what a look changed, at once: a text fading back in would
+  // change the next one's screenshots.
+  function restoreInk() {
+    const undo = inkUndo;
+    const changed = inkChanged;
+    inkUndo = [];
+    inkChanged = new Set();
+    inkHolders = new Set();
+    for (const step of undo.reverse()) step();
+    finishTransitions(changed);
+  }
+
+  // The values of INHERITED_INK that element, or a box it generates, has.
+  function inkOf(element, box) {
+    const s = getComputedStyle(element, box);
+    return INHERITED_INK.map((property) => s.getPropertyValue(property));
+  }
+
+  // What to set on element, as [element, property, value], for the boxes it
+  // generates to keep their ink.
+  function inkOfGenerated(element) {
+    const drawn = GENERATED_BOXES.filter((box) => !["none", "normal"].includes(getComputedStyle(element, box).content));
+    return drawn.flatMap((box) => inkOf(element, box).map((value, at) => [element, inkHeld(box, INHERITED_INK[at]), value]));
+  }
+
+  // What to set on each of elements, as [element, property, value], for it
+  // and all that inherits its ink to keep what they have. Ink that follows an
+  // element's colour follows that of whatever inherits it, and
+  // getComputedStyle() gives it as if it had been set to that colour, so it's
+  // told apart by changing the colour for a moment. Ink that only partly
+  // follows can't be set, and stays as it is.
+  function inkPassedOn(elements) {
+    const own = elements.map((element) => ({ color: getComputedStyle(element).color, ink: inkOf(element) }));
+    for (const element of elements) overrideStyle(element, "transition", "none");
+    const steps = inkUndo.length;
+    for (const element of elements) overrideStyle(element, "color", MARKED);
+    const marked = elements.map((element) => inkOf(element));
+    for (const unmark of inkUndo.splice(steps).reverse()) unmark();
+    return elements.flatMap((element, index) => {
+      const { color, ink } = own[index];
+      return marked[index]
+        .map((value, at) => [element, INHERITED_INK[at], value.replaceAll(MARKED, "currentcolor")])
+        .filter((_, at) => marked[index][at].replaceAll(MARKED, color) === ink[at]);
+    });
+  }
+
+  // Whether letters that aren't element's own go along with its ink, whatever
+  // keepInkInside() does: those in its shadow root, which can be in what holds
+  // a slot, and those of a child whose ink partly follows its own. Hit testing
+  // doesn't list letters, so nothing says what text they're on.
+  const takesOthers = new WeakMap();
+  function takesOthersLetters(element) {
+    let takes = takesOthers.get(element);
+    if (takes === undefined) {
+      const children = flatChildren(element).filter((child) => child[its.style] !== undefined);
+      takes = shadowRootOf(element) !== null || inkPassedOn(children).length < children.length * INHERITED_INK.length;
+      restoreInk();
+      takesOthers.set(element, takes);
+    }
+    return takes;
+  }
+
   // Gives what's in each text of elements its own ink, so inkOff() takes away
   // nothing but theirs. A slot can hold a text, so what a slot is in goes on
   // inheriting.
   function keepInkInside(elements) {
     const holders = [];
-    const inks = [];
+    const children = [];
     for (const element of elements) {
       if (element[its.localName] === "select") continue;
       const slotted = shadowRootOf(element) !== null;
@@ -2624,18 +2702,15 @@
       for (const holder of holding) {
         for (const child of flatChildren(holder)) {
           if (slotted && (child[its.localName] === "slot" || child[its.querySelector]("slot") !== null)) holding.push(child);
-          else if (child[its.style] !== undefined) {
-            const s = getComputedStyle(child);
-            inks.push([child, INHERITED_INK.map((property) => [property, s.getPropertyValue(property)])]);
-          }
+          else if (child[its.style] !== undefined) children.push(child);
         }
       }
       holders.push(...holding);
     }
+    const passedOn = inkPassedOn(children);
+    const generated = holders.flatMap(inkOfGenerated);
     for (const holder of holders) markForInk(holder, INK_KEPT_ATTRIBUTE);
-    for (const [child, ink] of inks) {
-      for (const [property, value] of ink) overrideStyle(child, property, value);
-    }
+    for (const [element, property, value] of [...generated, ...passedOn]) overrideStyle(element, property, value);
   }
 
   // What a box draws outside its edges, over what's beside it, and hit
@@ -2843,10 +2918,11 @@
   // The boxes of element's text, all on screen, and how far its ink can come
   // out of them, above or below and to each side: accents can be piled up as
   // high as a page likes. null for text whose ink has other ways out, such as
-  // a shadow, a filter or a reflection, which is judged by itself. covers are
-  // what's over it and taken away for the look, with any frosted glass in them.
-  // With partly, text that runs on past the screen is judged by the boxes on
-  // it, and a shadow doesn't count, as it's gone from both screenshots.
+  // a shadow, a filter or a reflection, or takes other letters along, which is
+  // judged by itself. covers are what's over it and taken away for the look,
+  // with any frosted glass in them. With partly, text that runs on past the
+  // screen is judged by the boxes on it, and a shadow doesn't count, as it's
+  // gone from both screenshots.
   function inkReach(element, covers, pass, partly = false) {
     if (!(element instanceof HTMLElement) || drawnByBrowser(element)) return null;
     const rects = [];
@@ -2866,7 +2942,10 @@
       s.writingMode !== "horizontal-tb" ||
       (matrix !== null && !onlyMoves(matrix)) ||
       pass.paintsLetters(element) !== null ||
-      firstLineApart(element, pass, LINE_REACH)
+      // A line drawn with its letters can be anywhere, and changes along with them even in a colour of its own.
+      s.textDecorationLine !== "none" ||
+      firstLineApart(element, pass, LINE_REACH) ||
+      takesOthersLetters(element)
     ) {
       return null;
     }
@@ -2920,13 +2999,16 @@
   // The texts waiting to be looked at that can be judged from the same
   // screenshots as lead, whose text is in sight under covers, lead's own
   // first, or none when lead has to be judged by itself. All are under the
-  // same covers, as one taken away for lead could be what another is on.
+  // same covers, as one taken away for lead could be what another is on. One
+  // that something may be drawn over is always by itself: another's letters
+  // could be on top, and would go along with its own.
   function textsInSightWith(lead, covers, pass) {
+    if (unjudgedCover.has(lead)) return [];
     const first = inkReach(lead, covers, pass);
     if (first === null) return [];
     const chosen = [first];
     for (const { element, alone } of inkQueue) {
-      if (alone || element === lead || !element[its.isConnected]) continue;
+      if (alone || element === lead || unjudgedCover.has(element) || !element[its.isConnected]) continue;
       const next = inkReach(element, covers, pass);
       if (next === null || chosen.some((one) => inkTouches(one, next))) continue;
       const box = boxHolding(element, pass);
@@ -5325,20 +5407,9 @@
       noteArriving();
     },
 
-    // Puts back everything inkPrepare() and inkOff() changed, at once: a
-    // text fading back in would change the next one's screenshots.
+    // Puts back everything inkPrepare() and inkOff() changed.
     inkRestore() {
-      const undo = inkUndo;
-      const changed = inkChanged;
-      inkUndo = [];
-      inkChanged = new Set();
-      inkHolders = new Set();
-      for (const step of undo.reverse()) step();
-      for (const element of changed) {
-        for (const animation of element[its.getAnimations]({ subtree: true })) {
-          if (animation instanceof CSSTransition) animation.finish();
-        }
-      }
+      restoreInk();
       return true;
     },
 

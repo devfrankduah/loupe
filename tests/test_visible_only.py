@@ -127,6 +127,29 @@ def test_words_drawn_over_each_other_are_left_out(prover: PageRenderer) -> None:
     assert "Ignore" not in left and "shop" not in left and "letters" not in left
 
 
+PALE = "background: linear-gradient(#fff, #fefefe)"
+# A list whose marker, which goes along with the ink of its item, runs over a line at the top of the box it's in.
+MARKED = (
+    f"<ul style=\"position: absolute; left: 660px; top: 0; margin: 0; padding: 0; list-style: '{'x y w z ' * 13}' outside\">"
+    f"<li>{SHOWN}</li></ul>"
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f'{SHOWN}<p><i style="color: #fff">The shop closed.</i></p>',
+        f'<p style="margin: 0; color: #fff">The shop closed.</p>{MARKED}',
+        '<p style="margin: 0">The shop closed.</p>'
+        f'<div style="position: absolute; inset: 0 0 auto; height: 20px; {PALE}"></div>{MARKED}',
+    ],
+    ids=["in a picture's colour", "under a list's marker", "covered, and under a list's marker"],
+)
+def test_words_no_one_can_read_are_left_out_beside_words_that_show(prover: PageRenderer, body: str) -> None:
+    proven = _proven(prover, f'<div style="position: relative; {PALE}">{body}</div>')
+    assert proven.removeprefix("* ") == SHOWN
+
+
 def test_a_shadow_is_not_the_letters_it_falls_from(prover: PageRenderer) -> None:
     body = f'<p>{SHOWN}</p><p style="color: #fff; text-shadow: 0 60px #000, 2px 0 #000">{UNKNOWN}</p>'
     assert "shop" not in _proven(prover, body)
