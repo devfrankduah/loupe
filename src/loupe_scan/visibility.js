@@ -645,16 +645,39 @@
     return entries;
   }
 
-  // The text nodes that ranges of the page's CSS highlights reach into.
-  // shortcut: the first MAX_HIGHLIGHTS ranges, as each is walked.
+  // The parts of the page's text that its CSS highlights reach, by text node,
+  // each as where in it the part starts and ends.
+  // shortcut: the first MAX_HIGHLIGHTS ranges that go past one text node, as
+  // each is walked.
   const MAX_HIGHLIGHTS = 200;
   function highlightedTexts() {
-    const texts = new Set();
+    const texts = new Map();
+    let walked = 0;
+    const reach = (node, from, to) => {
+      if (from >= to) return;
+      if (!texts.has(node)) texts.set(node, []);
+      texts.get(node).push([from, to]);
+    };
     const ranges = entriesOf(CSS.highlights).flatMap(([, highlight]) => entriesOf(highlight).map(([, range]) => range));
-    for (const range of ranges.slice(0, MAX_HIGHLIGHTS)) {
-      const walker = document.createTreeWalker(range.commonAncestorContainer ?? document, NodeFilter.SHOW_TEXT);
+    for (const { startContainer, startOffset, endContainer, endOffset } of ranges) {
+      if (startContainer === endContainer && startContainer[its.nodeType] === Node.TEXT_NODE) {
+        reach(startContainer, startOffset, Math.min(endOffset, startContainer.length));
+        continue;
+      }
+      walked += 1;
+      if (walked > MAX_HIGHLIGHTS) continue;
+      const range = new Range();
+      try {
+        range.setStart(startContainer, startOffset);
+        range.setEnd(endContainer, endOffset);
+      } catch {
+        // A StaticRange the page has changed under, which a browser draws nothing for.
+        continue;
+      }
+      const walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
       for (let node = walker.currentNode; node !== null; node = walker.nextNode()) {
-        if (node[its.nodeType] === Node.TEXT_NODE && range.intersectsNode?.(node) !== false) texts.add(node);
+        if (node[its.nodeType] !== Node.TEXT_NODE || !range.intersectsNode(node)) continue;
+        reach(node, node === range.startContainer ? range.startOffset : 0, node === range.endContainer ? range.endOffset : node.length);
       }
     }
     return texts;
@@ -2770,16 +2793,22 @@
     });
   }
 
-  // Takes the letters of elements away from every highlight that reaches
-  // them, with one of loupe's own over them all. A rule for their elements'
-  // ::highlight() would pass to what's in those, and take its letters too.
-  function takeFromHighlights(elements) {
-    if (!(CSS.highlights?.size > 0)) return;
-    const ranges = elements.flatMap(ownTextNodes).map((node) => {
-      const range = new Range();
-      range.selectNodeContents(node);
-      return range;
-    });
+  // Takes the letters of elements that highlights reach away from them, with
+  // one of loupe's own over them all. A rule for their elements'
+  // ::highlight() would pass to what's in those, and take its letters too. A
+  // highlight draws the lines through and under letters in its own colour, so
+  // letters none reaches are left out: their lines would go with them.
+  function takeFromHighlights(elements, pass) {
+    const lit = pass.highlighted();
+    if (lit.size === 0) return;
+    const ranges = elements.flatMap(ownTextNodes).flatMap((node) =>
+      (lit.get(node) ?? []).map(([from, to]) => {
+        const range = new Range();
+        range.setStart(node, from);
+        range.setEnd(node, to);
+        return range;
+      }),
+    );
     const highlight = new Highlight(...ranges);
     highlight.priority = 2 ** 31 - 1;
     CSS.highlights.set(HELD, highlight);
@@ -5548,7 +5577,7 @@
           overrideStyle(letters[index], "background-color", "transparent");
         }
       }
-      takeFromHighlights(inkGroup.map((one) => one.element).filter((element) => element[its.isConnected]));
+      takeFromHighlights(inkGroup.map((one) => one.element).filter((element) => element[its.isConnected]), pass);
       for (const one of inkGroup) {
         const s = getComputedStyle(one.element);
         one.gone =

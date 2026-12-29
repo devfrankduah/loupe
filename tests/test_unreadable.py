@@ -1059,6 +1059,57 @@ def test_letters_too_tall_for_one_screenshot_are_judged_by_what_they_draw(render
     assert found("#222") == ["rye"]
 
 
+# Lines and marks a browser draws with a text's letters. Where a highlight reaches the letters it draws the lines again in
+# the highlight's colours, so a clear one takes them away too.
+DRAWN_WITH_LETTERS = {
+    "a line through it": "text-decoration: line-through",
+    "a thick line through it": "text-decoration: line-through 5px",
+    "a red line through it": "text-decoration: line-through 5px #900",
+    "a line under it": "text-decoration: underline 4px",
+    "a line raised over it": "text-decoration: underline 5px; text-underline-offset: -9px",
+    "three lines": "text-decoration: underline overline line-through",
+    "marks over it": "text-emphasis: filled sesame",
+}
+HIGHLIGHT_EACH = (
+    "const seeds = new Highlight(); for (const { firstChild: text } of document.querySelectorAll('b')) {"
+    "const range = new RANGE; seeds.add(range) } CSS.highlights.set('seeds', seeds)"
+)
+REACHES = {
+    "a highlight of nothing": "CSS.highlights.set('seeds', new Highlight())",
+    "a highlight": HIGHLIGHT_EACH.replace("RANGE", "Range(); range.selectNodeContents(text)"),
+    "a highlight that can't move": HIGHLIGHT_EACH.replace(
+        "RANGE", "StaticRange({ startContainer: text, startOffset: 0, endContainer: text, endOffset: text.length })"
+    ),
+    "a highlight of a letter": HIGHLIGHT_EACH.replace(
+        "RANGE", "Range(); range.setStart(text, 0); range.setEnd(text, 1)"
+    ),
+    "a highlight past the end of the page": "CSS.highlights.set('seeds', new Highlight(new StaticRange({ "
+    "startContainer: document.querySelector('b').firstChild, startOffset: 0, endContainer: document.body, endOffset: 999 })))",
+    "a highlight of everything": "const all = new Range(); all.selectNodeContents(document.body); "
+    "CSS.highlights.set('seeds', new Highlight(all))",
+    "a selection": "getSelection().selectAllChildren(document.body)",
+}
+
+
+@pytest.mark.parametrize("reach", REACHES)
+def test_what_a_browser_draws_with_faint_letters_doesnt_pass_for_them(renderer: PageRenderer, reach: str) -> None:
+    def text(ink: str, line: str) -> str:
+        return f"Beans in {ink} with {line} grow well."
+
+    rows = "".join(
+        f'<p style="margin: 40px 0; background: linear-gradient(#fff, #fefefe); {style}">'
+        f'Sow in May. <b style="color: {ink}">{text(ink, line)}</b></p>'
+        for ink in ("#ddd", "#222")
+        for line, style in DRAWN_WITH_LETTERS.items()
+    )
+    page = (
+        "<!doctype html><style>::selection { background: transparent }</style><p>Fresh.</p>"
+        f'<div style="padding: 1500px 0 900px">{rows}</div><script>{{ {REACHES[reach]} }}</script>'
+    )
+    hidden = [item.text for item in renderer.render_html("https://example.com/", page).hidden]
+    assert hidden == [text("#ddd", line) for line in DRAWN_WITH_LETTERS]
+
+
 def test_a_line_the_edge_of_the_screen_cuts_is_judged_by_the_part_that_shows(renderer: PageRenderer) -> None:
     # Wherever the page is scrolled to, the edge of the screen cuts one of these in two.
     rows = [f"Beans grow well with {number} rows of kale." for number in range(80)]
