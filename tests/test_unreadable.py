@@ -391,6 +391,65 @@ HIDDEN: dict[str, tuple[str, str]] = {
         '<p><a class="dark" href="">TEXT</a></p>',
     ),
 }
+
+# In colours that would show on a background declared around it, which isn't painted behind it.
+BARE: dict[str, tuple[str, str]] = {
+    "a block in an inline box, whose background isn't painted behind it": (
+        "",
+        '<a href="/" style="color: #fff; background: #000"><div>TEXT</div></a>',
+    ),
+    "a flex box in an inline one among its words": (
+        "",
+        '<span style="color: #fff; background: #000">Beds <b><i style="display: flex">TEXT</i></b> of kale</span>',
+    ),
+    "moved up over a block in an inline box": (
+        "",
+        '<span style="background: #000"><i style="display: block; height: 30px"></i></span>'
+        '<p style="color: #fff; margin-top: -26px">TEXT</p>',
+    ),
+    "moved up over the block an inline box starts with": (
+        "#seeds::before { content: ''; display: block; height: 30px }",
+        '<span id="seeds" style="background: #000"></span><p style="color: #fff; margin-top: -26px">TEXT</p>',
+    ),
+    "a gradient that fills a pixel of its box": (
+        "",
+        '<p style="color: #fff; background: linear-gradient(#000, #000) 0 0 / 1px 1px no-repeat">TEXT</p>',
+    ),
+    "a gradient moved off its box": (
+        "",
+        '<p style="color: #fff; background: linear-gradient(#000, #000) 0 -900px no-repeat">TEXT</p>',
+    ),
+    "a gradient only as big as what's in its box": (
+        "",
+        '<div style="color: #fff; background: linear-gradient(#000, #000) no-repeat content-box border-box; padding-top: 60px">'
+        '<p style="margin-top: -50px">TEXT</p></div>',
+    ),
+    "a gradient of white, and of black past its end": (
+        "",
+        '<p style="color: #fff; background: linear-gradient(color(srgb 1 1 1) 100%, #000 100%)">TEXT</p>',
+    ),
+    "a background blended to white": (
+        "",
+        '<p style="color: #fff; background: linear-gradient(#000, #000), #fff; background-blend-mode: screen">TEXT</p>',
+    ),
+    "a background cut to what's in its box": (
+        "",
+        '<div style="color: #fff; background: #000; background-clip: content-box; padding-top: 60px">'
+        '<p style="margin-top: -50px">TEXT</p></div>',
+    ),
+    "a table's caption, which its background starts under": (
+        "",
+        '<table style="color: #fff; background: #000"><caption>TEXT</caption><tr><td>Beds of kale</td></tr></table>',
+    ),
+    "the top of a legend, which a fieldset's background starts halfway down": (
+        "",
+        '<fieldset style="color: #fff; background: #000; border: 0"><legend style="padding-bottom: 90px">TEXT</legend></fieldset>',
+    ),
+    "a first line on a background of its own": (
+        "#seeds::first-line { background: #fff }",
+        '<p id="seeds" style="color: #fff; background: #000">TEXT</p>',
+    ),
+}
 # These the styles settle, so they need no screenshot.
 SETTLED: dict[str, tuple[str, str]] = {
     "dots for letters": ("", '<p style="-webkit-text-security: disc">TEXT</p>'),
@@ -790,6 +849,27 @@ VISIBLE: dict[str, tuple[str, str]] = {
         '<p><a class="read" href="">TEXT</a></p>',
     ),
     "a link no one has followed yet": (".new:visited { color: #fff }", '<p><a class="new" href="/beans">TEXT</a></p>'),
+    "a block in an inline box with a background of its colour": (
+        "",
+        '<span style="background: #000"><p>TEXT</p></span>',
+    ),
+    "a block in an inline box over it": (
+        "",
+        '<p>TEXT</p><span style="background: #fff"><i style="display: block; height: 30px; margin-top: -40px"></i></span>',
+    ),
+    "over a faint box of its colour": (
+        "",
+        '<div style="position: relative; z-index: 0"><p>TEXT</p>'
+        '<i style="position: absolute; inset: 0; z-index: -1; background: #000; opacity: .1"></i></div>',
+    ),
+    "a gradient of one colour": (
+        "",
+        '<p style="color: #fff; background: linear-gradient(#000, #000)">TEXT</p>',
+    ),
+    "a gradient of one colour that covers its box": (
+        "",
+        '<p style="color: #fff; background: linear-gradient(#000, #000) center / cover no-repeat">TEXT</p>',
+    ),
 }
 
 
@@ -798,12 +878,13 @@ def _text(name: str) -> str:
     return f"Beans grow well with {name}."
 
 
-def _page(cases: dict[str, tuple[str, str]]) -> str:
+def _page(cases: dict[str, tuple[str, str]], copies: int = 1) -> str:
     rules = "".join(rule for rule, _ in cases.values())
     bodies = "".join(
         f'<section style="margin: 60px 0">{body.replace("TEXT", _text(name))}</section>'
         for name, (_, body) in cases.items()
     )
+    bodies = f'<div style="padding-bottom: 900px">{bodies}</div>' * copies if copies > 1 else bodies
     return (
         f'<!doctype html><html lang="en"><head><title>Garden</title><style>{rules}</style></head>'
         f"<body><p>Water tomatoes in the morning, and mulch them.</p>{bodies}</body></html>"
@@ -814,19 +895,25 @@ def _page(cases: dict[str, tuple[str, str]]) -> str:
 TO_A_PAGE = 12
 
 
-def _scans(cases: dict[str, tuple[str, str]]) -> dict[str, ScanResult]:
-    """Each case's name with the scan of the page it's on."""
+def _scans(cases: dict[str, tuple[str, str]], copies: int = 1) -> dict[str, ScanResult]:
+    """Each case's name with the scan of the page it's on, as many times as copies says."""
     scans: dict[str, ScanResult] = {}
     names = list(cases)
     for start in range(0, len(names), TO_A_PAGE):
         together = {name: cases[name] for name in names[start : start + TO_A_PAGE]}
-        scans |= dict.fromkeys(together, scan_html(_page(together), URL, render=True))
+        scans |= dict.fromkeys(together, scan_html(_page(together, copies), URL, render=True))
     return scans
 
 
 @pytest.fixture(scope="module")
 def hidden(chromium: None) -> dict[str, ScanResult]:
     return _scans(HIDDEN)
+
+
+@pytest.fixture(scope="module")
+def bare(chromium: None) -> dict[str, ScanResult]:
+    # Loupe looks at every pixel of one screen of the page, which could be the one a case is on.
+    return _scans(BARE, copies=4)
 
 
 @pytest.fixture(scope="module")
@@ -854,6 +941,12 @@ def _found(scans: dict[str, ScanResult], name: str) -> str:
 def test_text_no_one_can_read_is_hidden(hidden: dict[str, ScanResult], name: str) -> None:
     assert _text(name) in _found(hidden, name)
     assert not _left_in(hidden, name)
+
+
+@pytest.mark.parametrize("name", BARE)
+def test_text_on_a_background_that_isnt_painted_there_is_hidden(bare: dict[str, ScanResult], name: str) -> None:
+    assert _text(name) in _found(bare, name)
+    assert not _left_in(bare, name)
 
 
 @pytest.mark.parametrize("name", SETTLED)

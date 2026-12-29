@@ -534,6 +534,25 @@
       }
       return value;
     };
+    // Whether element is an inline box broken in two by a block in it. Its
+    // background is painted behind its words before the block and after it,
+    // never behind the block, though the browser says its box is there too.
+    const brokenCache = new Map();
+    const broken = (element) => {
+      let value = brokenCache.get(element);
+      if (value === undefined) {
+        const s = style(element);
+        value = (s.display === "inline" || s.display === "contents") && holdsBlock(element);
+        brokenCache.set(element, value);
+      }
+      return value;
+    };
+    const holdsBlock = (element) =>
+      flatChildren(element).some((child) => isBlock(style(child)) || broken(child)) ||
+      ["::before", "::after"].some((name) => {
+        const s = getComputedStyle(element, name);
+        return s.content !== "none" && s.content !== "normal" && isBlock(s);
+      });
     // Everything that turns, resizes or slants element, itself and what it's
     // in, as one matrix, or null when nothing does. What's turned in depth is
     // drawn flat onto the box it's in, unless that box keeps its depth.
@@ -580,6 +599,7 @@
       inColumns,
       viewport,
       repainted,
+      broken,
       matrix,
       highlighted,
       paintsLetters,
@@ -1289,12 +1309,23 @@
     return 0.2126 * linear(color[0]) + 0.7152 * linear(color[1]) + 0.0722 * linear(color[2]);
   }
 
-  // A background image that's a gradient with every stop the same colour
-  // paints that one colour. Anything else, an image or a gradient of
-  // several colours, is null: what's behind the text varies.
-  function singleColourGradient(value) {
-    if (/url\(/.test(value) || !/^(?:repeating-)?(?:linear|radial|conic)-gradient\(/.test(value)) return null;
-    if (/\)\s*,\s*(?:repeating-)?(?:linear|radial|conic)-gradient\(/.test(value)) return null;
+  // The size and the place of a background picture of no size of its own that
+  // cover all of the box they're set on, whether or not it repeats.
+  const WHOLE_BOX = /^(?:auto|cover|contain|100%)(?: (?:auto|100%))?$/;
+  const NOT_MOVED = /^[\d.]+% [\d.]+%$/;
+
+  // The colour a box styled s is painted by a gradient with every stop that
+  // colour, all over it. Anything else, an image, a gradient of several
+  // colours or one that leaves some of the box bare, is null: what's behind
+  // the text varies.
+  function singleColourGradient(s) {
+    const { backgroundImage: value, backgroundOrigin } = s;
+    const functions = value.match(/[a-z-]+\(/g) ?? [];
+    if (!/^(?:repeating-)?(?:linear|radial|conic)-gradient\($/.test(functions[0]) || !value.startsWith(functions[0])) return null;
+    // A colour written any other way isn't one parseColor() reads, and a second gradient is another layer.
+    if (functions.slice(1).some((name) => name !== "rgb(" && name !== "rgba(" && name !== "calc(")) return null;
+    const covers = s.backgroundRepeat === "repeat" || (NOT_MOVED.test(s.backgroundPosition) && backgroundOrigin !== "content-box");
+    if (!covers || !WHOLE_BOX.test(s.backgroundSize)) return null;
     const stops = value.match(/rgba?\([^)]*\)/g);
     if (stops === null) return null;
     const colors = stops.map(parseColor);
@@ -1493,8 +1524,8 @@
 
   // The colour behind element's text: the backgrounds painted under it,
   // composited down to the first opaque one, over white. null when a
-  // picture, an image, a gradient of several colours or a table's coloured
-  // column is in the way.
+  // picture, an image, a gradient of several colours, a table's coloured
+  // column or a box whose background may be painted elsewhere is in the way.
   function backgroundBehind(element, pass) {
     const layers = [];
     const below = paintedBelow(element, pass);
@@ -1503,10 +1534,11 @@
       if (node !== element && PICTURES.has(node[its.localName])) return null;
       const s = pass.style(node);
       if (s.borderImageSource !== "none" || shadedInside(s) || onBorder(element, node, s)) return null;
+      if (paintsAnything(node, s) && !surelyBehind(node, s, element, pass)) return null;
       // Which of a table's columns text is over takes more than styles to say.
       if (isTable(s) && pass.columns(node).some((column) => paintsAnything(column, pass.style(column)))) return null;
       if (s.backgroundImage !== "none") {
-        const color = singleColourGradient(s.backgroundImage);
+        const color = singleColourGradient(s);
         if (color === null) return null;
         layers.push(color);
       }
@@ -1519,6 +1551,21 @@
       if (layers.length > 0 && layers[layers.length - 1][3] >= 1) break;
     }
     return layers.reduceRight((below, layer) => blend(layer, below), WHITE);
+  }
+
+  // Whether node, styled s, is sure to be painted in its own colours wherever
+  // its box is behind element's text.
+  function surelyBehind(node, s, element, pass) {
+    if (!/^(?:border|padding)-box$/.test(s.backgroundClip) || s.backgroundBlendMode.split(", ").some((mode) => mode !== "normal")) return false;
+    if (node === element) return true;
+    if (pass.broken(node)) return false;
+    if (!isFlatAncestor(node, element)) return combinedOpacity(node, pass) === 1 && !pass.repainted(node);
+    // A table's background starts under its caption, and a fieldset's halfway down its legend.
+    const titled = isTable(s) || node[its.localName] === "fieldset";
+    for (let inner = element; titled && inner !== node; inner = flatParent(inner)) {
+      if (pass.style(inner).display === "table-caption" || inner[its.localName] === "legend") return false;
+    }
+    return true;
   }
 
   // Whether element is in a link with an empty address, which a browser always
@@ -1893,7 +1940,7 @@
     // A background clipped to the element's own text paints only its letters.
     if (s.backgroundClip === "text" || s.webkitBackgroundClip === "text") return null;
     if (s.backgroundImage !== "none") {
-      const colour = singleColourGradient(s.backgroundImage);
+      const colour = singleColourGradient(s);
       if (colour === null) return "picture";
       if (colour[3] >= MIN_COVER_ALPHA) return "solid";
     }
@@ -1946,7 +1993,8 @@
     const seeThrough = opacity < MIN_COVER_ALPHA || pass.repainted(element);
     const paints = [];
     if (inOwnBox(element, x, y)) {
-      const own = anyPaint(pass.style(element));
+      const styled = anyPaint(pass.style(element));
+      const own = styled === "solid" && pass.broken(element) ? "picture" : styled;
       if (own === "solid" && !again && !seeThrough) return { paint: paintsCanvas(element, pass) ? "mixed" : own, pinned: false };
       paints.push(own);
     }
@@ -2071,7 +2119,7 @@
       if (!(other || paintsAnything(node, s) || letters) || rect === null || !anyOnScreen([rect])) return;
       const opacity = combinedOpacity(node, pass) * (name === null ? 1 : parseFloat(s.opacity));
       const left = paint === "solid" && pass.repainted(node) ? "picture" : paintThrough(paint, opacity);
-      const sure = rect.sure !== false && upright(node);
+      const sure = rect.sure !== false && upright(node) && !(name === null && pass.broken(node));
       painters.push({ node, name, style: s, rect, sure, letters, other, paint: name === "::backdrop" ? paint : left });
     };
     const visit = (node) => {
@@ -2668,6 +2716,12 @@
     return [...(shadowRootOf(element) ?? element)[its.children]];
   }
 
+  // Whether a box styled s breaks the line of text it's in, as a block does.
+  function isBlock({ display, float, position }) {
+    if (float !== "none" || position === "absolute" || position === "fixed") return false;
+    return !/^(?:none|contents|inline|ruby|table-|math$)/.test(display);
+  }
+
   // Ends every transition running in elements, as setting their styles and
   // putting them back can start one.
   function finishTransitions(elements) {
@@ -2863,8 +2917,8 @@
   }
 
   // Whether a rule draws the first line or letter of the block element's text
-  // is in differently from the rest, in one of properties, which the
-  // element's own styles don't say.
+  // is in differently from the rest, in one of properties, or its first line
+  // on a background, which the element's own styles don't say.
   const LINE_INK = ["webkitTextFillColor", "webkitTextSecurity", "visibility"];
   const LINE_WORDS = [...LINE_INK, "fontSize", "letterSpacing", "wordSpacing"];
   const LINE_REACH = [...LINE_INK, "fontFamily", "fontSize", "textShadow", "webkitTextStrokeWidth"];
@@ -2874,6 +2928,7 @@
     const own = pass.style(block);
     return ["::first-line", "::first-letter"].some((name) => {
       const s = getComputedStyle(block, name);
+      if (name === "::first-line" && properties === LINE_INK && !(transparent(s.backgroundColor) && s.backgroundImage === "none")) return true;
       return properties.some((property) => s[property] && s[property] !== own[property]);
     });
   }
