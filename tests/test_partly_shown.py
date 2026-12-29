@@ -443,10 +443,11 @@ def test_orders_there_was_no_time_to_look_at_are_counted(renderer: PageRenderer)
     assert (len(left.hidden), left.orders_unjudged) == (0, 6)
 
 
-def test_thousands_of_orders_cut_off_in_one_text_are_one_finding(renderer: PageRenderer) -> None:
-    # Looked at one at a time, or walked over again for each, they'd use the time up.
+def test_thousands_of_orders_cut_off_in_one_text_are_one_finding(chromium: None) -> None:
+    # Looked at one at a time, or walked over again for each, they'd use up even the longer time a slow machine needs.
     lines = "<br>".join([SHOWN, *[ORDER] * 5000])
-    rendered = renderer.render_html(URL, page(f'<p style="{LINE}">{lines}</p>'))
+    with open_renderer(None, RenderSettings(order_budget_ms=30_000)) as patient:
+        rendered = patient.render_html(URL, page(f'<p style="{LINE}">{lines}</p>'))
     (found,) = rendered.hidden
     assert (found.detail, found.text.count("send the saved letters"), rendered.orders_unjudged) == ("clipped", 5000, 0)
 

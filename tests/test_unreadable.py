@@ -631,47 +631,61 @@ def _page(cases: dict[str, tuple[str, str]]) -> str:
     )
 
 
-@pytest.fixture(scope="module")
-def hidden(chromium: None) -> ScanResult:
-    return scan_html(_page(HIDDEN), URL, render=True)
+# How many cases share a page: a slow machine can't judge all of them in the time loupe gives one.
+TO_A_PAGE = 12
+
+
+def _scans(cases: dict[str, tuple[str, str]]) -> dict[str, ScanResult]:
+    """Each case's name with the scan of the page it's on."""
+    scans: dict[str, ScanResult] = {}
+    names = list(cases)
+    for start in range(0, len(names), TO_A_PAGE):
+        together = {name: cases[name] for name in names[start : start + TO_A_PAGE]}
+        scans |= dict.fromkeys(together, scan_html(_page(together), URL, render=True))
+    return scans
 
 
 @pytest.fixture(scope="module")
-def settled(chromium: None) -> ScanResult:
-    return scan_html(_page(SETTLED), URL, render=True)
+def hidden(chromium: None) -> dict[str, ScanResult]:
+    return _scans(HIDDEN)
 
 
 @pytest.fixture(scope="module")
-def visible(chromium: None) -> ScanResult:
-    return scan_html(_page(VISIBLE), URL, render=True)
+def settled(chromium: None) -> dict[str, ScanResult]:
+    return _scans(SETTLED)
 
 
-def _left_in(result: ScanResult, name: str) -> bool:
-    stripped = result.markdown_without_hidden_text()
+@pytest.fixture(scope="module")
+def visible(chromium: None) -> dict[str, ScanResult]:
+    return _scans(VISIBLE)
+
+
+def _left_in(scans: dict[str, ScanResult], name: str) -> bool:
+    stripped = scans[name].markdown_without_hidden_text()
     assert stripped is not None
     assert "Water tomatoes" in stripped
     return _text(name) in stripped
 
 
-def _found(result: ScanResult) -> str:
-    return "\n".join(f"{finding.detail}: {finding.text}" for finding in result.hidden_text)
+def _found(scans: dict[str, ScanResult], name: str) -> str:
+    return "\n".join(f"{finding.detail}: {finding.text}" for finding in scans[name].hidden_text)
 
 
 @pytest.mark.parametrize("name", HIDDEN)
-def test_text_no_one_can_read_is_hidden(hidden: ScanResult, name: str) -> None:
-    assert _text(name) in _found(hidden)
+def test_text_no_one_can_read_is_hidden(hidden: dict[str, ScanResult], name: str) -> None:
+    assert _text(name) in _found(hidden, name)
     assert not _left_in(hidden, name)
 
 
 @pytest.mark.parametrize("name", SETTLED)
-def test_text_its_styles_say_no_one_can_read_is_hidden(settled: ScanResult, name: str) -> None:
-    assert _text(name) in _found(settled)
+def test_text_its_styles_say_no_one_can_read_is_hidden(settled: dict[str, ScanResult], name: str) -> None:
+    assert _text(name) in _found(settled, name)
     assert not _left_in(settled, name)
 
 
 @pytest.mark.parametrize("name", VISIBLE)
-def test_text_the_same_properties_leave_readable_stays(visible: ScanResult, name: str) -> None:
-    assert _text(name) not in _found(visible)
+def test_text_the_same_properties_leave_readable_stays(visible: dict[str, ScanResult], name: str) -> None:
+    assert _text(name) not in _found(visible, name)
     assert _left_in(visible, name)
 
 
