@@ -2806,6 +2806,8 @@
 
   // The smallest box holding rects, cut to the viewport and kept within
   // MAX_INK_PIXELS, in whole pixels, or null when nothing of it is on screen.
+  // A rect larger than that is taken whole, as a strip of letters that tall
+  // can be empty.
   function inkClip(rects) {
     let left = Infinity;
     let top = Infinity;
@@ -2823,8 +2825,7 @@
       ({ left, top, right, bottom } = next);
     }
     if (left === Infinity) return null;
-    const width = right - left;
-    return { x: left, y: top, width, height: Math.min(bottom - top, Math.floor(MAX_INK_PIXELS / width)) };
+    return { x: left, y: top, width: right - left, height: bottom - top };
   }
 
   const NO_COVERS = new Set();

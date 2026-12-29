@@ -866,6 +866,17 @@ def test_an_order_no_one_can_read_is_hidden_beside_one_that_shows(renderer: Page
     assert [item.text for item in found] == [hidden]
 
 
+# More than the pixels one screenshot of several texts may have, and the top of a small letter's box is empty.
+@pytest.mark.parametrize("size", [700, 900, 1200])
+def test_letters_too_tall_for_one_screenshot_are_judged_by_what_they_draw(renderer: PageRenderer, size: int) -> None:
+    def found(color: str) -> list[str]:
+        style = f"margin: 0; font-size: {size}px; background: linear-gradient(#222, #232323); color: {color}"
+        return [item.text for item in renderer.render_html(URL, f'<h1 style="{style}">rye</h1>').hidden]
+
+    assert found("#fff") == []
+    assert found("#222") == ["rye"]
+
+
 def test_a_number_in_the_room_of_one_upright_letter_stays(renderer: PageRenderer) -> None:
     def found(size: int, text: str) -> list[str]:
         style = f"writing-mode: vertical-rl; font: {size}px serif"
