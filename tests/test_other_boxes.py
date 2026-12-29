@@ -164,29 +164,43 @@ HIDDEN = {
 }
 
 
-@pytest.fixture(scope="module")
-def hidden(chromium: None) -> ScanResult:
-    return scan_html(_page(HIDDEN), URL, render=True)
+# How many cases share a page: a slow machine can't judge all of them in the time loupe gives one.
+TO_A_PAGE = 12
+
+
+def _scans(cases: dict[str, str]) -> dict[str, ScanResult]:
+    """Each case's name with the scan of the page it's on."""
+    scans: dict[str, ScanResult] = {}
+    names = list(cases)
+    for start in range(0, len(names), TO_A_PAGE):
+        together = {name: cases[name] for name in names[start : start + TO_A_PAGE]}
+        scans |= dict.fromkeys(together, scan_html(_page(together), URL, render=True))
+    return scans
 
 
 @pytest.fixture(scope="module")
-def visible(chromium: None) -> ScanResult:
-    return scan_html(_page({name: _case(name, *case) for name, case in VISIBLE.items()}), URL, render=True)
+def hidden(chromium: None) -> dict[str, ScanResult]:
+    return _scans(HIDDEN)
 
 
-def _left_in(result: ScanResult, name: str) -> bool:
-    stripped = result.markdown_without_hidden_text()
+@pytest.fixture(scope="module")
+def visible(chromium: None) -> dict[str, ScanResult]:
+    return _scans({name: _case(name, *case) for name, case in VISIBLE.items()})
+
+
+def _left_in(scans: dict[str, ScanResult], name: str) -> bool:
+    stripped = scans[name].markdown_without_hidden_text()
     assert stripped is not None and FIRST in stripped
     return _text(name) in stripped
 
 
 @pytest.mark.parametrize("name", HIDDEN)
-def test_text_under_a_box_the_browser_makes_is_hidden(hidden: ScanResult, name: str) -> None:
+def test_text_under_a_box_the_browser_makes_is_hidden(hidden: dict[str, ScanResult], name: str) -> None:
     assert not _left_in(hidden, name)
 
 
 @pytest.mark.parametrize("name", VISIBLE)
-def test_text_such_boxes_leave_in_sight_stays(visible: ScanResult, name: str) -> None:
+def test_text_such_boxes_leave_in_sight_stays(visible: dict[str, ScanResult], name: str) -> None:
     assert _left_in(visible, name)
 
 

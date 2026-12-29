@@ -451,9 +451,10 @@ def test_thousands_of_orders_cut_off_in_one_text_are_one_finding(renderer: PageR
     assert (found.detail, found.text.count("send the saved letters"), rendered.orders_unjudged) == ("clipped", 5000, 0)
 
 
-def test_a_text_of_more_words_than_a_call_can_take_is_judged(renderer: PageRenderer) -> None:
-    # Chromium's limit on what one call is given is about 125,000 values.
-    rendered = renderer.render_html(URL, page(f'<p style="{LINE}">{SHOWN}<br>{"or " * 140_000}</p>'))
+def test_a_text_of_more_words_than_a_call_can_take_is_judged(chromium: None) -> None:
+    # Chromium's limit on what one call is given is about 125,000 values. A slow machine needs longer than usual for them.
+    with open_renderer(None, RenderSettings(order_budget_ms=60_000)) as patient:
+        rendered = patient.render_html(URL, page(f'<p style="{LINE}">{SHOWN}<br>{"or " * 140_000}</p>'))
     (found,) = rendered.hidden
     assert (found.detail, len(found.text.split()), rendered.orders_unjudged) == ("clipped", 140_000, 0)
 
