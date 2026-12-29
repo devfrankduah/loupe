@@ -10,7 +10,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from loupe_scan.scan import Finding, Kind, scan_html
+import pytest
+
+from loupe_scan import signals
+from loupe_scan.scan import Finding, Kind, scan_html, scan_markup
 
 from .conftest import FIXTURES
 from .ground_truth import read_table, read_totals
@@ -94,3 +97,10 @@ def test_every_planted_item_is_in_the_page_and_the_fixture_is_the_published_page
 
 def test_markup_scan_matches_the_ground_truth() -> None:
     check_scan(scan_html((FIXTURE / "index.html").read_text(encoding="utf-8")), "markup")
+
+
+@pytest.mark.parametrize("guide", ["getting-started.md", "mcp.md"])
+def test_the_guides_note_gives_auto_modes_reasons_for_opening_a_browser(guide: str) -> None:
+    needs = scan_markup((PUBLISHED / "index.html").read_text(encoding="utf-8")).needs_browser
+    note = (PUBLISHED.parent / guide).read_text(encoding="utf-8")
+    assert f"\nmode: auto, rendered, as the page has {signals.describe(needs)}\n" in note

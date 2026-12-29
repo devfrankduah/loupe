@@ -96,7 +96,7 @@ Now start Claude Code and ask it to use loupe's `fetch_page` to read `https://de
 loupe: this page hides text worded like instructions to an AI
 page: https://devfrankduah.github.io/loupe/test-page/
 scan: rendered in Chromium, fetched from this machine
-mode: auto, rendered, as the page has scripts
+mode: auto, rendered, as the page has scripts, elements placed where they could cover text and styles loupe can't judge without a browser
 found: 11 pieces of hidden text, 6 worded like instructions to an AI, 6 reaching the markdown
 markdown: 6 pieces of hidden text taken out
 [end of loupe's note; the page follows]
