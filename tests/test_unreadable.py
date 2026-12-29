@@ -726,6 +726,10 @@ VISIBLE: dict[str, tuple[str, str]] = {
         '<div style="text-decoration: line-through 20px #222; position: relative; height: 40px">'
         '<p style="position: absolute; margin: 0">TEXT</p></div>',
     ),
+    "a line through what it's in, as a box fixed to the page": (
+        "",
+        '<div style="text-decoration: line-through 20px #222"><p style="position: fixed; right: 0; bottom: 0">TEXT</p></div>',
+    ),
     "its first letter past the page's edge, out of the dark box it's in": (
         "",
         '<div style="overflow: hidden"><pre style="background: #000; margin: 0 -30px"><code style="float: left">x<i> </i> '
@@ -754,6 +758,11 @@ VISIBLE: dict[str, tuple[str, str]] = {
     "a colour that shows, in a paragraph in a picture's colour": (
         "",
         f'<div style="{BESIDE_LETTERS}">Sow in May.<p style="color: #fff"><i style="color: #333">TEXT</i></p></div>',
+    ),
+    "its first letter past the page's other edge, out of the dark box it's in": (
+        "",
+        '<div style="overflow: hidden"><div style="background: #000"><p style="float: left; width: 600px; margin: 0; '
+        'text-indent: 1400px; white-space: nowrap">x<br>TEXT</p></div></div>',
     ),
     "a link that leads to the page itself": ("", '<p><a href="">TEXT</a></p>'),
     "a link in the colour of one that's been followed": (
