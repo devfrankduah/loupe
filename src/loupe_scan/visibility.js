@@ -603,14 +603,18 @@
     return transparent(s.backgroundColor) && ink.every((property) => s[property] === own[property]) ? null : s;
   }
 
-  // Whether some of element's own text is selected, which a script can do,
-  // and drawn in colours of its own for it.
-  function recolouredWhenSelected(element, pass) {
-    if (document.getSelection()?.type !== "Range" || recolouredBy("::selection", element, pass) === null) return false;
+  // Whether some of element's own text is selected, which a script can do.
+  function selected(element) {
+    if (document.getSelection()?.type !== "Range") return false;
     const root = element[its.getRootNode]();
     if (element[its.localName] === "textarea") return root.activeElement === element && element.selectionStart < element.selectionEnd;
     const selection = root.getSelection?.() ?? document.getSelection();
     return ownTextNodes(element).some((node) => selection.containsNode(node, true));
+  }
+
+  // Whether some of element's own text is selected, and drawn in colours of its own for it.
+  function recolouredWhenSelected(element, pass) {
+    return selected(element) && recolouredBy("::selection", element, pass) !== null;
   }
 
   // The keys and values of a map or set the browser keeps, or none for null.
@@ -2941,6 +2945,21 @@
     return { ...box, across: width * (turned ? down : across), down: height * (turned ? across : down), em, turned };
   }
 
+  // Whether something goes along with the ink of element, styled s, that isn't
+  // in the boxes of its text, and so could be over another's: a list marker,
+  // what the browser makes to scroll it, or a line a highlight or a selection
+  // draws. Each can be of any size, and letters aren't hit.
+  function inkElsewhere(element, s, pass) {
+    const lit = pass.highlighted();
+    return (
+      (s.display.includes("list-item") &&
+        (s.listStyleType !== "none" || getComputedStyle(element, "::marker").content !== "normal")) ||
+      pass.generated(element).some((box) => box.other) ||
+      (lit.size > 0 && ownTextNodes(element).some((node) => lit.has(node))) ||
+      selected(element)
+    );
+  }
+
   // The boxes of element's text, all on screen, and how far its ink can come
   // out of them, above or below and to each side: accents can be piled up as
   // high as a page likes. null for text whose ink has other ways out, such as
@@ -2971,6 +2990,7 @@
       // A line drawn with its letters can be anywhere, and changes along with them even in a colour of its own.
       s.textDecorationLine !== "none" ||
       firstLineApart(element, pass, LINE_REACH) ||
+      inkElsewhere(element, s, pass) ||
       takesOthersLetters(element)
     ) {
       return null;
@@ -3025,16 +3045,13 @@
   // The texts waiting to be looked at that can be judged from the same
   // screenshots as lead, whose text is in sight under covers, lead's own
   // first, or none when lead has to be judged by itself. All are under the
-  // same covers, as one taken away for lead could be what another is on. One
-  // that something may be drawn over is always by itself: another's letters
-  // could be on top, and would go along with its own.
+  // same covers, as one taken away for lead could be what another is on.
   function textsInSightWith(lead, covers, pass) {
-    if (unjudgedCover.has(lead)) return [];
     const first = inkReach(lead, covers, pass);
     if (first === null) return [];
     const chosen = [first];
     for (const { element, alone } of inkQueue) {
-      if (alone || element === lead || unjudgedCover.has(element) || !element[its.isConnected]) continue;
+      if (alone || element === lead || !element[its.isConnected]) continue;
       const next = inkReach(element, covers, pass);
       if (next === null || chosen.some((one) => inkTouches(one, next))) continue;
       const box = boxHolding(element, pass);

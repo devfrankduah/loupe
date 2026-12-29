@@ -862,13 +862,43 @@ def test_text_the_same_properties_leave_readable_stays(visible: dict[str, ScanRe
     assert _left_in(visible, name)
 
 
+# A line of dots far above the letters it's drawn with, and what draws it with the letters of the text it's given to.
+DOTS_ABOVE = "text-decoration: underline dotted 14px #000; text-underline-offset: -60px; text-decoration-skip-ink: none"
+# Text on a picture is looked at whatever its colour, so it can share a look with the hidden line.
+UNDER_IT = (
+    '<b id="under" style="position: absolute; left: 0; top: 40px; font: 20px/30px sans-serif; '
+    f'background: url({CLEAR_PICTURE})">SHOWN</b>'
+)
+UNDER_IT_HIGHLIGHTED = (
+    f"<style>::highlight(dots) {{ {DOTS_ABOVE} }}</style>{UNDER_IT}<script>const dots = new Range(); "
+    "dots.selectNodeContents(document.getElementById('under')); CSS.highlights.set('dots', new Highlight(dots));</script>"
+)
+UNDER_IT_SELECTED = (
+    f"<style>::selection {{ background: transparent; {DOTS_ABOVE} }}</style>{UNDER_IT}"
+    "<script>getSelection().selectAllChildren(document.getElementById('under'))</script>"
+)
+UNDER_ITS_SCROLL_MARKER = (
+    "<style>#rows { scroll-marker-group: after; position: absolute; left: 0; top: 40px; width: 600px; height: 60px; "
+    "overflow: scroll } #rows::scroll-marker-group { position: absolute; left: 0; top: 0; display: block; "
+    f"white-space: nowrap }} #row::scroll-marker {{ content: '{LETTERS}'; font: 16px/20px sans-serif }}</style>"
+    '<div id="rows"><p style="margin: 0 0 90px">Sow in May.</p>'
+    f'<p id="row" style="margin: 0; background: url({CLEAR_PICTURE})">SHOWN</p></div>'
+)
+A_WHITE_LINE = '<p style="margin: 0; color: #fff">HIDDEN</p>'
+A_COVERED_LINE = f'<p style="margin: 0">HIDDEN</p><div style="{OVER_A_LINE}"></div>'
+
+
 # A second order beside one that shows, with SHOWN and HIDDEN where they go.
 TWO_ORDERS = {
     "in a paragraph of its box": 'SHOWN<p><i style="color: #fff">HIDDEN</i></p>',
-    "under its list's marker": f'<p style="margin: 0; color: #fff">HIDDEN</p>{MARKER.replace("Sow in May.", "SHOWN")}',
-    "covered, and under its list's marker": (
-        f'<p style="margin: 0">HIDDEN</p><div style="{OVER_A_LINE}"></div>{MARKER.replace("Sow in May.", "SHOWN")}'
-    ),
+    "under its list's marker": A_WHITE_LINE + MARKER.replace("Sow in May.", "SHOWN"),
+    "covered, and under its list's marker": A_COVERED_LINE + MARKER.replace("Sow in May.", "SHOWN"),
+    "under the line of its highlight": A_WHITE_LINE + UNDER_IT_HIGHLIGHTED,
+    "covered, and under the line of its highlight": A_COVERED_LINE + UNDER_IT_HIGHLIGHTED,
+    "under the line of its selection": A_WHITE_LINE + UNDER_IT_SELECTED,
+    "covered, and under the line of its selection": A_COVERED_LINE + UNDER_IT_SELECTED,
+    "under its scroll marker": A_WHITE_LINE + UNDER_ITS_SCROLL_MARKER,
+    "covered, and under its scroll marker": A_COVERED_LINE + UNDER_ITS_SCROLL_MARKER,
 }
 
 
