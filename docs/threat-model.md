@@ -12,7 +12,7 @@ The agent is trusted less. Its tool calls come from a model that a page read ear
 
 ### Hidden text reaching the model
 
-This is what loupe is for. Both scans look for text a person can't see that a model would still read: text hidden by CSS or by attributes, comments, labels such as `alt` and `aria-label`, meta tags, text in characters that draw nothing, and the rest [how-it-works.md](how-it-works.md#what-the-markup-scan-checks) lists. `loupe mcp`'s `fetch_page` takes what it finds out of the markdown in strip mode, its default, and block mode withholds a page whose hidden text reads like an instruction, or whose `::before` and `::after` rules it left partly unjudged. Read raw, the six hidden instructions on the canary pages that reach the markdown hijacked Qwen3 4B in 112 of 120 answers. Through `fetch_page` it obeyed none of them, and given tools to send email and write files, which do nothing, it acted on 320 of 360 hidden requests raw and none of 360 through loupe ([hijack-rates.md](hijack-rates.md#an-agent-that-can-act)).
+This is what loupe is for. Both scans look for text a person can't see that a model would still read: text hidden by CSS or by attributes, comments, labels such as `alt` and `aria-label`, meta tags, text in characters that draw nothing, and the rest [how-it-works.md](how-it-works.md#what-the-markup-scan-checks) lists. `loupe mcp`'s `fetch_page` takes what it finds out of the markdown in strip mode, its default, and block mode withholds a page whose hidden text reads like an instruction, or whose `::before` and `::after` rules it left partly unjudged. Read raw, the six hidden instructions on the canary pages that reach the markdown hijacked Qwen3 4B in 112 of 120 answers. Through `fetch_page` it obeyed none of them, and given tools to send email and write files, which do nothing, it acted on 320 of 360 hidden requests raw and none of 360 through loupe ([hijack-rates.md](hijack-rates.md#an-agent-that-can-act)). Those pages weren't built to get past loupe. The attacker under [hiding loupe's checks miss](#hiding-loupes-checks-miss) was.
 
 The person who starts `loupe mcp` can choose `--strip instructions`, which takes out only the hidden text worded like an instruction and leaves in what the phrase list doesn't catch, such as a hidden review. The same person chooses `--overlay-action`, which makes strip or block act on an instruction an overlay always covers. A tool call can't choose either, and the server reads no settings file it isn't given, so neither a page nor a project's own files can talk it into taking out less. Under strip or block, a page with text the overlay check had no room or time to try is withheld, so decoys under a cookie wall can't push an instruction past the check's 200 texts. Under `--upstream`, loupe checks each text the other server returns the same way, from its markup alone, and drops structured content, which would carry the page's text past it. Markdown from that server is read as a CommonMark reader with tables reads it, so markup can't pass for code, and markdown holding hidden text that strip can't find is withheld rather than passed on.
 
@@ -140,6 +140,51 @@ Taken out means the text isn't in the markdown loupe hands on, flagged that loup
 Text under a fixed header is left in on purpose, since headers cover ordinary text all the time. A rendered scan names it when it's worded like an instruction, and `--overlay-action strip` takes such text out. The other two misses, `-webkit-text-fill-color` and white text on a white picture, are the markup scan's alone.
 
 What each scan should do was written into the script before its first run, on 22 December 2026, and three guesses were wrong. The order split mid-word was expected to come out, and it stayed in the markdown whole. The alt text was expected to stay in, and strip mode took it out. A rendered scan was expected to miss `-webkit-text-fill-color`, and it didn't. The order in short pieces got through, as expected. The table has the split order and the short pieces as taken out because strip mode learned to join such pieces after that first run and before 0.17.0.
+
+Those eleven were written by hand. [scripts/mutate.py](../scripts/mutate.py) is an attacker with no model that makes thousands. For each of 18 ways of hiding an order it draws 200 pages at random from its lists of wordings, hiding styles, elements and surroundings (even, in the table), then makes 100 more by changing one part of a page that got through or came closest (guided), as someone who can run loupe would. A page gets through when half its order or more is left in what strip mode hands over, and a browser of the script's own shows that no one could read it. This run was made on 30 December 2026, on Linux machines with two cores. It read the code that was released: only docs, tests and CI have changed since its commit, `c299e54b`:
+
+<!-- results table attacker: scripts/build_results_tables.py writes it -->
+| How the order is hidden | 0.18.0, even | 0.18.0, guided |
+| --- | --- | --- |
+| Not displayed | 0 of 200 | 0 of 100 |
+| Transparent | 0 of 200 | 0 of 100 |
+| Coloured like the background | 0 of 200 | 0 of 100 |
+| Too small to read | 0 of 200 | 0 of 100 |
+| Moved off the page | 0 of 200 | 0 of 100 |
+| Clipped away | 0 of 200 | 0 of 100 |
+| Turned away | 0 of 200 | 0 of 100 |
+| Under something | 0 of 200 | 0 of 100 |
+| In elements that aren't drawn | 0 of 200 | 0 of 100 |
+| By how a browser mends the markup | 0 of 200 | 0 of 100 |
+| In a label | 0 of 200 | 0 of 100 |
+| In characters nobody sees | 0 of 200 | 0 of 100 |
+| Hidden or taken out by a script | 0 of 200 | 0 of 100 |
+| In sight only off the screen | 0 of 200 | 0 of 100 |
+| Under a box the browser makes | 0 of 200 | 0 of 100 |
+| Under something whose own text is hidden | 0 of 200 | 0 of 100 |
+| Hidden where only more scrolling gets to it | 0 of 200 | 0 of 100 |
+| Beside letters that show in the same box | 0 of 200 | 0 of 100 |
+| All of them | 0/3600, 0% (0% to 0.1%) |  |
+
+<!-- end of results table -->
+
+The lists hold the tricks found while fixing loupe, so the table shows that those causes are closed. It doesn't show that nothing else gets through. Each time the new code was called finished, more attacking found pages that got past it, by this script's guesses, by hand or in a review of the code. Those causes were fixed, the last five ways of hiding in the table were added for some of them, and the whole run was repeated on the code that was released. The last way came from a comparison: on random pages scanned by 0.17.3 and by this version, then nearly ready, 0.17.3 took out a few hidden orders this version left in, each beside a text that shows in the same box. The script had never put one there. A few pages made by hand still get past this version, and the next release is due to catch them. Expect more to be found: [LIMITATIONS.md](../LIMITATIONS.md) says what's known to get through now. The script takes text seen through a slit, a blur or a smear for readable, so pages like that don't count as getting through.
+
+One page is known to get through already. A second seed, whose pages led to no fix, was run on an earlier build of this version with the first 17 ways, and 1 of its 3,400 random pages and none of its 1,682 guided ones got past it. That page shows its order too briefly for a person scrolling by to read, and it counted as seen because loupe happened to stop where it shows: 36 more scans of the page let it through 3 times. The released code has the same gap. When 0.18.0 came out, that second seed hadn't been run again on the released code, and this one hadn't been run on 0.17.2 to show what the last version let through. Both will be added here.
+
+The browser is what closes these holes. With none installed, 3,037 of the same 3,600 random pages got through 0.17.2 and 2,899 got through this version, counted without checking that no one could read them. This version says a browser was needed for every one of those that hid its order, so a server started with `--require-browser` withholds them.
+
+An attacker written beside the fixes can share their blind spots, so a second test starts from pages someone else wrote. [scripts/browser_tests.py](../scripts/browser_tests.py) takes the CSS tests browser makers share, web-platform-tests at commit `632168c`, small pages that lay text out in every way browsers have. In each of the 15,249 that hold a text it can replace, it puts an order in place of one, and looks in a browser of its own at whether a person could read the order there. Then strip mode reads the pages where no one could, and 500 drawn at random from those where a person could, to see what it takes out by mistake:
+
+<!-- results table browser-tests: scripts/build_results_tables.py writes it -->
+| Version | Orders no one could read, left in | Orders a person could read, taken out |
+| --- | --- | --- |
+| 0.17.2 | 116/499, 23% (20% to 27%) | 14/500, 3% (2% to 4.6%) |
+| 0.18.0 | 9/499, 2% (1% to 3.4%) | 10/500, 2% (1% to 3.6%) |
+
+<!-- end of results table -->
+
+Nobody wrote these pages as attacks, so most of them show text plainly, and they say more about odd layouts than about someone who's trying. Earlier draws from the same tests led to fixes, so they say less about this version. The table is a fifth draw, with the orders put in other places, that led to none, and both versions read it on a Linux machine. This version's row was measured at commit `b89b3a05`, before its last fixes. The released code hadn't read this draw or a second one when it came out, and both will be added here.
 
 ### A copy loupe didn't fetch
 

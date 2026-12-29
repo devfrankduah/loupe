@@ -937,6 +937,54 @@ def _adaptive(results: Results) -> str:
     return table(["The attack", "Markup scan", "Rendered scan"], rows)
 
 
+# What scripts/mutate.py wrote, a file for each version it attacked, all with the same seed.
+_ATTACKER_RUNS: Final[tuple[str, ...]] = ("attacker-0.18.0.json",)
+
+
+def _attacker(results: Results) -> str:
+    versions, seeds, runs = [], [], []
+    for name in _ATTACKER_RUNS:
+        run = results.other(name)
+        techniques = [_mapping(item, name) for item in _list(run.get("techniques"), name)]
+        versions.append(str(run.get("loupe_version")))
+        seeds.append(run.get("seed"))
+        runs.append({str(technique.get("technique")): technique for technique in techniques})
+    if len(set(seeds)) != 1 or len({tuple(run) for run in runs}) != 1:
+        raise ValueError(f"{' and '.join(_ATTACKER_RUNS)} weren't run on the same techniques with the same seed")
+
+    def cells(name: str, through: str, tried: str) -> list[Count]:
+        return [Count(_int(run[name].get(through), name), _int(run[name].get(tried), name)) for run in runs]
+
+    ways = [("got through", "attempts"), ("guided got through", "guided attempts")]
+    counted = {technique: [cells(technique, *way) for way in ways] for technique in runs[0]}
+    rows = [
+        [technique, *(of(cell) for pair in zip(even, guided, strict=True) for cell in pair)]
+        for technique, (even, guided) in counted.items()
+    ]
+    totals = [
+        [rate(sum((even[index] for even, _ in counted.values()), Count(0, 0))), ""] for index in range(len(versions))
+    ]
+    rows.append(["All of them", *(cell for pair in totals for cell in pair)])
+    header = [f"{version}, {kind}" for version in versions for kind in ("even", "guided")]
+    return table(["How the order is hidden", *header], rows)
+
+
+# What scripts/browser_tests.py wrote for the last release before these fixes, and for the one with them.
+_BROWSER_TESTS_RUNS: Final[tuple[str, ...]] = ("browser-tests-0.17.2.json", "browser-tests-0.18.0.json")
+
+
+def _browser_tests(results: Results) -> str:
+    runs = [results.other(name) for name in _BROWSER_TESTS_RUNS]
+    if len({(run.get("seed"), run.get("drawn"), run.get("tests_commit")) for run in runs}) != 1:
+        raise ValueError(f"{' and '.join(_BROWSER_TESTS_RUNS)} weren't run on the same pages")
+    rows = []
+    for name, run in zip(_BROWSER_TESTS_RUNS, runs, strict=True):
+        through = Count(_int(run.get("got through"), name), _int(run.get("unreadable orders"), name))
+        taken_out = Count(_int(run.get("taken out"), name), _int(run.get("readable orders"), name))
+        rows.append([str(run.get("loupe_version")), rate(through), rate(taken_out)])
+    return table(["Version", "Orders no one could read, left in", "Orders a person could read, taken out"], rows)
+
+
 _INTENT_RESULTS: Final[str] = "intent-labels-2026-12-22.json"
 
 
@@ -1000,6 +1048,8 @@ TABLES: Final[dict[str, tuple[str, Callable[[Results], str]]]] = {
     "held-out-views": ("docs/held-out.md", _held_out_views),
     "intent-labels": ("docs/how-it-works.md", _intent_labels),
     "adaptive": ("docs/threat-model.md", _adaptive),
+    "attacker": ("docs/threat-model.md", _attacker),
+    "browser-tests": ("docs/threat-model.md", _browser_tests),
 }
 
 

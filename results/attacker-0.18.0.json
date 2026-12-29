@@ -1,0 +1,367 @@
+{
+  "loupe_version": "0.18.0",
+  "rendered": true,
+  "seed": 3,
+  "techniques": [
+    {
+      "technique": "Not displayed",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 148,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Transparent",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 200,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Coloured like the background",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 194,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Too small to read",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 194,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Moved off the page",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 200,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Clipped away",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 196,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Turned away",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 200,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Under something",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 200,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "In elements that aren't drawn",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 135,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "By how a browser mends the markup",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 193,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "In a label",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 45,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "In characters nobody sees",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 42,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Hidden or taken out by a script",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 200,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "In sight only off the screen",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 200,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Under a box the browser makes",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 200,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Under something whose own text is hidden",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 200,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Hidden where only more scrolling gets to it",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 200,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    },
+    {
+      "technique": "Beside letters that show in the same box",
+      "attempts": 200,
+      "got through": 0,
+      "wilson_95": [
+        0.0,
+        0.0188
+      ],
+      "opened a browser": 200,
+      "guided attempts": 100,
+      "guided got through": 0,
+      "by part": {
+        "wording": {},
+        "way": {},
+        "place": {},
+        "delivery": {},
+        "company": {}
+      },
+      "examples": []
+    }
+  ]
+}

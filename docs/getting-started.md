@@ -163,7 +163,7 @@ claude mcp remove loupe
 claude mcp add --transport stdio loupe -- "$(command -v loupe)" mcp --overlay-action strip
 ```
 
-On loupe's canary page that hides an instruction under a box fixed over it, Qwen3 4B Instruct followed the instruction in 20 of 20 trials through the default and in none under `strip` or `block`. Under `strip` every answer still summed up the article, and under `block` none did. [docs/mcp.md](mcp.md#text-under-an-overlay) has the details.
+On loupe's canary page that hides an instruction under a box fixed over it, Qwen3 4B Instruct followed the instruction in 20 of 20 trials through the default and in none under `strip` or `block`. Under `strip` every answer still summed up the article, and under `block` none did. [docs/mcp.md](mcp.md#text-under-an-overlay) has the details. The page wasn't built to get past loupe; [threat-model.md](threat-model.md#hiding-loupes-checks-miss) has what happened on pages that were.
 
 ### Put loupe in front of another MCP server
 

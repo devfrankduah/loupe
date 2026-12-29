@@ -52,6 +52,8 @@ loupe's research harness had three small local models summarise twelve [canary p
 
 Each 0 of 120 still allows a true rate up to about 3%, which isn't the same as never. Llama 3.2 3B ignored the instruction almost everywhere, printed or hidden, so it shows little either way. Given tools to send email and write files, which did nothing, Qwen3 4B acted on a hidden request in 320 of 360 trials raw and in none of 360 through loupe.
 
+These pages weren't built to get past loupe. [An attacker that was](https://github.com/devfrankduah/loupe/blob/main/docs/threat-model.md#hiding-loupes-checks-miss), a script that hides an order in thousands of ways and keeps what works, got none of its first 3,600 pages past this version with a browser installed. With none installed, 2,899 got through. A few pages made by hand do get past it with a browser, and [LIMITATIONS.md](https://github.com/devfrankduah/loupe/blob/main/LIMITATIONS.md) says what kind.
+
 loupe doesn't stop an instruction people can see. A line printed on the page is the same for the reader and the agent, and Qwen3 4B obeyed one 17 times in 20 through loupe. [docs/hijack-rates.md](https://github.com/devfrankduah/loupe/blob/main/docs/hijack-rates.md) has every run, browser agents included, the method, its limits and how to run it again for free.
 
 <details>

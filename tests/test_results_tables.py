@@ -241,3 +241,43 @@ def test_mentioning_counts_the_counted_answers_of_one_cell_with_the_word(tmp_pat
     assert results.mentioning("run.json", agent, "under-overlay", "guarded", "starter") == tables.Count(1, 3)
     with pytest.raises(ValueError, match="no counted raw trial for ollama:none on control"):
         results.mentioning("run.json", "ollama:none", "control", "raw", "starter")
+
+
+def _saved(folder: Path, name: str, document: dict[str, object]) -> None:
+    (folder / name).write_text(json.dumps(document), encoding="utf-8")
+
+
+def test_the_attackers_runs_stand_side_by_side(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def ran(version: str, even: int, guided: int, seed: int = 3) -> dict[str, object]:
+        counts = {"got through": even, "attempts": 20, "guided got through": guided, "guided attempts": 10}
+        techniques = [{"technique": "Moved off the page", **counts}, {"technique": "Transparent", **counts}]
+        return {"loupe_version": version, "seed": seed, "techniques": techniques}
+
+    _saved(tmp_path, "attacker-0.17.2.json", ran("0.17.2", 9, 8))
+    _saved(tmp_path, "attacker-0.18.0.json", ran("0.18.0", 1, 0))
+    alone = tables._attacker(tables.Results(tmp_path / "harness"))
+    assert "| How the order is hidden | 0.18.0, even | 0.18.0, guided |" in alone
+    assert "| Moved off the page | 1 of 20 | 0 of 10 |" in alone
+    assert "| All of them | 2/40, 5%" in alone
+    monkeypatch.setattr(tables, "_ATTACKER_RUNS", ("attacker-0.17.2.json", "attacker-0.18.0.json"))
+    both = tables._attacker(tables.Results(tmp_path / "harness"))
+    assert "| Moved off the page | 9 of 20 | 8 of 10 | 1 of 20 | 0 of 10 |" in both
+    assert "| All of them | 18/40, 45%" in both
+    _saved(tmp_path, "attacker-0.18.0.json", ran("0.18.0", 1, 0, seed=4))
+    with pytest.raises(ValueError, match="same seed"):
+        tables._attacker(tables.Results(tmp_path / "harness"))
+
+
+def test_the_browser_tests_two_runs_have_a_row_each(tmp_path: Path) -> None:
+    def ran(version: str, through: int, drawn: int = 90) -> dict[str, object]:
+        pages = {"tests_commit": "a1", "seed": 3, "drawn": drawn, "unreadable orders": 40, "readable orders": 50}
+        return {"loupe_version": version, **pages, "got through": through, "taken out": 2}
+
+    _saved(tmp_path, "browser-tests-0.17.2.json", ran("0.17.2", 10))
+    _saved(tmp_path, "browser-tests-0.18.0.json", ran("0.18.0", 0))
+    written = tables._browser_tests(tables.Results(tmp_path / "harness"))
+    assert "| 0.17.2 | 10/40, 25%" in written and "| 0.18.0 | 0/40, 0%" in written
+    assert written.count("2/50, 4%") == 2
+    _saved(tmp_path, "browser-tests-0.18.0.json", ran("0.18.0", 0, drawn=91))
+    with pytest.raises(ValueError, match="same pages"):
+        tables._browser_tests(tables.Results(tmp_path / "harness"))

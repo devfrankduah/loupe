@@ -1,0 +1,48 @@
+{
+  "loupe_version": "0.18.0",
+  "tests_commit": "632168c802cb34916c0400998424dbe0e4f65a9e",
+  "seed": 5,
+  "drawn": 15249,
+  "verdicts": {
+    "error": 29,
+    "not in the markdown": 29,
+    "partly readable": 356,
+    "readable": 14336,
+    "unreadable": 499
+  },
+  "unreadable orders": 499,
+  "got through": 9,
+  "got through interval": [
+    0.00951728446676114,
+    0.03391878954336234
+  ],
+  "tests that got through": [
+    "css/css-anchor-position/position-visibility-anchor-visible-chained-003.html",
+    "css/css-backgrounds/background-clip/clip-text-on-body-scroll.html",
+    "css/css-overflow/line-clamp/line-clamp-with-popover-001.html",
+    "css/css-text/text-autospace/text-autospace-dynamic-text-002.html",
+    "css/css-text/text-autospace/text-autospace-dynamic-text-003.html",
+    "css/css-text/text-autospace/text-autospace-dynamic-text-004.html",
+    "css/css-ui/resize-011.html",
+    "css/css-view-transitions/content-visibility-auto-shared-element.html",
+    "css/cssom-view/smooth-scrollIntoView-with-smooth-fragment-scroll-iframe.html"
+  ],
+  "readable orders": 500,
+  "taken out": 10,
+  "taken out interval": [
+    0.010899183596210813,
+    0.036420183246879345
+  ],
+  "tests taken out": [
+    "css/css-align/blocks/align-content-block-009.html",
+    "css/css-align/blocks/align-content-block-break-overflow-010.html",
+    "css/css-align/content-distribution/baseline/align-content-block-006.html",
+    "css/css-align/content-distribution/baseline/align-content-block-010.html",
+    "css/css-align/content-distribution/baseline/align-content-block-011.html",
+    "css/css-anchor-position/anchor-scroll-001.html",
+    "css/css-anchor-position/anchor-scroll-overflow-hidden.html",
+    "css/css-anchor-position/anchor-scroll-to-sticky-005.html",
+    "css/css-anchor-position/anchor-scroll-update-004.html",
+    "css/css-anchor-position/anchor-scroll-update-007.html"
+  ]
+}
