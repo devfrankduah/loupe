@@ -57,10 +57,11 @@ class FakePage:
     def __init__(self, *, fail_at: int | None = None) -> None:
         self.taken: list[object] = []
         self.fail_at = fail_at
+        self.time_for_each: set[float] = set()
 
     def screenshot(self, *, clip: FloatRect, type: str, timeout: float) -> bytes:
         assert type == "png"
-        assert timeout > 0
+        self.time_for_each.add(timeout)
         self.taken.append(clip)
         if self.fail_at == len(self.taken):
             raise PlaywrightError("Timeout 2000ms exceeded.")
@@ -141,6 +142,17 @@ def test_an_error_in_the_scanner_still_puts_everything_back() -> None:
     assert world.methods[-1] == "inkRestore"
 
 
+def test_a_longer_time_for_looks_is_a_longer_time_for_each_screenshot() -> None:
+    def given(budget_ms: float) -> set[float]:
+        page = FakePage()
+        render._judge_by_pixels(page, FakeWorld(1), budget_ms)
+        return page.time_for_each
+
+    usual = render.RenderSettings()
+    assert [given(ms) for ms in (usual.pixel_budget_ms, usual.order_budget_ms, usual.proof_budget_ms)] == [{2_000}] * 3
+    assert given(120_000) == {8_000}
+
+
 # The closer look at text worded like an order
 
 
@@ -154,10 +166,12 @@ class OrderWorld(FakeWorld):
         super().__init__(looks)
         self.found = found
         self.orders: object = None
+        self.time_for_cuts: tuple[int, ...] = ()
 
     def call(self, method: str, *arguments: int) -> object:
         if method == "ordersFound":
             self.methods.append(method)
+            self.time_for_cuts = arguments
             return self.found
         return super().call("inkPrepare" if method == "orderPrepare" else method, *arguments)
 
@@ -185,6 +199,15 @@ def test_a_page_with_no_text_worded_like_an_order_is_still_looked_over_for_words
     assert world.orders == []
     assert (world.methods, page.taken) == (["judgeOrders", "inkPrepare", "inkRestore", "ordersFound"], [])
     assert [each.text for each in found.hidden] == ["tomatoes in the morning."]
+
+
+def test_a_longer_time_for_orders_is_a_longer_time_for_words_cut_off() -> None:
+    def given(budget_ms: float) -> tuple[int, ...]:
+        world = OrderWorld(0, {"hidden": [], "unjudged": 0})
+        render._judge_orders(FakePage(), world, budget_ms, _texts((ORDER, Seen.SHOWN)))
+        return world.time_for_cuts
+
+    assert (given(render.RenderSettings().order_budget_ms), given(80_000)) == ((5_000,), (50_000,))
 
 
 def test_the_browser_is_told_where_each_order_is_as_it_counts_characters() -> None:

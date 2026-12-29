@@ -150,7 +150,10 @@ _NOT_PAGE_TEXT: Final[frozenset[str]] = frozenset({"head", "script", "style", "t
 # Playwright resource types a remote run may skip to save bandwidth. They never
 # change whether text shows. Stylesheets do, so they can never be blocked.
 BLOCKABLE_RESOURCE_TYPES: Final[frozenset[str]] = frozenset({"image", "media", "font"})
+# The least time one screenshot gets, and the part of the time all of a page's looks get that it can have instead, which
+# is more once someone gives a slow machine longer.
 _SCREENSHOT_TIMEOUT_MS: Final[float] = 2_000
+_SCREENSHOT_SHARE: Final[float] = 1 / 15
 
 
 class RenderError(RuntimeError):
@@ -1337,12 +1340,12 @@ def _clip(value: object) -> FloatRect | None:
     return {"x": x, "y": y, "width": width, "height": height}
 
 
-def _screenshot(page: Screenshots, clip: FloatRect) -> str | None:
+def _screenshot(page: Screenshots, clip: FloatRect, timeout_ms: float) -> str | None:
     """A PNG of clip, a box in the viewport, in base64, or None when the browser didn't take it in time."""
     from playwright.sync_api import Error as PlaywrightError
 
     try:
-        return base64.b64encode(page.screenshot(clip=clip, type="png", timeout=_SCREENSHOT_TIMEOUT_MS)).decode("ascii")
+        return base64.b64encode(page.screenshot(clip=clip, type="png", timeout=timeout_ms)).decode("ascii")
     except PlaywrightError:
         return None
 
@@ -1355,6 +1358,7 @@ def _take_looks(page: Screenshots, world: ScannerWorld, budget_ms: float, prepar
     ink changes no pixel a reader could see is hidden.
     """
     started = time.monotonic()
+    each_ms = max(_SCREENSHOT_TIMEOUT_MS, budget_ms * _SCREENSHOT_SHARE)
     while (time.monotonic() - started) * 1000 < budget_ms:
         before = after = None
         try:
@@ -1363,9 +1367,9 @@ def _take_looks(page: Screenshots, world: ScannerWorld, budget_ms: float, prepar
                 break
             clip = _clip(_mapping(look, "a look at text on a picture").get("clip"))
             if clip is not None:
-                before = _screenshot(page, clip)
+                before = _screenshot(page, clip, each_ms)
                 if before is not None and world.call("inkOff") is True:
-                    after = _screenshot(page, clip)
+                    after = _screenshot(page, clip, each_ms)
         finally:
             world.call("inkRestore")
         if before is not None and after is not None:
@@ -1433,6 +1437,11 @@ class _OrdersCheck:
     unjudged: int = 0
 
 
+# How long visibility.js may take to find the words cut off, as a share of the time the orders get: 5 seconds as things
+# are set, which it also gets when they have less.
+_CUTTING_SHARE: Final[float] = 5 / 8
+
+
 def _judge_orders(
     page: Screenshots, world: ScannerWorld, budget_ms: float, drawn: tuple[DrawnText, ...]
 ) -> _OrdersCheck:
@@ -1448,7 +1457,9 @@ def _judge_orders(
     offsets = [_ScriptOffsets(item.text) for item in drawn]
     world.call_with_data("judgeOrders", _orders_in(drawn, offsets))
     _take_looks(page, world, budget_ms, "orderPrepare", "orderCompare")
-    record = _mapping(world.call("ordersFound"), "the closer look at the page's orders")
+    record = _mapping(
+        world.call("ordersFound", int(budget_ms * _CUTTING_SHARE)), "the closer look at the page's orders"
+    )
     hidden: list[RenderedText] = []
     cuts: dict[int, list[tuple[int, int]]] = {}
     for item in _list(record.get("hidden"), "the orders out of sight"):

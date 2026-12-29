@@ -79,7 +79,9 @@ document.querySelector("form[popover]").showPopover();</script>"""
 @pytest.fixture(scope="module")
 def renderer(chromium: None) -> Iterator[PageRenderer]:
     # Thousands of fields on a page, which a slow machine can't read in the time loupe usually gives its looks.
-    with open_renderer(None, RenderSettings(overlay_budget_ms=60_000, pixel_budget_ms=120_000)) as opened:
+    with open_renderer(
+        None, RenderSettings(overlay_budget_ms=60_000, pixel_budget_ms=120_000, order_budget_ms=60_000)
+    ) as opened:
         yield opened
 
 

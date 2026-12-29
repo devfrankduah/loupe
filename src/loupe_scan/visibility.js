@@ -3068,7 +3068,8 @@
   const MAX_LETTERS_CUT = 48;
   // How much of a word's length has to show for a reader to make it out.
   const MIN_WORD_SHOWN = 0.6;
-  // The longest finding them can take. A page of 1,400 texts takes 250 ms.
+  // The longest finding them can take, unless ordersFound() is given more. A
+  // page of 1,400 texts takes 250 ms.
   const MAX_CUTTING_MS = 5000;
   const WORDS = /\S{1,12}/gu;
   // The most words of one element's text judged from one pair of screenshots,
@@ -3551,11 +3552,11 @@
 
   // The words in texts that show otherwise which a box or the edge of the
   // page cuts off, more than MAX_WORDS_CUT of them in a stretch, each given
-  // its why. null when finding them takes longer than MAX_CUTTING_MS. The page
+  // its why. null when finding them takes longer than limitMs. The page
   // counts as read to its end, even where it holds a reader still, as such a
   // page mostly has a banner to close.
-  function wordsCutOff() {
-    const deadline = performance.now() + MAX_CUTTING_MS;
+  function wordsCutOff(limitMs) {
+    const deadline = performance.now() + limitMs;
     const pass = newOrderPass();
     const whole = onWholePage(pass);
     const found = [];
@@ -5451,8 +5452,8 @@
     // in a shadow root, with how many orders weren't judged, counting one for
     // words cut off that there was no time to find. A run in texts found
     // hidden before has none.
-    ordersFound() {
-      const cut = wordsCutOff();
+    ordersFound(cuttingMs = MAX_CUTTING_MS) {
+      const cut = wordsCutOff(Math.max(cuttingMs, MAX_CUTTING_MS));
       const words = new Set([...ordersBeside, ...(cut ?? [])]);
       for (const order of ordersSettled) {
         if (order.hidden) for (const word of order.words) words.add(word);
