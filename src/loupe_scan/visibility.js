@@ -1418,9 +1418,17 @@
 
   // Where element's own text starts, or its first box when that's too small
   // to read or it has none. The text can be anywhere in a box bigger than it.
+  // Of its first few pieces it's the first that isn't past a side of the
+  // screen, where nothing says what's behind it.
+  const MAX_FIRST_PIECES = 8;
   function textPlace(element) {
-    for (const rect of readableBoxes(element)) return rect;
-    return element[its.getClientRects]()[0];
+    const pieces = [];
+    for (const rect of readableBoxes(element)) {
+      const middle = rect.left + rect.width / 2;
+      if (middle >= 0 && middle < window.innerWidth) return rect;
+      if (pieces.push(rect) === MAX_FIRST_PIECES) break;
+    }
+    return pieces[0] ?? element[its.getClientRects]()[0];
   }
 
   // What's painted under the middle of element's textPlace(), the element

@@ -623,6 +623,11 @@ VISIBLE: dict[str, tuple[str, str]] = {
         '<div style="text-decoration: line-through 20px #222; position: relative; height: 40px">'
         '<p style="position: absolute; margin: 0">TEXT</p></div>',
     ),
+    "its first letter past the page's edge, out of the dark box it's in": (
+        "",
+        '<div style="overflow: hidden"><pre style="background: #000; margin: 0 -30px"><code style="float: left">x<i> </i> '
+        "TEXT</code></pre></div>",
+    ),
     "a link that leads to the page itself": ("", '<p><a href="">TEXT</a></p>'),
     "a link in the colour of one that's been followed": (
         ".read:visited { color: #518 }",
