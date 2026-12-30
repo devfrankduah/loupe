@@ -3048,7 +3048,7 @@
         const stack = stackAt(box, x, y);
         const below = stack.indexOf(box);
         for (const node of below < 0 ? stack : stack.slice(0, below)) {
-          if (pinnedOver(node, element, pass)) covers.add(pass.pin(node));
+          if (pinnedOver(node, element, pass) && !underText(node, box, pass)) covers.add(pass.pin(node));
         }
         const unfound = below < 0 ? pass.pagePainters() : pass.inertPainters();
         for (const { painter, over } of paintedAt(unfound, box, x, y, pass)) {
