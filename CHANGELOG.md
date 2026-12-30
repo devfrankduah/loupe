@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 (30 December 2026)
 
 - `loupe mcp --mode visible`, which is experimental and off unless you ask for it, hands an agent only the words a browser's screenshots show. Strip mode takes out the text loupe finds hidden, so a way of hiding text it doesn't know gets through. This one starts from nothing and keeps what it can see, so it doesn't have to know. It renders every page, and it leaves out some words a person could read.
 - The browser extension now finds text that blends into a picture, and text cut off or covered beside words that show, as a rendered scan does. The popup and saved report say how much of each it couldn't check.
@@ -102,7 +102,7 @@
 - `loupe mcp` keeps the last page it scanned for 30 seconds, so an agent that calls `fetch_page` and then `scan_page` on one address waits for one scan, not two, and the site gets one request. A page that failed, or that loupe couldn't finish judging, is never kept. Each line of the audit log now says, as `cached`, whether the answer came from a page loupe already had, as the lines of `--upstream` did.
 - A markup scan no longer calls clear letters filled with one flat colour, by `background-clip: text`, coloured like their background. The colour is painted in the letters and nowhere else, so a reader sees them. loupe knew that from the `background` shorthand but not from `background-clip` or `-webkit-background-clip`, and `loupe mcp` took such text out when it was worded like instructions to an AI, even after a browser had shown it was in sight.
 
-## 0.17.3 (25 December 2026)
+## 0.17.3 (26 December 2026)
 
 0.17.3 is a security fix for `loupe mcp` run with `--allow-domain` or `--deny-domain`. An address written in an unusual way could get past both options, above all with `--upstream`, so an agent could be led to a site its operator had ruled out. What loupe finds on a page is the same as in 0.17.2. Upgrading: if you use either option, upgrade now. A call that names an address outside your domains in any of its arguments is now refused. So is a URL whose host doesn't read the same way to every client, on the command line and in the Python API too.
 
