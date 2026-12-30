@@ -473,3 +473,20 @@ def test_one_text_too_long_to_judge_in_time_is_counted(renderer: PageRenderer) -
     started = time.monotonic()
     rendered = renderer.render_html(URL, page(f'<p style="{LINE}">{SHOWN}<br>{"a " * 2_000_000}</p>'))
     assert (rendered.hidden, rendered.orders_unjudged) == ((), 1), time.monotonic() - started
+
+
+# Two of its lines show, and a box cuts off the third: after the big letters further down have been judged, that one is
+# what's on the screen.
+def test_letters_too_big_for_the_screen_are_judged_by_the_lines_nothing_cuts_off(renderer: PageRenderer) -> None:
+    def found(color: str) -> list[str]:
+        style = "font-size: 90px; zoom: 3; width: 200px; max-height: 2.4em; overflow: hidden"
+        heading = f'<div style="{style}; background: rgb(255 255 255 / 30%); color: {color}">rye oats corn</div>'
+        after = '<div style="mix-blend-mode: multiply; font-size: 1000px">kale</div>'
+        above = '<div style="height: 1100px"></div><p>Fresh bread.</p>'
+        rendered = renderer.render_html(URL, f"<!doctype html>{above}{heading}{after}")
+        assert not [note for note in rendered.notes if "judged" in note]
+        assert rendered.pixels_unjudged == 0
+        return [item.text for item in rendered.hidden]
+
+    assert found("#fff") == ["rye oats corn"]
+    assert found("#000") == []

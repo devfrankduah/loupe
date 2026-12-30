@@ -1496,16 +1496,28 @@
 
   // Where to look for what's behind element's text: the middle of the first
   // of its first few pieces whose middle is on screen, or of as much of one
-  // as is. null when none of them is on screen at all.
-  function placeInSight(element) {
+  // as is, with cut, whether a box it's in cuts it off there. It's one that's
+  // cut off there only when they all are, and null when none of them is on
+  // screen, or the boxes they're in leave too little of what is to read.
+  function placeInSight(element, pass) {
     let partly = null;
     let left = MAX_FIRST_PIECES;
     const placed = (rect) => {
-      const [x, y] = [rect.left + rect.width / 2, rect.top + rect.height / 2];
-      if (onScreen(x, y)) return { rect, x, y };
-      const [from, to] = [Math.max(rect.left, 0), Math.min(rect.right, window.innerWidth)];
-      const [top, bottom] = [Math.max(rect.top, 0), Math.min(rect.bottom, window.innerHeight)];
-      if (from < to && top < bottom) partly ??= { rect, x: (from + to) / 2, y: (top + bottom) / 2 };
+      const part = {
+        left: Math.max(rect.left, 0),
+        right: Math.min(rect.right, window.innerWidth),
+        top: Math.max(rect.top, 0),
+        bottom: Math.min(rect.bottom, window.innerHeight),
+      };
+      if (part.left >= part.right || part.top >= part.bottom) return null;
+      let [x, y] = [rect.left + rect.width / 2, rect.top + rect.height / 2];
+      const whole = onScreen(x, y);
+      if (!whole) [x, y] = [(part.left + part.right) / 2, (part.top + part.bottom) / 2];
+      const cut = cutOff(element, x, y, pass);
+      if (cut && reach(element, part, pass, { least: leastShown(rect) }) !== null) return null;
+      const place = { rect, x, y, cut };
+      if (whole && !cut) return place;
+      if (partly === null || (partly.cut && !cut)) partly = place;
       return null;
     };
     for (const rect of readableBoxes(element)) {
@@ -1544,13 +1556,13 @@
   function paintedBelow(element, pass) {
     const chain = [];
     for (let node = element; node !== null; node = flatParent(node)) chain.push(node);
-    const place = placeInSight(element);
+    const place = placeInSight(element, pass);
     if (place === null) return chain;
-    const { rect, x, y } = place;
+    const { rect, x, y, cut } = place;
     const stack = stackAt(element, x, y);
     const index = stack.indexOf(element);
     const painters = index >= 0 ? pass.inertPainters() : pass.pagePainters();
-    if (!cutOff(element, x, y, pass) && somethingBetween(painters, element, x, y, pass)) return null;
+    if (!cut && somethingBetween(painters, element, x, y, pass)) return null;
     const between = (node) => paintsAnything(node, pass.style(node)) && underText(node, element, pass);
     const under =
       index >= 0
@@ -4337,8 +4349,8 @@
   // paintedBelow() needs to: some of it is on screen, and no box it's in cuts
   // it off there.
   function canSeeBehind(element, pass) {
-    const place = placeInSight(element);
-    return place !== null && !cutOff(element, place.x, place.y, pass);
+    const place = placeInSight(element, pass);
+    return place !== null && !place.cut;
   }
 
   // Whether the middle of element's textPlace() is on screen, and no box it's
