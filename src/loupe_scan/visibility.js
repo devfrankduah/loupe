@@ -1704,6 +1704,12 @@
     }
   }
 
+  // Whether value is a colour that shows on letters filled with fill, or could be.
+  function showsOn(value, fill) {
+    const color = parseColor(value);
+    return color === null || fill === null || (color[3] > 0 && contrast(color, fill) >= MIN_CONTRAST);
+  }
+
   // Whether an outline or a line in another colour than fill is drawn over
   // the letters of element's own text, thick enough to leave little of them, or
   // shadows that may fill them in.
@@ -1713,13 +1719,10 @@
     const s = pass.style(element);
     const size = parseFloat(s.fontSize);
     const least = size * MIN_OVERDRAWN;
-    const apart = (value) => {
-      const color = parseColor(value);
-      return color === null || fill === null || (color[3] > 0 && contrast(color, fill) >= MIN_CONTRAST);
-    };
-    if (parseFloat(s.webkitTextStrokeWidth) >= least && !s.paintOrder.startsWith("stroke") && apart(s.webkitTextStrokeColor)) return true;
+    const stroke = s.webkitTextStrokeColor;
+    if (parseFloat(s.webkitTextStrokeWidth) >= least && !s.paintOrder.startsWith("stroke") && showsOn(stroke, fill)) return true;
     for (const line of linesThrough(element, pass)) {
-      if (parseFloat(line.textDecorationThickness) >= least && apart(line.textDecorationColor)) return true;
+      if (parseFloat(line.textDecorationThickness) >= least && showsOn(line.textDecorationColor, fill)) return true;
     }
     const smears = shadowsOf(s.textShadow).filter(
       ({ color, lengths: [x = 0, y = 0] }) => (color === null || color[3] >= 0.3) && Math.max(Math.abs(x), Math.abs(y)) >= size * MIN_SMEAR,
@@ -1843,9 +1846,11 @@
       if (!under || !apart) return "filled in by its own outline";
     }
     for (const line of linesThrough(element, pass)) {
-      if (parseFloat(line.textDecorationThickness) >= size * MIN_STRUCK_OUT && !transparent(line.textDecorationColor)) {
-        return "under a line drawn through it";
-      }
+      const thick = parseFloat(line.textDecorationThickness) >= size * MIN_STRUCK_OUT;
+      if (!thick || transparent(line.textDecorationColor)) continue;
+      // Between the dots, dashes or waves of one in another colour, letters can show.
+      const broken = /^(?:dotted|dashed|wavy)$/.test(line.textDecorationStyle);
+      if (!broken || !showsOn(line.textDecorationColor, parseColor(s.webkitTextFillColor || s.color))) return "under a line drawn through it";
     }
     return null;
   }

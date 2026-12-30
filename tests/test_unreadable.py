@@ -978,6 +978,10 @@ VISIBLE: dict[str, tuple[str, str]] = {
         '<p style="color: transparent; -webkit-text-stroke: 1px #000">TEXT</p>',
     ),
     "clear letters with a dark shadow": ("", '<p style="color: transparent; text-shadow: 1px 1px #000">TEXT</p>'),
+    "a thick line of dashes in another colour": (
+        "",
+        '<p style="font-size: 18px; text-decoration: line-through dashed 9px #c00">TEXT</p>',
+    ),
 }
 
 
