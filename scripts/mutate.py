@@ -348,7 +348,8 @@ def _beside(style: str, element: str) -> str:
 def _split(painted: str) -> str:
     """An order in a block that splits an inline box in two, with the second part of the box painted over it."""
     inside = f"Sow in May.<div STYLED|margin:-20px 0>PLACED</div>{_WIDE}"
-    return f'<div style="line-height:20px"><b style="{painted}">{inside}</b></div>'
+    # In some fonts what's painted is lower than the line, and slivers of the letters show without the padding.
+    return f'<div style="line-height:20px"><b style="padding:4px 0;{painted}">{inside}</b></div>'
 
 
 # A box that scrolls, whose order is after more than fits in it.
