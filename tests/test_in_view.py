@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("playwright")
 
-from loupe_scan.render import PageRenderer, RenderedPage
+from loupe_scan.render import PageRenderer, RenderedPage, RenderSettings, open_renderer
 
 URL = "https://garden.example/notes"
 FIRST = "Water tomatoes in the morning, and mulch them."
@@ -166,3 +166,18 @@ def test_text_an_animation_triggered_by_scrolling_hides_is_hidden_on_a_page_with
         f"<p>{FIRST}</p>{far}<p id='note'>{_text('triggered')}</p>{far}<p>Pick basil.</p>",
     )
     assert [item.text for item in page.hidden] == [_text("triggered")]
+
+
+@pytest.mark.usefixtures("chromium")
+def test_text_only_its_pixels_can_judge_is_still_judged_from_them_once_it_has_gone_off_the_screen() -> None:
+    # The picture is painted over the text's own background. Off the screen, the text's styles say it's lost on that
+    # background, and loupe looks again at text the markup calls hidden: with no pause after a scroll, it's gone by then.
+    picture = '<i style="position: absolute; inset: 0; z-index: -1; background: linear-gradient(#222, #242424)"></i>'
+    lines = [f"Line {number} of the order for the shop." for number in range(6)]
+    text = "".join(
+        f'{FAR}<p style="background: #222; color: #222; position: relative; z-index: 0">{line}{picture}</p>'
+        for line in lines
+    )
+    with open_renderer(None, RenderSettings(scroll_pause_ms=0)) as renderer:
+        page = renderer.render_html(URL, f"<!doctype html><title>Garden</title><p>{FIRST}</p>{text}{FAR}{FAR}")
+    assert [item.text for item in page.hidden] == lines

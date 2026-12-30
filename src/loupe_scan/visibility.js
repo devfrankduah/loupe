@@ -4664,7 +4664,7 @@
   // text with nothing on screen to hit-test counts as showing, and so does
   // text under something pinned.
   function visibleNow(element, pass) {
-    const seenNow = verdict(element, pass);
+    const seenNow = lookingAgain(element, () => verdict(element, pass));
     return seenNow === VISIBLE || seenNow === OFF_SCREEN || seenNow === IN_BOX || seenNow === PINNED;
   }
 
