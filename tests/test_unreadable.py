@@ -496,7 +496,7 @@ SETTLED: dict[str, tuple[str, str]] = {
     "a line through all that's in the row it's in": (
         "",
         '<div style="text-decoration: line-through 20px #222; display: flex"><i style="display: contents">'
-        '<b style="float: left">TEXT</b></i></div>',
+        '<b style="display: inline-block">TEXT</b></i></div>',
     ),
     "a line through all of it": ("", '<p style="text-decoration: line-through 20px #222">TEXT</p>'),
     "upright letters squeezed into the room of one": (
@@ -927,6 +927,15 @@ VISIBLE: dict[str, tuple[str, str]] = {
     "black letters on glass that turns the box it's in white": (
         "",
         '<div style="background: #000"><p style="backdrop-filter: brightness(0) invert(1)">TEXT</p></div>',
+    ),
+    # A float takes no line from what it's in, though in a row it sits where any other box would.
+    "a float in a row with a line through the rest": (
+        "",
+        '<div style="text-decoration: line-through 20px #222; display: flex"><p style="float: left">TEXT</p></div>',
+    ),
+    "a float in a grid in a struck out line": (
+        "",
+        '<span style="text-decoration: line-through 20px #222"><i style="display: grid"><b style="float: left">TEXT</b></i></span>',
     ),
 }
 

@@ -1687,10 +1687,8 @@
     for (let node = element; node !== null; node = flatParent(node)) {
       const s = pass.style(node);
       if (s.textDecorationLine.includes("line-through")) yield s;
-      if (/^inline-./.test(s.display) || s.position === "absolute" || s.position === "fixed") return;
-      const around = nearestBoxedAncestor(node, pass);
-      // Nothing in a row or a grid is set to one side, whatever its float says.
-      if (s.float !== "none" && around !== null && !/flex|grid/.test(pass.style(around).display)) return;
+      // In a row or a grid too, where a float isn't set to one side, it takes no line.
+      if (/^inline-./.test(s.display) || s.float !== "none" || s.position === "absolute" || s.position === "fixed") return;
     }
   }
 
