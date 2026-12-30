@@ -480,6 +480,14 @@ BARE: dict[str, tuple[str, str]] = {
         "#seeds::first-line { background: #fff }",
         '<p id="seeds" style="color: #fff; background: #000">TEXT</p>',
     ),
+    "glass that turns the page behind it black": (
+        "",
+        '<div style="color: #000; backdrop-filter: invert(1)"><p>TEXT</p></div>',
+    ),
+    "glass that turns the black box it's in white": (
+        "",
+        '<div style="background: #000"><p style="color: #fff; backdrop-filter: brightness(0) invert(1)">TEXT</p></div>',
+    ),
 }
 # These the styles settle, so they need no screenshot.
 SETTLED: dict[str, tuple[str, str]] = {
@@ -911,6 +919,14 @@ VISIBLE: dict[str, tuple[str, str]] = {
     "a drop cap on letters with no box of their own": (
         ".large::first-letter { font-size: 40px; color: #a00 }",
         '<div class="large"><span style="display: contents; font: 13px monospace">TEXT</span></div>',
+    ),
+    "white letters on glass that turns the page behind it black": (
+        "",
+        '<div style="color: #fff; backdrop-filter: invert(1)"><p>TEXT</p></div>',
+    ),
+    "black letters on glass that turns the box it's in white": (
+        "",
+        '<div style="background: #000"><p style="backdrop-filter: brightness(0) invert(1)">TEXT</p></div>',
     ),
 }
 

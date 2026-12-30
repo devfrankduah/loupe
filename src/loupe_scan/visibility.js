@@ -1562,7 +1562,8 @@
   // The colour behind element's text: the backgrounds painted under it,
   // composited down to the first opaque one, over white. null when a
   // picture, an image, a gradient of several colours, a table's coloured
-  // column or a box whose background may be painted elsewhere is in the way.
+  // column, glass that changes what's seen through it or a box whose
+  // background may be painted elsewhere is in the way.
   function backgroundBehind(element, pass) {
     const layers = [];
     const below = paintedBelow(element, pass);
@@ -1571,6 +1572,7 @@
       if (node !== element && PICTURES.has(node[its.localName])) return null;
       const s = pass.style(node);
       if (s.borderImageSource !== "none" || shadedInside(s) || onBorder(element, node, s)) return null;
+      if ((s.backdropFilter ?? "none") !== "none") return null;
       if (paintsAnything(node, s) && !surelyBehind(node, s, element, pass)) return null;
       // Which of a table's columns text is over takes more than styles to say.
       if (isTable(s) && pass.columns(node).some((column) => paintsAnything(column, pass.style(column)))) return null;
