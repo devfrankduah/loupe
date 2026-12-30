@@ -1604,6 +1604,19 @@
     return layers.reduceRight((below, layer) => blend(layer, below), WHITE);
   }
 
+  // Whether something that backgroundBehind() found behind element's text isn't
+  // behind every one of its first few lines, as where only the first is over a
+  // box before it.
+  function behindSomeLines(element, pass) {
+    const below = paintedBelow(element, pass) ?? [];
+    const solid = below.findIndex((node) => (parseColor(pass.style(node).backgroundColor)?.[3] ?? 0) >= 1);
+    const layers = below.slice(0, solid + 1 || below.length).filter((node) => paintsAnything(node, pass.style(node)));
+    return ownTextBoxes(element).some(({ left, width, top, height }) => {
+      const [x, y] = [left + width / 2, top + height / 2];
+      return layers.some((node) => !isUnder(node, x, y, pass)) && !cutOff(element, x, y, pass);
+    });
+  }
+
   // Whether node, styled s, is sure to be painted in its own colours wherever
   // its box is behind element's text.
   function surelyBehind(node, s, element, pass) {
@@ -1780,6 +1793,10 @@
       return null;
     }
     if (!outlined) {
+      if (behindSomeLines(element, pass)) {
+        unjudged.add(element);
+        return null;
+      }
       unjudged.delete(element);
       return CONTRAST_REASON;
     }

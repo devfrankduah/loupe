@@ -982,6 +982,11 @@ VISIBLE: dict[str, tuple[str, str]] = {
         "",
         '<p style="font-size: 18px; text-decoration: line-through dashed 9px #c00">TEXT</p>',
     ),
+    "all but its first line below a box its colour": (
+        "",
+        '<div style="background: #222; height: 30px"></div><p style="margin-top: -30px; font: 18px/30px serif; width: 90px">'
+        "TEXT</p>",
+    ),
 }
 
 
