@@ -1679,16 +1679,16 @@
   }
 
   // Whether an outline or a shadow draws letters filled with fill plainly
-  // enough to read whatever is behind them.
+  // enough to read whatever is behind them. It takes a solid fill for that:
+  // round clear letters, either one can be the colour of the page.
   function standsOut(s, fill) {
+    if (fill[3] < 1) return false;
     const plain = (color) => color !== null && color[3] >= 0.5 && contrast(color, fill) >= MIN_CONTRAST;
     if (parseFloat(s.webkitTextStrokeWidth) >= 0.5 && plain(parseColor(s.webkitTextStrokeColor))) return true;
     const size = parseFloat(s.fontSize);
-    // A soft shadow brings out letters drawn over it, and is a smear without them.
-    const softest = fill[3] >= 0.5 ? size : size * 0.3;
     return shadowsOf(s.textShadow).some(({ color, lengths: [x = 0, y = 0, blur = 0] }) => {
       const away = Math.max(Math.abs(x), Math.abs(y));
-      return away <= size / 2 && away + blur >= 1 && blur <= softest && plain(color);
+      return away <= size / 2 && away + blur >= 1 && blur <= size && plain(color);
     });
   }
 

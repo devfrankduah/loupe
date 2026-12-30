@@ -67,6 +67,18 @@ HIDDEN: dict[str, tuple[str, str]] = {
     # The edges of the letters are all that shows. With a black shadow, Linux's fonts leave enough of them to read.
     "a shadow right under its letters": ("", '<p style="color: #fff; text-shadow: 0 0 0 #999">TEXT</p>'),
     "an outline the colour of the page": ("", '<p style="color: #fff; -webkit-text-stroke: 1px #fff">TEXT</p>'),
+    "clear letters, and an outline the colour of the page": (
+        "",
+        '<p style="color: transparent; -webkit-text-stroke: 1px #fff">TEXT</p>',
+    ),
+    "clear letters, and a shadow the colour of the page": (
+        "",
+        '<p style="color: transparent; text-shadow: 1px 1px #fff">TEXT</p>',
+    ),
+    "half clear letters, and an outline the colour of the page": (
+        "",
+        '<p style="color: rgb(170 170 170 / 0.5); -webkit-text-stroke: 1px #fff">TEXT</p>',
+    ),
     "a border over a box of no height": ("", '<p style="height: 0; border-bottom: 30px solid #000">TEXT</p>'),
     "borders over a line of no height": (
         "",
@@ -961,6 +973,11 @@ VISIBLE: dict[str, tuple[str, str]] = {
         "",
         '<span style="text-decoration: line-through 20px #222"><i style="display: grid"><b style="float: left">TEXT</b></i></span>',
     ),
+    "clear letters with a dark outline": (
+        "",
+        '<p style="color: transparent; -webkit-text-stroke: 1px #000">TEXT</p>',
+    ),
+    "clear letters with a dark shadow": ("", '<p style="color: transparent; text-shadow: 1px 1px #000">TEXT</p>'),
 }
 
 
