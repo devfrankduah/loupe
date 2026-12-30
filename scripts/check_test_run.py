@@ -2,7 +2,7 @@
 
 Usage: python scripts/check_test_run.py PYTEST_OUTPUT ...
 
-CI runs it after the tests, with the files their output went to, one for each part they ran in. It first runs tests/canary_must_fail.py, whose one
+CI runs it after the tests, with the files their output went to, one for each test file. It first runs tests/canary_must_fail.py, whose one
 test always fails, and expects pytest to report one failure and exit 1: a plugin or a hook that turned failures into
 passes would let every other test pass as well. Then it reads the summary at the end of each PYTEST_OUTPUT and expects as
 many tests to have passed in all as tests/test-count.txt says, and nothing else to have happened to any, so a test file that

@@ -44,11 +44,10 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    # The tests took 27 minutes one after another on 25 December, so they run in three parts at once. There have been
-    # many more browser tests since, and the slowest part should take about 30. One run took 7 minutes to download
-    # Chromium first. A passing run uses the same minutes either way; the room saves rerunning one that was only slow.
-    # Lint, the results tables, the dataset checks and coverage stay in this job: together they add about 15 seconds,
-    # less than a job of their own would take to set up.
+    # The tests took 27 minutes one after another on 25 December, so they run three files at once. There have been many
+    # more browser tests since. One run took 7 minutes to download Chromium first. A passing run uses the same minutes
+    # either way; the room saves rerunning one that was only slow. Lint, the results tables, the dataset checks and
+    # coverage stay in this job: together they add about 15 seconds, less than a job of their own would take to set up.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -103,22 +102,21 @@ jobs:
             echo "Bright Data credentials are set, but the tests must run without them."
             exit 1
           fi
-      # Coverage slows the tests, and one job's measure is enough, so it runs on 3.13 only. The files are dealt out by
-      # size, which keeps the parts within a few minutes of each other.
+      # Coverage slows the tests, and one job's measure is enough, so it runs on 3.13 only. Three files run at once, the
+      # largest first, and the next starts as soon as one ends: dealt out beforehand by size, a third of them held both
+      # of the slowest files and took half as long again.
       - name: Run the tests, failing if any are skipped
         env:
           MEASURE_COVERAGE: ${{ matrix.python-version == '3.13' }}
           LOUPE_TEST_REQUIRE_SANDBOX: "1"
         run: |
           if [ "$MEASURE_COVERAGE" = true ]; then run=(coverage run --parallel-mode); else run=(python); fi
-          pids=()
-          for part in 0 1 2; do
-            mapfile -t files < <(ls -S tests/test_*.py | awk -v part="$part" 'NR % 3 == part')
-            "${run[@]}" -m pytest -q -rs -p no:cacheprovider --durations=10 "${files[@]}" > "pytest-output-$part.txt" 2>&1 &
-            pids+=("$!")
-          done
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          # The quotes keep the inner shell's own arguments for it: the file, then how to run Python.
+          # shellcheck disable=SC2011,SC2012,SC2016
+          ls -S tests/test_*.py | xargs -P 3 -I {} bash -c \
+            '"${@:2}" -m pytest -q -rs -p no:cacheprovider --durations=3 "$1" > "pytest-output-$(basename "$1" .py).txt" 2>&1' \
+            _ {} "${run[@]}" || failed=1
           cat pytest-output-*.txt
           if [ "$failed" = 1 ]; then exit 1; fi
           if grep -q '^SKIPPED' pytest-output-*.txt; then

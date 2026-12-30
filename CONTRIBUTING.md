@@ -28,7 +28,7 @@ ruff format --check .
 
 CI also measures how much of `loupe_scan` the tests run, with coverage.py, and fails below the floor `pyproject.toml` sets, 95%. To see it here, `pip install coverage`, then run `coverage run -m pytest` and `coverage report`.
 
-CI runs the test files in three parts at once, then `python scripts/check_test_run.py` with what each part printed. It runs `tests/canary_must_fail.py`, whose one test always fails, and fails the job unless pytest reports that failure, so a change that turned failures into passes shows up. It also fails the job unless exactly as many tests passed in all as `tests/test-count.txt` says. A commit that adds or removes tests changes that number, and a test file that stops being collected fails the job instead of leaving it green.
+CI runs the test files three at once, then `python scripts/check_test_run.py` with what each one printed. It runs `tests/canary_must_fail.py`, whose one test always fails, and fails the job unless pytest reports that failure, so a change that turned failures into passes shows up. It also fails the job unless exactly as many tests passed in all as `tests/test-count.txt` says. A commit that adds or removes tests changes that number, and a test file that stops being collected fails the job instead of leaving it green.
 
 `ruff check` runs pyflakes and pycodestyle's error rules, the ones `pyproject.toml` names, and `ruff format` lays the code out, with lines up to 120 characters: run `ruff format .` before you commit. The commit that first formatted everything is listed in `.git-blame-ignore-revs`, which `git config blame.ignoreRevsFile .git-blame-ignore-revs` tells `git blame` to skip.
 
