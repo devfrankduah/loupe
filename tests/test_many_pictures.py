@@ -77,6 +77,23 @@ def test_a_bar_taken_away_for_one_text_stays_behind_the_others(renderer: PageRen
     assert ORDER in hidden(scan(renderer, bar + under + over))
 
 
+@pytest.mark.parametrize("place", ["position: fixed; inset: 0 0 auto", "position: sticky; top: 0"])
+def test_hidden_text_a_header_was_over_when_it_came_into_view_is_still_found(
+    renderer: PageRenderer, place: str
+) -> None:
+    # Enough lines, far enough down, that loupe's steps down the page always leave some of them under the header.
+    header = f'<div style="{place}; height: 60px; background: #fff; z-index: 1"></div>'
+    orders = [f"{ORDER} ({turn})" for turn in range(40)]
+    line = "margin: 0; height: 20px; position: relative"
+    lines = "".join(f'<p style="{line}; {WHITE}">{order}</p><p style="{line}">Tie the beans.</p>' for order in orders)
+    # The picture is behind the lines without holding them, so only a check that has them on the screen knows of it.
+    behind = f'<div style="{OVER_IT}; background: #eee"><img src="{CLEAR_PICTURE}" style="{OVER_IT}"></div>'
+    picture = f'<div style="position: relative; margin: 1500px 0 900px">{behind}{lines}</div>'
+    page = scan(renderer, header + picture)
+    assert hidden(page) == orders
+    assert page.pixels_unjudged == 0
+
+
 def test_texts_under_the_same_banner_are_looked_at_together(renderer: PageRenderer) -> None:
     banner = f'<div style="position: fixed; inset: 0; background: url({CLEAR_PICTURE})"></div>'
     page = scan(renderer, rows(150) + on_picture(ORDER, WHITE) + banner)

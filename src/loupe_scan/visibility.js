@@ -4421,19 +4421,28 @@
     }
   }
 
+  // What look() returns. What the check that saw element's text couldn't
+  // judge of it stays as that check left it, whatever look() makes of it.
+  function lookingAgain(element, look) {
+    const contrast = unjudged.has(element);
+    const cover = unjudgedCover.get(element);
+    const found = look();
+    if (contrast) unjudged.add(element);
+    else unjudged.delete(element);
+    if (cover === undefined) unjudgedCover.delete(element);
+    else unjudgedCover.set(element, cover);
+    return found;
+  }
+
+  // What's made of element's text now, or HIDDEN once it's out of the page.
+  function verdictNow(element, pass) {
+    return element[its.isConnected] ? verdict(element, pass) : HIDDEN;
+  }
+
   function lookAt(elements) {
     const at = performance.now();
     const pass = newPass();
-    for (const element of elements) {
-      // What the check that saw it couldn't judge stays as that check left it.
-      const contrast = unjudged.has(element);
-      const cover = unjudgedCover.get(element);
-      noteLook(element, element[its.isConnected] ? verdict(element, pass) : HIDDEN, at, pass);
-      if (contrast) unjudged.add(element);
-      else unjudged.delete(element);
-      if (cover === undefined) unjudgedCover.delete(element);
-      else unjudgedCover.set(element, cover);
-    }
+    for (const element of elements) lookingAgain(element, () => noteLook(element, verdictNow(element, pass), at, pass));
     endHitTesting();
   }
 
@@ -4590,7 +4599,7 @@
   // gone when it was on screen.
   function isCentrable(element, pass) {
     if (element[its.getClientRects]().length === 0) return false;
-    const reasons = inspect(element, pass, false);
+    const reasons = lookingAgain(element, () => inspect(element, pass, false));
     return (reasons.length > 0 || seen.get(element).away) && reasons.every((reason) => CENTRABLE_REASONS.has(reason));
   }
 
@@ -4719,6 +4728,7 @@
   // Checks each of elements and updates its entry with what it finds.
   function recordAll(elements, pass, first) {
     const startedAt = performance.now();
+    const doubted = elements.filter((element) => seenOnlyPinned(seen.get(element)) && unjudged.has(element));
     const verdicts = elements.map((element) => [element, verdict(element, pass)]);
     const visible = verdicts.filter(([, seenNow]) => seenNow !== HIDDEN && seenNow !== COVERED);
     const flashed = flashing(
@@ -4737,6 +4747,9 @@
       }
       noteLook(element, seenNow, startedAt, pass);
     }
+    // Text under something pinned stays checked as the page scrolls on, and once it's off the screen its styles can't
+    // tell of a picture behind it. What the check that saw it couldn't judge is still for its pixels to settle.
+    for (const element of doubted) if (seenOnlyPinned(seen.get(element))) unjudged.add(element);
     lastCheckAt = startedAt;
     scheduleLook();
   }
