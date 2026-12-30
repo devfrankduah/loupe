@@ -1527,6 +1527,15 @@
     );
   }
 
+  // stack, what's painted at a point from the top down, with the body where
+  // its background is painted. Hit testing lists the body where its own box
+  // is, and nowhere else.
+  function overPage(stack, pass) {
+    const { body, documentElement: root } = document;
+    if (body === null || !paintsCanvas(body, pass)) return stack;
+    return [...stack.filter((node) => node !== body && node !== root), body, root];
+  }
+
   // What's painted under element's placeInSight(), the element itself first,
   // when it's on screen; its ancestors otherwise. null when
   // something hit testing doesn't find is between element and its ancestors,
@@ -1545,7 +1554,7 @@
     const between = (node) => paintsAnything(node, pass.style(node)) && underText(node, element, pass);
     const under =
       index >= 0
-        ? [...stack.slice(0, index).filter(between), ...withRows(stack.slice(index), pass)]
+        ? overPage([...stack.slice(0, index).filter(between), ...withRows(stack.slice(index), pass)], pass)
         : chain.filter((node) => isUnder(node, x, y, pass));
     return chain.some((node) => !under.includes(node) && paintsPartOf(node, rect, pass)) ? null : under;
   }
@@ -1987,10 +1996,14 @@
 
   // Whether element's background is painted on the canvas, behind everything,
   // rather than on its own box: the html element's is, and the body's when
-  // the html element has none.
+  // the html element has none, however faint, and neither is contained.
   function paintsCanvas(element, pass) {
     const root = document.documentElement;
-    return element === root || (element === document.body && boxPaint(pass.style(root)) === null);
+    if (element !== document.body) return element === root;
+    const styles = [pass.style(root), pass.style(element)];
+    const [{ backgroundImage, backgroundColor }, { display }] = styles;
+    const contained = (s) => s.contain !== "none" || s.contentVisibility !== "visible" || s.containerType.includes("size");
+    return backgroundImage === "none" && transparent(backgroundColor) && display !== "contents" && !styles.some(contained);
   }
 
   // Whether node, or its ::before, ::after or ::backdrop box, styled s,
