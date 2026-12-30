@@ -70,7 +70,7 @@ The work that joined 0.17.0 on 22 December, after these timings, wasn't timed ag
 
 ## The baseline
 
-On 27 December 2026, 0.17.2 and 0.18.0 were measured in auto mode, the way `loupe mcp` scans, with Python 3.13.9 and Chromium 159 on the same Apple M5, running macOS 27.3.1. The 34 pages are the 28 canary pages, the two test pages and four large ones the script makes, each heavy on one part of a scan: a long article, a big stylesheet, 1,500 hidden paragraphs, and 3,000 paragraphs a script writes. Each was scanned three times and its median counts. The saved pages are 84 ordinary public ones kept in December, served from this machine with their scripts taken out and scanned once each, the two versions side by side. Eight more of the 92 kept are a site's challenge page, which loupe doesn't scan. Memory is the most loupe and its browser held at once, read ten times a second.
+On 27 December 2026, 0.17.2 and 0.18.0, as it was at commit `348f3e9c`, were measured in auto mode, the way `loupe mcp` scans, with Python 3.13.9 and Chromium 159 on the same Apple M5, running macOS 27.3.1. The 34 pages are the 28 canary pages, the two test pages and four large ones the script makes, each heavy on one part of a scan: a long article, a big stylesheet, 1,500 hidden paragraphs, and 3,000 paragraphs a script writes. Each was scanned three times and its median counts. The saved pages are 84 ordinary public ones kept in December, served from this machine with their scripts taken out and scanned once each, the two versions side by side. Eight more of the 92 kept are a site's challenge page, which loupe doesn't scan. Memory is the most loupe and its browser held at once, read ten times a second.
 
 | Pages | Version | Opened a browser | Time, p50 | p95 | Worst | Memory, p50 | p95 | Worst |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -84,6 +84,8 @@ On 27 December 2026, 0.17.2 and 0.18.0 were measured in auto mode, the way `loup
 | 84 saved pages | 0.18.0 | 82 | 9.10 s | 64.0 s | 88.7 s | 573 MB | 890 MB | 1,275 MB |
 
 0.18.0 opens a browser for 20 of the 34 pages, where 0.17.2 opened one for 14, and that's what most pages pay for: a page read from its markup takes a few milliseconds, or up to 0.53 s when it's large, and the smallest page that needs the browser takes 1.9 seconds. Real pages nearly all needed one before, 77 of the 84 against 82 now. Their median goes from 7.12 s to 9.10 s, and all of them together take 17% longer. A rendered scan looks at more than it did, and it waits for some of it: text far down a tall page, or along a box that scrolls, gets up to 20 seconds of scrolling. The page whose script writes 3,000 paragraphs is the one that shows it, at 40.9 s where 0.17.2 took 18.5 s.
+
+Changes to how text is judged from its pixels came after those timings, so they aren't the released code's own. At commit `12b57eb4`, on 29 December, a rendered scan of each of the 92 saved pages, with the challenge pages in, took 22% longer altogether than 0.17.3's on the same machine: 8.2 s against 6.8 s on the median page, and 89.2 s against 76.7 s on the slowest. The released code will be timed after the release, and its numbers added here.
 
 [results/speed-baseline.json](../results/speed-baseline.json) has each page's numbers for 0.18.0. A test checks that auto still opens the browser for the same 20 pages, since that decides what a scan costs and doesn't depend on the machine, and that reading the markup of all 34 stays under a minute.
 
