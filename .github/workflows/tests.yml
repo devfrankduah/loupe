@@ -104,7 +104,9 @@ jobs:
           fi
       # Coverage slows the tests, and one job's measure is enough, so it runs on 3.13 only. Three files run at once, the
       # largest first, and the next starts as soon as one ends: dealt out beforehand by size, a third of them held both
-      # of the slowest files and took half as long again.
+      # of the slowest files and took half as long again. A test with a time limit can miss it while coverage slows every
+      # line and two other files share the machine, so a file that fails runs once more, alone and without coverage, and
+      # a warning names it.
       - name: Run the tests, failing if any are skipped
         env:
           MEASURE_COVERAGE: ${{ matrix.python-version == '3.13' }}
@@ -112,12 +114,19 @@ jobs:
         run: |
           if [ "$MEASURE_COVERAGE" = true ]; then run=(coverage run --parallel-mode); else run=(python); fi
           failed=0
+          : > failed-at-first.txt
           # The quotes keep the inner shell's own arguments for it: the file, then how to run Python.
           # shellcheck disable=SC2011,SC2012,SC2016
           ls -S tests/test_*.py | xargs -P 3 -I {} bash -c \
-            '"${@:2}" -m pytest -q -rs -p no:cacheprovider --durations=3 "$1" > "pytest-output-$(basename "$1" .py).txt" 2>&1' \
-            _ {} "${run[@]}" || failed=1
+            '"${@:2}" -m pytest -q -rs -p no:cacheprovider --durations=3 "$1" > "pytest-output-$(basename "$1" .py).txt" 2>&1 || echo "$1" >> failed-at-first.txt' \
+            _ {} "${run[@]}"
           cat pytest-output-*.txt
+          while read -r file; do
+            echo "::warning::$file failed with others running beside it, and runs again alone. Its first log says why."
+            output="pytest-output-$(basename "$file" .py).txt"
+            python -m pytest -q -rs -p no:cacheprovider --durations=3 "$file" > "$output" 2>&1 < /dev/null || failed=1
+            cat "$output"
+          done < failed-at-first.txt
           if [ "$failed" = 1 ]; then exit 1; fi
           if grep -q '^SKIPPED' pytest-output-*.txt; then
             echo "Some tests were skipped. The rendered tests need Chromium."

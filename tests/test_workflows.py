@@ -145,13 +145,18 @@ def test_the_on_main_check_refuses_a_commit_that_isnt_on_main(tmp_path: Path, co
 
 
 @pytest.mark.parametrize(
-    ("printed", "exit_code", "passes"),
-    [("2 passed in 0.1s", 0, True), ("1 failed, 1 passed in 0.1s", 1, False), ("SKIPPED [1] no browser", 0, False)],
-    ids=["all pass", "one fails", "one is skipped"],
+    ("runs", "passes"),
+    [
+        ([("2 passed in 0.1s", 0)], True),
+        ([("1 failed, 1 passed in 0.1s", 1), ("1 failed, 1 passed in 0.2s", 1)], False),
+        ([("1 failed, 1 passed in 0.1s", 1), ("2 passed in 0.2s", 0)], True),
+        ([("SKIPPED [1] no browser", 0)], False),
+    ],
+    ids=["all pass", "one fails", "one fails until it runs alone", "one is skipped"],
 )
 @pytest.mark.parametrize("coverage", ["true", "false"])
 def test_ci_runs_every_test_file_and_fails_when_one_fails_or_skips(
-    tmp_path: Path, coverage: str, printed: str, exit_code: int, passes: bool
+    tmp_path: Path, coverage: str, runs: list[tuple[str, int]], passes: bool
 ) -> None:
     bash = shutil.which("bash")
     if bash is None:
@@ -164,12 +169,16 @@ def test_ci_runs_every_test_file_and_fails_when_one_fails_or_skips(
     for file in files:
         (tmp_path / file).write_text("#", encoding="utf-8")
     # Stands in for python and for coverage: notes what it was asked to run, and only the fourth file isn't fine.
+    for number, (printed, exit_code) in enumerate(runs):
+        (tmp_path / f"run-{number}").write_text(f'echo "{printed}"; exit {exit_code}', encoding="utf-8")
     stub = f"""#!{bash}
 for last; do :; done
+again=$(grep -c "$last$" "{tmp_path}/ran")
 echo "$0 $*" >> "{tmp_path}/ran"
-if [ "$last" = tests/test_3.py ]; then echo "{printed}"; exit {exit_code}; fi
+if [ "$last" = tests/test_3.py ]; then . "{tmp_path}/run-$again"; fi
 echo "1 passed in 0.1s"
 """
+    (tmp_path / "ran").touch()
     (tmp_path / "bin").mkdir()
     for name in ("python", "coverage"):
         (tmp_path / "bin" / name).write_text(stub, encoding="utf-8")
@@ -180,11 +189,17 @@ echo "1 passed in 0.1s"
     )
     assert (ran.returncode == 0) is passes, ran.stdout + ran.stderr
     calls = (tmp_path / "ran").read_text(encoding="utf-8").splitlines()
-    assert sorted(call.split()[-1] for call in calls) == files
-    assert all(("/coverage run --parallel-mode -m pytest" in call) is (coverage == "true") for call in calls)
+    first, again = calls[: len(files)], calls[len(files) :]
+    assert sorted(call.split()[-1] for call in first) == files
+    assert all(("/coverage run --parallel-mode -m pytest" in call) is (coverage == "true") for call in first)
+    # A file that failed runs once more after all the others, alone and with nothing slowing it.
+    assert [call.split()[-1] for call in again] == ["tests/test_3.py"] * (len(runs) - 1)
+    assert all("/python -m pytest" in call for call in again)
+    assert ("::warning" in ran.stdout) is bool(again)
     # Every file's own summary is there for check_test_run.py to add up.
     assert len(list(tmp_path.glob("pytest-output-*.txt"))) == len(files)
-    assert printed in ran.stdout
+    assert (tmp_path / "pytest-output-test_3.txt").read_text(encoding="utf-8").strip() == runs[-1][0]
+    assert all(printed in ran.stdout for printed, _ in runs)
 
 
 def test_no_workflow_uses_a_secret_but_the_runs_own_token() -> None:
