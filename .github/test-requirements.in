@@ -5,5 +5,5 @@ mypy==2.4.1
 types-jsonschema
 ruff==0.17.6
 # coverage 7.17 and later need Python 3.11, and only the 3.13 job measures coverage.
-coverage==7.18.0; python_version >= "3.11"
+coverage==7.18.1; python_version >= "3.11"
 setuptools>=77
