@@ -2691,6 +2691,7 @@
   const INK_KEPT_ATTRIBUTE = "data-loupe-ink-kept";
   const INK_INSIDE_ATTRIBUTE = "data-loupe-ink-inside";
   const INK_CLEAR_ATTRIBUTE = "data-loupe-ink-clear";
+  const INK_APART_ATTRIBUTE = "data-loupe-ink-apart";
   let inkSheet = null;
   // The elements inkCandidates() chose, the ones judged either way, and the
   // ones no scrolling brought into sight. inkQueue holds those left to look
@@ -2749,6 +2750,9 @@
       inkSheet.replaceSync(
         `@layer loupe-ink { ${selector}, ${selector}::first-line, ${selector}::first-letter { ${asImportant(INK_OFF)} } ` +
           `${keepers.join(" ")} ` +
+          // A box's first letter with a rule of its own is drawn apart, and a dotted or wavy line starts again after it:
+          // in the first screenshot too, or the line's move would pass for the letters.
+          `[${INK_APART_ATTRIBUTE}]::first-letter { transition: none !important; } ` +
           `[${INK_CLEAR_ATTRIBUTE}]::backdrop { opacity: 0 !important; transition: none !important; } ` +
           `${selected.join(" ")} ${selector}::highlight(${HELD}) { ${asImportant(HIGHLIGHT_INK_OFF)} } }`,
       );
@@ -2913,7 +2917,10 @@
     const passedOn = inkPassedOn(children);
     const generated = holders.flatMap(inkOfGenerated);
     const selected = children.flatMap(inkOfSelected);
+    // Only a box has a first letter, and a rule for one on an element without can move its text.
+    const boxed = holders.filter((holder) => !["contents", "inline"].includes(getComputedStyle(holder).display));
     for (const holder of holders) markForInk(holder, INK_KEPT_ATTRIBUTE);
+    for (const holder of boxed) markForInk(holder, INK_APART_ATTRIBUTE);
     for (const child of children) markForInk(child, INK_INSIDE_ATTRIBUTE);
     for (const [element, property, value] of [...generated, ...selected, ...passedOn]) overrideStyle(element, property, value);
   }

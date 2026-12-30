@@ -413,6 +413,21 @@ HIDDEN: dict[str, tuple[str, str]] = {
         ".dark { background: #000; color: #fff } .dark:visited { background: #fff }",
         '<p><a class="dark" href="">TEXT</a></p>',
     ),
+    # A browser starts a line's dots and waves again after a first letter it draws apart from the rest.
+    "a row of dots on a box its colour": (
+        "",
+        '<p style="background: #222; color: #222; text-decoration: line-through dotted 6px #c00">TEXT</p>',
+    ),
+    "a row of dashes on a box its colour": (
+        "",
+        '<p style="background: #222; color: #222; text-decoration: line-through dashed 6px #c00">TEXT</p>',
+    ),
+    "a highlight's wave on a box its colour": (
+        "::highlight(waves) { text-decoration: line-through wavy 6px #c00 }",
+        '<p id="waves" style="background: #222; color: #222">TEXT</p><script>CSS.highlights.set("waves", new Highlight('
+        "new StaticRange({ startContainer: document.getElementById('waves').firstChild, startOffset: 0, "
+        "endContainer: document.getElementById('waves').firstChild, endOffset: 20 })))</script>",
+    ),
 }
 
 # In colours that would show on a background declared around it, which isn't painted behind it.
