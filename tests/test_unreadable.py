@@ -428,6 +428,15 @@ HIDDEN: dict[str, tuple[str, str]] = {
         "new StaticRange({ startContainer: document.getElementById('waves').firstChild, startOffset: 0, "
         "endContainer: document.getElementById('waves').firstChild, endOffset: 20 })))</script>",
     ),
+    "the outline of a box in the header it's in": (
+        "",
+        '<div style="position: sticky; top: 0"><p style="outline: 30px solid #222; outline-offset: -30px">TEXT</p></div>',
+    ),
+    "the outline of its box in a bar that stays put": (
+        "",
+        '<div style="position: fixed; right: 0; bottom: 0"><p style="outline: 30px solid #222; outline-offset: -30px">'
+        "TEXT</p></div>",
+    ),
 }
 
 # In colours that would show on a background declared around it, which isn't painted behind it.

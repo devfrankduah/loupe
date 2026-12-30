@@ -2940,9 +2940,9 @@
   }
 
   // Each outline and shadow on the page that could cover text, as the box it
-  // paints within and the box inside that it leaves alone. shortcut: the
-  // first MAX_RINGS, and none on a fixed or sticky element, which text
-  // scrolls out from under.
+  // paints within, the box inside that it leaves alone, and the fixed or
+  // sticky element it's in, if any: text that isn't in the same one scrolls
+  // out from under it. shortcut: the first MAX_RINGS.
   function ringsOn(pass) {
     const rings = [];
     if (document.body === null) return rings;
@@ -2954,24 +2954,27 @@
         ({ color, inset, lengths: [x = 0, y = 0, blur = 0, spread = 0] }) =>
           !inset && (color === null || color[3] >= 0.5) && Math.max(Math.abs(x), Math.abs(y)) + spread - blur >= MIN_RING_PX,
       );
-      if ((width < MIN_RING_PX && shadows.length === 0) || !node[its.checkVisibility]() || pass.pin(node) !== null) return;
+      if ((width < MIN_RING_PX && shadows.length === 0) || !node[its.checkVisibility]()) return;
+      const pin = pass.pin(node);
       const box = node[its.getBoundingClientRect]();
       if (width >= MIN_RING_PX) {
         const offset = parseFloat(s.outlineOffset) || 0;
-        rings.push({ outer: grown(box, offset + width), inner: grown(box, offset) });
+        rings.push({ pin, outer: grown(box, offset + width), inner: grown(box, offset) });
       }
       for (const { lengths: [x = 0, y = 0, , spread = 0] } of shadows) {
         const moved = { left: box.left + x, top: box.top + y, right: box.right + x, bottom: box.bottom + y };
-        rings.push({ outer: grown(moved, spread), inner: box });
+        rings.push({ pin, outer: grown(moved, spread), inner: box });
       }
     });
     return rings;
   }
 
   function underRing(element, rings, pass) {
-    if (rings.length === 0 || pass.pin(element) !== null) return false;
+    const own = pass.pin(element);
+    const beside = rings.filter(({ pin }) => pin === own);
+    if (beside.length === 0) return false;
     return ownTextBoxes(element).some((rect) =>
-      rings.some(
+      beside.some(
         ({ outer, inner }) =>
           overlap(rect, outer) &&
           !(rect.left >= inner.left && rect.right <= inner.right && rect.top >= inner.top && rect.bottom <= inner.bottom),
