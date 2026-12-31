@@ -1129,14 +1129,23 @@ def _wait_for(page: Page, state: Literal["load", "networkidle"], timeout_ms: flo
     return True
 
 
-def _wait_for_complete_document(page: Page, timeout_ms: float) -> bool:
-    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+def _wait_for_document(page: Page, states: Sequence[str], timeout_ms: float) -> bool:
+    """Whether page's document gets as far as one of states in time. Each look is a call of its own, as a wait that
+    looks again from inside the page fails on one whose policy forbids eval."""
+    from playwright.sync_api import Error as PlaywrightError
 
-    try:
-        page.wait_for_function("document.readyState === 'complete'", polling=_READY_POLL_MS, timeout=timeout_ms)
-    except PlaywrightTimeoutError:
-        return False
-    return True
+    until = time.monotonic() + timeout_ms / 1000
+    while True:
+        try:
+            if page.evaluate("document.readyState") in states:
+                return True
+        except PlaywrightError as error:
+            # The page replaced its document as it was asked.
+            if "context was destroyed" not in str(error):
+                raise
+        if time.monotonic() >= until:
+            return False
+        page.wait_for_timeout(_READY_POLL_MS)
 
 
 def _watching_world(session: CdpSender, candidates: Sequence[Finding]) -> _IsolatedWorld:
@@ -2069,9 +2078,8 @@ def _scan_with_session(
         # then never reports the page as loaded. So a given page is waited on
         # through its document's own readyState.
         page.goto(url, wait_until="commit", timeout=settings.navigation_timeout_ms)
-        page.wait_for_function(
-            "document.readyState !== 'loading'", polling=_READY_POLL_MS, timeout=settings.navigation_timeout_ms
-        )
+        if not _wait_for_document(page, ("interactive", "complete"), settings.navigation_timeout_ms):
+            raise RenderError(f"the page was still loading after {_seconds(settings.navigation_timeout_ms)}")
         # The markup checks read exactly the HTML given, and it isn't checked
         # for a challenge page, just as a markup-only scan of it isn't.
         html = given.html
@@ -2081,7 +2089,7 @@ def _scan_with_session(
     # carousel shows and takes away again may be gone by the first check.
     early_world = _early_watching_world(session, candidates)
     if supplied is not None:
-        if not _wait_for_complete_document(page, settings.load_timeout_ms):
+        if not _wait_for_document(page, ("complete",), settings.load_timeout_ms):
             notes.append(f"the page hadn't finished loading after {_seconds(settings.load_timeout_ms)}")
     elif not _wait_for(page, "load", settings.load_timeout_ms):
         notes.append(f"the load event hadn't fired after {_seconds(settings.load_timeout_ms)}")

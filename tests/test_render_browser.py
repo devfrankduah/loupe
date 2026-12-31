@@ -23,6 +23,7 @@ from loupe_scan.render import (  # noqa: E402
     LOCAL_SETTINGS,
     REMOTE_SETTINGS,
     PageBlockedError,
+    PageRenderer,
     SUPERSEDED_BY_RENDERING,
     _early_watching_world,
     RenderedPage,
@@ -269,6 +270,11 @@ def test_a_page_that_replaces_its_document_while_loading_is_watched_again(chromi
     assert any("replaced its document while it loaded" in note for note in page.notes)
     # The candidate came from replaced.html as served; the page that replaced it has no copy.
     assert _trace(page) == {"CASE-REPLACED": "not matched"}
+
+
+def test_a_page_that_goes_blank_as_loupe_asks_whether_it_has_loaded_is_still_scanned(renderer: PageRenderer) -> None:
+    page = renderer.render_html("https://garden.example/", "<p>Beans.</p><script>location = 'about:blank'</script>")
+    assert page.hidden == ()
 
 
 class _VanishingDocument:

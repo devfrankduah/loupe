@@ -99,6 +99,21 @@ def test_a_strict_policy_leaves_loupes_checks_running(policy: str, chromium: Non
     assert ORDER in text and OTHER in text
 
 
+@pytest.mark.parametrize("policy", ["script-src 'self'", "require-trusted-types-for 'script'; trusted-types 'none'"])
+@pytest.mark.parametrize("late", ['<img src="/late" alt="">', '<script src="/late"></script>'])
+def test_a_policy_against_eval_leaves_a_page_that_is_slow_to_load_readable(
+    policy: str, late: str, chromium: None
+) -> None:
+    # loupe looks more than once whether such a page has loaded, and a browser lets only the first look past the policy.
+    page = _page("<style>.x { color: #111 }</style>", f'<p class="x">{ORDER}</p>{late}')
+    headers = {"content-type": HTML, "Content-Security-Policy": policy}
+    slow = Route(headers={"content-type": "text/javascript"}, delay_seconds=1.0)
+    with serve_routes({"/page": html_route(page, headers=headers), "/late": slow}) as site:
+        text = _fetched(site.url("/page"), ScanChoice.AUTO)
+    assert ORDER in text and OTHER in text
+    assert "rendered in Chromium" in text
+
+
 def test_a_sandbox_without_scripts_is_refused_at_once_whoever_loads_the_page(renderer: PageRenderer) -> None:
     headers = {"content-type": HTML, "Content-Security-Policy": "img-src *, SANDBOX"}
     with serve_routes({"/page": html_route(_page(""), headers=headers)}) as site:
