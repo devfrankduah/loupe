@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.18.1 (31 December 2026)
+
+0.18.1 fixes a fault that came with 0.18.0: `loupe mcp` refused many ordinary pages. What loupe finds on a page is the same as in 0.18.0. Upgrading: if you run 0.18.0's MCP server, upgrade now.
+
+- `loupe mcp` reads a page whose `Content-Security-Policy` forbids `eval`, however long the page takes to load. 0.18.0 was the first release to give Chromium the policy a page is sent with, and loupe's own wait for the page ran into that policy unless the page had loaded by its first look. Strip and block modes withheld such a page, and said it had failed in the browser. Flag mode handed it over with only its markup checked, and said that too. 0.17.3 reads these pages. In the Python API, `scan_html(render=True)` raised `ScanError` on a page with that policy in a `<meta>` tag, in earlier releases as well.
+
 ## 0.18.0 (30 December 2026)
 
 - `loupe mcp --mode visible`, which is experimental and off unless you ask for it, hands an agent only the words a browser's screenshots show. Strip mode takes out the text loupe finds hidden, so a way of hiding text it doesn't know gets through. This one starts from nothing and keeps what it can see, so it doesn't have to know. It renders every page, and it leaves out some words a person could read.
